@@ -56,6 +56,10 @@ object LyricsSources {
     private fun kugouFetch(track: Track): Lyrics? {
         val candidates = LyricsRepository.candidates(track).take(3)
         val want = LyricsAlign.normalize(track.title)
+        // A line-timed file that was already found, kept until a syllable-timed one turns up
+        // among the other candidates of the same song.
+        var lineTimed: Lyrics? = null
+        var extraTries = 0
         for ((title, artist) in candidates) {
             if (title.isBlank()) continue
             val queries = LinkedHashSet<String>()
@@ -67,6 +71,12 @@ object LyricsSources {
                 val songs = kugouSearch(query)
                 for (song in songs.take(6)) {
                     if (song.hash.isBlank()) continue
+                    // Once a line-timed file is in hand, only one more song is asked for a
+                    // syllable-timed one: the search must not turn into a download spree.
+                    if (lineTimed != null) {
+                        if (extraTries >= 1) break
+                        extraTries++
+                    }
                     val lyricHit = kugouLyricCandidates(query, song, want, track.durationSec) ?: continue
                     // The word-timed file first: the same song with syllable timing is what
                     // the lyrics page can sweep, the plain LRC is only the fallback.
@@ -84,18 +94,23 @@ object LyricsSources {
                     val text = kugouDownloadRaw(lyricHit, "lrc")?.let { String(it, Charsets.UTF_8) } ?: continue
                     val lines = Lrc.parse(text)
                     if (lines.size >= 3) {
-                        return Lyrics(
+                        val found = Lyrics(
                             lines = lines,
                             source = "Kugou",
                             synced = true,
                             confidence = if (lyricHit.official) 0.68f else 0.55f,
                             sourceDurationMs = lyricHit.durationMs
                         )
+                        // One more candidate is worth a try when it may carry the syllable
+                        // timing; the line-timed file is the answer if none does.
+                        if (lineTimed == null) lineTimed = found
+                        if (!found.hasWordTiming) continue
+                        return found
                     }
                 }
             }
         }
-        return null
+        return lineTimed
     }
 
     /**
