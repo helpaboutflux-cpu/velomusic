@@ -552,3 +552,15 @@ html[data-theme="dark"] .mood-art{background:linear-gradient(135deg,#26262c,#1a1
 .track-table .trow:hover .num b{display:none}
 .track-table .trow:hover .num .grip{display:grid;place-items:center}
 @media(hover:none){.track-table .num b{display:none}.track-table .num .grip{display:grid;place-items:center}}
+
+/* page-level multi colour wash behind a playlist and its list, fading out downward */
+.page.has-wash{position:relative;isolation:isolate}
+.pl-wash{position:absolute;top:0;left:0;right:0;height:min(980px,86vh);z-index:-1;overflow:hidden;pointer-events:none}
+.pl-wash i{position:absolute;top:-80px;width:34%;height:520px;filter:blur(80px) saturate(1.35);opacity:.5;border-radius:50%;transform:scale(1.1)}
+.pl-wash::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,0) 0%,rgba(255,255,255,0) 22%,var(--bg) 88%)}
+html[data-theme="dark"] .pl-wash::after{background:linear-gradient(180deg,rgba(10,10,12,0) 0%,rgba(10,10,12,0) 22%,var(--bg) 88%)}
+.pl-hero .blurband{display:none}
+.pl-hero{padding-top:18px}
+
+@media(min-width:1200px) and (max-width:1439.98px){.top-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1440px){.top-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}

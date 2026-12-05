@@ -28,33 +28,36 @@
     el.innerHTML = `<div class="page">
       <h1 class="h1" style="margin-bottom:20px">보관함</h1>
       ${libTop(tab, tab)}
-      ${tab !== 'video' ? `<button class="moment mt12" data-act="go" data-to="#/stats" style="width:100%;text-align:left;display:block">
-        <div class="mwash" style="background:${(likes[0] && likes[0].thumbnail) ? `url('${U.attr(likes[0].thumbnail)}') center/cover` : 'linear-gradient(135deg,#d9d9e0,#efeff2)'}"></div>
-        <div class="eyebrow">나의 청취 통계 &amp; RECAP</div>
-        <h2 class="h2 mt8" style="font-size:24px">${U.num(Math.round(stats.totalMs / 60000))}분을 들었습니다</h2>
-        <div class="stat-grid mt16">
-          <div class="stat" style="background:transparent;padding:0"><b>${U.num(stats.count)}</b><span>재생</span></div>
-          <div class="stat" style="background:transparent;padding:0"><b>${U.num(stats.distinct)}</b><span>고유 곡</span></div>
-          <div class="stat" style="background:transparent;padding:0"><b>${stats.streak}일</b><span>연속</span></div>
-        </div>
-        <span class="linkbtn mt16" style="display:inline-flex">Recap 보기 ${window.Icon('chevron')}</span>
-      </button>` : ''}
 
-      ${playlists.length ? `<section class="sec">
-        <div class="sec-head"><h2 class="h2">내 재생목록</h2><button class="linkbtn" data-act="go" data-to="#/playlists">모두 보기 ${window.Icon('chevron')}</button></div>
+      ${playlists.length ? `<section class="sec" style="margin-top:22px">
+        <div class="sec-head"><h2 class="h2">내 플레이리스트</h2><button class="linkbtn" data-act="go" data-to="#/playlists">모두 보기 ${window.Icon('chevron')}</button></div>
         <div class="grid">${playlists.slice(0, 4).map((p) => UI.tile(p)).join('')}</div>
-      </section>` : `<section class="sec"><div class="sec-head"><h2 class="h2">내 재생목록</h2><button class="linkbtn" data-act="new-playlist">새로 만들기 ${window.Icon('plus')}</button></div>${UI.empty('list', '아직 재생목록이 없습니다', '곡을 모아 나만의 재생목록을 만들어 보세요.', { act: 'new-playlist', label: '재생목록 만들기' })}</section>`}
+      </section>` : `<section class="sec" style="margin-top:22px"><div class="sec-head"><h2 class="h2">내 플레이리스트</h2><button class="linkbtn" data-act="new-playlist">새로 만들기 ${window.Icon('plus')}</button></div>${UI.empty('list', '아직 재생목록이 없습니다', '곡을 모아 나만의 재생목록을 만들어 보세요.', { act: 'new-playlist', label: '재생목록 만들기' })}</section>`}
 
       <section class="sec">
         <div class="sec-head"><h2 class="h2">좋아요</h2><button class="linkbtn" data-act="go" data-to="#/liked">모두 보기 ${window.Icon('chevron')}</button></div>
-        ${likes.length ? `<div class="rows">${likes.slice(0, 6).map((t) => UI.row(t)).join('')}</div>` : UI.empty('heart', tab === 'video' ? '좋아요한 영상이 없습니다' : '좋아요한 음악이 없습니다', '플레이어에서 하트를 누르면 여기에 모입니다.')}
+        ${likes.length ? `<div class="rows">${likes.slice(0, 5).map((t) => UI.row(t)).join('')}</div>` : UI.empty('heart', tab === 'video' ? '좋아요한 영상이 없습니다' : '좋아요한 음악이 없습니다', '플레이어에서 하트를 누르면 여기에 모입니다.')}
       </section>
 
       <section class="sec">
         <div class="sec-head"><h2 class="h2">최근 기록</h2><button class="linkbtn" data-act="go" data-to="#/recent">모두 보기 ${window.Icon('chevron')}</button></div>
-        ${recents.length ? `<div class="rows">${recents.slice(0, 6).map((t) => UI.row(t)).join('')}</div>`
+        ${recents.length ? `<div class="rows">${recents.slice(0, 5).map((t) => UI.row(t)).join('')}</div>`
           : (tab === 'video' ? UI.empty('youtube', '최근 본 동영상이 없습니다', '유튜브 탭에서 영상이나 쇼츠를 열어 보세요.') : UI.empty('clock', '최근 들은 음악이 없습니다', '홈이나 검색에서 곡을 재생해 보세요.'))}
       </section>
+
+      ${tab !== 'video' ? `<section class="sec">
+        <button class="moment" data-act="go" data-to="#/stats" style="width:100%;text-align:left;display:block">
+          <div class="mwash" style="background:${(likes[0] && likes[0].thumbnail) ? `url('${U.attr(likes[0].thumbnail)}') center/cover` : 'linear-gradient(135deg,#e2e2e7,#f2f2f5)'}"></div>
+          <div class="eyebrow">나의 청취 통계 &amp; RECAP</div>
+          <h2 class="h2 mt8" style="font-size:24px">${U.num(Math.round(stats.totalMs / 60000))}분을 들었습니다</h2>
+          <div class="stat-grid mt16">
+            <div class="stat" style="background:transparent;padding:0"><b>${U.num(stats.count)}</b><span>재생</span></div>
+            <div class="stat" style="background:transparent;padding:0"><b>${U.num(stats.distinct)}</b><span>고유 곡</span></div>
+            <div class="stat" style="background:transparent;padding:0"><b>${stats.streak}일</b><span>연속</span></div>
+          </div>
+          <span class="linkbtn mt16" style="display:inline-flex">Recap 보기 ${window.Icon('chevron')}</span>
+        </button>
+      </section>` : ''}
     </div>`;
   };
 
@@ -84,8 +87,9 @@
 
   Views.liked = async function (el) {
     const list = window.Store.state.favorites;
-    el.innerHTML = `<div class="page">
-      <div class="pl-hero"><div class="blurband">${(list.slice(0, 3).map((t, i) => t.thumbnail ? `<i style="left:${i * 28 - 10}%;background:url('${U.attr(t.thumbnail)}') center/cover"></i>` : '').join(''))}</div>
+    el.innerHTML = `<div class="page has-wash">
+      <div class="pl-wash">${(list.slice(0, 4).map((t) => t.thumbnail).concat([null, null, null, null]).slice(0, 4)).map((c, i) => `<i style="left:${i * 24 - 6}%;background:${c ? `url('${U.attr(c)}') center/cover` : 'linear-gradient(135deg,#d5d5dc,#eeeef1)'}"></i>`).join('')}</div>
+      <div class="pl-hero"><div class="blurband"></div>
         <div class="pl-in"><div class="cover4" style="display:block">${list[0] && list[0].thumbnail ? `<img src="${U.attr(list[0].thumbnail)}" alt="">` : `<span style="display:grid;place-items:center;height:100%;color:var(--muted-2)">${window.Icon('heart', 46)}</span>`}</div>
           <div class="pl-info"><div class="label">PLAYLIST</div><h1>좋아요 표시한 곡</h1>
             <div class="desc">마음에 든 곡을 모아 둡니다. 폰과 LK 계정으로 함께 이어집니다.</div>
@@ -111,10 +115,11 @@
     const covers = p.tracks.map((t) => t.thumbnail).filter(Boolean).slice(0, 4);
     const dur = p.tracks.reduce((s, t) => s + (t.duration || 0), 0);
     el._playlistId = p.id;
-    el.innerHTML = `<div class="page">
+    el.innerHTML = `<div class="page has-wash">
+      <div class="pl-wash">${(covers.length ? covers : [null]).map((c, i) => `<i style="left:${i * 24 - 6}%;background:${c ? `url('${U.attr(c)}') center/cover` : 'linear-gradient(135deg,#d5d5dc,#eeeef1)'}"></i>`).join('')}</div>
       ${libTop('all', 'all')}
       <div class="pl-hero">
-        <div class="blurband">${covers.length ? covers.map((c, i) => `<i style="left:${i * 27 - 8}%;background:url('${U.attr(c)}') center/cover"></i>`).join('') : `<i style="left:10%;background:linear-gradient(135deg,#c9c9d2,#e9e9ee)"></i>`}</div>
+        <div class="blurband"></div>
         <div class="pl-in">
           <div class="cover4">${covers.length ? covers.map((c) => `<img src="${U.attr(c)}" alt="">`).join('') : `<span style="display:grid;place-items:center;height:100%;grid-column:span 2;grid-row:span 2;color:var(--muted-2)">${window.Icon('list', 48)}</span>`}</div>
           <div class="pl-info">

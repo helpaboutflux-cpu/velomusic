@@ -1,5 +1,5 @@
 /* Offline shell for VeloMusic web. API calls always go to the network. */
-const CACHE = 'velomusic-v2';
+const CACHE = 'velomusic-v3';
 const SHELL = [
   './', 'index.html', 'css/app.css',
   'js/icons.js', 'js/util.js', 'js/store.js', 'js/sync.js', 'js/api.js', 'js/player.js', 'js/ui.js',
@@ -20,10 +20,10 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin) return;
   if (e.request.method !== 'GET') return;
   e.respondWith(
-    caches.match(e.request).then((hit) => hit || fetch(e.request).then((res) => {
+    fetch(e.request).then((res) => {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
       return res;
-    }).catch(() => caches.match('index.html')))
+    }).catch(() => caches.match(e.request).then((hit) => hit || caches.match('index.html')))
   );
 });
