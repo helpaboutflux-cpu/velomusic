@@ -528,8 +528,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Resolves one catalogue row right before it plays, if the background matcher missed it. */
-    suspend fun resolveForPlayback(track: Track): Track =
-        if (track.needsMatch) (ITunes.match(track) ?: track.copy(match = null, id = track.id)) else track
+    suspend fun resolveForPlayback(track: Track): Track {
+        // A row saved while the US store's English spelling was all there was is corrected
+        // here: the Korean store knows the same recording, and the saved copies (likes,
+        // playlists, history) are rewritten with it before the song starts.
+        val korean = if (track.id.startsWith("itunes:")) {
+            runCatching { ITunes.koreanVersion(track) }.getOrNull()
+        } else {
+            null
+        }
+        val current = if (korean != null) {
+            runCatching { library.retitle(track.id, korean.title, korean.artist, korean.album, korean.thumbnail) }
+            track.copy(
+                title = korean.title,
+                artist = korean.artist,
+                album = korean.album ?: track.album,
+                thumbnail = track.thumbnail ?: korean.thumbnail,
+                match = listOf(korean.title, korean.artist).filter { it.isNotBlank() }.joinToString(" ")
+            )
+        } else {
+            track
+        }
+        return if (current.needsMatch) {
+            (ITunes.match(current) ?: current.copy(match = null, id = current.id))
+        } else {
+            current
+        }
+    }
 
     fun retrySearch() = scheduleSearch(immediate = true)
 

@@ -48,6 +48,16 @@ object StreamUrlCache {
         map["$kind:$id"] = Item(stream, System.currentTimeMillis())
     }
 
+    fun remove(kind: String, id: String) {
+        map.remove("$kind:$id")
+    }
+
+    /** Drops both the audio and the video url worked out for one song. */
+    fun invalidate(id: String) {
+        map.remove("audio:$id")
+        map.remove("video:$id")
+    }
+
     fun clear() = map.clear()
 
     fun size(): Int = map.size
@@ -79,13 +89,45 @@ object StreamResolver {
     private val cache = ConcurrentHashMap<String, Cached>()
     private val locks = ConcurrentHashMap<String, Any>()
 
-    /** Agents whose urls for a video came back 403/410 twice: try another client. */
+    /** Agents whose urls for a video came back 403/410: try another client. */
     private val rejected = ConcurrentHashMap<String, MutableSet<String>>()
+
+    /**
+     * Agents that just had a url refused, whichever song it was: a client whose urls 403
+     * from this phone's network keeps doing so on the next song too, so it is tried last
+     * for a while instead of costing the same refused request every time.
+     */
+    private val demoted = ConcurrentHashMap<String, Long>()
+
+    /** How long a client that refused a stream stays behind the others. */
+    const val AGENT_COOLDOWN_MS = 15L * 60 * 1000
+
+    /**
+     * How many fresh stream urls one open may try. There are five InnerTube clients, the
+     * NewPipe fallback and the signed-in web client, so a limit below that would kill the
+     * chain before the last client was reached.
+     */
+    const val MAX_STREAM_ATTEMPTS = 7
 
     fun rejectAgent(videoId: String, userAgent: String) {
         if (userAgent.isBlank()) return
         rejected.getOrPut(videoId) { java.util.concurrent.ConcurrentHashMap.newKeySet() }.add(userAgent)
+        // The same client is put behind the others for the next songs as well.
+        penalizeAgent(userAgent)
     }
+
+    fun penalizeAgent(userAgent: String, now: Long = System.currentTimeMillis()) {
+        if (userAgent.isBlank()) return
+        demoted[userAgent] = now + AGENT_COOLDOWN_MS
+    }
+
+    fun isDemoted(userAgent: String, now: Long = System.currentTimeMillis()): Boolean =
+        (demoted[userAgent] ?: 0L) > now
+
+    fun demotedAgents(now: Long = System.currentTimeMillis()): Set<String> =
+        demoted.filterValues { it > now }.keys.toSet()
+
+    fun clearDemotions() = demoted.clear()
 
     fun rejectedAgents(videoId: String): Set<String> = rejected[videoId]?.toSet().orEmpty()
 
@@ -131,7 +173,7 @@ object StreamResolver {
                 System.currentTimeMillis() - again.at < TTL_MS &&
                 skipNow.none { it == again.data.userAgent }
             ) return again.data
-            val data = InnerTube.playerBlocking(videoId, skipNow)
+            val data = InnerTube.playerBlocking(videoId, skipNow, demotedAgents())
             if (data.playable) cache[videoId] = Cached(data, System.currentTimeMillis())
             return data
         }
@@ -144,8 +186,14 @@ object StreamResolver {
         return hit.data
     }
 
+    /**
+     * Forgets everything worked out for one song, including the ready-to-play urls. A url
+     * that answered 403 has to be gone from [StreamUrlCache] too, or the next open hands
+     * the player the very same refused url again without ever asking YouTube for a new one.
+     */
     fun invalidate(videoId: String) {
         cache.remove(videoId)
+        StreamUrlCache.invalidate(videoId)
     }
 
     fun captions(videoId: String): List<com.velomusic.app.net.CaptionTrack> =
@@ -178,8 +226,16 @@ object StreamResolver {
         val kind = uri.host ?: HOST_AUDIO
         val id = uri.lastPathSegment ?: throw IllegalArgumentException("no video id")
         val wantVideo = kind == HOST_VIDEO || kind == HOST_VIDEO_ONLY || kind == HOST_MERGED
-        // A url worked out a moment ago (by the list the listener tapped in) plays at once.
-        StreamUrlCache.get(if (wantVideo) "video" else "audio", id)?.let { return it }
+        val cacheKind = if (wantVideo) "video" else "audio"
+        // A url worked out a moment ago (by the list the listener tapped in) plays at once,
+        // unless the client that issued it has since been refused: then that url is exactly
+        // the one that 403s, so it is dropped instead of being handed out again.
+        StreamUrlCache.get(cacheKind, id)?.let { ready ->
+            if (!isDemoted(ready.userAgent) && rejectedAgents(id).none { it == ready.userAgent }) {
+                return ready
+            }
+            StreamUrlCache.remove(cacheKind, id)
+        }
 
         if (coolingDown()) throw IllegalStateException(REFUSED_MESSAGE)
 
@@ -188,8 +244,10 @@ object StreamResolver {
         if (picked != null && picked.url != null) {
             clearRefusal()
             val agent = data.userAgent.takeIf { it.isNotBlank() } ?: Http.USER_AGENT
+            // A client that answers again is no longer suspected.
+            demoted.remove(agent)
             val resolved = ResolvedStream(picked.url, picked.mime, picked.itag, picked.height, agent)
-            StreamUrlCache.put(if (wantVideo) "video" else "audio", id, resolved)
+            StreamUrlCache.put(cacheKind, id, resolved)
             return resolved
         }
 

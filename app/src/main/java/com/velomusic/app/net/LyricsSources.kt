@@ -240,3 +240,67 @@ object LyricsSources {
 
     fun clear() = cache.clear()
 }
+
+/**
+ * Apple Music's lyrics through the Better Lyrics API (`lyrics-api.boidu.dev`).
+ *
+ * Apple's own catalogue has the best timing there is — syllable-level TTML — and this
+ * public service serves it without a key for anything it already has cached. A cache miss
+ * is refused with `401 API key required`, which is reported as [AppleAnswer.needsKey] so
+ * the source list can say so instead of pretending the song has no lyrics. No key is
+ * shipped in the app: a query that is not cached is simply a miss.
+ */
+object AppleLyrics {
+
+    const val SOURCE = "Apple Music"
+
+    data class AppleAnswer(val lyrics: Lyrics?, val needsKey: Boolean = false)
+
+    private val cache = ConcurrentHashMap<String, AppleAnswer>()
+
+    private const val BASE = "https://lyrics-api.boidu.dev"
+
+    suspend fun fetch(track: Track): AppleAnswer = withContext(Dispatchers.IO) {
+        val key = "apple|" + track.title + "|" + track.artist
+        cache[key]?.let { return@withContext it }
+        val answer = runCatching { request(track) }.getOrNull() ?: AppleAnswer(null)
+        cache[key] = answer
+        answer
+    }
+
+    private fun request(track: Track): AppleAnswer {
+        // The cache key of that service is the song name plus the artist, without an album
+        // or a length: asking with more fields moves the request to a key nobody filled.
+        for ((title, artist) in LyricsRepository.candidates(track).take(2)) {
+            if (title.isBlank() || artist.isBlank()) continue
+            for (path in listOf("/getLyrics", "/ttml/getLyrics")) {
+                val url = "$BASE$path?s=" + InnerTube.urlEncode(title) +
+                    "&a=" + InnerTube.urlEncode(artist)
+                val resp = runCatching {
+                    Http.get(url, mapOf("Accept" to "application/json")).use { r ->
+                        r to (if (r.isSuccessful) r.body?.string().orEmpty() else "")
+                    }
+                }.getOrNull() ?: continue
+                val (response, body) = resp
+                if (response.code == 401) return AppleAnswer(null, needsKey = true)
+                if (!response.isSuccessful || body.isBlank()) continue
+                val json = runCatching { JSONObject(body) }.getOrNull() ?: continue
+                val ttml = json.optString("ttml").ifBlank { json.optString("lyrics") }
+                if (ttml.isBlank()) continue
+                val lines = Ttml.parse(ttml)
+                if (lines.isEmpty()) continue
+                return AppleAnswer(
+                    Lyrics(
+                        lines = lines,
+                        source = SOURCE,
+                        synced = true,
+                        confidence = 0.8f
+                    )
+                )
+            }
+        }
+        return AppleAnswer(null)
+    }
+
+    fun clear() = cache.clear()
+}

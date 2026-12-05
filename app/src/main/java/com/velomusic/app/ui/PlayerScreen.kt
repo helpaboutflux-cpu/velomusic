@@ -335,9 +335,10 @@ fun PlayerOverlay(
                             autoOffsetMs = autoOffset,
                             userOffsetMs = userOffset,
                             syncOpen = syncOpen,
-                            offers = lyricsState.trackId?.let { LyricsRepository.offerings(it) }.orEmpty(),
+                            sources = lyricsState.trackId?.let { LyricsRepository.sources(it) }.orEmpty(),
                             lockedSource = lyricsState.lockedSource,
                             onChooseSource = { LyricsSync.choose(it) },
+                            onChooseAuto = { LyricsSync.chooseAuto() },
                             defaultTranslate = settings.autoTranslateLyrics,
                             onTranslateChanged = { settings.autoTranslateLyrics = it },
                             onSyncOpen = { syncOpen = !syncOpen },
@@ -901,9 +902,10 @@ private fun LyricsInfoPanel(
     onTranslate: (Boolean) -> Unit,
     autoOffsetMs: Long,
     userOffsetMs: Long,
-    offers: List<Lyrics> = emptyList(),
+    sources: List<LyricsRepository.SourceOffer> = emptyList(),
     lockedSource: String? = null,
     onChooseSource: (String) -> Unit = {},
+    onChooseAuto: () -> Unit = {},
     onOffset: (Long) -> Unit,
     onReset: () -> Unit,
     onRetry: () -> Unit
@@ -944,29 +946,67 @@ private fun LyricsInfoPanel(
                     .padding(horizontal = 13.dp, vertical = 8.dp)
             )
         }
-        if (offers.size > 1) {
+        if (sources.isNotEmpty()) {
             Spacer(Modifier.height(9.dp))
-            // Every provider that answered, so the listener can pick the one whose sync
-            // is best for this song. The chosen one stays until the song changes.
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                offers.take(4).forEach { option ->
-                    val selected = lyrics?.source == option.source
+            Text(
+                "소스",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.PlayerInk.copy(alpha = 0.45f)
+            )
+            Spacer(Modifier.height(2.dp))
+            // "자동" is the app's own pick: a word-timed file first, then a lined one.
+            // Every provider is listed under it with the timing it actually carries, so
+            // the choice is visible instead of hidden behind one name in the header.
+            LyricsSourceRow(
+                name = "자동",
+                state = if (lockedSource == null && lyrics != null) "사용 중" else "",
+                selected = lockedSource == null,
+                enabled = true,
+                onClick = onChooseAuto
+            )
+            val primary = sources.filter { it.name in LyricsRepository.primaryProviders }
+            val extra = sources.filter { it.name !in LyricsRepository.primaryProviders }
+            primary.forEach { offer ->
+                LyricsSourceRow(
+                    name = offer.name,
+                    state = offer.state,
+                    selected = lockedSource == offer.name,
+                    enabled = offer.lyrics != null,
+                    onClick = { onChooseSource(offer.name) }
+                )
+            }
+            if (extra.isNotEmpty()) {
+                var extraOpen by remember { mutableStateOf(false) }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { extraOpen = !extraOpen }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        option.source,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) Velo.Bg else Velo.PlayerInk.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .clip(CircleShape)
-                            .background(if (selected) Velo.PlayerInk else Velo.PlayerInk.copy(alpha = 0.10f))
-                            .clickable { onChooseSource(option.source) }
-                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                        "다른 출처",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Velo.PlayerInk.copy(alpha = 0.62f),
+                        modifier = Modifier.weight(1f)
                     )
+                    Text(
+                        if (extraOpen) "︿" else "﹀",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Velo.PlayerInk.copy(alpha = 0.55f)
+                    )
+                }
+                if (extraOpen) {
+                    extra.forEach { offer ->
+                        LyricsSourceRow(
+                            name = offer.name,
+                            state = offer.state,
+                            selected = lockedSource == offer.name,
+                            enabled = offer.lyrics != null,
+                            onClick = { onChooseSource(offer.name) }
+                        )
+                    }
                 }
             }
         }
@@ -1011,6 +1051,58 @@ private fun LyricsInfoPanel(
             SyncStep("+0.5s") { onOffset(500) }
             Spacer(Modifier.width(6.dp))
             SyncStep("초기화", filled = true) { onReset() }
+        }
+    }
+}
+
+/**
+ * One row of the source list: the provider, the timing it carries, and a tick on the one
+ * whose words are on screen.
+ */
+@Composable
+private fun LyricsSourceRow(
+    name: String,
+    state: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Velo.PlayerInk.copy(alpha = when {
+                !enabled -> 0.35f
+                selected -> 1f
+                else -> 0.86f
+            }),
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            state,
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.PlayerInk.copy(
+                alpha = when {
+                    state == "단어별" -> 0.9f
+                    state == "줄별" -> 0.68f
+                    state == "가사 없음" || state == LyricsRepository.NO_KEY_STATE -> 0.35f
+                    else -> 0.55f
+                }
+            )
+        )
+        if (selected) {
+            Spacer(Modifier.width(6.dp))
+            Text("✓", style = MaterialTheme.typography.labelMedium, color = Velo.PlayerInk)
         }
     }
 }
@@ -1066,9 +1158,10 @@ private fun LyricsPane(
     autoOffsetMs: Long,
     userOffsetMs: Long,
     syncOpen: Boolean,
-    offers: List<Lyrics> = emptyList(),
+    sources: List<LyricsRepository.SourceOffer> = emptyList(),
     lockedSource: String? = null,
     onChooseSource: (String) -> Unit = {},
+    onChooseAuto: () -> Unit = {},
     defaultTranslate: Boolean,
     onTranslateChanged: (Boolean) -> Unit,
     onSyncOpen: () -> Unit,
@@ -1129,9 +1222,10 @@ private fun LyricsPane(
                 },
                 autoOffsetMs = autoOffsetMs,
                 userOffsetMs = userOffsetMs,
-                offers = offers,
+                sources = sources,
                 lockedSource = lockedSource,
                 onChooseSource = onChooseSource,
+                onChooseAuto = onChooseAuto,
                 onOffset = onOffset,
                 onReset = onResetOffset,
                 onRetry = onRetry
@@ -1327,6 +1421,11 @@ object LyricsSpec {
     const val FONT_SP = 27f
     const val LINE_HEIGHT_SP = 38f
     const val TRANSLATION_GAP_DP = 6f
+    /**
+     * The active line's emphasis, as a font-size factor rather than a drawn scale: Compose
+     * then lays the bigger glyphs out again and wraps the line where it really ends, so an
+     * emphasised line can never lose its last letter off the right edge.
+     */
     const val ACTIVE_SCALE = 1.06f
     /** How long a finger's scroll keeps the list from snapping back to the active line. */
     const val SCROLL_HOLD_MS = 3_000L
@@ -1345,21 +1444,21 @@ private fun LyricText(
     active: Boolean,
     alpha: Float,
     onClick: () -> Unit,
-    annotated: AnnotatedString? = null
+    annotated: AnnotatedString? = null,
+    fontScale: Float = 1f
 ) {
     val ink = Velo.PlayerInk
     Column(
         Modifier
             .fillMaxWidth()
-            .clipToBounds()
             .clickable(onClick = onClick)
             .padding(vertical = if (active) 9.dp else 8.dp)
     ) {
         Text(
             annotated ?: AnnotatedString(text),
             style = MaterialTheme.typography.headlineMedium.copy(
-                fontSize = LyricsSpec.FONT_SP.sp,
-                lineHeight = LyricsSpec.LINE_HEIGHT_SP.sp,
+                fontSize = (LyricsSpec.FONT_SP * fontScale).sp,
+                lineHeight = (LyricsSpec.LINE_HEIGHT_SP * fontScale).sp,
                 letterSpacing = (-0.7).sp,
                 shadow = if (active && Velo.isDark) {
                     Shadow(color = ink.copy(alpha = 0.22f), blurRadius = 18f)
@@ -1490,11 +1589,6 @@ private fun SyncedLyrics(
                 )
                 Box(
                     Modifier
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            transformOrigin = TransformOrigin(0f, 0.5f)
-                        }
                         .onGloballyPositioned { coordinates ->
                             val h = coordinates.size.height
                             if (heights[index] != h) heights[index] = h
@@ -1508,7 +1602,8 @@ private fun SyncedLyrics(
                         onClick = { onSeek(line.startMs.coerceAtLeast(0)) },
                         annotated = if (isActive && Lrc.usesWordSweep(line)) {
                             buildSweep(line, positionMs)
-                        } else null
+                        } else null,
+                        fontScale = scale
                     )
                 }
             }

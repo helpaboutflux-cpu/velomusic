@@ -198,7 +198,19 @@ object InnerTube {
      * request with "no longer supported", which only cost a round trip at the end of a
      * chain that had already failed. visionOS takes its place.
      */
-    val playerClients: List<Client> = listOf(androidVrClient, androidClient, iosClient, visionOsClient)
+    val playerClients: List<Client> =
+        listOf(androidVrClient, androidClient, iosClient, visionOsClient)
+
+    /**
+     * Forgets what earlier calls learned. Only the tests need this: without it one test's
+     * refused client would decide which client the next test sees first.
+     */
+    fun resetState() {
+        preferredClientId = null
+        visitorByClient.clear()
+        visitorData = null
+        warmed = false
+    }
 
     private val remixClient = JSONObject()
         .put("clientName", "WEB_REMIX")
@@ -376,14 +388,22 @@ object InnerTube {
 
     /** The client profile that last produced a playable response. */
     @Volatile private var preferredClientId: String? = null
-
-    fun playerBlocking(videoId: String, skipAgents: Set<String> = emptySet()): PlayerData {
+    fun playerBlocking(
+        videoId: String,
+        skipAgents: Set<String> = emptySet(),
+        demotedAgents: Set<String> = emptySet()
+    ): PlayerData {
         warmUp()
         val allowed = playerClients.filter { client -> skipAgents.none { it == client.userAgent } }
         val preferred = preferredClientId
-        // Start with the client that worked last time: trying four profiles in order on
-        // every song is most of the delay between tapping play and hearing sound.
-        val ordered = allowed.sortedBy { client -> if (client.label == preferred) 0 else 1 }
+        // Start with the client that worked last time, and keep a client whose urls were
+        // just refused behind the others: trying four profiles in order on every song is
+        // most of the delay between tapping play and hearing sound, but a profile that
+        // 403s on this network must not keep costing that delay either.
+        val ordered = allowed.sortedWith(
+            compareBy<Client> { client -> if (demotedAgents.any { it == client.userAgent }) 1 else 0 }
+                .thenBy { client -> if (client.label == preferred) 0 else 1 }
+        )
         val candidates = if (allowed.isEmpty()) playerClients else ordered
 
         val first = runPlayers(videoId, candidates)
@@ -395,7 +415,14 @@ object InnerTube {
         // hammering the endpoint.
         runCatching { Thread.sleep(900) }
         val second = runPlayers(videoId, candidates)
-        return if (second.playable) second else first.copy(reason = first.reason ?: second.reason)
+        if (second.playable) return second
+        // Last resort on a signed-in phone: the account's own session sometimes passes
+        // where every anonymous client is refused.
+        if (YouTubeAuth.isSignedIn()) {
+            val signedIn = runCatching { fetchPlayer(videoId, webClient, withAuth = true) }.getOrNull()
+            if (signedIn != null && signedIn.playable) return signedIn
+        }
+        return first.copy(reason = first.reason ?: second.reason)
     }
 
     /** One pass over [candidates]; the best playable answer, or the first refusal. */
@@ -445,7 +472,7 @@ object InnerTube {
     /** Player response of one specific client, without the fallback chain. */
     fun playerWith(videoId: String, client: Client): PlayerData = fetchPlayer(videoId, client)
 
-    private fun fetchPlayer(videoId: String, client: Client): PlayerData {
+    private fun fetchPlayer(videoId: String, client: Client, withAuth: Boolean = false): PlayerData {
         // The id this client was handed last time; a client that has none yet asks
         // anonymously and the answer carries one, which the retry pass then uses.
         val visitor = visitorByClient[client.label] ?: visitorData
@@ -460,7 +487,14 @@ object InnerTube {
             LinkedHashMap(client.headers).apply { put("X-Goog-Visitor-Id", visitor) }
         }
         playerGate()
-        val json = post("www.youtube.com", "player", body, headers, client.userAgent)
+        val json = post(
+            "www.youtube.com",
+            "player",
+            body,
+            headers,
+            client.userAgent,
+            withAuth = withAuth
+        )
         json.optJSONObject("responseContext")?.optString("visitorData")
             ?.takeIf { it.isNotEmpty() }
             ?.let { issued ->

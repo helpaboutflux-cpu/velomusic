@@ -95,13 +95,119 @@ object ITunes {
             val found = fetch(q, limit, country)
             if (country == "KR") krStorefrontHasMusic = found.isNotEmpty()
             if (found.isNotEmpty()) {
-                result = found
+                result = localize(found)
                 break
             }
         }
         if (result.isNotEmpty()) cache[q] = result
         result
     }
+
+    // ------------------------------------------------------------------
+    // Korean metadata for the same recording
+    // ------------------------------------------------------------------
+
+    /**
+     * The Korean store answers a search for many non-Korean artists with nothing, while it
+     * does hold the same recording under its Korean title: searching "Ayatsuno Yuni" or
+     * "내꺼 하는 법" returns 0 rows from the KR storefront, the US storefront answers
+     * "How to be mine", and a KR lookup of that exact US track id answers "내꺼 하는 법" /
+     * "아야츠노 유니". So every row that came from the US store is looked up by its numeric
+     * id in the Korean store once, and the Korean spelling replaces the English one.
+     */
+    private val koreanMeta = ConcurrentHashMap<String, Track>()
+
+    /**
+     * The English spelling an artist was listed under, and the Korean one it turned out to
+     * be. Home screens use it to draw one artist bubble instead of two for the same person
+     * (Ayatsuno Yuni / 아야츠노 유니).
+     */
+    val artistAliases = ConcurrentHashMap<String, String>()
+
+    /** The Korean spelling of an artist name, when one was learned. */
+    fun koreanArtist(name: String): String {
+        val key = name.trim().lowercase().replace(Regex("\\s+"), " ")
+        return artistAliases[key] ?: name
+    }
+
+    fun numericId(track: Track): String? {
+        val raw = track.id.removePrefix("itunes:")
+        return raw.takeIf { it.isNotEmpty() && it.all { c -> c.isDigit() } }
+    }
+
+    fun lookupUrl(ids: List<String>, country: String = "KR"): String =
+        "https://itunes.apple.com/lookup?id=${ids.joinToString(",")}&country=$country&lang=ko_kr"
+
+    /** One request for a whole page; rows with no Korean release stay as they are. */
+    suspend fun localize(list: List<Track>): List<Track> = withContext(Dispatchers.IO) {
+        val wanted = list.mapNotNull { numericId(it) }
+            .filter { !koreanMeta.containsKey(it) }
+            .distinct()
+        if (wanted.isNotEmpty()) {
+            val answered = HashSet<String>()
+            for (chunk in wanted.chunked(40)) {
+                runCatching {
+                    Http.get(lookupUrl(chunk)).use { resp ->
+                        if (!resp.isSuccessful) return@use
+                        val root = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull()
+                            ?: return@use
+                        val arr = root.optJSONArray("results") ?: return@use
+                        answered.addAll(chunk)
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val id = o.optLong("trackId").toString()
+                            if (id !in chunk) continue
+                            if (!o.optString("country").equals("KOR", true)) continue
+                            val title = o.optString("trackName").trim()
+                            val artist = o.optString("artistName").trim()
+                            if (title.isEmpty() || artist.isEmpty()) continue
+                            koreanMeta[id] = Track(
+                                id = "itunes:$id",
+                                title = title,
+                                artist = artist,
+                                album = o.optString("collectionName").takeIf { it.isNotBlank() },
+                                thumbnail = artwork(o.optString("artworkUrl100").takeIf { it.isNotBlank() }),
+                                durationSec = (o.optLong("trackTimeMillis") / 1000L).coerceAtLeast(0L),
+                                kind = TrackKind.MUSIC,
+                                explicit = o.optString("trackExplicitness") == "explicit",
+                                match = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+                            )
+                        }
+                    }
+                }
+            }
+            // An id the Korean store does not know is marked too, so it is asked once.
+            // Only ids whose lookup really came back are marked: a network failure must
+            // not freeze a song in its English spelling for the rest of the session.
+            answered.forEach { if (!koreanMeta.containsKey(it)) koreanMeta[it] = MISSING }
+        }
+        list.map { track ->
+            val hit = numericId(track)?.let { koreanMeta[it] }
+            if (hit != null && hit !== MISSING) {
+                if (hit.artist.isNotBlank() && !hit.artist.equals(track.artist, true)) {
+                    artistAliases[track.artist.trim().lowercase().replace(Regex("\\s+"), " ")] = hit.artist
+                }
+                track.copy(
+                    title = hit.title,
+                    artist = hit.artist,
+                    album = hit.album ?: track.album,
+                    thumbnail = track.thumbnail ?: hit.thumbnail,
+                    match = hit.match
+                )
+            } else {
+                track
+            }
+        }
+    }
+
+    /** The Korean spelling of one saved row, or null when it is already Korean / unknown. */
+    suspend fun koreanVersion(track: Track): Track? {
+        if (numericId(track) == null) return null
+        val localized = localize(listOf(track)).firstOrNull() ?: return null
+        return if (localized.title != track.title || localized.artist != track.artist) localized else null
+    }
+
+    private val MISSING = Track(id = "itunes:missing", title = "", artist = "")
 
     private fun fetch(term: String, limit: Int, country: String): List<Track> = runCatching {
         Http.get(searchUrl(term, limit, country)).use { resp ->
@@ -305,7 +411,7 @@ object ITunes {
                     if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
                 }
             }.getOrDefault(emptyList())
-            if (found.isNotEmpty()) return@withContext found
+            if (found.isNotEmpty()) return@withContext localize(found)
         }
         emptyList()
     }

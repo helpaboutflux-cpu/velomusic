@@ -63,6 +63,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -825,13 +827,37 @@ private fun TrackActionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        // A sheet over the player should still show its colours: a little transparency
-        // lets the artwork behind read through the surface instead of a flat block.
-        containerColor = Velo.Surface.copy(alpha = if (Velo.isDark) 0.96f else 0.94f),
+        // The sheet is its own window, so the Haze state of the screen behind it cannot
+        // reach it: a translucent surface just showed the artwork and text raw. It is
+        // transparent now and draws its own blur — the playing album art, blurred hard,
+        // under a frosted tint — which reads as glass in both themes.
+        containerColor = Color.Transparent,
         contentColor = Velo.Text,
         dragHandle = { SheetHandle() }
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+        Box {
+            val cover = track.thumbnail
+            if (cover != null) {
+                ArtImage(
+                    cover,
+                    Modifier
+                        .matchParentSize()
+                        .blur(64.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                )
+            }
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(if (Velo.isDark) Velo.Bg.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.86f))
+            )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(top = 14.dp, bottom = 24.dp)
+                .navigationBarsPadding()
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ArtImage(track.thumbnail, Modifier.size(56.dp), corner = 12.dp)
                 Spacer(Modifier.width(12.dp))
@@ -1071,6 +1097,7 @@ private fun TrackActionsSheet(
                     )
                 }
             }
+        }
         }
     }
 }

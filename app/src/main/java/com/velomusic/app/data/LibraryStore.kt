@@ -204,6 +204,40 @@ class LibraryStore private constructor(private val context: Context) {
         scope.launch { persist(next) }
     }
 
+    /**
+     * Rewrites the title/artist of a row that was saved under another spelling.
+     *
+     * A catalogue row was stored with the US store's English title ("How to be mine") before
+     * the Korean metadata was known; when the same recording later turns out to be
+     * "내꺼 하는 법" / "아야츠노 유니" the saved copies in likes, playlists, recent plays and
+     * downloads are updated in place. The id never changes, so nothing is un-liked, removed
+     * from a playlist or duplicated by the correction.
+     */
+    fun retitle(id: String, title: String, artist: String, album: String? = null, thumbnail: String? = null) {
+        if (id.isBlank() || title.isBlank()) return
+        val fixed = { track: Track ->
+            if (track.id == id && (track.title != title || track.artist != artist)) {
+                track.copy(
+                    title = title,
+                    artist = artist.ifBlank { track.artist },
+                    album = album ?: track.album,
+                    thumbnail = thumbnail ?: track.thumbnail,
+                    match = if (track.match != null) listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ") else null
+                )
+            } else {
+                track
+            }
+        }
+        mutate { st ->
+            st.copy(
+                favorites = st.favorites.map(fixed),
+                recent = st.recent.map(fixed),
+                playlists = st.playlists.map { p -> p.copy(tracks = p.tracks.map(fixed)) },
+                downloads = st.downloads.map { d -> d.copy(track = fixed(d.track)) }
+            )
+        }
+    }
+
     // ---- favorites -------------------------------------------------------
 
     fun toggleFavorite(track: Track) {

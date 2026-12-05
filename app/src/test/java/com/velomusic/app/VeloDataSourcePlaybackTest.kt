@@ -28,6 +28,10 @@ class VeloDataSourcePlaybackTest {
 
     @Test
     fun audioUriOpensAndReadsRealBytes() {
+        InnerTube.resetState()
+        StreamResolver.clearRejections()
+        StreamResolver.clearDemotions()
+        com.velomusic.app.player.StreamUrlCache.clear()
         val source = VeloDataSource()
         val spec = DataSpec(Uri.parse("velo://audio/$testVideo"))
         val length = source.open(spec)

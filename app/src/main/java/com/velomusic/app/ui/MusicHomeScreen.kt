@@ -511,24 +511,29 @@ private fun artistRows(library: LibraryState, stats: com.velomusic.app.data.List
     val fromStats = stats.topArtists.take(10)
     val merged = LinkedHashMap<String, ListenCount>()
     fromStats.forEach { row ->
-        val key = row.name.trim().lowercase().replace(" ", "")
+        // One person, one bubble: an artist whose Korean spelling was learned from the
+        // catalogue is folded into that name, so "Ayatsuno Yuni" and "아야츠노 유니" no
+        // longer appear as two artists.
+        val canonical = com.velomusic.app.net.ITunes.koreanArtist(row.name)
+        val fixed = row.copy(name = canonical)
+        val key = canonical.trim().lowercase().replace(" ", "")
         val existing = merged[key]
         // Two spellings of the same artist (Ayatsuno Yuni / 아야츠노 유니) often win the
         // same top song: when they do, they are one person, and the Korean spelling is
         // the one shown.
         val other = merged.values.firstOrNull {
-            it.trackId.isNotEmpty() && it.trackId == row.trackId
+            it.trackId.isNotEmpty() && it.trackId == fixed.trackId
         }
         when {
             other != null -> {
-                val keepRow = if (row.ms > other.ms) row else other
-                val keepName = if (hasHangul(other.name) && !hasHangul(row.name)) other.name
-                else if (hasHangul(row.name) && !hasHangul(other.name)) row.name
+                val keepRow = if (fixed.ms > other.ms) fixed else other
+                val keepName = if (hasHangul(other.name) && !hasHangul(fixed.name)) other.name
+                else if (hasHangul(fixed.name) && !hasHangul(other.name)) fixed.name
                 else keepRow.name
                 val keyOld = merged.entries.first { it.value === other }.key
-                merged[keyOld] = keepRow.copy(name = keepName, ms = maxOf(row.ms, other.ms))
+                merged[keyOld] = keepRow.copy(name = keepName, ms = maxOf(fixed.ms, other.ms))
             }
-            existing == null -> merged[key] = row
+            existing == null -> merged[key] = fixed
         }
     }
     val rows = merged.values.sortedByDescending { it.ms }.map { row ->

@@ -70,6 +70,7 @@ class PlaybackClientTest {
 
     @Test
     fun eachClientServesItsOwnStreamUrlBytes() {
+        InnerTube.resetState()
         InnerTube.warmUp()
         for (client in InnerTube.playerClients) {
             val data = InnerTube.playerWith(testVideo, client)

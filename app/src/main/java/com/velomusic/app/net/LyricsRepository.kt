@@ -82,6 +82,7 @@ object LyricsRepository {
 
     private fun offer(trackId: String, lyrics: Lyrics) {
         if (lyrics.lines.isEmpty()) return
+        note(trackId, lyrics.source, lyrics)
         val bucket = offers.getOrPut(trackId) { java.util.concurrent.ConcurrentHashMap() }
         val key = lyrics.source + "|" + lyrics.lines.size + "|" + lyrics.synced
         val existing = bucket[key]
@@ -90,8 +91,72 @@ object LyricsRepository {
         ) bucket[key] = lyrics
     }
 
+    /**
+     * Every provider that was asked for a track, answered or not, so the source list can
+     * show "단어별" / "줄별" / "동기화되지 않음" / "가사 없음" next to its name.
+     */
+    data class SourceOffer(val name: String, val lyrics: Lyrics?, val state: String)
+
+    val providerOrder = listOf(
+        "LRCLIB", "Netease", "Kugou", "lyrics.ovh",
+        "Apple Music", "YouTube 자막", "YouTube 뮤직"
+    )
+
+    /** The four the list shows first; the rest live under "다른 출처". */
+    val primaryProviders = providerOrder.take(4)
+
+    private val sourceStates =
+        ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<String, SourceOffer>>()
+
+    const val NO_KEY_STATE = "키 필요"
+
+    fun stateOf(lyrics: Lyrics?): String = when {
+        lyrics == null || lyrics.lines.isEmpty() -> "가사 없음"
+        lyrics.hasWordTiming -> "단어별"
+        lyrics.synced -> "줄별"
+        else -> "동기화되지 않음"
+    }
+
+    private fun note(trackId: String, name: String, lyrics: Lyrics?, state: String? = null) {
+        val bucket = sourceStates.getOrPut(trackId) { java.util.concurrent.ConcurrentHashMap() }
+        val next = SourceOffer(name, lyrics, state ?: stateOf(lyrics))
+        val old = bucket[name]
+        // A later answer replaces an earlier one, except that a real lyric is never
+        // replaced by a miss.
+        if (old == null || next.lyrics != null || old.lyrics == null) bucket[name] = next
+    }
+
+    /** The whole list for the info sheet, in a stable order. */
+    fun sources(trackId: String): List<SourceOffer> {
+        val bucket = sourceStates[trackId].orEmpty()
+        return providerOrder.map { name -> bucket[name] ?: SourceOffer(name, null, "가사 없음") }
+    }
+
+    /**
+     * The pick the app makes by itself: word-level timing first, then line timing, then
+     * untimed words. Among equals, the file written for the same length of recording wins.
+     */
+    fun auto(trackId: String): Lyrics? {
+        val answers = sourceStates[trackId].orEmpty().values
+            .mapNotNull { it.lyrics }
+            .filter { it.lines.isNotEmpty() }
+        return best(answers)
+    }
+
+    fun best(candidates: List<Lyrics>): Lyrics? = candidates.maxWithOrNull(
+        compareBy<Lyrics> { rank(it) }.thenBy { it.lines.size }
+    )
+
+    /** 3 = word timing, 2 = line timing, 1 = plain words. */
+    private fun rank(lyrics: Lyrics): Int = when {
+        lyrics.hasWordTiming -> 3
+        lyrics.synced -> 2
+        else -> 1
+    }
+
     fun invalidate(trackId: String) {
         cache.keys.filter { it.startsWith(trackId) }.forEach { cache.remove(it) }
+        sourceStates.remove(trackId)
     }
 
     fun cached(trackId: String): Lyrics? = cache.entries.firstOrNull { it.key.startsWith(trackId) }?.value
@@ -122,27 +187,44 @@ object LyricsRepository {
         val neteaseSlot = CompletableDeferred<Lyrics?>()
         val kugouSlot = CompletableDeferred<Lyrics?>()
         val ovhSlot = CompletableDeferred<Lyrics?>()
+        val appleSlot = CompletableDeferred<AppleLyrics.AppleAnswer?>()
         sideScope.launch {
             val result = runCatching { lrclib(track, want) }.getOrNull()
-            if (result != null) remember(key, track.id, result)
+            if (result != null) remember(key, track.id, result) else note(track.id, "LRCLIB", null)
             lrclibSlot.complete(result)
         }
         sideScope.launch {
             val result = runCatching { Netease.lyrics(track) }.getOrNull()
-            if (result != null) remember(key, track.id, result)
+            if (result != null) remember(key, track.id, result) else note(track.id, "Netease", null)
             neteaseSlot.complete(result)
         }
         // The two extra providers run at the same time as the first two. Kugou is asked
         // for a timed LRC first; lyrics.ovh is the plain fallback for Western songs.
         sideScope.launch {
             val result = runCatching { LyricsSources.kugou(track) }.getOrNull()
-            if (result != null) remember(key, track.id, result)
+            if (result != null) remember(key, track.id, result) else note(track.id, "Kugou", null)
             kugouSlot.complete(result)
         }
         sideScope.launch {
             val result = runCatching { LyricsSources.ovh(track) }.getOrNull()
-            if (result != null) remember(key, track.id, result)
+            if (result != null) remember(key, track.id, result) else note(track.id, "lyrics.ovh", null)
             ovhSlot.complete(result)
+        }
+        // Apple Music's syllable-level TTML, when the public service has it cached.
+        sideScope.launch {
+            val answer = runCatching { AppleLyrics.fetch(track) }.getOrNull()
+                ?: AppleLyrics.AppleAnswer(null)
+            if (answer.lyrics != null) {
+                remember(key, track.id, answer.lyrics)
+            } else {
+                note(
+                    track.id,
+                    AppleLyrics.SOURCE,
+                    null,
+                    if (answer.needsKey) NO_KEY_STATE else null
+                )
+            }
+            appleSlot.complete(answer)
         }
 
         val fromFile = withTimeoutOrNull(FIRST_SOURCE_WAIT_MS) { lrclibSlot.await() }
@@ -152,12 +234,21 @@ object LyricsRepository {
         val fromKugou = withTimeoutOrNull(
             if (fromFile == null && fromNetease == null) EXTRA_SOURCE_WAIT_MS else GRACE_WAIT_MS
         ) { kugouSlot.await() }
-        val fromCaptions = captionLyrics(captions)
+        val fromCaptions = captionLyrics(track, captions)
+
+        // Word timing is what the sweep needs, so a syllable-level file (Apple Music,
+        // Netease yrc, Kugou) is given a short moment to arrive before a line file is
+        // settled on. Nothing is delayed when a word-timed answer is already in hand.
+        val timed = listOfNotNull(fromFile, fromNetease, fromKugou).any { it.hasWordTiming }
+        val fromApple = if (timed) null else {
+            withTimeoutOrNull(APPLE_WAIT_MS) { appleSlot.await() }?.lyrics
+        }
 
         // Line-timed files from several databases: the one written for the same length of
         // recording is the one whose timing can be trusted. The captions of this exact
         // video then correct its constant shift and lend their word times.
-        val bestFile = betterTimed(want, betterTimed(want, fromFile, fromNetease), fromKugou)
+        val files = listOfNotNull(fromFile, fromNetease, fromKugou, fromApple)
+        val bestFile = fileName(files, want)
         resolve(want, bestFile, fromCaptions)?.let { offer(track.id, it); return it }
         fromCaptions?.let { offer(track.id, it) }
 
@@ -209,6 +300,22 @@ object LyricsRepository {
     private const val GRACE_WAIT_MS = 1_500L
     private const val PLAIN_WAIT_MS = 4_000L
     private const val EXTRA_SOURCE_WAIT_MS = 3_500L
+    private const val APPLE_WAIT_MS = 2_200L
+
+    /**
+     * The file to lay under the captions: word timing beats line timing, and among files
+     * of the same quality the one written for a recording of the same length wins.
+     */
+    private fun fileName(files: List<Lyrics>, want: Long): Lyrics? {
+        val usable = files.filter { it.lines.isNotEmpty() }
+        if (usable.isEmpty()) return null
+        val top = usable.maxOf { rank(it) }
+        val same = usable.filter { rank(it) == top }
+        if (want <= 0) return same.maxByOrNull { it.lines.size }
+        return same.minByOrNull { file ->
+            if (file.sourceDurationMs > 0) abs(file.sourceDurationMs - want) else Long.MAX_VALUE / 2
+        }
+    }
 
     /** Database lookups outlive the screen that asked for them; they only fill the cache. */
     private val sideScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -467,8 +574,11 @@ object LyricsRepository {
     // YouTube captions
     // ------------------------------------------------------------------
 
-    private fun captionLyrics(captions: List<CaptionTrack>): Lyrics? {
-        if (captions.isEmpty()) return null
+    private fun captionLyrics(track: Track, captions: List<CaptionTrack>): Lyrics? {
+        if (captions.isEmpty()) {
+            note(track.id, "YouTube 자막", null)
+            return null
+        }
         val ranked = captions.sortedBy { c ->
             when {
                 c.kind == "asr" -> 9
@@ -494,6 +604,7 @@ object LyricsRepository {
             )
             if (best == null || usable > best.lines.size) best = candidate
         }
+        note(track.id, "YouTube 자막", best)
         return best
     }
 
@@ -502,10 +613,15 @@ object LyricsRepository {
     // ------------------------------------------------------------------
 
     private suspend fun musicPlain(track: Track): Lyrics? {
-        val text = InnerTube.musicLyrics(track.id) ?: return null
-        val lines = Lrc.plain(text)
-        if (lines.isEmpty()) return null
-        return Lyrics(lines, "YouTube 뮤직", false, text)
+        val text = InnerTube.musicLyrics(track.id)
+        val lines = if (text == null) emptyList() else Lrc.plain(text)
+        if (lines.isEmpty()) {
+            note(track.id, "YouTube 뮤직", null)
+            return null
+        }
+        val lyrics = Lyrics(lines, "YouTube 뮤직", false, text)
+        note(track.id, "YouTube 뮤직", lyrics)
+        return lyrics
     }
 
     // ------------------------------------------------------------------

@@ -21,7 +21,8 @@ import java.io.IOException
  *    than one fixed app string.
  *  - ExoPlayer's loader only handles [IOException]. A resolver failure handed up as
  *    IllegalStateException kills the loading thread and the UI waits in silence, so any
- *    other throwable is wrapped, and a 403/410 gets one fresh resolve before giving up.
+ *    other throwable is wrapped, and a 403/410 is answered by moving to the next client
+ *    rather than by asking the same one again.
  */
 @OptIn(UnstableApi::class)
 class VeloDataSource : BaseDataSource(true) {
@@ -44,6 +45,9 @@ class VeloDataSource : BaseDataSource(true) {
         }
 
         var attempt = 0
+        // Every url this open was already refused for, so a resolver that keeps handing
+        // back the same client cannot turn the retry into a loop.
+        val refused = HashSet<String>()
         while (true) {
             val target = try {
                 resolveTarget(dataSpec)
@@ -62,19 +66,29 @@ class VeloDataSource : BaseDataSource(true) {
             } catch (e: HttpDataSource.InvalidResponseCodeException) {
                 closeUpstream()
                 val expired = e.responseCode == 403 || e.responseCode == 410
-                if (expired && videoId != null && attempt < 2) {
-                    attempt++
-                    // First a fresh url (it may simply have aged out). If that is refused
-                    // too, the agent itself is the problem: drop that client for this
-                    // video and let the resolver pick the next one.
-                    if (attempt >= 2) StreamResolver.rejectAgent(videoId, target.userAgent)
-                    StreamResolver.invalidate(videoId)
-                    continue
+                if (!expired || videoId == null) {
+                    throw IOException(
+                        "스트림 요청이 거부되었습니다 (HTTP ${e.responseCode})",
+                        e
+                    )
                 }
-                throw IOException(
-                    "스트림 요청이 거부되었습니다 (HTTP ${e.responseCode})",
-                    e
-                )
+                // A 403 means this url did not work for the client that issued it: the
+                // client itself is the problem (a token bound to another address, a bot
+                // check on that profile), so it is dropped at once and the resolver picks
+                // the next one. Re-asking the same client only burns a request and hands
+                // back an url that 403s again, which is what used to kill playback here.
+                val refusedKey = StreamFallback.key(target.userAgent, target.spec.uri.toString())
+                val alreadyRefused = !refused.add(refusedKey)
+                StreamResolver.rejectAgent(videoId, target.userAgent)
+                StreamResolver.invalidate(videoId)
+                attempt++
+                if (alreadyRefused || !StreamFallback.shouldRetry(attempt)) {
+                    throw IOException(
+                        "스트림 요청이 거부되었습니다 (HTTP ${e.responseCode})",
+                        e
+                    )
+                }
+                continue
             } catch (e: IOException) {
                 closeUpstream()
                 throw e
@@ -154,4 +168,17 @@ class VeloDataSource : BaseDataSource(true) {
 
 class VeloDataSourceFactory : DataSource.Factory {
     override fun createDataSource(): DataSource = VeloDataSource()
+}
+
+/**
+ * The retry rule of [VeloDataSource.open], kept apart so it can be checked without the
+ * network: a refused url is never tried twice with the same client, and the chain may run
+ * through every client the resolver can offer.
+ */
+object StreamFallback {
+
+    fun key(userAgent: String, url: String): String = userAgent + "\n" + url
+
+    fun shouldRetry(attempt: Int, max: Int = StreamResolver.MAX_STREAM_ATTEMPTS): Boolean =
+        attempt < max
 }

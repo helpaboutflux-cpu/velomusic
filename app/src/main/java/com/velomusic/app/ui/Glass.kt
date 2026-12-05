@@ -83,13 +83,16 @@ fun Modifier.glass(
     blurRadius: Dp = 28.dp
 ): Modifier {
     val state = LocalHazeState.current
-    // Light mode used to carry almost the same opaque fill as dark (an 0.91 alpha white),
-    // so the blur behind a bar was covered by its own tint and never showed. The light
-    // glass is now a much thinner veil (~0.42-0.55) with a wider blur radius, which lets
-    // the colours of the artwork and the page read through it.
-    val tintAlpha = if (Velo.isDark) 1f else 0.52f
-    val strongTint = fill.copy(alpha = (fill.alpha * tintAlpha).coerceIn(0.30f, 0.62f))
-    val radius = if (Velo.isDark) blurRadius else blurRadius + 10.dp
+    // The bar is a frosted panel, not a see-through one: the backdrop blur melts what is
+    // behind it, and the fill stays a bright, almost opaque frost on top (0.85-0.92 white
+    // in light mode). Lowering the alpha instead let artwork and text show through
+    // unblurred wherever the blur was thin, which is what made light mode look messy.
+    val frost = if (Velo.isDark) {
+        fill.copy(alpha = fill.alpha.coerceIn(0.32f, 0.62f))
+    } else {
+        Color.White.copy(alpha = 0.90f)
+    }
+    val radius = blurRadius
     val base = if (state != null) {
         // The shape overload clips to [shape] internally (`clip(shape).hazeChild(...)`), so
         // no extra .clip() is applied here: the previous double clip is gone.
@@ -97,8 +100,8 @@ fun Modifier.glass(
             state = state,
             shape = shape,
             style = HazeStyle(
-                backgroundColor = if (Velo.isDark) Velo.Bg else Velo.Bg.copy(alpha = 0.30f),
-                tints = listOf(HazeTint(strongTint)),
+                backgroundColor = if (Velo.isDark) Velo.Bg else Color.White,
+                tints = listOf(HazeTint(frost)),
                 blurRadius = radius,
                 noiseFactor = 0.04f
             )
@@ -109,8 +112,8 @@ fun Modifier.glass(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        strongTint.copy(alpha = (strongTint.alpha + 0.06f).coerceAtMost(1f)),
-                        strongTint
+                        frost.copy(alpha = (frost.alpha + 0.05f).coerceAtMost(1f)),
+                        frost
                     )
                 )
             )

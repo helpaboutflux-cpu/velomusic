@@ -86,6 +86,17 @@ object LyricsSync {
         )
     }
 
+    /** "자동": back to whatever the app picks by itself (word timing first). */
+    fun chooseAuto() {
+        val trackId = _state.value.trackId ?: return
+        val auto = LyricsRepository.auto(trackId) ?: _state.value.lyrics
+        _state.value = _state.value.copy(
+            lyrics = auto,
+            ready = auto != null,
+            lockedSource = null
+        )
+    }
+
     /** Every provider's answer for the song on screen, for the info panel's list. */
     fun offerings(): List<Lyrics> = _state.value.trackId?.let { LyricsRepository.offerings(it) }.orEmpty()
 
@@ -151,6 +162,16 @@ object LyricsSync {
             val shown = _state.value.lyrics
             if (refined != null && _state.value.lockedSource == null && better(shown, refined)) {
                 _state.value = _state.value.copy(lyrics = refined, ready = true)
+            }
+
+            // A provider that answered a moment later (a word-timed file is the slow one)
+            // may be the better answer: the app's own choice is re-made once the late
+            // answers have landed, instead of staying on the first line file that replied.
+            delay(1_200)
+            if (currentId != track.id || _state.value.lockedSource != null) return@launch
+            val auto = runCatching { LyricsRepository.auto(track.id) }.getOrNull()
+            if (auto != null && better(_state.value.lyrics, auto)) {
+                _state.value = _state.value.copy(lyrics = auto, ready = true)
             }
             // One quiet second chance for a slow database.
             if (_state.value.lyrics == null && attempt < 2) {
