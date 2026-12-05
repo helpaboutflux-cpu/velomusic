@@ -564,3 +564,8 @@ html[data-theme="dark"] .pl-wash::after{background:linear-gradient(180deg,rgba(1
 
 @media(min-width:1200px) and (max-width:1679px){.top-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 24px}}
 @media(min-width:1680px){.top-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+.lyr-tools{flex:none}
+.psrc{flex:none}
+.psrc .pill{cursor:pointer}
+.lyrics-wrap{min-height:0}

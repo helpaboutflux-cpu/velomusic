@@ -61,7 +61,7 @@
               <button data-act="next" aria-label="다음 곡">${window.Icon('next')}</button>
               <button class="sm ${Player.repeat !== 'off' ? 'on' : ''}" data-act="repeat" aria-label="반복">${window.Icon(Player.repeat === 'one' ? 'repeatOne' : 'repeat')}</button>
             </div>
-            <div class="psrc"><span class="pill" id="psrc">가사 출처 <b style="margin-left:2px">${LY.data ? U.esc(LY.data.source) : '찾는 중'}</b></span></div>
+            <div class="psrc"><button class="pill" id="psrc" data-act="ly-source">가사 출처 <b style="margin-left:2px">${LY.data ? U.esc(LY.data.source) : '찾는 중'}</b></button></div>
             <div class="pvol">
               <button class="icon-btn" data-act="mute" style="color:#fff;width:34px;height:34px">${window.Icon(Player.muted ? 'volumeOff' : 'volume', 19)}</button>
               <input type="range" min="0" max="100" value="${Player.volume}" data-act="volume" aria-label="볼륨">
@@ -158,7 +158,6 @@
       <button class="pill ${LY.mode !== 'line' ? 'on' : ''}" data-act="ly-mode" data-v="auto">${wordOk ? '단어별' : '자동'}</button>
       <button class="pill ${LY.mode === 'line' ? 'on' : ''}" data-act="ly-mode" data-v="line">줄별</button>
       <button class="pill ${window.Settings.get().translate ? 'on' : ''}" data-act="ly-tr">번역 ${window.Settings.get().translate ? 'ON' : 'OFF'}</button>
-      <button class="pill" data-act="ly-source">${d ? U.esc(d.source) : '제공처'}</button>
       <button class="pill" data-act="ly-reload">다시 찾기</button>
       ${LY.offset ? `<button class="pill" data-act="ly-offset">${(LY.offset / 1000).toFixed(1)}초</button>` : ''}`;
   }
