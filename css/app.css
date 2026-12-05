@@ -244,14 +244,14 @@ html[data-theme="dark"] .ptile{background:var(--surface)}
 
 /* ---------- TOP 100 grid ---------- */
 .top-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:2px 30px}
-.top-item{display:flex;align-items:center;gap:14px;height:76px;padding:6px 4px;text-align:left;border-radius:8px;min-width:0}
+.top-item{display:flex;align-items:center;gap:10px;height:74px;padding:6px 4px;text-align:left;border-radius:8px;min-width:0}
 .top-item:hover{background:var(--surface)}
-.top-item .rank{width:22px;text-align:right;font-size:15px;color:var(--ink);font-variant-numeric:tabular-nums;flex:none}
-.top-item .art{width:50px;height:50px;border-radius:6px}
+.top-item .rank{width:18px;text-align:right;font-size:14px;color:var(--ink);font-variant-numeric:tabular-nums;flex:none}
+.top-item .art{width:44px;height:44px;border-radius:6px}
 .top-item .tmain{min-width:0;flex:1;display:block;overflow:hidden}
 .top-item .tt{display:block;font-size:15px;font-weight:650;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .top-item .ta{display:block;font-size:12.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.top-item .tbtn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;flex:none;color:var(--ink)}
+.top-item .tbtn{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;flex:none;color:var(--ink)}
 .top-item .tbtn svg{width:18px;height:18px}
 .top-item .tbtn:hover{background:var(--inset)}
 
