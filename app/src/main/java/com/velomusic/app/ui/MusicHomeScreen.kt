@@ -146,6 +146,10 @@ fun MusicHomeScreen(
         val pad = MagazineSpec.pad(width)
         val curatedWidth = MagazineSpec.curatedCardWidth(width)
         val curatedHeight = MagazineSpec.curatedCardHeight(width)
+        // One cover size for every sideways music row (최근 재생, 자주 듣는 곡, 좋아하는 곡과
+        // 비슷한 추천): three different widths made the rows look misaligned when one scrolled
+        // under the next.
+        val shelfCard = if (width >= 600f) 168.dp else 148.dp
 
         LazyColumn(
             state = listState,
@@ -198,14 +202,21 @@ fun MusicHomeScreen(
                     "similar" -> if (similar.isNotEmpty()) {
                         item { SectionBar("좋아하는 곡과 비슷한 추천") }
                         item {
+                            // A row of its own state, reset to the first card whenever the
+                            // list changes: the shelf used to show its last items first, as
+                            // if it had been scrolled to the end before it was drawn.
+                            val rowState = remember(similar.map { it.id }) {
+                                androidx.compose.foundation.lazy.LazyListState()
+                            }
                             LazyRow(
+                                state = rowState,
                                 contentPadding = PaddingValues(horizontal = pad.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 items(similar, key = { "sim-" + it.id }) { track ->
                                     RecommendCard(
                                         track = track,
-                                        width = if (width >= 600f) 168.dp else 148.dp,
+                                        width = shelfCard,
                                         current = track.id == currentId,
                                         playing = player.playing,
                                         onClick = { onPlay(similar, similar.indexOf(track).coerceAtLeast(0), "비슷한 추천") }
@@ -227,7 +238,7 @@ fun MusicHomeScreen(
                                     items(musicRecent.take(14), key = { it.id }) { track ->
                                         RecentCover(
                                             track = track,
-                                            width = if (width >= 600f) 176.dp else 152.dp,
+                                            width = shelfCard,
                                             current = track.id == currentId,
                                             playing = player.playing,
                                             onClick = {
@@ -251,25 +262,21 @@ fun MusicHomeScreen(
                             ) {
                                 items(mostPlayed, key = { "mp-" + it.id }) { track ->
                                     val count = stats.topTracks.firstOrNull { it.name == track.title }
-                                    val coverHaze = remember(track.id) { HazeState() }
                                     Column(
                                         Modifier
-                                            .width(if (width >= 600f) 156.dp else 136.dp)
+                                            .width(shelfCard)
                                             .pressScale(onClick = {
                                                 onPlay(mostPlayed, mostPlayed.indexOf(track).coerceAtLeast(0), "자주 듣는 곡")
                                             })
                                     ) {
                                         Box {
-                                            Box(Modifier.coverHazeSource(coverHaze)) {
-                                                ArtImage(track.thumbnail, Modifier.size(if (width >= 600f) 156.dp else 136.dp), corner = 18.dp)
-                                            }
+                                            ArtImage(track.thumbnail, Modifier.size(shelfCard), corner = 18.dp)
                                             Box(Modifier.align(Alignment.BottomEnd).padding(7.dp)) {
-                                                CoverPlayButton(
-                                                    coverHaze,
+                                                ArtPlayButton(
                                                     onClick = {
                                                         onPlay(mostPlayed, mostPlayed.indexOf(track).coerceAtLeast(0), "자주 듣는 곡")
                                                     },
-                                                    size = 32.dp
+                                                    size = 30.dp
                                                 )
                                             }
                                         }
@@ -584,6 +591,9 @@ private fun ArtistBubble(row: ArtistRow, windowWidth: Float, onClick: () -> Unit
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
+            // The name above is centred on the circle; the line under it sits on the same
+            // axis instead of starting at the left edge.
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
     }
@@ -593,7 +603,7 @@ private fun ArtistBubble(row: ArtistRow, windowWidth: Float, onClick: () -> Unit
  * Songs that resemble the liked ones: the artists the listener already loves, drawn from
  * the catalogue rows the home already returned. No different genre is mixed in.
  */
-private fun similarTracks(
+internal fun similarTracks(
     library: LibraryState,
     sections: List<MusicSection>,
     chart: List<Track> = emptyList()
@@ -604,12 +614,38 @@ private fun similarTracks(
         .toSet()
     if (likedArtists.isEmpty()) return emptyList()
     val pool = sections.flatMap { it.tracks } + chart + library.recent
+    // How much this listener already loves each artist: the songs of an artist they like
+    // most come first, and the shelf always opens on its best row instead of wherever the
+    // catalogue answer happened to end.
+    val affinity = HashMap<String, Int>()
+    (library.favorites + library.recent).forEach { track ->
+        val key = track.artist.lowercase().replace(" ", "")
+        if (key.isNotBlank()) affinity[key] = (affinity[key] ?: 0) + 1
+    }
+    // A song that is already liked is not a recommendation: it is already in the library,
+    // and seeing it here read as the app suggesting what the listener just chose.
+    val likedIds = library.favorites.mapTo(HashSet()) { it.id }
+    val likedKeys = library.favorites.mapTo(HashSet()) {
+        it.title.lowercase().trim() + "|" + it.artist.lowercase().trim()
+    }
     val seen = HashSet<String>()
     return pool.filter { track ->
         val artist = track.artist.lowercase().replace(" ", "")
         val match = likedArtists.any { a -> artist.contains(a) || a.contains(artist) }
-        match && track.id.isNotBlank() && seen.add(track.id)
-    }.distinctBy { it.id }.take(12)
+        val key = track.title.lowercase().trim() + "|" + track.artist.lowercase().trim()
+        match && track.id.isNotBlank() && track.id !in likedIds && key !in likedKeys &&
+            seen.add(track.id)
+    }.distinctBy { it.id }
+        .withIndex()
+        .sortedWith(
+            compareByDescending<IndexedValue<Track>> { entry ->
+                affinity.entries.firstOrNull { (name, _) ->
+                    entry.value.artist.lowercase().replace(" ", "").let { it.contains(name) || name.contains(it) }
+                }?.value ?: 0
+            }.thenBy { it.index }
+        )
+        .map { it.value }
+        .take(12)
 }
 
 @Composable
@@ -620,15 +656,15 @@ private fun RecommendCard(
     playing: Boolean,
     onClick: () -> Unit
 ) {
-    val coverHaze = remember(track.id) { HazeState() }
     Column(Modifier.width(width)) {
         Box {
-            Box(Modifier.coverHazeSource(coverHaze)) {
-                ArtImage(track.thumbnail, Modifier.size(width), corner = 18.dp)
-                if (current) NowPlayingOverlay(playing, corner = 18.dp, modifier = Modifier.size(width))
-            }
+            ArtImage(track.thumbnail, Modifier.size(width), corner = 18.dp)
+            if (current) NowPlayingOverlay(playing, corner = 18.dp, modifier = Modifier.size(width))
+            // A plain key rather than a blur of the cover: the haze in a scrolling row was
+            // one more moving part at the exact moment a tap plays a song, and the flat key
+            // reads just as well on any cover.
             Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
-                CoverPlayButton(coverHaze, onClick = onClick, size = 34.dp)
+                ArtPlayButton(onClick = onClick, size = 32.dp)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -874,25 +910,22 @@ private fun RecentCover(
     onClick: () -> Unit,
     onMore: () -> Unit
 ) {
-    val coverHaze = remember(track.id) { HazeState() }
     Column(
         Modifier
             .width(width)
             .pressScale(onClick = onClick)
     ) {
         Box {
-            Box(Modifier.coverHazeSource(coverHaze)) {
-                ArtImage(track.thumbnail, Modifier.size(width), corner = 18.dp)
-                if (current) {
-                    NowPlayingOverlay(playing, corner = 18.dp, modifier = Modifier.size(width))
-                }
+            ArtImage(track.thumbnail, Modifier.size(width), corner = 18.dp)
+            if (current) {
+                NowPlayingOverlay(playing, corner = 18.dp, modifier = Modifier.size(width))
             }
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .padding(8.dp)
             ) {
-                CoverPlayButton(coverHaze, onClick = onClick, size = 36.dp)
+                ArtPlayButton(onClick = onClick, size = 32.dp)
             }
         }
         Spacer(Modifier.height(9.dp))
@@ -959,23 +992,19 @@ private fun LazyListScope.magazineSection(
                                 onPlay(queue, queue.indexOf(track).coerceAtLeast(0), label)
                             })
                     ) {
-                        val coverHaze = remember(track.id) { HazeState() }
                         Box {
-                            Box(Modifier.coverHazeSource(coverHaze)) {
-                                ArtImage(track.thumbnail, Modifier.size(cardWidth), corner = 18.dp)
-                                if (track.id == player.current?.id) {
-                                    NowPlayingOverlay(
-                                        player.playing,
-                                        corner = 18.dp,
-                                        modifier = Modifier.size(cardWidth)
-                                    )
-                                }
+                            ArtImage(track.thumbnail, Modifier.size(cardWidth), corner = 18.dp)
+                            if (track.id == player.current?.id) {
+                                NowPlayingOverlay(
+                                    player.playing,
+                                    corner = 18.dp,
+                                    modifier = Modifier.size(cardWidth)
+                                )
                             }
                             Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
-                                CoverPlayButton(
-                                    coverHaze,
+                                ArtPlayButton(
                                     onClick = { onPlay(queue, queue.indexOf(track).coerceAtLeast(0), label) },
-                                    size = 34.dp
+                                    size = 32.dp
                                 )
                             }
                         }
@@ -1012,13 +1041,10 @@ private fun MagazineAlbumCard(card: BrowseCard, width: androidx.compose.ui.unit.
             .width(width)
             .pressScale(onClick = onClick)
     ) {
-        val coverHaze = remember(card.id) { HazeState() }
         Box {
-            Box(Modifier.coverHazeSource(coverHaze)) {
-                ArtImage(card.thumbnail, Modifier.size(width), corner = 18.dp)
-            }
+            ArtImage(card.thumbnail, Modifier.size(width), corner = 18.dp)
             Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
-                CoverPlayButton(coverHaze, onClick = onClick, size = 34.dp)
+                ArtPlayButton(onClick = onClick, size = 32.dp)
             }
         }
         Spacer(Modifier.height(9.dp))

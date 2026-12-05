@@ -219,6 +219,12 @@ object LyricsSync {
     fun better(current: Lyrics?, candidate: Lyrics?): Boolean {
         if (candidate == null) return false
         if (current == null) return true
+        // Real Korean always replaces a romanised spelling of the same words, even when the
+        // romanised file is the one with word timing: the listener reads Hangul.
+        val candidateKorean = LyricsRepository.hasHangul(candidate.lines)
+        val currentKorean = LyricsRepository.hasHangul(current.lines)
+        if (candidateKorean && !currentKorean) return true
+        if (!candidateKorean && currentKorean) return false
         if (candidate.synced && !current.synced) return true
         if (!candidate.synced && current.synced) return false
         // A word-timed file is never traded for a line-timed one with fewer words.

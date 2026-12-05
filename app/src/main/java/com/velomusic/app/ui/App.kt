@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -40,6 +41,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -69,6 +72,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -183,6 +187,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         runCatching { VeloSync.start(context) }
     }
     LaunchedEffect(Unit) { runCatching { UpdateCenter.autoCheck(context) } }
+    // Saved rows that are still in their English spelling are corrected in the background,
+    // once per launch, so the library reads in Korean before a song is played.
+    LaunchedEffect(Unit) { runCatching { vm.localizeSavedTitles() } }
     LaunchedEffect(Unit) {
         runCatching {
             YouTubeAuth.init(context)
@@ -276,14 +283,22 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             // A catalogue song: show it at once, then find its YouTube stream.
             PlaybackManager.showPending(queue, queueStart, title, video = false, source = source)
             scope.launch {
-                val resolved = vm.resolveForPlayback(selected)
-                if (resolved.needsMatch) {
-                    PlaybackManager.setNotice("재생할 음원을 찾지 못했습니다")
-                    return@launch
+                // The lookup and the start run outside the click; a failure here used to
+                // close the app from a coroutine instead of saying so in the player.
+                runCatching {
+                    val resolved = vm.resolveForPlayback(selected)
+                    if (resolved.needsMatch) {
+                        PlaybackManager.setNotice("재생할 음원을 찾지 못했습니다")
+                        return@launch
+                    }
+                    val updated = queue.toMutableList().also { it[queueStart] = resolved }
+                    PlaybackManager.play(context, updated, queueStart, title, radio = single, source = source)
+                    if (!single) resolveQueue(updated, resolved)
+                }.onFailure { error ->
+                    PlaybackManager.setNotice(
+                        "재생을 시작하지 못했습니다: " + (error.message ?: error.javaClass.simpleName)
+                    )
                 }
-                val updated = queue.toMutableList().also { it[queueStart] = resolved }
-                PlaybackManager.play(context, updated, queueStart, title, radio = single, source = source)
-                if (!single) resolveQueue(updated, resolved)
             }
             return
         }
@@ -429,6 +444,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         onBack = { detail = null },
                         onOpenCard = { card -> detail = cardRoute(card) }
                     )
+                    route is Route.Playlists -> PlaylistsScreen(
+                        vm = vm,
+                        onBack = { detail = null },
+                        onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
+                        onCreatePlaylist = { createPlaylistOpen = true }
+                    )
                     route is Route.Artists -> ArtistsScreen(
                         vm = vm,
                         onBack = { detail = null },
@@ -554,7 +575,13 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             onPlayVideo = { list, index -> playVideos(list, index) },
                             onTrackMore = { actionTrack = it },
                             onOpenStats = { detail = Route.Stats },
-                            onOpenRecap = { detail = Route.Recap }
+                            onOpenRecap = { detail = Route.Recap },
+                            // A history row's menu carries "재생 기록에서 삭제", a saved row's does not.
+                            onTrackMoreInHistory = {
+                                actionContext = SheetContext.History
+                                actionTrack = it
+                            },
+                            onOpenAllPlaylists = { detail = Route.Playlists }
                         )
                     }
                 }
@@ -719,8 +746,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 onCreate = { name ->
                     vm.library.createPlaylist(name)
                     createPlaylistOpen = false
-                    tab = Tab.Library
-                    detail = null
+                    // Made from the playlists page, the page stays open with the new tile;
+                    // made from the library, the library keeps its place.
+                    if (detail !is Route.Playlists) {
+                        tab = Tab.Library
+                        detail = null
+                    }
                 },
                 onDismiss = { createPlaylistOpen = false }
             )
@@ -850,12 +881,16 @@ private fun TrackActionsSheet(
                     .matchParentSize()
                     .background(if (Velo.isDark) Velo.Bg.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.86f))
             )
+        // A tall sheet on a small phone used to cut off its own last rows: there was no
+        // scrolling anywhere, so "MP3로 기기 저장" and "삭제" sat below the screen edge.
+        // The body now has a bounded height and scrolls inside it, on both pages.
+        val maxBody = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
         Column(
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(top = 14.dp, bottom = 24.dp)
+                .padding(top = 14.dp, bottom = 20.dp)
                 .navigationBarsPadding()
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -875,6 +910,14 @@ private fun TrackActionsSheet(
             Spacer(Modifier.height(14.dp))
 
             if (page == 0) {
+                // The menu itself scrolls: on a short screen the list of actions is taller
+                // than the sheet, and nothing may be left below the edge.
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxBody)
+                        .verticalScroll(rememberScrollState())
+                ) {
                 // Repeat and shuffle belong to the queue, but they sit here so the "..."
                 // is the single place for everything about what is playing.
                 Row(
@@ -1027,6 +1070,7 @@ private fun TrackActionsSheet(
                         color = Velo.Muted2
                     )
                 }
+                }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconAction(VeloIcons.Back, "뒤로", { page = 0 }, size = 18.dp, tint = Velo.Muted)
@@ -1041,15 +1085,53 @@ private fun TrackActionsSheet(
                         modifier = Modifier.padding(vertical = 10.dp)
                     )
                 }
-                library.playlists.forEach { playlist ->
-                    val contains = playlist.tracks.any { it.id == track.id }
-                    SheetAction(
-                        if (contains) VeloIcons.Check else VeloIcons.Queue,
-                        playlist.name,
-                        if (contains) Velo.Teal else Velo.Text
-                    ) {
-                        if (!contains) vm.library.addToPlaylist(playlist.id, track)
-                        onDismiss()
+                // Each playlist shows its own cover - the chosen one, or the 2x2 collage of
+                // its songs - and the list scrolls smoothly however many there are.
+                LazyColumn(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxBody)
+                        .weight(1f, fill = false)
+                ) {
+                    items(library.playlists, key = { it.id }) { playlist ->
+                        val contains = playlist.tracks.any { it.id == track.id }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (!contains) vm.library.addToPlaylist(playlist.id, track)
+                                    onDismiss()
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PlaylistCover(
+                                playlist,
+                                Modifier.size(46.dp),
+                                corner = 11.dp,
+                                iconSize = 16.dp
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    playlist.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (contains) Velo.Teal else Velo.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${playlist.tracks.size}곡" + if (contains) " · 이미 저장됨" else "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Velo.Muted2,
+                                    maxLines = 1
+                                )
+                            }
+                            if (contains) {
+                                Icon(VeloIcons.Check, null, tint = Velo.Teal, modifier = Modifier.size(17.dp))
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))

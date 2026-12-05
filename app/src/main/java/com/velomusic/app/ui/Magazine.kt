@@ -401,7 +401,7 @@ fun PlaylistGridCard(
             .padding(start = 9.dp, end = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ArtImage(playlist.tracks.firstOrNull()?.thumbnail, Modifier.size(40.dp), corner = 10.dp, iconSize = 16.dp)
+        PlaylistCover(playlist, Modifier.size(40.dp), corner = 10.dp, iconSize = 16.dp)
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -463,6 +463,8 @@ fun CardSongRow(
     onClick: () -> Unit,
     onPlay: () -> Unit,
     onMore: (() -> Unit)? = null,
+    /** A history row can be dropped on the spot, without opening the menu. */
+    onRemove: (() -> Unit)? = null,
     subtitle: String? = null,
     current: Boolean = false,
     playing: Boolean = false,
@@ -501,6 +503,9 @@ fun CardSongRow(
                 )
             }
             IconAction(VeloIcons.Play, "재생", onPlay, size = 17.dp, tint = Velo.Text)
+            if (onRemove != null) {
+                IconAction(VeloIcons.Close, "기록에서 삭제", onRemove, size = 15.dp, tint = Velo.Muted2)
+            }
             if (onMore != null) {
                 IconAction(VeloIcons.More, "더보기", onMore, size = 17.dp, tint = Velo.Muted2)
             }

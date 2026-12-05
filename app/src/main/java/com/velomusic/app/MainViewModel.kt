@@ -527,6 +527,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * A background pass that turns already-saved English titles into the Korean spelling.
+     *
+     * Rows saved before the Korean store answered still carry "How to be mine" while the
+     * Korean store knows the same track id as "내꺼 하는 법". The song was retitled when it
+     * played; this walks the whole library once at start-up instead, so the playlist and
+     * the liked list are already Korean before anything is tapped. Only rows whose id is a
+     * catalogue id and whose title carries no Korean are asked, a few at a time, so nothing
+     * is stormed and nothing already correct is touched.
+     */
+    fun localizeSavedTitles() {
+        if (localizeJob?.isActive == true) return
+        localizeJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val st = library.state.value
+            val rows = (st.favorites + st.recent + st.playlists.flatMap { it.tracks } +
+                st.downloads.map { it.track })
+                .filter { it.id.startsWith("itunes:") && needsKorean(it.title) }
+                .distinctBy { it.id }
+                .take(MAX_LOCALIZE_PER_PASS)
+            for (row in rows) {
+                val korean = runCatching { ITunes.koreanVersion(row) }.getOrNull() ?: continue
+                if (needsKorean(korean.title)) continue
+                library.retitle(row.id, korean.title, korean.artist, korean.album, korean.thumbnail)
+                delay(220)
+            }
+        }
+    }
+
+    private var localizeJob: Job? = null
+
     /** Resolves one catalogue row right before it plays, if the background matcher missed it. */
     suspend fun resolveForPlayback(track: Track): Track {
         // A row saved while the US store's English spelling was all there was is corrected
@@ -544,7 +574,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 artist = korean.artist,
                 album = korean.album ?: track.album,
                 thumbnail = track.thumbnail ?: korean.thumbnail,
-                match = listOf(korean.title, korean.artist).filter { it.isNotBlank() }.joinToString(" ")
+                match = listOf(korean.title, korean.artist).filter { it.isNotBlank() }.joinToString(" "),
+                // The name the row came in under is kept as the second search phrase.
+                alias = track.alias ?: listOf(track.title, track.artist)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
             )
         } else {
             track
@@ -581,6 +615,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // The account's likes are the app's likes: one list, whichever app the
                 // heart was pressed in.
                 library.mergeFavorites(liked)
+                // 나중에 볼 동영상 is a playlist of the account like any other, but it is the
+                // one the listener uses while browsing YouTube, so it is mirrored first and
+                // shown at the top of the 유튜브 shelf.
+                val watchLater = runCatching { InnerTube.playlistTracks("WL", 300) }.getOrDefault(emptyList())
+                if (watchLater.isNotEmpty()) {
+                    library.syncYouTubePlaylist("WL", "나중에 볼 동영상", watchLater)
+                }
                 YouTubeLibrary(
                     subscriptions = runCatching { InnerTube.subscriptions() }.getOrDefault(emptyList()),
                     playlists = cards,
@@ -826,5 +867,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         /** The account's playlists are re-read at most this often unless a refresh was asked. */
         private const val SYNC_INTERVAL_MS = 10L * 60 * 1000
+
+        /** How many rows one background pass may translate, so a huge library stays quiet. */
+        const val MAX_LOCALIZE_PER_PASS = 80
+
+        private val hangul = Regex("[\\uAC00-\\uD7A3]")
+        private val latin = Regex("[A-Za-z]")
+
+        /**
+         * True when a saved title is still the English spelling of a song: it has letters
+         * of the Latin alphabet and not one Hangul syllable, and is not the empty or
+         * punctuation-only title some rows carry.
+         */
+        fun needsKorean(title: String): Boolean =
+            title.isNotBlank() && latin.containsMatchIn(title) && !hangul.containsMatchIn(title)
     }
 }

@@ -584,8 +584,10 @@ object ITunes {
             .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
             // A stage recording is never the song: when the only uploads of it are stages,
             // the row is left unmatched and the queue moves on rather than playing a fan
-            // recording of the song.
+            // recording of the song. The same goes for a backing track: a karaoke or an
+            // instrumental version matches the title perfectly and has no voice in it.
             .filter { !OfficialAudio.isStage(it.title, it.artist, song.title) }
+            .filter { !OfficialAudio.isInstrumental(it.title, it.artist, song.title) }
             .map { it to matchScore(song, it) }
             .filter { it.second >= 26 }
             .sortedByDescending { it.second }
@@ -609,19 +611,43 @@ object ITunes {
         if (!song.needsMatch) return@withContext song
         val key = (song.match ?: (song.title + " " + song.artist)).lowercase()
         if (matched.containsKey(key)) return@withContext matched[key]
-        val phrase = song.match ?: listOf(song.title, song.artist).joinToString(" ")
-        // The web search answers in one request, without starting NewPipeExtractor; the
-        // extractor is only asked when that came back empty. This is the difference
-        // between a tap that plays and a spinner on the first song of a session.
-        val fast = runCatching { InnerTube.webSearch(phrase, limit = 12) }.getOrDefault(emptyList())
-        val candidates = if (fast.isNotEmpty()) {
-            fast
-        } else {
-            runCatching { YouTubeSource.videoCandidates(phrase, limit = 12) }.getOrDefault(emptyList())
+        // The row is shown in Korean but the recording may only be uploaded under its
+        // original name: every phrase the row knows is searched, and the best candidate of
+        // all the answers wins. One request is still the common case.
+        val phrases = matchPhrases(song)
+        val candidates = ArrayList<Track>()
+        var found: Track? = null
+        for (phrase in phrases) {
+            // The web search answers in one request, without starting NewPipeExtractor; the
+            // extractor is only asked when that came back empty. This is the difference
+            // between a tap that plays and a spinner on the first song of a session.
+            val fast = runCatching { InnerTube.webSearch(phrase, limit = 12) }.getOrDefault(emptyList())
+            val rows = if (fast.isNotEmpty()) {
+                fast
+            } else {
+                runCatching { YouTubeSource.videoCandidates(phrase, limit = 12) }.getOrDefault(emptyList())
+            }
+            candidates += rows
+            found = pick(song, candidates)
+            // A confident answer ends the search: no second request for the same song.
+            if (found != null && matchScore(song, found) >= 46) break
         }
-        val found = pick(song, candidates)
         matched[key] = found
         found
+    }
+
+    /**
+     * Every phrase worth asking YouTube for this row, most specific first.
+     *
+     * The localised name, the original name the row came in under, and the name without
+     * the bracket remarks are all real search keys; deduplicated so the usual row asks once.
+     */
+    fun matchPhrases(song: Track): List<String> {
+        val out = LinkedHashSet<String>()
+        song.match?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+        listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" ").let { out.add(it) }
+        song.alias?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+        return out.toList().take(4)
     }
 
     fun forgetMatches() {

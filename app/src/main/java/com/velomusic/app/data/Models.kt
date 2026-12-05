@@ -24,7 +24,16 @@ data class Track(
      * holds the "title artist" phrase that still has to be matched to a playable video. It
      * is cleared once [id] is a real YouTube video id.
      */
-    val match: String? = null
+    val match: String? = null,
+    /**
+     * The title and artist this row was first known by, when they were later localised.
+     *
+     * A Korean store row can carry "내꺼 하는 법 / 아야츠노 유니" while YouTube's own audio of
+     * the same recording is uploaded under its English title. The row is shown in Korean but
+     * the original spelling stays here as a second search key, so the stream and the lyrics
+     * are found under either name.
+     */
+    val alias: String? = null
 ) {
     val isLocal: Boolean get() = !localPath.isNullOrEmpty()
 
@@ -42,6 +51,7 @@ data class Track(
         if (localPath != null) put("local", localPath)
         put("explicit", explicit)
         if (match != null) put("match", match)
+        if (alias != null) put("alias", alias)
     }
 
     companion object {
@@ -55,7 +65,8 @@ data class Track(
             kind = runCatching { TrackKind.valueOf(o.optString("kind", "MUSIC")) }.getOrDefault(TrackKind.MUSIC),
             localPath = o.optString("local").takeIf { it.isNotEmpty() },
             explicit = o.optBoolean("explicit"),
-            match = o.optString("match").takeIf { it.isNotEmpty() }
+            match = o.optString("match").takeIf { it.isNotEmpty() },
+            alias = o.optString("alias").takeIf { it.isNotEmpty() }
         )
     }
 }
@@ -71,7 +82,12 @@ data class Playlist(
      */
     val sourceId: String? = null,
     /** Last time a row of this playlist changed, used to merge two devices' copies. */
-    val updatedAt: Long = createdAt
+    val updatedAt: Long = createdAt,
+    /**
+     * A cover the listener chose from the gallery (a file path in this app's own storage).
+     * When it is null the cover is drawn from the playlist's own songs, four at a time.
+     */
+    val cover: String? = null
 ) {
     /** A playlist that came from the YouTube account and is kept in step with it. */
     val isSynced: Boolean get() = !sourceId.isNullOrBlank()
@@ -82,6 +98,7 @@ data class Playlist(
         put("createdAt", createdAt)
         put("updatedAt", updatedAt)
         if (sourceId != null) put("sourceId", sourceId)
+        if (cover != null) put("cover", cover)
         put("tracks", JSONArray().apply { tracks.forEach { put(it.toJson()) } })
     }
 
@@ -98,7 +115,8 @@ data class Playlist(
                 tracks = items,
                 createdAt = o.optLong("createdAt"),
                 sourceId = o.optString("sourceId").takeIf { it.isNotEmpty() },
-                updatedAt = o.optLong("updatedAt", o.optLong("createdAt"))
+                updatedAt = o.optLong("updatedAt", o.optLong("createdAt")),
+                cover = o.optString("cover").takeIf { it.isNotEmpty() }
             )
         }
     }

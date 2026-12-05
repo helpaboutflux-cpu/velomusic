@@ -118,6 +118,68 @@ object ArtworkPaletteCache {
 }
 
 /**
+ * The colours of several covers at once, one per picture.
+ *
+ * A playlist's page is painted from the colours of the songs it holds, so its four-up cover
+ * turns into four soft glows instead of one flat tone. Each url is read the same way a
+ * single cover is, and the answers are kept in order; a url that cannot be read is skipped
+ * rather than stopping the others.
+ */
+object MultiPaletteCache {
+
+    private val cache = LruCache<String, List<Color>>(48)
+
+    fun cached(urls: List<String?>): List<Color>? {
+        val key = urls.filterNotNull().joinToString("|")
+        if (key.isEmpty()) return null
+        return cache.get(key)
+    }
+
+    suspend fun get(context: Context, urls: List<String?>): List<Color> {
+        val clean = urls.filterNotNull().filter { it.isNotBlank() }.distinct().take(4)
+        if (clean.isEmpty()) return emptyList()
+        val key = clean.joinToString("|")
+        cache.get(key)?.let { return it }
+        val colors = withContext(Dispatchers.IO) {
+            clean.mapNotNull { url -> runCatching { computeColor(context, url) }.getOrNull() }
+        }
+        if (colors.isNotEmpty()) cache.put(key, colors)
+        return colors
+    }
+
+    private suspend fun computeColor(context: Context, url: String): Color? {
+        val request = ImageRequest.Builder(context)
+            .data(url)
+            .allowHardware(false)
+            .size(96, 96)
+            .build()
+        val result = context.imageLoader.execute(request)
+        val bitmap = when (val d = result.drawable) {
+            is BitmapDrawable -> d.bitmap
+            null -> null
+            else -> runCatching { d.toBitmap(32, 32) }.getOrNull()
+        } ?: return null
+        val palette = Palette.from(bitmap).clearFilters().maximumColorCount(16).generate()
+        val swatch = palette.vibrantSwatch ?: palette.dominantSwatch ?: palette.mutedSwatch ?: return null
+        return Color(swatch.rgb)
+    }
+}
+
+/**
+ * The colours of a playlist's four covers, animated in when the page opens. Empty while
+ * nothing has been read yet, so the caller can keep its single-colour fallback.
+ */
+@Composable
+fun rememberCoverColors(urls: List<String?>): List<Color> {
+    val context = LocalContext.current
+    var colors by remember(urls) { mutableStateOf(MultiPaletteCache.cached(urls).orEmpty()) }
+    LaunchedEffect(urls) {
+        colors = MultiPaletteCache.get(context, urls)
+    }
+    return colors
+}
+
+/**
  * Palette for a thumbnail, cross-fading between albums instead of snapping. While a new
  * bitmap is being read the previous colours stay on screen.
  */

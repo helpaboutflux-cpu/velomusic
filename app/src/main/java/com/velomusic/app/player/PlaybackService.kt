@@ -170,16 +170,20 @@ class PlaybackService : MediaSessionService() {
 
     /** Rewrites the one custom button so its icon matches the current song's like state. */
     private fun refreshFavoriteButton() {
-        val s = session ?: return
-        val track = currentTrack()
-        val liked = isFavorite()
-        val button = CommandButton.Builder()
-            .setDisplayName(if (liked) "좋아요 취소" else "좋아요")
-            .setIconResId(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
-            .setSessionCommand(favoriteCommand())
-            .setEnabled(track != null)
-            .build()
-        runCatching { s.setCustomLayout(listOf(button)) }
+        // This runs on every state change, including the moment a song starts; a refused
+        // session command must never be the reason the app closes there.
+        runCatching {
+            val s = session ?: return
+            val track = currentTrack()
+            val liked = isFavorite()
+            val button = CommandButton.Builder()
+                .setDisplayName(if (liked) "좋아요 취소" else "좋아요")
+                .setIconResId(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
+                .setSessionCommand(favoriteCommand())
+                .setEnabled(track != null)
+                .build()
+            s.setCustomLayout(listOf(button))
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

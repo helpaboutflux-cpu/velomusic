@@ -145,19 +145,49 @@ object LyricsRepository {
         return best(if (written.isNotEmpty()) written else answers)
     }
 
-    fun best(candidates: List<Lyrics>): Lyrics? = candidates.maxWithOrNull(
-        compareBy<Lyrics> { rank(it) }.thenBy { it.lines.size }
-    )
+    /**
+     * True when these lines are Korean: at least a few syllables of Hangul.
+     *
+     * A K-pop release is often uploaded to Chinese and Western databases twice: once in
+     * Hangul and once in romanised syllables ("Bunmyeong da anda mideossji"). Both are the
+     * same song, and the romanised file can even carry word timing - but it is not what a
+     * Korean listener wants to read, and translating it produces nonsense on top.
+     */
+    fun hasHangul(lines: List<LyricLine>): Boolean =
+        lines.any { line -> hangul.containsMatchIn(line.text) }
+
+    private val hangul = Regex("[\\uAC00-\\uD7A3]")
 
     /**
-     * 3 = word timing from a lyric file, 2 = line timing, 1 = words without timing (and
-     * the video's own captions, which are a last resort behind a real lyric file), 0 =
-     * speech recognition, which is offered but never chosen by itself.
+     * Drops candidates written in Latin letters when another candidate has real Korean.
+     * A Hangul line-timed file therefore beats a romanised word-timed one. When nothing has
+     * Hangul (an English song, or a Korean song only found romanised) the list is untouched.
+     */
+    fun preferHangul(candidates: List<Lyrics>): List<Lyrics> {
+        if (candidates.size < 2) return candidates
+        val korean = candidates.filter { it.lines.isNotEmpty() && hasHangul(it.lines) }
+        return if (korean.isEmpty()) candidates else korean
+    }
+
+    fun best(candidates: List<Lyrics>): Lyrics? {
+        val pool = preferHangul(candidates)
+        return pool.maxWithOrNull(compareBy<Lyrics> { rank(it) }.thenBy { it.lines.size })
+    }
+
+    /**
+     * 4 = word timing from a lyric file, 3 = line timing from LRCLIB, 2 = line timing from
+     * any other source, 1 = words without timing, 0 = the video's own captions or speech
+     * recognition, which are offered but never chosen by themselves.
+     *
+     * LRCLIB goes ahead of the other line-timed sources: its files are written for the
+     * recording itself, while a line-timed NetEase or KuGou file that has a few more lines
+     * is often a different edit of the song and drifts.
      */
     private fun rank(lyrics: Lyrics): Int = when {
         lyrics.asr -> 0
+        lyrics.hasWordTiming -> 4
         lyrics.source.startsWith("YouTube") -> 1
-        lyrics.hasWordTiming -> 3
+        lyrics.synced && lyrics.source.startsWith("LRCLIB", true) -> 3
         lyrics.synced -> 2
         else -> 1
     }
@@ -315,7 +345,7 @@ object LyricsRepository {
      * of the same quality the one written for a recording of the same length wins.
      */
     private fun fileName(files: List<Lyrics>, want: Long): Lyrics? {
-        val usable = files.filter { it.lines.isNotEmpty() }
+        val usable = preferHangul(files.filter { it.lines.isNotEmpty() })
         if (usable.isEmpty()) return null
         val top = usable.maxOf { rank(it) }
         val same = usable.filter { rank(it) == top }

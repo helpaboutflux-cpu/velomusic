@@ -48,7 +48,12 @@ data class LibraryState(
  */
 class LibraryStore private constructor(private val context: Context) {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * Every write goes through this one lane. Two saves running at the same time used to
+     * race for `library.json.tmp` (one renamed it away under the other), which is how a
+     * whole library could end up empty after a fast burst of likes.
+     */
+    private val writes = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val file = File(context.filesDir, "library.json")
     private val lock = Any()
 
@@ -162,6 +167,11 @@ class LibraryStore private constructor(private val context: Context) {
     }
 
     private fun persist(snapshot: LibraryState) {
+        if (!_state.value.equals(snapshot)) {
+            // A save that is already out of date never rewrites the file: the next one,
+            // queued behind it on the same lane, carries the newer state.
+            return
+        }
         val root = JSONObject().apply {
             put("favorites", JSONArray().apply { snapshot.favorites.forEach { put(it.toJson()) } })
             put("playlists", JSONArray().apply { snapshot.playlists.forEach { put(it.toJson()) } })
@@ -199,9 +209,10 @@ class LibraryStore private constructor(private val context: Context) {
     }
 
     private fun mutate(block: (LibraryState) -> LibraryState) {
-        val next = block(_state.value)
-        _state.value = next
-        scope.launch { persist(next) }
+        val next = synchronized(lock) {
+            block(_state.value).also { _state.value = it }
+        }
+        writes.launch { persist(next) }
     }
 
     /**
@@ -222,7 +233,13 @@ class LibraryStore private constructor(private val context: Context) {
                     artist = artist.ifBlank { track.artist },
                     album = album ?: track.album,
                     thumbnail = thumbnail ?: track.thumbnail,
-                    match = if (track.match != null) listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ") else null
+                    match = if (track.match != null) listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ") else null,
+                    // The spelling this row had before it was localised stays as a second
+                    // search key: YouTube may only know the song by its original name.
+                    alias = track.alias ?: listOf(track.title, track.artist)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                        .takeIf { it.isNotBlank() && it != listOf(title, artist).filter { s -> s.isNotBlank() }.joinToString(" ") }
                 )
             } else {
                 track
@@ -386,6 +403,73 @@ class LibraryStore private constructor(private val context: Context) {
         mutate { st -> st.copy(playlists = st.playlists.filterNot { it.id == playlistId }) }
     }
 
+    /**
+     * Remembers which YouTube playlist a kept playlist came from, so the same playlist is
+     * not offered for saving twice.
+     */
+    fun markSource(playlistId: String, sourceId: String) {
+        if (sourceId.isBlank()) return
+        mutate { st ->
+            st.copy(
+                playlists = st.playlists.map {
+                    if (it.id == playlistId) it.copy(sourceId = sourceId, updatedAt = System.currentTimeMillis())
+                    else it
+                }
+            )
+        }
+    }
+
+    /** Saves a cover chosen from the gallery; null restores the cover drawn from the songs. */
+    fun setPlaylistCover(playlistId: String, cover: String?) {
+        mutate { st ->
+            st.copy(
+                playlists = st.playlists.map {
+                    if (it.id == playlistId) {
+                        it.copy(cover = cover?.takeIf { path -> path.isNotBlank() }, updatedAt = System.currentTimeMillis())
+                    } else it
+                }
+            )
+        }
+    }
+
+    /** Adds several songs at once (a whole curation playlist, or a multi-selection). */
+    fun addTracksToPlaylist(playlistId: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        mutate { st ->
+            st.copy(
+                playlists = st.playlists.map { p ->
+                    if (p.id != playlistId) p
+                    else {
+                        val known = p.tracks.mapTo(HashSet()) { it.id }
+                        val added = tracks.filter { it.id.isNotBlank() && known.add(it.id) }
+                        if (added.isEmpty()) p else p.copy(tracks = p.tracks + added, updatedAt = System.currentTimeMillis())
+                    }
+                }
+            )
+        }
+    }
+
+    /** Drops several songs from one playlist (the multi-selection delete). */
+    fun removeTracksFromPlaylist(playlistId: String, trackIds: Set<String>) {
+        if (trackIds.isEmpty()) return
+        mutate { st ->
+            st.copy(
+                playlists = st.playlists.map { p ->
+                    if (p.id != playlistId) p
+                    else p.copy(tracks = p.tracks.filterNot { it.id in trackIds }, updatedAt = System.currentTimeMillis())
+                }
+            )
+        }
+    }
+
+    /**
+     * The songs that are in both a playlist and the library's own order: moving a
+     * selection to another playlist keeps the order they had on screen.
+     */
+    fun tracksOf(playlistId: String, ids: Set<String>): List<Track> =
+        _state.value.playlists.firstOrNull { it.id == playlistId }
+            ?.tracks?.filter { it.id in ids }.orEmpty()
+
     fun renamePlaylist(playlistId: String, name: String) {
         val clean = name.trim()
         if (clean.isEmpty()) return
@@ -512,11 +596,37 @@ class LibraryStore private constructor(private val context: Context) {
 
     /** Replaces the whole library with a merged snapshot (used by the LK sync). */
     fun replaceAll(next: LibraryState) {
-        _state.value = next
-        scope.launch { persist(next) }
+        synchronized(lock) { _state.value = next }
+        writes.launch { persist(next) }
     }
 
     fun clearListening() = mutate { it.copy(playEvents = emptyList()) }
+
+    // ---- data reset ------------------------------------------------------
+
+    /**
+     * Clears what the listener has heard and loved: the play history (the short list and
+     * every counted listen behind the statistics) and the liked songs. Playlists, offline
+     * saves and settings are left alone.
+     */
+    fun clearHistoryAndLikes() = mutate { st ->
+        st.copy(
+            favorites = emptyList(),
+            recent = emptyList(),
+            playEvents = emptyList(),
+            likedTimes = emptyMap(),
+            hiddenLikes = emptySet()
+        )
+    }
+
+    /**
+     * Empties the whole library: likes, history, playlists, offline downloads, follows and
+     * the lyric nudges. The caller deletes the downloaded files themselves (they are on
+     * disk, not in this file).
+     */
+    fun clearAllData() = mutate {
+        LibraryState()
+    }
 
     // ---- lyric sync ------------------------------------------------------
 

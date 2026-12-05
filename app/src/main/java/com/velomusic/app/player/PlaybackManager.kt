@@ -97,6 +97,12 @@ object PlaybackManager {
     /** Items already nudged once because a player sat in BUFFERING with nothing to play. */
     private val unstickTried = HashSet<String>()
     private var bufferingSince = 0L
+    /** When the listener last moved the playhead, and the position waiting for READY. */
+    @Volatile private var lastSeekAt = 0L
+    @Volatile private var pendingSeekMs: Long? = null
+
+    /** A seek's own re-buffer is not a stalled stream. */
+    private const val SEEK_GRACE_MS = 4_500L
 
     val isConnected: Boolean get() = controller != null
 
@@ -135,7 +141,9 @@ object PlaybackManager {
         watchdog = scope.launch {
             while (true) {
                 delay(2000)
-                checkBuffering()
+                // A watchdog that throws would close the app from a background coroutine;
+                // it reads a player that may be released at any moment.
+                runCatching { checkBuffering() }
             }
         }
     }
@@ -167,7 +175,7 @@ object PlaybackManager {
                 // The library file is rewritten on every save, so the count is flushed
                 // every ten seconds (and as soon as playback pauses).
                 if (pending > 0L && (pending >= 10_000L || !playing)) {
-                    appContext?.let { LibraryStore.get(it).addListened(pending) }
+                    runCatching { appContext?.let { LibraryStore.get(it).addListened(pending) } }
                     pending = 0L
                 }
             }
@@ -179,6 +187,14 @@ object PlaybackManager {
         val now = android.os.SystemClock.elapsedRealtime()
         if (c.playbackState != Player.STATE_BUFFERING) {
             bufferingSince = 0L
+            return
+        }
+        // A seek made by the listener (a lyric line, the progress bar) starts a short
+        // re-buffer of its own. Counting that as a stall made the watchdog throw the item
+        // away and re-prepare it in the middle of the song, which sounded like the audio
+        // stopping and starting again.
+        if (now - lastSeekAt < SEEK_GRACE_MS) {
+            bufferingSince = now
             return
         }
         if (bufferingSince == 0L) {
@@ -448,6 +464,10 @@ object PlaybackManager {
         /** The screen the song was started from, for the statistics. */
         source: ListenSource = ListenSource.Other
     ) {
+        // One tap starts a whole chain - a queue plan, media items, the controller, the
+        // artwork, the recommendations - and any one of them refusing used to close the
+        // app from the click itself. The tap now reports what failed instead.
+        runCatching {
         val plan = QueuePlan.of(list, startIndex)
         val track = plan.startTrack ?: return
         currentSource = source
@@ -489,7 +509,14 @@ object PlaybackManager {
             }
         }
         prefetchAround(plan.queue, plan.startIndex)
-        if (radio && plan.playerStartIndex >= 0) startRadio(track, plan.startIndex) else maybeAutoRadio()
+            if (radio && plan.playerStartIndex >= 0) startRadio(track, plan.startIndex) else maybeAutoRadio()
+        }.onFailure { error ->
+            _state.value = _state.value.copy(
+                buffering = false,
+                playing = false,
+                error = "재생을 시작하지 못했습니다: ${error.message ?: error.javaClass.simpleName}"
+            )
+        }
     }
 
     /**
@@ -505,7 +532,7 @@ object PlaybackManager {
         radioAsked.add(track.id)
         radioJob?.cancel()
         radioJob = scope.launch {
-            val items = runCatching { Radio.related(track) }.getOrDefault(emptyList())
+            val items = runCatching { Radio.related(track, taste = autoPlayTaste()) }.getOrDefault(emptyList())
             if (items.isEmpty()) return@launch
             val st = _state.value
             if (st.current?.id != track.id) return@launch
@@ -550,7 +577,7 @@ object PlaybackManager {
         if (!radioAsked.add(track.id)) return
         radioJob?.cancel()
         radioJob = scope.launch {
-            val items = runCatching { Radio.related(track) }.getOrDefault(emptyList())
+            val items = runCatching { Radio.related(track, taste = autoPlayTaste()) }.getOrDefault(emptyList())
             if (items.isNotEmpty()) {
                 appendQueue(items)
                 val now = _state.value
@@ -690,7 +717,26 @@ object PlaybackManager {
     }
 
     fun seekToPosition(ms: Long) {
-        withController { it.seekTo(ms.coerceAtLeast(0)) }
+        val target = ms.coerceAtLeast(0L)
+        lastSeekAt = android.os.SystemClock.elapsedRealtime()
+        withController { c ->
+            // A seek only moves the playhead: it never calls play() or pause(), so a tap on
+            // the words of a song that is still starting cannot stop it. While the item is
+            // not prepared yet (no media item, unknown length) the position is kept and
+            // applied as soon as the player is READY.
+            val count = runCatching { c.mediaItemCount }.getOrDefault(0)
+            if (count <= 0) {
+                pendingSeekMs = target
+                return@withController
+            }
+            guarded("그 위치로 이동하지 못했습니다") {
+                val duration = runCatching { c.duration }.getOrDefault(C.TIME_UNSET)
+                val limit = if (duration > 0 && duration != C.TIME_UNSET) {
+                    (duration - 400L).coerceAtLeast(0L)
+                } else target
+                c.seekTo(target.coerceAtMost(limit))
+            }
+        }
     }
 
     fun cycleRepeat() {
@@ -919,27 +965,39 @@ object PlaybackManager {
         }
         // Never hand the media session a list-sized still: One UI stretches the
         // notification background from this image, and a 60px `w60` thumbnail looks
-        // broken there. The sharp url and, when already downloaded, the bitmap itself go
-        // into the metadata.
+        // broken there. The sharp url and, when already downloaded and small enough, the
+        // bitmap itself go into the metadata. A cover over the binder limit is dropped
+        // (the url stays): a large byte array in a session call is a
+        // TransactionTooLargeException, which is exactly the intermittent crash that used
+        // to hit the app a moment after a song started.
         val highRes = ArtworkCache.highRes(track.thumbnail)
-        val artworkBytes = ArtworkCache.peek(track.thumbnail)
-        val metadata = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.artist)
-            .setAlbumTitle(track.album)
-            // Everything the app needs to reconstruct this row after a restart, so a fresh
-            // controller can show the real current song instead of the last one on screen.
-            .setExtras(PlaybackRestore.extrasOf(track))
-            .setDurationMs(if (track.durationSec > 0) track.durationSec * 1000 else null)
-            .setArtworkUri(highRes?.let { Uri.parse(it) } ?: track.thumbnail?.let { Uri.parse(it) })
-            .apply {
-                if (artworkBytes != null) {
-                    setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        val artworkBytes = ArtworkCache.sessionArtwork(track.thumbnail)
+        val metadata = runCatching {
+            MediaMetadata.Builder()
+                .setTitle(track.title)
+                .setArtist(track.artist)
+                .setAlbumTitle(track.album)
+                // Everything the app needs to reconstruct this row after a restart, so a fresh
+                // controller can show the real current song instead of the last one on screen.
+                .setExtras(PlaybackRestore.extrasOf(track))
+                .setDurationMs(if (track.durationSec > 0) track.durationSec * 1000 else null)
+                .setArtworkUri(highRes?.let { Uri.parse(it) } ?: track.thumbnail?.let { Uri.parse(it) })
+                .apply {
+                    if (artworkBytes != null) {
+                        setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    }
                 }
-            }
-            .setIsPlayable(true)
-            .setIsBrowsable(false)
-            .build()
+                .setIsPlayable(true)
+                .setIsBrowsable(false)
+                .build()
+        }.getOrElse {
+            // A metadata that cannot be built must not take the play command with it: the
+            // title and the stream url are enough to play.
+            MediaMetadata.Builder()
+                .setTitle(track.title)
+                .setArtist(track.artist)
+                .build()
+        }
         return MediaItem.Builder()
             .setMediaId(track.id)
             .setUri(uri)
@@ -970,6 +1028,12 @@ object PlaybackManager {
      * already queued and the last played ones are excluded, so the queue grows without
      * repeats and the music continues without a gap.
      */
+    /** Whether the songs after this one may lean on the listener's own history. */
+    private fun autoPlayTaste(): Boolean {
+        val ctx = appContext ?: return true
+        return runCatching { com.velomusic.app.data.SettingsStore.get(ctx).autoPlayTaste.value }.getOrDefault(true)
+    }
+
     private fun maybeRefill() {
         val st = _state.value
         if (st.videoMode) return
@@ -980,7 +1044,7 @@ object PlaybackManager {
             val recent = runCatching {
                 LibraryStore.get(ctx).state.value.recent.take(20).mapTo(HashSet()) { it.id }
             }.getOrDefault(emptySet())
-            val more = runCatching { Radio.extend(st.current, _state.value.queue, recent, 10) }
+            val more = runCatching { Radio.extend(st.current, _state.value.queue, recent, 10, taste = autoPlayTaste()) }
                 .getOrDefault(emptyList())
             if (more.isNotEmpty()) {
                 appendQueue(more)
@@ -1011,10 +1075,17 @@ object PlaybackManager {
 
     private val uiListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
-            refresh(player)
+            // A listener on the player must never be the reason the app closes: one rejected
+            // command or a released player would otherwise surface as a crash at the moment
+            // a song starts.
+            runCatching { refresh(player) }
             if (player.playbackState == Player.STATE_READY) {
                 // A fresh, working stream: allow one retry again for this item later.
                 player.currentMediaItem?.mediaId?.let { retried.remove(it) }
+                pendingSeekMs?.let { target ->
+                    pendingSeekMs = null
+                    runCatching { player.seekTo(target) }
+                }
             }
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                 val item = player.currentMediaItem

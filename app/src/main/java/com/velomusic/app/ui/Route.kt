@@ -36,6 +36,9 @@ sealed interface Route {
     /** The artist shelf: followed artists and the ones listened to most. */
     data object Artists : Route
 
+    /** Every playlist of this app on one page, with the key that makes a new one. */
+    data object Playlists : Route
+
     /** The full list behind a home row: "quick" or "curated". */
     data class BrowseList(val which: String) : Route
 

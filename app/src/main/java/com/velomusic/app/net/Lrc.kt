@@ -43,6 +43,84 @@ data class Lyrics(
  * per-word times the player sweeps word by word, otherwise it estimates a smooth sweep
  * from the character layout between line timestamps.
  */
+/**
+ * KuGou's `krc` lyric file: the same words as an LRC, with a timestamp per syllable.
+ *
+ * The download endpoint hands the file back base64-encoded; the bytes are the four ASCII
+ * letters `krc1` followed by a zlib stream that has been XOR-ed with a fixed 16-byte key.
+ * Inside, a line is `[start,duration]<offset,duration,0>word` repeated, offset counted from
+ * the line's own start. A file that only carries plain `[mm:ss.xx]` lines is read by the
+ * ordinary LRC parser instead, so one entry point covers both shapes.
+ */
+object Krc {
+
+    private val key = intArrayOf(
+        0x40, 0x47, 0x61, 0x77, 0x5e, 0x32, 0x74, 0x47,
+        0x51, 0x36, 0x31, 0x2d, 0xce, 0xd2, 0x6e, 0x69
+    )
+
+    private val lineTag = Regex("^\\[(\\d+),(\\d+)](.*)$")
+    private val wordTag = Regex("<(\\d+),(\\d+),\\d+>([^<]*)")
+
+    /** The UTF-8 text inside a downloaded krc file, or null when it is not one. */
+    fun decode(raw: ByteArray): String? = runCatching {
+        if (raw.size < 12) return null
+        if (String(raw, 0, 4, Charsets.US_ASCII) != "krc1") return null
+        val body = ByteArray(raw.size - 4)
+        for (i in 4 until raw.size) {
+            body[i - 4] = (raw[i].toInt() xor key[(i - 4) % key.size]).toByte()
+        }
+        java.util.zip.InflaterInputStream(java.io.ByteArrayInputStream(body)).use {
+            it.readBytes().toString(Charsets.UTF_8)
+        }
+    }.getOrNull()
+
+    /** The lines of a decoded krc file, with word timing where it has any. */
+    fun parse(text: String): List<LyricLine> {
+        val out = ArrayList<LyricLine>()
+        val plain = StringBuilder()
+        for (raw in text.split('\n')) {
+            val line = raw.trim('\r', ' ', '\uFEFF')
+            if (line.isEmpty()) continue
+            val match = lineTag.find(line)
+            if (match == null) {
+                plain.append(line).append('\n')
+                continue
+            }
+            val start = match.groupValues[1].toLongOrNull() ?: continue
+            val duration = match.groupValues[2].toLongOrNull() ?: 0L
+            val body = match.groupValues[3]
+            if (body.contains("[language:") || body.startsWith("[id:")) continue
+            val words = wordTag.findAll(body).mapNotNull { word ->
+                val offset = word.groupValues[1].toLongOrNull() ?: return@mapNotNull null
+                val length = word.groupValues[2].toLongOrNull() ?: 0L
+                val text = word.groupValues[3].trim()
+                if (text.isEmpty()) null else LyricWord(text, start + offset, start + offset + length)
+            }.toList()
+            when {
+                words.size >= 2 -> out.add(
+                    LyricLine(
+                        startMs = start,
+                        endMs = start + duration,
+                        text = words.joinToString(" ") { it.text },
+                        words = words
+                    )
+                )
+                body.isNotBlank() && !words.any { it.text.isNotBlank() } -> {
+                    val clean = body.replace(wordTag, " ").trim()
+                    // A Chinese translation line wears a different brace pair; it is kept
+                    // as the line's text only when no Korean/English line came with it.
+                    if (clean.isNotEmpty()) out.add(LyricLine(start, start + duration, clean))
+                }
+                words.size == 1 -> out.add(LyricLine(start, start + duration, words[0].text, words))
+            }
+        }
+        if (out.isEmpty()) return Lrc.parse(text)
+        val extra = if (plain.isNotBlank()) Lrc.parse(plain.toString()) else emptyList()
+        return (out + extra).distinctBy { it.startMs }.sortedBy { it.startMs }
+    }
+}
+
 object Lrc {
 
     /** `[mm:ss]`, `[mm:ss.x]`, `[mm:ss.xx]` and `[mm:ss.xxx]`, plus the `mm:ss:xx` variant. */

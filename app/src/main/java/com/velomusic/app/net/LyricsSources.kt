@@ -58,31 +58,58 @@ object LyricsSources {
         val want = LyricsAlign.normalize(track.title)
         for ((title, artist) in candidates) {
             if (title.isBlank()) continue
-            val query = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
-            val songs = kugouSearch(query)
-            for (song in songs.take(4)) {
-                if (song.hash.isBlank()) continue
-                val lyricHit = kugouLyricCandidates(query, song, want, track.durationSec) ?: continue
-                val text = kugouDownload(lyricHit) ?: continue
-                val lines = Lrc.parse(text)
-                if (lines.size >= 3) {
-                    return Lyrics(
-                        lines = lines,
-                        source = "Kugou",
-                        synced = true,
-                        confidence = if (lyricHit.official) 0.68f else 0.55f,
-                        sourceDurationMs = lyricHit.durationMs
-                    )
+            val queries = LinkedHashSet<String>()
+            listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ").let { queries.add(it) }
+            // A Korean title finds nothing in KuGou's mostly Chinese/Western catalogue, so
+            // the bare title and the English spelling of the same row are asked too.
+            queries.add(title)
+            for (query in queries) {
+                val songs = kugouSearch(query)
+                for (song in songs.take(6)) {
+                    if (song.hash.isBlank()) continue
+                    val lyricHit = kugouLyricCandidates(query, song, want, track.durationSec) ?: continue
+                    // The word-timed file first: the same song with syllable timing is what
+                    // the lyrics page can sweep, the plain LRC is only the fallback.
+                    val krc = kugouDownloadRaw(lyricHit, "krc")?.let { Krc.decode(it) }
+                    val fromKrc = krc?.let { Krc.parse(it) }.orEmpty()
+                    if (fromKrc.size >= 3) {
+                        return Lyrics(
+                            lines = fromKrc,
+                            source = "Kugou",
+                            synced = true,
+                            confidence = if (lyricHit.official) 0.72f else 0.58f,
+                            sourceDurationMs = lyricHit.durationMs
+                        )
+                    }
+                    val text = kugouDownloadRaw(lyricHit, "lrc")?.let { String(it, Charsets.UTF_8) } ?: continue
+                    val lines = Lrc.parse(text)
+                    if (lines.size >= 3) {
+                        return Lyrics(
+                            lines = lines,
+                            source = "Kugou",
+                            synced = true,
+                            confidence = if (lyricHit.official) 0.68f else 0.55f,
+                            sourceDurationMs = lyricHit.durationMs
+                        )
+                    }
                 }
             }
         }
         return null
     }
 
+    /**
+     * KuGou's public song search.
+     *
+     * `mobilecdn.kugou.com` answers over plain HTTP only, and Android has refused
+     * cleartext traffic since API 28 - which is why KuGou never had a single line for any
+     * song in this app. The same search is served over HTTPS by `mobileservice.kugou.com`,
+     * with the same `data.info[]` answer.
+     */
     private fun kugouSearch(query: String): List<KugouSong> {
         return try {
-            val url = "http://mobilecdn.kugou.com/api/v3/search/song?format=json" +
-                "&keyword=" + URLEncoder.encode(query, "UTF-8") + "&page=1&pagesize=5"
+            val url = "https://mobileservice.kugou.com/api/v3/search/song?format=json" +
+                "&keyword=" + URLEncoder.encode(query, "UTF-8") + "&page=1&pagesize=8"
             val text = Http.get(url, mapOf("Accept" to "application/json"), userAgent = UA).use { resp ->
                 if (!resp.isSuccessful) "" else resp.body?.string().orEmpty()
             }
@@ -176,17 +203,25 @@ object LyricsSources {
         }
     }
 
-    private fun kugouDownload(hit: KugouHit): String? {
+    private fun kugouDownloadRaw(hit: KugouHit, fmt: String): ByteArray? {
         return try {
             val url = "https://lyrics.kugou.com/download?ver=1&client=pc" +
-                "&id=" + hit.id + "&accesskey=" + hit.accessKey + "&fmt=lrc&charset=utf8"
+                "&id=" + hit.id + "&accesskey=" + hit.accessKey + "&fmt=$fmt&charset=utf8"
             val text = Http.get(url, mapOf("Accept" to "application/json"), userAgent = UA).use { resp ->
                 if (!resp.isSuccessful) "" else resp.body?.string().orEmpty()
             }
-            decodeDownload(text)
+            decodeBytes(text)
         } catch (t: Throwable) {
             null
         }
+    }
+
+    /** The download endpoint answers `content` as base64 of the file itself. */
+    fun decodeBytes(text: String): ByteArray? {
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        val content = root.optString("content")
+        if (content.isBlank()) return null
+        return runCatching { java.util.Base64.getDecoder().decode(content) }.getOrNull()
     }
 
     /** The download endpoint answers `content` as base64 of the LRC text. */

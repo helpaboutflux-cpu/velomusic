@@ -277,6 +277,21 @@ object VeloSync {
         _state.value = SyncState(signedIn = false, lastAt = lastAt)
     }
 
+    /**
+     * Runs right after the listener erased the library.
+     *
+     * The account's copy is written as an empty document at once. The sync unions what
+     * this device and the account hold, so without this write the very next sync would read
+     * the account's old copy and put every erased like and listen back on the screen. A
+     * different device that still holds the old rows publishes them again on its own next
+     * sync; that is that device's own library, which this wipe cannot reach.
+     */
+    fun afterWipe(lib: LibraryStore) {
+        if (!LkAuth.isSignedIn) return
+        val payload = SyncMerge.toPayload(lib.state.value, null, deviceName)
+        scope.launch { runCatching { LkAuth.putState(payload) } }
+    }
+
     /** A manual "지금 동기화" from the account card. */
     fun syncNow() {
         val lib = store ?: return

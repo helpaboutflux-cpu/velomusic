@@ -25,13 +25,22 @@ import com.velomusic.app.data.Track
  */
 object Radio {
 
-    /** Music only: no YouTube related videos, only songs. */
-    suspend fun related(track: Track, limit: Int = 20): List<Track> {
+    /**
+     * Music only: no YouTube related videos, only songs.
+     *
+     * The song that was tapped leads. Its YouTube Music radio is the first answer, the same
+     * artist's other songs fill the rest. Nothing from the listener's own library is mixed
+     * in here: a queue that started with one song used to drift into the chart and into the
+     * artists this account plays most, which is why every seed sounded like the same two
+     * songs. When [taste] is on, the profile only re-orders candidates that already belong
+     * to this seed, and never adds one.
+     */
+    suspend fun related(track: Track, limit: Int = 20, taste: Boolean = true): List<Track> {
         if (track.isLocal || track.id.isBlank()) return emptyList()
 
         val music = runCatching { InnerTube.musicRelated(track.id) }.getOrDefault(emptyList())
         val out = LinkedHashSet<Track>(RadioFilter.filter(music, track, limit))
-        if (out.size >= limit) return rank(TasteCenter.profile.value, out.toList())
+        if (out.size >= limit) return if (taste) rank(TasteCenter.profile.value, out.toList()) else out.toList()
 
         // The same artist's popular songs. The catalogue row is matched to a playable
         // official audio stream before it goes into the queue, so it plays like the rest.
@@ -40,15 +49,16 @@ object Radio {
             val sameArtist = runCatching { ITunes.search(artist, 20) }.getOrDefault(emptyList())
             fill(out, sameArtist, track, limit)
         }
-        if (out.size >= limit) return out.toList()
-
-        // A wider net in the same neighbourhood: the Korean chart the home screen uses.
-        val chart = runCatching { ITunes.topSongs(50) }.getOrDefault(emptyList())
-        fill(out, chart, track, limit)
-        // What the listener already likes comes forward; the recommendation engine's own
-        // order still carries most of the weight, so a queue never becomes the same ten
-        // favourite songs.
-        return rank(TasteCenter.profile.value, out.toList())
+        // Only when the seed itself has almost nothing to offer (a very new or very small
+        // release) does the search around its own name fill the queue; the chart is never
+        // used as filler.
+        if (out.size < 3) {
+            val nearby = runCatching {
+                InnerTube.musicSearch("$artist ${track.title}".trim(), InnerTube.SONGS)
+            }.getOrDefault(emptyList())
+            fill(out, nearby, track, limit)
+        }
+        return if (taste) rank(TasteCenter.profile.value, out.toList()) else out.toList()
     }
 
     /**
@@ -74,21 +84,22 @@ object Radio {
     /**
      * More songs for a radio queue that is running out.
      *
-     * The seed is the song that is playing; around it the recommendation engine's related
-     * songs, the same artist, the artists the taste profile likes most and the Korean chart
-     * are mixed. Every candidate must be an official recording (a stage, a fancam or a
-     * compilation is filtered out), must not be in the queue already, must not have been
-     * played in the last few songs, and must not be the seed itself.
+     * The seed is the song that is playing, and every candidate has to come from it: its
+     * radio, its artist, or a search around its own name when those two are thin. The
+     * artists this account plays most and the Korean chart used to be mixed in here, which
+     * is what pushed "체포하겠어" and "NEON" behind a 1999 ballad. With [taste] on, the
+     * listener's profile only decides the order of what the seed already produced.
      */
     suspend fun extend(
         current: Track?,
         queue: List<Track>,
         recentIds: Set<String> = emptySet(),
-        limit: Int = 10
+        limit: Int = 10,
+        taste: Boolean = true
     ): List<Track> {
         val seed = current ?: queue.lastOrNull() ?: return emptyList()
         if (seed.isLocal || seed.id.isBlank()) return emptyList()
-        val profile = TasteCenter.profile.value
+        val profile = if (taste) TasteCenter.profile.value else null
 
         val candidates = ArrayList<Track>()
         candidates += runCatching { InnerTube.musicRelated(seed.id) }.getOrDefault(emptyList())
@@ -96,14 +107,11 @@ object Radio {
         if (artist.length >= 2) {
             candidates += runCatching { ITunes.artistSongs(artist, 12) }.getOrDefault(emptyList())
         }
-        // The artists the listener actually spends time on, so a radio queue drifts toward
-        // the taste of this account and not only toward one seed song.
-        profile?.topArtists(3)?.forEach { (name, _) ->
-            if (name.length >= 2 && !TasteProfile.normalize(name).contains(TasteProfile.normalize(artist))) {
-                candidates += runCatching { ITunes.artistSongs(name, 4) }.getOrDefault(emptyList())
-            }
+        if (candidates.size < 6) {
+            candidates += runCatching {
+                InnerTube.musicSearch("$artist ${seed.title}".trim(), InnerTube.SONGS)
+            }.getOrDefault(emptyList())
         }
-        candidates += runCatching { ITunes.topSongs(30) }.getOrDefault(emptyList())
 
         val queueIds = queue.mapTo(HashSet()) { it.id }
         val out = ArrayList<Track>()

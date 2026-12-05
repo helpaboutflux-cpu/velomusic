@@ -81,7 +81,9 @@ fun ArtistScreen(
     val palette = rememberArtworkPalette(art)
     var allSongs by remember(name) { mutableStateOf(false) }
     val following = library.follows(page?.name ?: name)
-    val songs = page?.songs.orEmpty()
+    // One row per song: a catalogue answer can repeat the same recording (a deluxe edition,
+    // two stores), and a LazyColumn with two equal keys closes the app on the next frame.
+    val songs = page?.songs.orEmpty().distinctBy { it.id }
 
     Box(Modifier.fillMaxSize().background(Velo.Bg).blockTaps()) {
         // ---- one colour field over the entire page ----------------------------
@@ -235,7 +237,7 @@ fun ArtistScreen(
                     }
                 }
                 val shown = if (allSongs) songs else songs.take(12)
-                items(shown.withIndex().toList(), key = { "song-" + it.value.id }) { entry ->
+                items(shown.withIndex().toList(), key = { "song-" + it.value.id + "-" + it.index }) { entry ->
                     val index = entry.index
                     val track = entry.value
                     Row(
@@ -245,9 +247,13 @@ fun ArtistScreen(
                             .clip(RoundedCornerShape(15.dp))
                             .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.14f else 0.52f))
                             .clickable {
-                                val start = songs.indexOf(track).coerceAtLeast(0)
-                                if (track.id == player.current?.id && !player.playing) PlaybackManager.toggle()
-                                else onPlay(songs, start)
+                                // The tapped row's own place in the list, never a lookup that
+                                // could answer -1 when the page changed under the finger.
+                                val start = index.coerceIn(0, (songs.size - 1).coerceAtLeast(0))
+                                runCatching {
+                                    if (track.id == player.current?.id && !player.playing) PlaybackManager.toggle()
+                                    else onPlay(songs, start)
+                                }.onFailure { PlaybackManager.setNotice("재생을 시작하지 못했습니다") }
                             }
                             .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically

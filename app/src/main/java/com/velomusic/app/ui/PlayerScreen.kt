@@ -1431,11 +1431,19 @@ object LyricsSpec {
     const val SCROLL_HOLD_MS = 3_000L
     /** Words light up a touch early so the beat and the ink land together. */
     const val WORD_LEAD_MS = 120L
+    /** Room kept at the right edge for the 1.06x emphasis, so no letter is ever cut. */
+    const val EMPHASIS_WIDTH_FRACTION = 0.93f
 }
 
 /**
  * One lyric line with its optional translation. The active line is full-strength ink; every
  * other line is dimmed and softly blurred.
+ *
+ * The emphasis is a GPU-layer scale, not a font-size animation: changing the font size every
+ * frame re-measured and re-wrapped the whole line sixty times a second, which is what made
+ * the words drop frames while the song played. The text is laid out once at its normal size,
+ * the right edge keeps [LyricsSpec.EMPHASIS_RESERVE_DP] of room so the grown line can never
+ * be cut off, and the layer is scaled from the left middle.
  */
 @Composable
 private fun LyricText(
@@ -1445,20 +1453,33 @@ private fun LyricText(
     alpha: Float,
     onClick: () -> Unit,
     annotated: AnnotatedString? = null,
-    fontScale: Float = 1f
+    scale: Float = 1f
 ) {
     val ink = Velo.PlayerInk
+    val emphasis by animateFloatAsState(
+        targetValue = scale,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+        label = "lyricScale"
+    )
     Column(
         Modifier
             .fillMaxWidth()
+            .clipToBounds()
             .clickable(onClick = onClick)
+            .fillMaxWidth(LyricsSpec.EMPHASIS_WIDTH_FRACTION)
+            .graphicsLayer {
+                scaleX = emphasis
+                scaleY = emphasis
+                transformOrigin = TransformOrigin(0f, 0.5f)
+                clip = false
+            }
             .padding(vertical = if (active) 9.dp else 8.dp)
     ) {
         Text(
             annotated ?: AnnotatedString(text),
             style = MaterialTheme.typography.headlineMedium.copy(
-                fontSize = (LyricsSpec.FONT_SP * fontScale).sp,
-                lineHeight = (LyricsSpec.LINE_HEIGHT_SP * fontScale).sp,
+                fontSize = LyricsSpec.FONT_SP.sp,
+                lineHeight = LyricsSpec.LINE_HEIGHT_SP.sp,
                 letterSpacing = (-0.7).sp,
                 shadow = if (active && Velo.isDark) {
                     Shadow(color = ink.copy(alpha = 0.22f), blurRadius = 18f)
@@ -1603,7 +1624,7 @@ private fun SyncedLyrics(
                         annotated = if (isActive && Lrc.usesWordSweep(line)) {
                             buildSweep(line, positionMs)
                         } else null,
-                        fontScale = scale
+                        scale = scale
                     )
                 }
             }

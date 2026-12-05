@@ -71,6 +71,20 @@ class SettingsStore private constructor(context: Context) {
     /** Optional relay base for the YouTube Music endpoints (empty means direct). */
     val musicProxy: StateFlow<String> = _proxy.asStateFlow()
 
+    private val _autoPlayTaste = MutableStateFlow(prefs.getBoolean("autoplay_taste", true))
+    /**
+     * Whether the songs picked after this one may lean toward what the listener already
+     * plays. Off means the queue follows only the song that is playing - no favourites, no
+     * "most played", no chart - which is what someone who keeps hearing the same two songs
+     * behind every seed wants.
+     */
+    val autoPlayTaste: StateFlow<Boolean> = _autoPlayTaste.asStateFlow()
+
+    fun setAutoPlayTaste(enabled: Boolean) {
+        prefs.edit().putBoolean("autoplay_taste", enabled).apply()
+        _autoPlayTaste.value = enabled
+    }
+
     fun setTheme(mode: ThemeMode) {
         prefs.edit().putString("theme", mode.name).apply()
         _theme.value = mode

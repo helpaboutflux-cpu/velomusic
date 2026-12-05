@@ -139,7 +139,19 @@ fun SettingsScreen(
 
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
+                SettingGroup(title = "데이터 관리", hint = "지운 내용은 되돌릴 수 없습니다") {
+                    DataSection()
+                }
+            }
+        }
+
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                 SettingGroup(title = "재생") {
+                    AutoPlaySection()
+                    Spacer(Modifier.height(14.dp))
+                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+                    Spacer(Modifier.height(14.dp))
                     CacheRow()
                 }
             }

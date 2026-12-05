@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.velomusic.app.data.LibraryStore
+import com.velomusic.app.data.VeloSync
 import com.velomusic.app.data.MusicSearch
 import com.velomusic.app.data.SecurePrefs
 import com.velomusic.app.data.SettingsStore
@@ -646,6 +649,162 @@ fun CacheRow(modifier: Modifier = Modifier) {
                 }
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         )
+    }
+}
+
+/**
+ * Clearing what the listener has saved.
+ *
+ * Two levels, both behind a two-tap confirmation so a stray finger can never empty the
+ * library: the history and the likes (what feeds the statistics and the recommendations),
+ * or everything - playlists included and the downloaded files on the card. Clearing also
+ * rewrites the copy on the LK account straight away, so the next sync cannot quietly bring
+ * the erased rows back.
+ */
+@Composable
+fun DataSection(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val store = remember { LibraryStore.get(context) }
+    val library by store.state.collectAsStateWithLifecycle()
+    var confirmHistory by remember { mutableStateOf(false) }
+    var confirmAll by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf<String?>(null) }
+
+    Column(modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("재생 기록·좋아요 지우기", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+                Text(
+                    "최근 기록 ${library.recent.size}건 · 좋아요 ${library.favorites.size}곡 · 통계 기록 ${library.playEvents.size}건",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Velo.Muted2,
+                    maxLines = 2
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                if (confirmHistory) "한 번 더 누르면 지웁니다" else "지우기",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (confirmHistory) Velo.Danger else Velo.Text,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Velo.Surface2)
+                    .clickable {
+                        if (confirmHistory) {
+                            store.clearHistoryAndLikes()
+                            VeloSync.afterWipe(store)
+                            done = "재생 기록과 좋아요를 지웠습니다"
+                            confirmHistory = false
+                        } else {
+                            confirmHistory = true
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("보관함 전체 초기화", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+                Text(
+                    "재생목록 ${library.playlists.size}개와 오프라인 저장 ${library.downloads.size}곡까지 모두 지웁니다",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Velo.Muted2,
+                    maxLines = 2
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                if (confirmAll) "정말 모두 지울까요?" else "초기화",
+                style = MaterialTheme.typography.labelLarge,
+                color = Velo.Danger,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (confirmAll) Velo.Danger.copy(alpha = 0.16f) else Velo.Surface2)
+                    .clickable {
+                        if (confirmAll) {
+                            // The downloaded files live on the card, not in the library
+                            // file: they are removed first, then the records themselves.
+                            library.downloads.forEach { record ->
+                                runCatching { java.io.File(record.path).delete() }
+                            }
+                            runCatching {
+                                java.io.File(context.filesDir, "covers").listFiles()?.forEach { it.delete() }
+                            }
+                            store.clearAllData()
+                            VeloSync.afterWipe(store)
+                            done = "보관함을 초기화했습니다"
+                            confirmAll = false
+                        } else {
+                            confirmAll = true
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
+        done?.let { message ->
+            Spacer(Modifier.height(8.dp))
+            Text(message, style = MaterialTheme.typography.labelMedium, color = Velo.Teal)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "지운 내용은 되돌릴 수 없습니다. 유튜브 계정에 연결돼 있으면 계정의 사본도 함께 비웁니다.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.Muted2
+        )
+    }
+}
+
+/**
+ * What may play after the song on screen.
+ *
+ * On (the default), the songs the seed produces are ordered with a gentle nod to what this
+ * listener already plays. Off, the queue follows only the song that is playing: no
+ * favourites list, no "most played", no chart - the answer for someone who kept hearing the
+ * same two songs behind every seed.
+ */
+@Composable
+fun AutoPlaySection(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val taste by settings.autoPlayTaste.collectAsStateWithLifecycle()
+
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("자동 재생에 내 취향 반영", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+            Text(
+                if (taste) {
+                    "지금 곡의 관련 곡 안에서만 좋아하는 스타일에 약간 가산합니다. 끄면 지금 곡의 관련 곡만 순서대로 재생합니다."
+                } else {
+                    "지금 곡의 관련 곡만 다음 대기열에 넣습니다. 자주 듣는 곡·좋아요·차트는 섞이지 않습니다."
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.Muted2,
+                maxLines = 3
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .width(52.dp)
+                .height(30.dp)
+                .clip(CircleShape)
+                .background(if (taste) Velo.Text else Velo.Surface3)
+                .clickable { settings.setAutoPlayTaste(!taste) }
+        ) {
+            Box(
+                Modifier
+                    .padding(3.dp)
+                    .offset(x = if (taste) 22.dp else 0.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (taste) Velo.Bg else Velo.Muted2)
+            )
+        }
     }
 }
 

@@ -90,11 +90,47 @@ object OfficialAudio {
     }
 
     /**
+     * Words that only a backing track, a karaoke file or a reworked upload puts in its
+     * title. A voice-less version of the right song is the wrong answer to "play this song":
+     * it matches the title perfectly and then plays an instrumental over it.
+     */
+    val instrumentalWords = listOf(
+        // Korean
+        "노래방", "반주", "가라오케", "연주", "연주곡", "미스터리", "코인노래방", "무반주",
+        // English
+        "instrumental", "instrumentals", "inst", "inst.", "off vocal", "offvocal",
+        "no vocal", "no vocals", "backing track", "backing-track", "karaoke", "minus one",
+        "mr", "m/r", "acapella", "a cappella", "nightcore", "sped up", "speed up",
+        "slowed", "reverb", "8d audio", "8d", "bass boosted", "1hour", "1 hour", "loop"
+    )
+
+    /** Channels that only ever upload backing tracks or karaoke files. */
+    private val instrumentalChannels = listOf(
+        "노래방", "karaoke", "금영", "tj미디어", "tj 노래방", "sing king", "musicaro"
+    )
+
+    /**
+     * True when this upload has no singing in it: a karaoke file, an instrumental, a
+     * nightcore/slowed rework or an hour-long loop of the same song.
+     *
+     * A word that is part of the song's own name ("Instrumental Love") says nothing about
+     * the upload and is not counted, the same rule [isStage] follows.
+     */
+    fun isInstrumental(title: String, channel: String = "", songTitle: String = ""): Boolean {
+        val t = title.lowercase()
+        val own = songTitle.lowercase()
+        if (instrumentalWords.any { countWord(t, it) > countWord(own, it) }) return true
+        val c = channel.lowercase()
+        return instrumentalChannels.any { it -> c.contains(it) }
+    }
+
+    /**
      * What this upload's title and channel are worth on top of a title match: a large
      * penalty for a stage, a bonus for the channels that carry the official audio.
      */
     fun score(title: String, channel: String = "", songTitle: String = ""): Int {
         if (isStage(title, channel, songTitle)) return -90
+        if (isInstrumental(title, channel, songTitle)) return -95
         val t = title.lowercase()
         val c = channel.lowercase()
         var score = 0

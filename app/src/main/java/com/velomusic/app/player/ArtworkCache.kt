@@ -26,8 +26,29 @@ object ArtworkCache {
 
     private const val MAX_BYTES = 6 * 1024 * 1024
 
+    /**
+     * Cover bytes small enough to travel to the media session.
+     *
+     * A MediaItem's metadata crosses a Binder when the controller hands the queue to the
+     * session, and a Binder transaction has a 1 MB ceiling. A 1200px cover is usually a few
+     * hundred kilobytes, but a busy artwork can pass the limit - and the failure is a
+     * TransactionTooLargeException at the exact moment a song starts, which is the app
+     * closing for no visible reason. Above this size the metadata carries only the image
+     * url, which the notification loads itself.
+     */
+    private const val SESSION_BYTES = 300 * 1024
+
     /** The sharp address of a thumbnail, or null. */
     fun highRes(url: String?): String? = Thumbs.highRes(url)
+
+    /**
+     * The cover as metadata artwork, when it fits a session call; null otherwise so the
+     * caller falls back to [highRes] as the artwork uri.
+     */
+    fun sessionArtwork(url: String?): ByteArray? {
+        val bytes = peek(url) ?: return null
+        return if (bytes.size <= SESSION_BYTES) bytes else null
+    }
 
     fun peek(url: String?): ByteArray? {
         val key = highRes(url) ?: return null

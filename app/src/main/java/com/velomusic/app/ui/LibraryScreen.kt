@@ -2,8 +2,6 @@ package com.velomusic.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,28 +39,27 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.UiState
-import com.velomusic.app.data.Listening
 import com.velomusic.app.data.Playlist
 import com.velomusic.app.data.PlaylistCard
 import com.velomusic.app.data.Track
+import com.velomusic.app.data.TrackKind
 import com.velomusic.app.net.YouTubeAuth
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.ui.theme.Velo
 import com.velomusic.app.util.formatDuration
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-private enum class LibraryView(val label: String) {
-    Playlists("재생목록"),
-    Favorites("좋아요"),
-    Recent("최근 기록")
-}
 
 /**
- * Library in the magazine style: the huge title with the round settings key, the three
- * capsule filters, the listening recap card and the playlist grid.
+ * The three shelves of the library. The old five-way split (playlists / liked / history and
+ * a separate YouTube block) is folded into these: everything the listener saved, the music
+ * alone, and YouTube alone. `전체` shows each collection once, `음악` only songs, `유튜브`
+ * only videos, Shorts and the account's own lists - including 나중에 볼 동영상.
  */
+private enum class LibraryView(val label: String) {
+    All("전체"),
+    Music("음악"),
+    YouTube("유튜브")
+}
+
 @Composable
 fun LibraryScreen(
     vm: MainViewModel,
@@ -75,7 +72,11 @@ fun LibraryScreen(
     onPlayVideo: (List<Track>, Int) -> Unit,
     onTrackMore: (Track) -> Unit,
     onOpenStats: () -> Unit = {},
-    onOpenRecap: () -> Unit = {}
+    onOpenRecap: () -> Unit = {},
+    /** The same menu, opened from a history row: it carries "기록에서 삭제". */
+    onTrackMoreInHistory: (Track) -> Unit = onTrackMore,
+    /** Opens the page that holds every playlist and the key that makes a new one. */
+    onOpenAllPlaylists: () -> Unit = onCreatePlaylist
 ) {
     val library by vm.library.state.collectAsStateWithLifecycle()
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
@@ -84,19 +85,13 @@ fun LibraryScreen(
     val importingId by vm.importingId.collectAsStateWithLifecycle()
     val syncing by vm.ytSync.collectAsStateWithLifecycle()
     val notice by vm.libraryNotice.collectAsStateWithLifecycle()
-    val stats = remember(library.playEvents) { Listening.aggregate(library.playEvents) }
     val signedIn by YouTubeAuth.signedIn.collectAsStateWithLifecycle()
-    val accountName by YouTubeAuth.accountName.collectAsStateWithLifecycle()
-    val accountAvatar by YouTubeAuth.accountAvatar.collectAsStateWithLifecycle()
-    var view by remember { mutableStateOf(LibraryView.Playlists) }
+    var view by remember { mutableStateOf(LibraryView.All) }
     var downloadsOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    var likeFilter by remember { mutableStateOf(0) }
     var allPlaylists by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
-    var renameTarget by remember { mutableStateOf<String?>(null) }
-    var historyConfirm by remember { mutableStateOf(false) }
     val q = query.trim()
 
     fun matches(track: Track): Boolean =
@@ -104,12 +99,22 @@ fun LibraryScreen(
             (track.album?.contains(q, true) == true)
 
     val favorites = library.favorites.filter { matches(it) }
-    // The history is a music history: a YouTube video watched is not a song heard.
-    val recent = library.recent.filter { matches(it) && it.kind == com.velomusic.app.data.TrackKind.MUSIC }
+    val musicFavorites = favorites.filter { it.kind == TrackKind.MUSIC }
+    val videoFavorites = favorites.filter { it.kind != TrackKind.MUSIC }
+    // The history keeps videos too: the YouTube shelf shows what was watched, the music
+    // shelf what was heard.
+    val recentAll = library.recent.filter { matches(it) }
+    val recentMusic = recentAll.filter { it.kind == TrackKind.MUSIC }
+    val recentVideos = recentAll.filter { it.kind != TrackKind.MUSIC }
     val downloads = library.downloads.filter { matches(it.track) }
     val playlists = library.playlists.filter {
         q.isEmpty() || it.name.contains(q, true) || it.tracks.any { t -> matches(t) }
     }
+    // 나중에 볼 동영상 is one playlist of the account that the library keeps in step with;
+    // it is always listed first on the YouTube shelf.
+    val watchLater = library.playlists.firstOrNull { it.sourceId == WATCH_LATER_ID }
+    val youtubeLists = library.playlists.filter { it.isSynced && it.sourceId != WATCH_LATER_ID }
+    val musicLists = playlists.filter { it.sourceId != WATCH_LATER_ID && !it.isSynced }
     val currentId = player.current?.id
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -118,9 +123,6 @@ fun LibraryScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth.value
         val pad = MagazineSpec.pad(width)
-        // `width` is already the area this screen was given (the rail is outside it), so
-        // the column count comes from it directly: subtracting the rail again made a wide
-        // tablet show three columns where four fit.
         val columns = MagazineSpec.playlistColumns(width)
 
         LazyColumn(
@@ -140,6 +142,8 @@ fun LibraryScreen(
                     selected = if (downloadsOpen) "" else view.label,
                     onSelect = { label ->
                         downloadsOpen = false
+                        selecting = false
+                        selectedIds = emptySet()
                         view = LibraryView.entries.firstOrNull { it.label == label } ?: view
                     }
                 )
@@ -185,412 +189,583 @@ fun LibraryScreen(
                     onRemove = { vm.removeDownload(it) }
                 )
             } else when (view) {
-                LibraryView.Playlists -> {
-                    item {
-                        SectionBar(
-                            "내 플레이리스트",
-                            action = "새로 만들기",
-                            onAction = onCreatePlaylist
-                        )
-                    }
-
-                    val shelf = if (allPlaylists) playlists else playlists.take(6)
-                    if (selecting) {
-                        item {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = pad.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "${selectedIds.size}개 선택",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Velo.Text,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    "일괄 다운로드",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Velo.Text,
-                                    modifier = Modifier
-                                        .clip(androidx.compose.foundation.shape.CircleShape)
-                                        .background(Velo.Surface2)
-                                        .clickable {
-                                            playlists.filter { it.id in selectedIds }.forEach { p ->
-                                                p.tracks.forEach { vm.download(it) }
-                                            }
-                                            selecting = false
-                                            selectedIds = emptySet()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    "삭제",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Velo.Danger,
-                                    modifier = Modifier
-                                        .clip(androidx.compose.foundation.shape.CircleShape)
-                                        .background(Velo.Surface2)
-                                        .clickable {
-                                            selectedIds.forEach { vm.library.deletePlaylist(it) }
-                                            selecting = false
-                                            selectedIds = emptySet()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    "취소",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Velo.Muted,
-                                    modifier = Modifier
-                                        .clickable {
-                                            selecting = false
-                                            selectedIds = emptySet()
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 7.dp)
-                                )
+                LibraryView.All -> {
+                    likedSection(
+                        title = "좋아요",
+                        subtitle = "${favorites.size}곡",
+                        tracks = favorites,
+                        pad = pad,
+                        currentId = currentId,
+                        playing = player.playing,
+                        preview = 4,
+                        onPlay = onPlay,
+                        onMore = onTrackMore,
+                        onOpen = null
+                    )
+                    historySection(
+                        title = "최근 기록",
+                        subtitle = "${recentAll.size}건 · 음악과 동영상",
+                        tracks = recentAll,
+                        pad = pad,
+                        currentId = currentId,
+                        playing = player.playing,
+                        preview = 5,
+                        onPlay = onPlay,
+                        onPlayVideo = onPlayVideo,
+                        onMore = onTrackMoreInHistory,
+                        onRemove = { vm.library.removeHistory(it) }
+                    )
+                    playlistGrid(
+                        title = "내 재생목록",
+                        playlists = playlists,
+                        columns = columns,
+                        pad = pad,
+                        all = allPlaylists,
+                        selecting = selecting,
+                        selectedIds = selectedIds,
+                        onToggleAll = { allPlaylists = !allPlaylists },
+                        onCreatePlaylist = onCreatePlaylist,
+                        onOpenAllPlaylists = onOpenAllPlaylists,
+                        onOpenPlaylist = onOpenPlaylist,
+                        onSelect = { id, on ->
+                            if (on) {
+                                selecting = true
+                                selectedIds = selectedIds + id
+                            } else {
+                                selectedIds = selectedIds - id
                             }
-                        }
-                    }
-
-                    val tiles = shelf.size + 1
-                    items((0 until tiles).chunked(columns)) { row ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = pad.dp, vertical = 3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            row.forEach { index ->
-                                if (index == shelf.size) {
-                                    OfflineTile(
-                                        count = library.downloads.count { it.status == "done" },
-                                        modifier = Modifier.weight(1f)
-                                    ) { downloadsOpen = true }
-                                } else {
-                                    val playlist = shelf[index]
-                                    PlaylistGridCard(
-                                        playlist = playlist,
-                                        modifier = Modifier.weight(1f),
-                                        selected = playlist.id in selectedIds,
-                                        onClick = {
-                                            if (selecting) {
-                                                selectedIds = if (playlist.id in selectedIds) {
-                                                    selectedIds - playlist.id
-                                                } else selectedIds + playlist.id
-                                            } else {
-                                                onOpenPlaylist(playlist.id)
-                                            }
-                                        },
-                                        onLongPress = {
-                                            selecting = true
-                                            selectedIds = selectedIds + playlist.id
-                                        }
-                                    )
-                                }
-                            }
-                            repeat((columns - row.size).coerceAtLeast(0)) {
-                                Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
-
-                    if (playlists.size > 6) {
-                        item {
-                            val more = playlists.size - 6
-                            SectionBar(
-                                "내 플레이리스트",
-                                subtitle = if (allPlaylists) "전체 ${playlists.size}개" else "${more}개 더",
-                                action = if (allPlaylists) "접기" else "모두 보기",
-                                onAction = { allPlaylists = !allPlaylists }
-                            )
-                        }
-                    }
-                    if (playlists.isEmpty()) {
-                        item {
-                            EmptyBox(
-                                icon = VeloIcons.Queue,
-                                title = "아직 재생목록이 없어요",
-                                body = "곡을 모아 나만의 재생목록을 만들어 보세요."
-                            )
-                        }
-                    }
-
-                    if (library.favorites.isNotEmpty() || library.recent.isNotEmpty()) {
-                        item {
-                            SectionBar(
-                                "좋아요 · 최근 재생",
-                                action = "좋아요",
-                                onAction = { view = LibraryView.Favorites }
-                            )
-                        }
-                        item {
-                            Box(Modifier.padding(horizontal = pad.dp)) {
-                                CardGroup {
-                                    (library.favorites.take(2) + library.recent.take(2))
-                                        .distinctBy { it.id }
-                                        .forEachIndexed { index, track ->
-                                            CardSongRow(
-                                                track = track,
-                                                current = track.id == currentId,
-                                                playing = player.playing,
-                                                onClick = {
-                                                    val queue = library.favorites + library.recent
-                                                    onPlay(queue, queue.indexOf(track).coerceAtLeast(0))
-                                                },
-                                                onPlay = {
-                                                    val queue = library.favorites + library.recent
-                                                    onPlay(queue, queue.indexOf(track).coerceAtLeast(0))
-                                                },
-                                                onMore = { onTrackMore(track) },
-                                                showDivider = index != 3
-                                            )
-                                        }
-                                }
-                            }
-                        }
-                    }
-
-                    item { SectionBar("유튜브") }
-                    item {
-                        Box(Modifier.padding(horizontal = pad.dp)) {
-                            Box(Modifier.fillMaxWidth().magazineCard(radius = 20.dp).padding(14.dp)) {
-                                YouTubeAccountCard(onOpenLogin = onOpenLogin, onSignOut = {})
-                            }
-                        }
-                    }
-                    if (signedIn) {
-                        val data = (account as? UiState.Ready)?.data
-                        // The account's playlists are already in "내 플레이리스트" above: every
-                        // one of them is copied into the library, so this section only says
-                        // how that sync is doing and lets one be opened on YouTube.
-                        item {
-                            Text(
-                                when {
-                                    syncing > 0 -> "계정의 재생목록 ${syncing}개를 보관함에 저장하는 중"
-                                    data != null && data.playlists.isNotEmpty() ->
-                                        "계정 재생목록 ${data.playlists.size}개를 보관함에 저장했습니다"
-                                    account is UiState.Loading -> "계정의 재생목록을 불러오는 중"
-                                    else -> "계정의 재생목록을 보관함에 저장합니다"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Velo.Muted2,
-                                modifier = Modifier.padding(horizontal = pad.dp, vertical = 6.dp)
-                            )
-                        }
-                        if (data != null && data.playlists.isNotEmpty()) {
-                            items(data.playlists.take(6), key = { "ytp-" + it.url }) { playlist ->
-                                Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
-                                    AccountPlaylistCard(
-                                        card = playlist,
-                                        importing = importingId == playlist.url,
-                                        onOpen = { onOpenYouTubePlaylist(playlist.url) },
-                                        onImport = { vm.importPlaylist(playlist) }
-                                    )
-                                }
-                            }
-                        } else if (account is UiState.Loading) {
-                            item { LoadingBox() }
-                        }
-                    }
+                        },
+                        onSelection = { selecting = it; if (!it) selectedIds = emptySet() },
+                        onDeleteSelected = { ids ->
+                            ids.forEach { vm.library.deletePlaylist(it) }
+                            selecting = false
+                            selectedIds = emptySet()
+                        },
+                        onDownloadSelected = { ids ->
+                            playlists.filter { it.id in ids }.forEach { p -> p.tracks.forEach { vm.download(it) } }
+                            selecting = false
+                            selectedIds = emptySet()
+                        },
+                        onOpenDownloads = { downloadsOpen = true },
+                        downloadCount = library.downloads.count { it.status == "done" }
+                    )
+                    youtubeAccountSection(
+                        signedIn = signedIn,
+                        account = account,
+                        accountPlaylists = accountPlaylists,
+                        watchLater = watchLater,
+                        syncing = syncing,
+                        importingId = importingId,
+                        pad = pad,
+                        onOpenLogin = onOpenLogin,
+                        onOpenPlaylist = onOpenPlaylist,
+                        onOpenYouTubePlaylist = onOpenYouTubePlaylist,
+                        onImport = { vm.importPlaylist(it) }
+                    )
                 }
 
-                LibraryView.Favorites -> {
-                    item {
-                        val labels = listOf("전체", "VeloMusic", "유튜브 음악", "동영상", "쇼츠")
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = pad.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            labels.forEachIndexed { index, label ->
-                                LibraryChip(label, likeFilter == index) { likeFilter = index }
-                            }
-                        }
-                    }
-                    val shownFavorites = favorites.filter { likedBy(it, likeFilter) }
-                    if (shownFavorites.isEmpty()) {
+                LibraryView.Music -> {
+                    likedSection(
+                        title = "좋아요한 음악",
+                        subtitle = "${musicFavorites.size}곡",
+                        tracks = musicFavorites,
+                        pad = pad,
+                        currentId = currentId,
+                        playing = player.playing,
+                        preview = Int.MAX_VALUE,
+                        onPlay = onPlay,
+                        onMore = onTrackMore,
+                        onOpen = null
+                    )
+                    if (musicFavorites.isEmpty()) {
                         item {
                             EmptyBox(
                                 icon = VeloIcons.HeartOutline,
-                                title = "좋아요한 곡이 없어요",
+                                title = "좋아요한 음악이 없어요",
                                 body = "플레이어에서 하트를 누르면 여기에 모입니다."
                             )
                         }
-                    } else {
-                        item {
-                            Box(Modifier.padding(horizontal = pad.dp, vertical = 8.dp)) {
-                                CollectionHeadCard(
-                                    title = "좋아요",
-                                    subtitle = listOfNotNull(
-                                        "${shownFavorites.size}곡",
-                                        formatDuration(favorites.sumOf { it.durationSec })
-                                            .takeIf { it.isNotBlank() }
-                                    ).joinToString(" · "),
-                                    cover = shownFavorites.firstOrNull()?.thumbnail,
-                                    onPlay = { onPlay(shownFavorites, 0) },
-                                    onShuffle = { onPlay(shownFavorites.shuffled(), 0) }
-                                )
-                            }
-                        }
-                        itemsIndexed(shownFavorites, key = { _, t -> t.id }) { index, track ->
-                            Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
-                                CardSongRow(
-                                    track = track,
-                                    subtitle = track.artist,
-                                    current = track.id == currentId,
-                                    playing = player.playing,
-                                    onClick = {
-                                        onPlay(shownFavorites, shownFavorites.indexOf(track).coerceAtLeast(0))
-                                    },
-                                    onPlay = {
-                                        onPlay(shownFavorites, shownFavorites.indexOf(track).coerceAtLeast(0))
-                                    },
-                                    onMore = { onTrackMore(track) }
-                                )
-                            }
-                        }
                     }
+                    historySection(
+                        title = "최근 들은 음악",
+                        subtitle = "${recentMusic.size}곡",
+                        tracks = recentMusic,
+                        pad = pad,
+                        currentId = currentId,
+                        playing = player.playing,
+                        preview = 8,
+                        onPlay = onPlay,
+                        onPlayVideo = onPlayVideo,
+                        onMore = onTrackMoreInHistory,
+                        onRemove = { vm.library.removeHistory(it) }
+                    )
+                    playlistGrid(
+                        title = "음악 재생목록",
+                        playlists = musicLists,
+                        columns = columns,
+                        pad = pad,
+                        all = allPlaylists,
+                        selecting = selecting,
+                        selectedIds = selectedIds,
+                        onToggleAll = { allPlaylists = !allPlaylists },
+                        onCreatePlaylist = onCreatePlaylist,
+                        onOpenAllPlaylists = onOpenAllPlaylists,
+                        onOpenPlaylist = onOpenPlaylist,
+                        onSelect = { id, on ->
+                            if (on) {
+                                selecting = true
+                                selectedIds = selectedIds + id
+                            } else {
+                                selectedIds = selectedIds - id
+                            }
+                        },
+                        onSelection = { selecting = it; if (!it) selectedIds = emptySet() },
+                        onDeleteSelected = { ids ->
+                            ids.forEach { vm.library.deletePlaylist(it) }
+                            selecting = false
+                            selectedIds = emptySet()
+                        },
+                        onDownloadSelected = { ids ->
+                            playlists.filter { it.id in ids }.forEach { p -> p.tracks.forEach { vm.download(it) } }
+                            selecting = false
+                            selectedIds = emptySet()
+                        },
+                        onOpenDownloads = { downloadsOpen = true },
+                        downloadCount = library.downloads.count { it.status == "done" }
+                    )
                 }
 
-                LibraryView.Recent -> {
-                    if (recent.isEmpty()) {
+                LibraryView.YouTube -> {
+                    youtubeAccountSection(
+                        signedIn = signedIn,
+                        account = account,
+                        accountPlaylists = accountPlaylists,
+                        watchLater = watchLater,
+                        syncing = syncing,
+                        importingId = importingId,
+                        pad = pad,
+                        onOpenLogin = onOpenLogin,
+                        onOpenPlaylist = onOpenPlaylist,
+                        onOpenYouTubePlaylist = onOpenYouTubePlaylist,
+                        onImport = { vm.importPlaylist(it) }
+                    )
+                    likedSection(
+                        title = "좋아요한 동영상",
+                        subtitle = "${videoFavorites.size}개",
+                        tracks = videoFavorites,
+                        pad = pad,
+                        currentId = currentId,
+                        playing = player.playing,
+                        preview = Int.MAX_VALUE,
+                        onPlay = onPlay,
+                        onMore = onTrackMore,
+                        onOpen = null,
+                        video = true,
+                        onPlayVideo = onPlayVideo
+                    )
+                    if (videoFavorites.isEmpty()) {
                         item {
                             EmptyBox(
-                                icon = VeloIcons.Clock,
-                                title = "재생 기록이 없어요",
-                                body = "무언가 재생하면 여기에 남습니다."
-                            )
-                        }
-                    } else {
-                        item {
-                            Box(Modifier.padding(horizontal = pad.dp, vertical = 8.dp)) {
-                                CollectionHeadCard(
-                                    title = "최근 재생",
-                                    subtitle = "${recent.size}곡 · 최근 들은 순서",
-                                    cover = recent.firstOrNull()?.thumbnail,
-                                    onPlay = { onPlay(recent, 0) },
-                                    onShuffle = { onPlay(recent.shuffled(), 0) }
-                                )
-                            }
-                        }
-                        item {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = pad.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Spacer(Modifier.weight(1f))
-                                Text(
-                                    if (historyConfirm) "한 번 더 누르면 모두 지워집니다" else "전체 기록 비우기",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (historyConfirm) Velo.Danger else Velo.Muted,
-                                    maxLines = 1,
-                                    modifier = Modifier
-                                        .pressScale(onClick = {
-                                            if (historyConfirm) {
-                                                vm.library.clearHistory()
-                                                historyConfirm = false
-                                            } else {
-                                                historyConfirm = true
-                                            }
-                                        })
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                        itemsIndexed(recent, key = { _, t -> t.id }) { index, track ->
-                            Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
-                                CardSongRow(
-                                    track = track,
-                                    subtitle = track.artist,
-                                    current = track.id == currentId,
-                                    playing = player.playing,
-                                    onClick = { onPlay(recent, recent.indexOf(track).coerceAtLeast(0)) },
-                                    onPlay = { onPlay(recent, recent.indexOf(track).coerceAtLeast(0)) },
-                                    onMore = { onTrackMore(track) }
-                                )
-                            }
-                        }
-                        item {
-                            Text(
-                                "곡의 더보기 메뉴에서 하나씩 지울 수도 있습니다",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Velo.Muted2,
-                                modifier = Modifier.padding(start = pad.dp, top = 10.dp)
+                                icon = VeloIcons.YouTube,
+                                title = "좋아요한 동영상이 없어요",
+                                body = "동영상에서 하트를 누르면 여기에 모입니다."
                             )
                         }
                     }
+                    if (youtubeLists.isNotEmpty()) {
+                        item {
+                            SectionBar("유튜브 재생목록", subtitle = "${youtubeLists.size}개")
+                        }
+                        items(youtubeLists, key = { "ytl-" + it.id }) { list ->
+                            Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
+                                SavedYouTubePlaylistRow(list, { onOpenPlaylist(list.id) })
+                            }
+                        }
+                    }
+                    historySection(
+                        title = "최근 본 동영상",
+                        subtitle = "${recentVideos.size}개",
+                        tracks = recentVideos,
+                        pad = pad,
+                        currentId = currentId,
+                        playing = player.playing,
+                        preview = 8,
+                        onPlay = onPlay,
+                        onPlayVideo = onPlayVideo,
+                        onMore = onTrackMoreInHistory,
+                        onRemove = { vm.library.removeHistory(it) },
+                        video = true
+                    )
                 }
             }
+
+            item { Spacer(Modifier.height(10.dp)) }
         }
     }
 }
 
-@Composable
-fun RenamePlaylistDialog(
-    current: String,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit
+private const val WATCH_LATER_ID = "WL"
+
+// ---------------------------------------------------------------------------
+// Sections
+// ---------------------------------------------------------------------------
+
+/**
+ * One collection inside a shelf: a header card (cover, play, shuffle) and its rows. The
+ * history passes [onRemove] so each line can be dropped on its own.
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.likedSection(
+    title: String,
+    subtitle: String,
+    tracks: List<Track>,
+    pad: Float,
+    currentId: String?,
+    playing: Boolean,
+    preview: Int,
+    onPlay: (List<Track>, Int) -> Unit,
+    onMore: (Track) -> Unit,
+    onOpen: (() -> Unit)?,
+    video: Boolean = false,
+    onPlayVideo: (List<Track>, Int) -> Unit = { _, _ -> }
 ) {
-    var name by remember { mutableStateOf(current) }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier
-                .clip(RoundedCornerShape(18.dp))
-                .background(Velo.Surface)
-                .padding(18.dp)
-                .fillMaxWidth()
-        ) {
-            Text("재생목록 이름", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
-            Spacer(Modifier.height(10.dp))
-            androidx.compose.foundation.text.BasicTextField(
-                value = name,
-                onValueChange = { name = it },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Velo.Text),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Velo.Surface2)
-                    .padding(horizontal = 12.dp, vertical = 12.dp)
+    if (tracks.isEmpty()) return
+    item { SectionBar(title, subtitle = subtitle) }
+    item {
+        Box(Modifier.padding(horizontal = pad.dp, vertical = 8.dp)) {
+            CollectionHeadCard(
+                title = title,
+                subtitle = listOfNotNull(
+                    "$subtitle",
+                    formatDuration(tracks.sumOf { it.durationSec }).takeIf { it.isNotBlank() }
+                ).joinToString(" · "),
+                cover = tracks.firstOrNull()?.thumbnail,
+                coverTrack = tracks.firstOrNull(),
+                onPlay = { if (video) onPlayVideo(tracks, 0) else onPlay(tracks, 0) },
+                onShuffle = {
+                    val shuffled = tracks.shuffled()
+                    if (video) onPlayVideo(shuffled, 0) else onPlay(shuffled, 0)
+                }
             )
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        }
+    }
+    itemsIndexed(tracks.take(preview), key = { _, t -> "liked-" + t.id }) { index, track ->
+        Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
+            CardSongRow(
+                track = track,
+                subtitle = track.artist,
+                current = track.id == currentId,
+                playing = playing,
+                showDivider = index != tracks.take(preview).lastIndex,
+                onClick = {
+                    val at = tracks.indexOf(track).coerceAtLeast(0)
+                    if (video) onPlayVideo(tracks, at) else onPlay(tracks, at)
+                },
+                onPlay = {
+                    val at = tracks.indexOf(track).coerceAtLeast(0)
+                    if (video) onPlayVideo(tracks, at) else onPlay(tracks, at)
+                },
+                onMore = { onMore(track) }
+            )
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.historySection(
+    title: String,
+    subtitle: String,
+    tracks: List<Track>,
+    pad: Float,
+    currentId: String?,
+    playing: Boolean,
+    preview: Int,
+    onPlay: (List<Track>, Int) -> Unit,
+    onPlayVideo: (List<Track>, Int) -> Unit,
+    onMore: (Track) -> Unit,
+    onRemove: (String) -> Unit,
+    video: Boolean = false
+) {
+    if (tracks.isEmpty()) return
+    item { SectionBar(title, subtitle = subtitle) }
+    item {
+        var confirm by remember { mutableStateOf(false) }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = pad.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (confirm) "한 번 더 누르면 모두 지워집니다" else "전체 기록 비우기",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (confirm) Velo.Danger else Velo.Muted,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable {
+                        if (confirm) {
+                            tracks.forEach { onRemove(it.id) }
+                            confirm = false
+                        } else {
+                            confirm = true
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+    }
+    itemsIndexed(tracks.take(preview), key = { _, t -> "hist-" + t.id }) { index, track ->
+        Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
+            CardSongRow(
+                track = track,
+                subtitle = track.artist,
+                current = track.id == currentId,
+                playing = playing,
+                showDivider = index != tracks.take(preview).lastIndex,
+                onClick = {
+                    val at = tracks.indexOf(track).coerceAtLeast(0)
+                    if (video) onPlayVideo(tracks, at) else onPlay(tracks, at)
+                },
+                onPlay = {
+                    val at = tracks.indexOf(track).coerceAtLeast(0)
+                    if (video) onPlayVideo(tracks, at) else onPlay(tracks, at)
+                },
+                onMore = { onMore(track) },
+                onRemove = { onRemove(track.id) }
+            )
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.playlistGrid(
+    title: String,
+    playlists: List<Playlist>,
+    columns: Int,
+    pad: Float,
+    all: Boolean,
+    selecting: Boolean,
+    selectedIds: Set<String>,
+    onToggleAll: () -> Unit,
+    onCreatePlaylist: () -> Unit,
+    onOpenAllPlaylists: () -> Unit,
+    onOpenPlaylist: (String) -> Unit,
+    onSelect: (String, Boolean) -> Unit,
+    onSelection: (Boolean) -> Unit,
+    onDeleteSelected: (Set<String>) -> Unit,
+    onDownloadSelected: (Set<String>) -> Unit,
+    onOpenDownloads: () -> Unit,
+    downloadCount: Int
+) {
+    item {
+        SectionBar(
+            title,
+            subtitle = "${playlists.size}개",
+            action = "모두 보기",
+            onAction = onOpenAllPlaylists
+        )
+    }
+    if (selecting) {
+        item {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = pad.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    "저장",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Velo.Bg,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(Velo.Text)
-                        .clickable { onSave(name.trim()) }
-                        .padding(vertical = 11.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    "${selectedIds.size}개 선택",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Velo.Text,
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
-                    "취소",
+                    "다운로드",
                     style = MaterialTheme.typography.labelLarge,
                     color = Velo.Text,
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .clip(CircleShape)
                         .background(Velo.Surface2)
-                        .clickable(onClick = onDismiss)
-                        .padding(vertical = 11.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        .clickable { onDownloadSelected(selectedIds) }
+                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "삭제",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Velo.Danger,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Velo.Surface2)
+                        .clickable { onDeleteSelected(selectedIds) }
+                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "취소",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Velo.Muted,
+                    modifier = Modifier
+                        .clickable { onSelection(false) }
+                        .padding(horizontal = 8.dp, vertical = 7.dp)
                 )
             }
         }
     }
+    val shelf = if (all) playlists else playlists.take(6)
+    val tiles = shelf.size + 1
+    items((0 until tiles).chunked(columns)) { row ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = pad.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            row.forEach { index ->
+                if (index == shelf.size) {
+                    OfflineTile(count = downloadCount, modifier = Modifier.weight(1f), onClick = onOpenDownloads)
+                } else {
+                    val playlist = shelf[index]
+                    PlaylistGridCard(
+                        playlist = playlist,
+                        modifier = Modifier.weight(1f),
+                        selected = playlist.id in selectedIds,
+                        onClick = {
+                            if (selecting) onSelect(playlist.id, playlist.id !in selectedIds)
+                            else onOpenPlaylist(playlist.id)
+                        },
+                        onLongPress = {
+                            onSelection(true)
+                            onSelect(playlist.id, true)
+                        }
+                    )
+                }
+            }
+            repeat((columns - row.size).coerceAtLeast(0)) {
+                Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+    if (playlists.size > 6) {
+        item {
+            val more = playlists.size - 6
+            SectionBar(
+                title,
+                subtitle = if (all) "전체 ${playlists.size}개" else "${more}개 더",
+                action = if (all) "접기" else "모두 보기",
+                onAction = onToggleAll
+            )
+        }
+    }
+    if (playlists.isEmpty()) {
+        item {
+            EmptyBox(
+                icon = VeloIcons.Queue,
+                title = "아직 재생목록이 없어요",
+                body = "곡을 모아 나만의 재생목록을 만들어 보세요."
+            )
+        }
+    }
 }
+
+private fun androidx.compose.foundation.lazy.LazyListScope.youtubeAccountSection(
+    signedIn: Boolean,
+    account: UiState<com.velomusic.app.data.YouTubeLibrary>,
+    accountPlaylists: List<PlaylistCard>,
+    watchLater: Playlist?,
+    syncing: Int,
+    importingId: String?,
+    pad: Float,
+    onOpenLogin: () -> Unit,
+    onOpenPlaylist: (String) -> Unit,
+    onOpenYouTubePlaylist: (String) -> Unit,
+    onImport: (PlaylistCard) -> Unit
+) {
+    item { SectionBar("유튜브 계정") }
+    item {
+        Box(Modifier.padding(horizontal = pad.dp)) {
+            Box(Modifier.fillMaxWidth().magazineCard(radius = 20.dp).padding(14.dp)) {
+                YouTubeAccountCard(onOpenLogin = onOpenLogin, onSignOut = {})
+            }
+        }
+    }
+    if (watchLater != null) {
+        item {
+            Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
+                SavedYouTubePlaylistRow(watchLater, { onOpenPlaylist(watchLater.id) }, pinned = true)
+            }
+        }
+    }
+    if (signedIn) {
+        item {
+            Text(
+                when {
+                    syncing > 0 -> "계정의 재생목록 ${syncing}개를 보관함에 저장하는 중"
+                    account is UiState.Loading -> "계정의 재생목록을 불러오는 중"
+                    else -> "계정의 재생목록과 나중에 볼 동영상을 보관함에 저장합니다"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.Muted2,
+                modifier = Modifier.padding(horizontal = pad.dp, vertical = 6.dp)
+            )
+        }
+        if (accountPlaylists.isNotEmpty()) {
+            items(accountPlaylists.take(6), key = { "ytp-" + it.url }) { card ->
+                Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
+                    AccountPlaylistCard(
+                        card = card,
+                        importing = importingId == card.url,
+                        onOpen = { onOpenYouTubePlaylist(card.url) },
+                        onImport = { onImport(card) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A playlist mirrored from YouTube, listed with its own four-up cover. */
+@Composable
+private fun SavedYouTubePlaylistRow(
+    playlist: Playlist,
+    onOpen: () -> Unit,
+    pinned: Boolean = false
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .magazineCard(radius = 18.dp)
+            .clickable(onClick = onOpen)
+            .padding(start = 9.dp, end = 9.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        PlaylistCover(playlist, Modifier.size(52.dp), corner = 12.dp, iconSize = 18.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                playlist.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = Velo.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                listOfNotNull(
+                    if (pinned) "나중에 볼 동영상" else "유튜브",
+                    "${playlist.tracks.size}개"
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 12.sp,
+                color = Velo.Muted2,
+                maxLines = 1
+            )
+        }
+        Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(16.dp))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pieces
+// ---------------------------------------------------------------------------
 
 private fun androidx.compose.foundation.lazy.LazyListScope.downloadList(
     downloads: List<com.velomusic.app.data.DownloadRecord>,
@@ -707,12 +882,13 @@ private fun OfflineTile(count: Int, modifier: Modifier = Modifier, onClick: () -
     }
 }
 
-/** The white header card of the liked and history views, with play and shuffle. */
+/** The white header card of a collection, with play and shuffle. */
 @Composable
 private fun CollectionHeadCard(
     title: String,
     subtitle: String,
     cover: String?,
+    coverTrack: Track?,
     onPlay: () -> Unit,
     onShuffle: () -> Unit
 ) {
@@ -723,7 +899,9 @@ private fun CollectionHeadCard(
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ArtImage(cover, Modifier.size(76.dp), corner = 18.dp, iconSize = 26.dp)
+        Box(Modifier.size(76.dp)) {
+            ArtImage(cover, Modifier.fillMaxSize(), corner = 18.dp, iconSize = 26.dp)
+        }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -818,49 +996,6 @@ private fun AccountPlaylistCard(
                 .background(if (importing) Velo.Surface2 else Velo.Text)
                 .clickable(enabled = !importing, onClick = onImport)
                 .padding(horizontal = 11.dp, vertical = 7.dp)
-        )
-    }
-}
-
-private fun hoursLabel(totalMs: Long): String {
-    val hours = totalMs / 3_600_000.0
-    return if (hours >= 10) String.format(Locale.US, "%.0f", hours)
-    else String.format(Locale.US, "%.1f", hours)
-}
-
-private fun periodLabel(firstAt: Long, empty: Boolean): String {
-    if (empty || firstAt <= 0L) return "아직 기록이 없습니다"
-    val format = SimpleDateFormat("yyyy년 M월", Locale.KOREA)
-    return format.format(Date(firstAt)) + "부터 지금까지"
-}
-
-
-/** The five like filters: where each liked song came from. */
-private fun likedBy(track: Track, filter: Int): Boolean = when (filter) {
-    0 -> true
-    1 -> track.kind == com.velomusic.app.data.TrackKind.MUSIC && !track.artist.endsWith("- Topic")
-    2 -> track.kind == com.velomusic.app.data.TrackKind.MUSIC && track.artist.endsWith("- Topic")
-    3 -> track.kind == com.velomusic.app.data.TrackKind.VIDEO
-    else -> track.kind == com.velomusic.app.data.TrackKind.SHORT
-}
-
-@Composable
-private fun LibraryChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .height(32.dp)
-            .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(if (selected) Velo.Text else Velo.Surface)
-            .border(0.8.dp, if (selected) Velo.Text else Velo.Line, androidx.compose.foundation.shape.CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) Velo.Bg else Velo.Muted,
-            maxLines = 1
         )
     }
 }
