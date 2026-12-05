@@ -352,7 +352,10 @@
   API.krChart = async (force) => {
     try {
       const cached = JSON.parse(localStorage.getItem(KR_KEY) || 'null');
-      if (!force && cached && cached.list && cached.list.length && Date.now() - cached.at < 3 * 3600e3) return cached.list;
+      if (!force && cached && cached.list && cached.list.length && Date.now() - cached.at < 3 * 3600e3) {
+        API.chartSource = cached.source || 'melon';
+        return cached.list;
+      }
     } catch {}
     let list = [];
     // 1) iTunes Korean RSS (empty in many storefronts now, but try first: fastest)
@@ -402,7 +405,7 @@
         } catch {}
       }
     }
-    if (list.length) { try { localStorage.setItem(KR_KEY, JSON.stringify({ at: Date.now(), list: list.slice(0, 100) })); } catch {} }
+    if (list.length) { try { localStorage.setItem(KR_KEY, JSON.stringify({ at: Date.now(), source: API.chartSource || 'melon', list: list.slice(0, 100) })); } catch {} }
     return list;
   };
 
