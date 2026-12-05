@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>VeloMusic — 음악은 원래, 이렇게 조용했다</title>
+<meta name="description" content="유튜브 뮤직과 일반 유튜브, 쇼츠를 한 곳에서. 단어마다 흐르는 가사와 실시간 한국어 번역, LK 계정 동기화, 5밴드 이퀄라이저까지. 광고도 VPN도 없는 개인용 음악 플레이어 VeloMusic.">
+<meta name="theme-color" content="#ffffff">
+<meta property="og:type" content="website">
+<meta property="og:title" content="VeloMusic — 음악은 원래, 이렇게 조용했다">
+<meta property="og:description" content="유튜브 뮤직과 일반 유튜브, 쇼츠를 한 곳에서. 단어별 가사와 한국어 번역, LK 계정 동기화, 5밴드 이퀄라이저.">
+<meta property="og:image" content="https://helpaboutflux-cpu.github.io/velomusic/assets/web-home.webp">
+<meta property="og:url" content="https://helpaboutflux-cpu.github.io/velomusic/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23111111'/%3E%3Cpath d='M18 20h8l6 17 6-17h8L36 46h-8z' fill='%23fff'/%3E%3C/svg%3E">
+<script>document.documentElement.className += ' js';</script>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2c0-.8.9-1.3 1.6-.9l9 6.8c.6.5.6 1.4 0 1.8l-9 6.8c-.7.4-1.6-.1-1.6-.9z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="4.5" width="3.6" height="15" rx="1.2" fill="currentColor"/><rect x="13.9" y="4.5" width="3.6" height="15" rx="1.2" fill="currentColor"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3.5v11m0 0 4-4m-4 4-4-4M4.5 17.5v1.6c0 .8.6 1.4 1.4 1.4h12.2c.8 0 1.4-.6 1.4-1.4v-1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4.5 12h14m0 0-5.5-5.5M18.5 12 13 17.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19.5v-14m0 0L5.8 11.7M12 5.5l6.2 6.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6.5 9.5 5.5 5.5 5.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m16 16 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-lyrics" viewBox="0 0 24 24"><path d="M4 6.5h11M4 11h8M4 15.5h13M4 20h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 0 1-12.8 5.3M4.5 12a7.5 7.5 0 0 1 12.8-5.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M17.6 3.2v3.9h-3.9M6.4 20.8v-3.9h3.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-eq" viewBox="0 0 24 24"><path d="M6 4v16M12 4v16M18 4v16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity=".45"/><circle cx="6" cy="15" r="2.2" fill="currentColor"/><circle cx="12" cy="9" r="2.2" fill="currentColor"/><circle cx="18" cy="13" r="2.2" fill="currentColor"/></symbol>
+  <symbol id="i-tablet" viewBox="0 0 24 24"><rect x="4" y="2.8" width="16" height="18.4" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 18.3h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.2" y="2.4" width="11.6" height="19.2" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.6 18.6h2.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.6 12h16.8M12 3.4c2.4 2.4 3.6 5.4 3.6 8.6S14.4 18.2 12 20.6C9.6 18.2 8.4 15.2 8.4 12S9.6 5.8 12 3.4z" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-windows" viewBox="0 0 24 24"><path d="M3.6 5.6v5.2h6.9V4.2zM13 4.1v6.7h7.4V3.3zM3.6 13.2v5.2l6.9 1.4v-6.6zM13 12.9v6.8l7.4 1.4v-8.2z" fill="currentColor"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24"><path d="M12 2.6a9.5 9.5 0 0 0-3 18.5c.5.1.6-.2.6-.5v-1.8c-2.6.6-3.2-1.2-3.2-1.2-.4-1.1-1-1.4-1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.8.8.1-.6.3-1.1.6-1.3-2.1-.2-4.3-1-4.3-4.6 0-1 .4-1.8 1-2.5-.1-.2-.4-1.2.1-2.4 0 0 .8-.3 2.6 1a9 9 0 0 1 4.8 0c1.8-1.3 2.6-1 2.6-1 .5 1.2.2 2.2.1 2.4.6.7 1 1.5 1 2.5 0 3.6-2.2 4.4-4.3 4.6.3.3.6.9.6 1.8v2.6c0 .3.2.6.7.5A9.5 9.5 0 0 0 12 2.6z" fill="currentColor"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.6 4.5L19 6.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.2-4.4-7.2-9.3A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.2 3.1C19.2 15.6 12 20 12 20z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3.5 7h3.2c.9 0 1.7.4 2.2 1.1l6.2 7.8c.5.7 1.3 1.1 2.2 1.1h3.2M3.5 17h3.2c.9 0 1.7-.4 2.2-1.1l1-1.3M14 8.1l1.1-1.4c.5-.7 1.3-1.1 2.2-1.1h3.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="m18.6 2.9 2.6 2.6-2.6 2.6M18.6 13.9l2.6 2.6-2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 5.6v12.8c0 .5.6.8 1 .5l8.4-6.4a.6.6 0 0 0 0-1L7 5.1c-.4-.3-1 0-1 .5z" fill="currentColor"/><rect x="17" y="5" width="1.9" height="14" rx=".9" fill="currentColor"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 5.6v12.8c0 .5-.6.8-1 .5L8.6 12.5a.6.6 0 0 1 0-1L17 5.1c.4-.3 1 0 1 .5z" fill="currentColor"/><rect x="5.1" y="5" width="1.9" height="14" rx=".9" fill="currentColor"/></symbol>
+</svg>
+
+<div class="scroll-progress" id="progress" aria-hidden="true"></div>
+<a class="skip-link" href="#main">본문으로 바로 가기</a>
+
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#top" aria-label="VeloMusic 홈">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#111"/><path d="M9 10h4.1l3 8.6 3-8.6H23l-5.6 12.5h-3.6z" fill="#fff"/></svg>
+      <span class="brand-name">VeloMusic</span>
+    </a>
+    <nav class="nav-links" aria-label="주요 섹션">
+      <a href="#features">기능</a>
+      <a href="#screens">화면</a>
+      <a href="#updates">업데이트</a>
+      <a href="#download">내려받기</a>
+    </nav>
+    <a class="nav-cta" href="https://github.com/helpaboutflux-cpu/velomusic/releases/download/v1.6.3/VeloMusic-v1.6.3.apk">
+      <span>APK 받기</span>
+      <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>
+    </a>
+    <button class="nav-toggle" id="navToggle" aria-label="메뉴 열기" aria-expanded="false" aria-controls="navMobile">
+      <span></span><span></span>
+    </button>
+  </div>
+  <div class="nav-mobile" id="navMobile" hidden>
+    <a href="#features">기능</a>
+    <a href="#screens">화면</a>
+    <a href="#updates">업데이트</a>
+    <a href="#download">내려받기</a>
+    <a class="nav-mobile-cta" href="https://github.com/helpaboutflux-cpu/velomusic/releases/download/v1.6.3/VeloMusic-v1.6.3.apk">Android APK 내려받기</a>
+  </div>
+</header>
+
+<main id="main">
+  <span id="top"></span>
+
+  <!-- HERO -->
+  <section class="hero" id="hero">
+    <div class="hero-grid" aria-hidden="true"></div>
+    <div class="hero-glow" id="heroGlow" aria-hidden="true"></div>
+    <div class="hero-inner">
+      <div class="hero-copy">
+        <p class="eyebrow r">개인용 뮤직 플레이어 <span class="dot-sep"></span> v1.6.3</p>
+        <h1 class="hero-title" id="heroTitle">
+          <span class="ht-line"><span class="ht-in">음악은 원래,</span></span>
+          <span class="ht-line"><span class="ht-in">이렇게 조용했다<span class="period">.</span></span></span>
+        </h1>
+        <p class="hero-lead r">유튜브 뮤직과 일반 유튜브, 쇼츠까지 한 곳에서. 단어마다 흐르는 가사에는 한국어 번역이 붙고, 폰과 태블릿과 웹은 같은 LK 계정으로 이어집니다. 광고도, VPN도 없습니다.</p>
+        <div class="hero-actions r">
+          <a class="btn btn-solid" href="https://github.com/helpaboutflux-cpu/velomusic/releases/download/v1.6.3/VeloMusic-v1.6.3.apk">
+            <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>
+            <span>Android APK 내려받기</span>
+          </a>
+          <a class="btn btn-ghost" href="#features">
+            <span>기능 살펴보기</span>
+            <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg>
+          </a>
+        </div>
+        <p class="hero-meta r"><span>Android 8.0+</span><span>13.1 MB</span><span>2026.12.06 업데이트</span></p>
+      </div>
+
+      <div class="hero-stage" data-tilt>
+        <div class="stage-word" data-depth="12" aria-hidden="true">V</div>
+        <div class="stage-ring" aria-hidden="true"></div>
+        <div class="phone-mock" data-depth="46">
+          <div class="phone-screen">
+            <img src="assets/phone-player.webp" alt="VeloMusic 플레이어 화면 — 큰 앨범 커버와 재생 컨트롤" width="863" height="1823" fetchpriority="high">
+          </div>
+        </div>
+        <div class="float-card float-lyric" data-depth="72" aria-hidden="true">
+          <span class="fc-label">단어별 가사 <em>LRCLIB</em></span>
+          <p class="fc-line"><span class="fc-word">City</span> <span class="fc-word">lights</span> <span class="fc-word">fade</span></p>
+          <p class="fc-ko">도시의 불빛이 희미해지고</p>
+        </div>
+        <div class="float-card float-sync" data-depth="34" aria-hidden="true">
+          <svg class="ico" aria-hidden="true"><use href="#i-sync"/></svg>
+          <span>LK 계정 동기화됨</span>
+        </div>
+        <div class="float-tag" data-depth="26" aria-hidden="true">
+          <svg class="ico" aria-hidden="true"><use href="#i-eq"/></svg>
+          <span>5밴드 EQ</span>
+        </div>
+      </div>
+    </div>
+    <div class="hero-bottom">
+      <span class="scroll-cue" aria-hidden="true"><i></i>SCROLL</span>
+      <span class="hero-fact">유튜브 뮤직 · 일반 유튜브 · 쇼츠 <span class="dot-sep"></span> 한 개의 검색창</span>
+    </div>
+  </section>
+
+  <!-- TICKER -->
+  <div class="ticker" aria-hidden="true">
+    <div class="ticker-track">
+      <div class="t-half">
+        <span>유튜브 뮤직</span><i></i><span>일반 유튜브</span><i></i><span>쇼츠</span><i></i><span>단어별 가사</span><i></i><span>한국어 번역</span><i></i><span>LRCLIB</span><i></i><span>Apple Music</span><i></i><span>KuGou</span><i></i><span>LK 계정 동기화</span><i></i><span>5밴드 이퀄라이저</span><i></i><span>태블릿 2단 화면</span><i></i><span>멀티 컬러 블러</span><i></i>
+      </div>
+      <div class="t-half" aria-hidden="true">
+        <span>유튜브 뮤직</span><i></i><span>일반 유튜브</span><i></i><span>쇼츠</span><i></i><span>단어별 가사</span><i></i><span>한국어 번역</span><i></i><span>LRCLIB</span><i></i><span>Apple Music</span><i></i><span>KuGou</span><i></i><span>LK 계정 동기화</span><i></i><span>5밴드 이퀄라이저</span><i></i><span>태블릿 2단 화면</span><i></i><span>멀티 컬러 블러</span><i></i>
+      </div>
+    </div>
+  </div>
+
+  <!-- FEATURES -->
+  <section class="section features" id="features">
+    <div class="wrap">
+      <header class="sec-head">
+        <p class="sec-label r"><span>01</span><i></i>기능</p>
+        <h2 class="sec-title r">듣는 일에<br>필요한 네 가지<span class="period">.</span></h2>
+        <p class="sec-lead r">곡을 찾고, 가사를 읽고, 기기 사이를 오가고, 소리를 다듬는 일까지. VeloMusic은 그 네 가지를 화면 하나에 조용히 담았습니다.</p>
+      </header>
+
+      <!-- 01 통합 재생 -->
+      <article class="feature">
+        <div class="f-copy r">
+          <p class="f-num">01</p>
+          <h3 class="f-title">하나의 검색창,<br>세 개의 음악 세계</h3>
+          <p class="f-desc">음원 DB에서 곡과 커버, 길이를 정확히 찾고 재생은 원곡 유튜브 영상에 자동으로 맞춥니다. 유튜브 뮤직이 막히면 유튜브 본체로, 영상은 영상대로. 한국 차트와 추천은 VPN 없이 그대로입니다.</p>
+          <ul class="f-list">
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>음원 DB(iTunes) 검색 + 원곡 자동 매칭</li>
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>MR·라이브·커버·반주는 후보에서 제외</li>
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>음악 · 영상 · 쇼츠 · 채널 · 재생목록</li>
+          </ul>
+        </div>
+        <div class="f-visual r">
+          <div class="mock mock-search" aria-hidden="true">
+            <div class="mock-bar">
+              <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+              <span class="mock-query" id="mockQuery">새벽의 온도</span><span class="caret"></span>
+              <span class="mock-hint">검색</span>
+            </div>
+            <div class="mock-tabs" id="mockTabs" role="tablist" aria-label="검색 예시 탭">
+              <button type="button" role="tab" aria-selected="true" data-tab="music">음악</button>
+              <button type="button" role="tab" aria-selected="false" data-tab="video">유튜브</button>
+              <button type="button" role="tab" aria-selected="false" data-tab="shorts">쇼츠</button>
+              <button type="button" role="tab" aria-selected="false" data-tab="channel">채널</button>
+            </div>
+            <ul class="mock-results" id="mockResults"></ul>
+            <p class="mock-foot"><span class="status-dot"></span>원곡 매칭 · 공식 음원 우선</p>
+          </div>
+        </div>
+      </article>
+
+      <!-- 02 가사 -->
+      <article class="feature feature-flip">
+        <div class="f-copy r">
+          <p class="f-num">02</p>
+          <h3 class="f-title">단어마다 켜지는<br>가사, 그 아래 번역</h3>
+          <p class="f-desc">LRCLIB, Apple Music, KuGou, NetEase, YouTube 자막까지. 여러 출처에서 가장 잘 맞는 가사를 골라 음절 단위로 채우고, 같은 박자에 한국어 번역을 붙입니다. 어느 출처가 답했는지도 화면에 남습니다.</p>
+          <ul class="f-list">
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>자동 선택 — 단어별 → 줄별 → 자막 순</li>
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>한국어 가사가 음차보다 항상 먼저</li>
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>번역 ON/OFF, 출처 직접 선택</li>
+          </ul>
+        </div>
+        <div class="f-visual r">
+          <div class="mock mock-lyrics" id="lyricsMock">
+            <div class="ly-head">
+              <span class="ly-cover" aria-hidden="true"><i></i></span>
+              <span class="ly-now"><b>새벽의 온도</b><em>EMMA</em></span>
+              <button class="ly-toggle" id="lyPlay" type="button" aria-label="가사 미리보기 재생" aria-pressed="false">
+                <svg class="ico ico-play" aria-hidden="true"><use href="#i-play"/></svg>
+                <svg class="ico ico-pause" aria-hidden="true"><use href="#i-pause"/></svg>
+              </button>
+            </div>
+            <div class="ly-body" id="lyBody" aria-hidden="true"></div>
+            <div class="ly-bar"><i id="lyBar"></i></div>
+            <div class="ly-sources">
+              <span class="ly-src is-on">LRCLIB · 단어별</span>
+              <span class="ly-src">Apple Music</span>
+              <span class="ly-src">KuGou · krc</span>
+              <span class="ly-src">YouTube 자막</span>
+              <button class="ly-tr" id="lyTr" type="button" aria-pressed="true">번역 ON</button>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 03 동기화 -->
+      <article class="feature">
+        <div class="f-copy r">
+          <p class="f-num">03</p>
+          <h3 class="f-title">폰에서 누른 하트가,<br>태블릿에 이미 있다</h3>
+          <p class="f-desc">LK 계정 하나로 좋아요, 플레이리스트, 청취 기록과 통계가 기기 사이를 오갑니다. 곡이 바뀔 때마다 자동으로 맞춰지고, 계정이 없어도 기기 안에서 그대로 동작합니다.</p>
+          <ul class="f-list">
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>이메일 로그인 또는 6자리 코드</li>
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>변경 즉시 자동 동기화 + 수동 동기화</li>
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>이번 달 · 누적 청취 통계와 Recap</li>
+          </ul>
+        </div>
+        <div class="f-visual r">
+          <div class="mock mock-sync" aria-hidden="true">
+            <svg class="sync-wire" viewBox="0 0 520 340" preserveAspectRatio="xMidYMid meet">
+              <path d="M260 170 L120 92" /><path d="M260 170 L404 96" /><path d="M260 170 L150 268" /><path d="M260 170 L376 262" />
+              <circle class="pulse" r="3.4"><animateMotion dur="3.4s" repeatCount="indefinite" path="M260 170 L120 92"/></circle>
+              <circle class="pulse p2" r="3.4"><animateMotion dur="4.1s" repeatCount="indefinite" path="M404 96 L260 170"/></circle>
+              <circle class="pulse p3" r="3.4"><animateMotion dur="3.7s" repeatCount="indefinite" path="M260 170 L376 262"/></circle>
+              <circle class="pulse p4" r="3.4"><animateMotion dur="4.6s" repeatCount="indefinite" path="M150 268 L260 170"/></circle>
+            </svg>
+            <div class="sync-node sync-core"><span class="sync-mark">LK</span><em>계정</em></div>
+            <div class="sync-node n1"><svg class="ico"><use href="#i-phone"/></svg><em>폰</em></div>
+            <div class="sync-node n2"><svg class="ico"><use href="#i-tablet"/></svg><em>태블릿</em></div>
+            <div class="sync-node n3"><svg class="ico"><use href="#i-globe"/></svg><em>웹</em></div>
+            <div class="sync-node n4"><svg class="ico"><use href="#i-list"/></svg><em>보관함</em></div>
+            <ul class="sync-list">
+              <li><span>좋아요</span><svg class="ico"><use href="#i-check"/></svg></li>
+              <li><span>플레이리스트</span><svg class="ico"><use href="#i-check"/></svg></li>
+              <li><span>청취 기록</span><svg class="ico"><use href="#i-check"/></svg></li>
+              <li><span>청취 통계</span><svg class="ico"><use href="#i-check"/></svg></li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- 04 소리와 화면 -->
+      <article class="feature feature-flip">
+        <div class="f-copy r">
+          <p class="f-num">04</p>
+          <h3 class="f-title">소리는 다섯 밴드로,<br>화면은 두 단으로</h3>
+          <p class="f-desc">60Hz부터 16kHz까지 다섯 밴드 이퀄라이저와 프리셋. 플레이리스트는 곡 네 개의 커버가 2x2로 겹치고, 그 색이 화면 끝까지 블러로 이어집니다. 태블릿 가로 화면에서는 커버와 가사가 나란히 놓입니다.</p>
+          <ul class="f-list">
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>5밴드 EQ · 프리셋 · 베이스 부스트</li>
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>4분할 커버 + 멀티 컬러 블러</li>
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>600dp 이상 2단 플레이어</li>
+          </ul>
+        </div>
+        <div class="f-visual r">
+          <div class="mock mock-eq" id="eqMock">
+            <div class="eq-head">
+              <span>고급 오디오</span>
+              <em id="eqReadout">기본 · 0 dB</em>
+            </div>
+            <div class="eq-sliders" id="eqSliders" role="group" aria-label="5밴드 이퀄라이저 (드래그)">
+              <div class="eq-band" data-freq="60" data-gain="0"><span class="eq-val">0</span><div class="eq-track" role="slider" tabindex="0" aria-label="60Hz" aria-valuemin="-12" aria-valuemax="12" aria-valuenow="0"><i></i></div><span class="eq-freq">60</span></div>
+              <div class="eq-band" data-freq="250" data-gain="0"><span class="eq-val">0</span><div class="eq-track" role="slider" tabindex="0" aria-label="250Hz" aria-valuemin="-12" aria-valuemax="12" aria-valuenow="0"><i></i></div><span class="eq-freq">250</span></div>
+              <div class="eq-band" data-freq="1k" data-gain="0"><span class="eq-val">0</span><div class="eq-track" role="slider" tabindex="0" aria-label="1kHz" aria-valuemin="-12" aria-valuemax="12" aria-valuenow="0"><i></i></div><span class="eq-freq">1k</span></div>
+              <div class="eq-band" data-freq="4k" data-gain="0"><span class="eq-val">0</span><div class="eq-track" role="slider" tabindex="0" aria-label="4kHz" aria-valuemin="-12" aria-valuemax="12" aria-valuenow="0"><i></i></div><span class="eq-freq">4k</span></div>
+              <div class="eq-band" data-freq="16k" data-gain="0"><span class="eq-val">0</span><div class="eq-track" role="slider" tabindex="0" aria-label="16kHz" aria-valuemin="-12" aria-valuemax="12" aria-valuenow="0"><i></i></div><span class="eq-freq">16k</span></div>
+            </div>
+            <div class="eq-presets" id="eqPresets">
+              <button type="button" class="is-on" data-preset="0,0,0,0,0,기본">기본</button>
+              <button type="button" data-preset="8,4,0,-2,-4,베이스">베이스</button>
+              <button type="button" data-preset="-4,-1,4,5,2,보컬">보컬</button>
+              <button type="button" data-preset="-3,0,3,6,4,선명하게">선명하게</button>
+            </div>
+            <div class="eq-wave" aria-hidden="true"><svg viewBox="0 0 300 46" preserveAspectRatio="none"><polyline id="eqWave" points=""/></svg></div>
+          </div>
+          <div class="eq-swatch" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- SCREENS -->
+  <section class="section screens" id="screens">
+    <div class="wrap">
+      <header class="sec-head">
+        <p class="sec-label r"><span>02</span><i></i>화면</p>
+        <h2 class="sec-title r">같은 구조,<br>다른 빛<span class="period">.</span></h2>
+        <p class="sec-lead r">라이트와 다크는 레이아웃·여백·타이포가 같습니다. 바뀌는 것은 빛뿐. 폰에서 태블릿, 웹까지 같은 화면이 넓어지기만 합니다.</p>
+      </header>
+    </div>
+
+    <div class="rail-wrap r">
+      <div class="rail" id="rail" tabindex="0" aria-label="앱 화면 모음, 좌우로 넘겨 보세요">
+        <figure class="rail-item">
+          <div class="shot shot-phone"><img src="assets/phone-player.webp" alt="플레이어 화면" width="863" height="1823" loading="lazy" decoding="async"></div>
+          <figcaption><b>플레이어</b><span>커버가 화면 전체의 블러가 됩니다 · 라이트</span></figcaption>
+        </figure>
+        <figure class="rail-item">
+          <div class="shot shot-phone"><img src="assets/phone-library.webp" alt="보관함 화면" width="863" height="1823" loading="lazy" decoding="async"></div>
+          <figcaption><b>보관함</b><span>재생목록 · 좋아요 · 최근 기록</span></figcaption>
+        </figure>
+        <figure class="rail-item">
+          <div class="shot shot-phone"><img src="assets/phone-search.webp" alt="검색 화면" width="863" height="1823" loading="lazy" decoding="async"></div>
+          <figcaption><b>검색</b><span>둘러보기 &amp; 분위기 · 인기 검색어</span></figcaption>
+        </figure>
+        <figure class="rail-item">
+          <div class="shot shot-phone"><img src="assets/phone-settings.webp" alt="설정 화면" width="863" height="1823" loading="lazy" decoding="async"></div>
+          <figcaption><b>설정</b><span>테마 · 검색 방식 · 이퀄라이저</span></figcaption>
+        </figure>
+        <figure class="rail-item">
+          <div class="shot shot-phone"><img src="assets/phone-youtube.webp" alt="유튜브 탭 화면" width="863" height="1823" loading="lazy" decoding="async"></div>
+          <figcaption><b>유튜브</b><span>쇼츠 · 구독 채널 · 재생목록</span></figcaption>
+        </figure>
+      </div>
+      <div class="rail-foot wrap">
+        <div class="rail-bar"><i id="railBar"></i></div>
+        <div class="rail-nav">
+          <button type="button" id="railPrev" aria-label="이전 화면"><svg class="ico" aria-hidden="true"><use href="#i-prev"/></svg></button>
+          <button type="button" id="railNext" aria-label="다음 화면"><svg class="ico" aria-hidden="true"><use href="#i-next"/></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="wrap">
+      <div class="wide-grid">
+        <figure class="wide r">
+          <div class="frame">
+            <div class="frame-bar"><span class="frame-dots"><i></i><i></i><i></i></span><span class="frame-url">velomusic.com / web</span></div>
+            <img src="assets/web-home.webp" alt="웹 버전 홈 — 사이드바와 오늘의 믹스" width="1400" height="847" loading="lazy" decoding="async">
+          </div>
+          <figcaption><b>웹 — 홈</b><span>같은 보관함을 브라우저에서. 내 플레이리스트가 사이드바에 그대로.</span></figcaption>
+        </figure>
+        <figure class="wide r">
+          <div class="frame">
+            <div class="frame-bar"><span class="frame-dots"><i></i><i></i><i></i></span><span class="frame-url">velomusic.com / player</span></div>
+            <img src="assets/web-player.webp" alt="웹 버전 플레이어 — 어두운 화면 위 단어별 가사" width="1400" height="847" loading="lazy" decoding="async">
+          </div>
+          <figcaption><b>웹 — 플레이어</b><span>커버와 가사를 나란히, 단어마다 켜지는 가사</span></figcaption>
+        </figure>
+        <figure class="wide wide-full r">
+          <div class="shot shot-tablet"><img src="assets/tablet-player.webp" alt="태블릿 플레이어 — 커버와 가사 2단" width="1400" height="875" loading="lazy" decoding="async"></div>
+          <figcaption><b>태블릿 — 2단 플레이어</b><span>커버·컨트롤과 가사·번역이 좌우로 나뉩니다</span></figcaption>
+        </figure>
+        <figure class="wide r">
+          <div class="shot shot-tablet"><img src="assets/tablet-home.webp" alt="태블릿 홈 — 사이드바 레일" width="1400" height="895" loading="lazy" decoding="async"></div>
+          <figcaption><b>태블릿 — 홈</b><span>좌측 레일과 넓어진 그리드</span></figcaption>
+        </figure>
+        <figure class="wide r">
+          <div class="shot shot-tablet"><img src="assets/web-library.webp" alt="웹 버전 보관함 — 4분할 커버와 멀티 컬러 블러" width="1400" height="847" loading="lazy" decoding="async"></div>
+          <figcaption><b>보관함 — 플레이리스트</b><span>네 커버의 색이 화면 끝까지 이어지는 블러</span></figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- UPDATES -->
+  <section class="section updates" id="updates">
+    <div class="wrap">
+      <header class="sec-head">
+        <p class="sec-label r"><span>03</span><i></i>업데이트</p>
+        <h2 class="sec-title r">이틀 동안,<br>열일곱 번<span class="period">.</span></h2>
+        <p class="sec-lead r">12월 4일 새벽 첫 배포부터 지금까지. 기능, 디자인, 재생 안정성, 가사 — 모든 변경 사항은 GitHub 릴리스에 그대로 남아 있습니다.</p>
+      </header>
+
+      <div class="chips r" id="chips" role="group" aria-label="업데이트 필터">
+        <button type="button" class="chip is-on" data-filter="all">전체 <em>17</em></button>
+        <button type="button" class="chip" data-filter="feature">기능 <em>0</em></button>
+        <button type="button" class="chip" data-filter="design">디자인 <em>0</em></button>
+        <button type="button" class="chip" data-filter="stability">안정화 <em>0</em></button>
+        <button type="button" class="chip" data-filter="lyrics">가사 <em>0</em></button>
+      </div>
+
+      <ol class="timeline" id="timeline"></ol>
+      <noscript><p class="lead">업데이트 목록은 자바스크립트로 표시됩니다. <a href="https://github.com/helpaboutflux-cpu/velomusic/releases">GitHub 릴리스</a>에서 전체 내역을 볼 수 있습니다.</p></noscript>
+      <p class="timeline-foot r"><a class="link-arrow" href="https://github.com/helpaboutflux-cpu/velomusic/releases" target="_blank" rel="noopener">GitHub에서 전체 릴리스 보기 <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></a></p>
+    </div>
+  </section>
+
+  <!-- DOWNLOAD -->
+  <section class="section download" id="download">
+    <div class="wrap">
+      <header class="sec-head">
+        <p class="sec-label r"><span>04</span><i></i>내려받기</p>
+        <h2 class="sec-title r">지금,<br>안드로이드에서<span class="period">.</span></h2>
+        <p class="sec-lead r">서명된 릴리스 APK입니다. 기존 버전 위에 덮어쓰면 좋아요와 재생목록이 그대로 남습니다.</p>
+      </header>
+
+      <div class="dl-grid">
+        <article class="dl-card dl-primary r">
+          <div class="dl-top">
+            <svg class="dl-ico" aria-hidden="true"><use href="#i-phone"/></svg>
+            <span class="dl-status is-live"><i></i>최신 v1.6.3</span>
+          </div>
+          <h3>Android</h3>
+          <p class="dl-desc">APK · 서명된 릴리스. 유튜브 뮤직·일반 유튜브·쇼츠를 한 앱에서.</p>
+          <dl class="dl-meta">
+            <div><dt>용량</dt><dd>13.1 MB</dd></div>
+            <div><dt>요구 사항</dt><dd>Android 8.0+</dd></div>
+            <div><dt>배포일</dt><dd>2026.12.06</dd></div>
+          </dl>
+          <a class="btn btn-solid dl-btn" href="https://github.com/helpaboutflux-cpu/velomusic/releases/download/v1.6.3/VeloMusic-v1.6.3.apk">
+            <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>
+            <span>APK 내려받기 (13.1 MB)</span>
+          </a>
+          <a class="dl-sub" href="https://github.com/helpaboutflux-cpu/velomusic/releases/latest">최신 버전 페이지 <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        </article>
+
+        <article class="dl-card r">
+          <div class="dl-top">
+            <svg class="dl-ico" aria-hidden="true"><use href="#i-globe"/></svg>
+            <span class="dl-status"><i></i>준비 중</span>
+          </div>
+          <h3>웹</h3>
+          <p class="dl-desc">브라우저에서 바로 여는 버전. 지금 만들고 있습니다. 완성되면 이 카드에서 열립니다.</p>
+          <dl class="dl-meta">
+            <div><dt>형태</dt><dd>웹 앱</dd></div>
+            <div><dt>계정</dt><dd>LK 동일</dd></div>
+          </dl>
+          <button class="btn btn-disabled dl-btn" type="button" disabled>곧 열립니다</button>
+        </article>
+
+        <article class="dl-card r">
+          <div class="dl-top">
+            <svg class="dl-ico" aria-hidden="true"><use href="#i-windows"/></svg>
+            <span class="dl-status"><i></i>준비 중</span>
+          </div>
+          <h3>Windows PC</h3>
+          <p class="dl-desc">데스크톱 앱은 아직 계획 단계입니다. 준비되는 대로 이 자리에서 알립니다.</p>
+          <dl class="dl-meta">
+            <div><dt>형태</dt><dd>.exe</dd></div>
+            <div><dt>상태</dt><dd>Coming soon</dd></div>
+          </dl>
+          <button class="btn btn-disabled dl-btn" type="button" disabled>준비 중</button>
+        </article>
+      </div>
+
+      <div class="install r">
+        <div class="install-step"><span>1</span><p><b>APK 내려받기</b>브라우저가 파일을 저장합니다.</p></div>
+        <div class="install-step"><span>2</span><p><b>설치 허용</b>처음 한 번, 이 출처의 앱 설치를 허용합니다.</p></div>
+        <div class="install-step"><span>3</span><p><b>덮어쓰기 설치</b>같은 서명 키라 기존 데이터가 유지됩니다.</p></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer-top">
+      <a class="brand" href="#top" aria-label="맨 위로">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#111"/><path d="M9 10h4.1l3 8.6 3-8.6H23l-5.6 12.5h-3.6z" fill="#fff"/></svg>
+        <span class="brand-name">VeloMusic</span>
+      </a>
+      <nav class="footer-links" aria-label="바닥글">
+        <a href="#features">기능</a>
+        <a href="#screens">화면</a>
+        <a href="#updates">업데이트</a>
+        <a href="#download">내려받기</a>
+        <a href="https://github.com/helpaboutflux-cpu/velomusic" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/helpaboutflux-cpu/velomusic/releases" target="_blank" rel="noopener">릴리스</a>
+      </nav>
+    </div>
+    <div class="footer-word" aria-hidden="true">VELOMUSIC</div>
+    <div class="footer-bottom">
+      <p>개인용으로 만든 음악 플레이어입니다. 광고도, 계정 강요도 없습니다.</p>
+      <p>© 2026 VeloMusic <span class="dot-sep"></span> Android · Web · Windows</p>
+    </div>
+  </div>
+</footer>
+
+<a class="to-top" id="toTop" href="#top" aria-label="맨 위로">
+  <svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg>
+</a>
+
+<script src="assets/site.js" defer></script>
+</body>
+</html>
