@@ -696,7 +696,7 @@
       ]
     },
     {
-      v: 'v1.1.0', date: '2026.12.04', time: '09:37',
+      v: 'v1.1.0', tag: false, date: '2026.12.04', time: '09:37',
       title: '애플 뮤직 스타일 음악 UI로 전면 개편',
       tags: ['design'],
       bullets: [
@@ -706,7 +706,7 @@
       ]
     },
     {
-      v: 'v1.0.1', date: '2026.12.04', time: '08:54',
+      v: 'v1.0.1', tag: false, date: '2026.12.04', time: '08:54',
       title: '재생이 안 되던 문제 수정',
       tags: ['stability'],
       bullets: [
@@ -716,7 +716,7 @@
       ]
     },
     {
-      v: 'v1.0.0', date: '2026.12.04', time: '01:18',
+      v: 'v1.0.0', tag: false, date: '2026.12.04', time: '01:18',
       title: '첫 배포',
       tags: ['feature'],
       bullets: [
@@ -755,10 +755,12 @@
       });
       const a = document.createElement('a');
       a.className = 'rel-link';
-      a.href = 'https://github.com/helpaboutflux-cpu/velomusic/releases/tag/' + rel.v;
+      a.href = rel.tag === false
+        ? 'https://github.com/helpaboutflux-cpu/velomusic/releases'
+        : 'https://github.com/helpaboutflux-cpu/velomusic/releases/tag/' + rel.v;
       a.target = '_blank';
       a.rel = 'noopener';
-      a.innerHTML = '릴리스 노트 <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg>';
+      a.innerHTML = (rel.tag === false ? '릴리스 목록' : '릴리스 노트') + ' <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg>';
       body.append(ul, a);
       li.append(left, body);
       frag.appendChild(li);

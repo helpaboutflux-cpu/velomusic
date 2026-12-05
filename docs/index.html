@@ -84,9 +84,9 @@
     <div class="hero-inner">
       <div class="hero-copy">
         <p class="eyebrow r">개인용 뮤직 플레이어 <span class="dot-sep"></span> v1.6.3</p>
-        <h1 class="hero-title" id="heroTitle">
-          <span class="ht-line"><span class="ht-in">음악은 원래,</span></span>
-          <span class="ht-line"><span class="ht-in">이렇게 조용했다<span class="period">.</span></span></span>
+        <h1 class="hero-title" id="heroTitle" aria-label="음악은 원래, 이렇게 조용했다.">
+          <span class="ht-line" aria-hidden="true"><span class="ht-in">음악은 원래,</span></span>
+          <span class="ht-line" aria-hidden="true"><span class="ht-in">이렇게 조용했다<span class="period">.</span></span></span>
         </h1>
         <p class="hero-lead r">유튜브 뮤직과 일반 유튜브, 쇼츠까지 한 곳에서. 단어마다 흐르는 가사에는 한국어 번역이 붙고, 폰과 태블릿과 웹은 같은 LK 계정으로 이어집니다. 광고도, VPN도 없습니다.</p>
         <div class="hero-actions r">
@@ -232,18 +232,20 @@
         </div>
         <div class="f-visual r">
           <div class="mock mock-sync" aria-hidden="true">
-            <svg class="sync-wire" viewBox="0 0 520 340" preserveAspectRatio="xMidYMid meet">
-              <path d="M260 170 L120 92" /><path d="M260 170 L404 96" /><path d="M260 170 L150 268" /><path d="M260 170 L376 262" />
-              <circle class="pulse" r="3.4"><animateMotion dur="3.4s" repeatCount="indefinite" path="M260 170 L120 92"/></circle>
-              <circle class="pulse p2" r="3.4"><animateMotion dur="4.1s" repeatCount="indefinite" path="M404 96 L260 170"/></circle>
-              <circle class="pulse p3" r="3.4"><animateMotion dur="3.7s" repeatCount="indefinite" path="M260 170 L376 262"/></circle>
-              <circle class="pulse p4" r="3.4"><animateMotion dur="4.6s" repeatCount="indefinite" path="M150 268 L260 170"/></circle>
-            </svg>
-            <div class="sync-node sync-core"><span class="sync-mark">LK</span><em>계정</em></div>
-            <div class="sync-node n1"><svg class="ico"><use href="#i-phone"/></svg><em>폰</em></div>
-            <div class="sync-node n2"><svg class="ico"><use href="#i-tablet"/></svg><em>태블릿</em></div>
-            <div class="sync-node n3"><svg class="ico"><use href="#i-globe"/></svg><em>웹</em></div>
-            <div class="sync-node n4"><svg class="ico"><use href="#i-list"/></svg><em>보관함</em></div>
+            <div class="sync-canvas">
+              <svg class="sync-wire" viewBox="0 0 520 340" preserveAspectRatio="none">
+                <path d="M260 170 L120 92" /><path d="M260 170 L404 96" /><path d="M260 170 L150 268" /><path d="M260 170 L376 262" />
+                <circle class="pulse" r="3.2"><animateMotion dur="3.4s" repeatCount="indefinite" path="M260 170 L120 92"/></circle>
+                <circle class="pulse p2" r="3.2"><animateMotion dur="4.1s" repeatCount="indefinite" path="M404 96 L260 170"/></circle>
+                <circle class="pulse p3" r="3.2"><animateMotion dur="3.7s" repeatCount="indefinite" path="M260 170 L376 262"/></circle>
+                <circle class="pulse p4" r="3.2"><animateMotion dur="4.6s" repeatCount="indefinite" path="M150 268 L260 170"/></circle>
+              </svg>
+              <div class="sync-node sync-core"><span class="sync-mark">LK</span><em>계정</em></div>
+              <div class="sync-node n1"><svg class="ico"><use href="#i-phone"/></svg><em>폰</em></div>
+              <div class="sync-node n2"><svg class="ico"><use href="#i-tablet"/></svg><em>태블릿</em></div>
+              <div class="sync-node n3"><svg class="ico"><use href="#i-globe"/></svg><em>웹</em></div>
+              <div class="sync-node n4"><svg class="ico"><use href="#i-list"/></svg><em>보관함</em></div>
+            </div>
             <ul class="sync-list">
               <li><span>좋아요</span><svg class="ico"><use href="#i-check"/></svg></li>
               <li><span>플레이리스트</span><svg class="ico"><use href="#i-check"/></svg></li>
