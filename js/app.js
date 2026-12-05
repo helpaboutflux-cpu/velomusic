@@ -122,7 +122,7 @@
     const params = U.fromQuery(qs || '');
     const parts = path.split('/').filter(Boolean);
     const name = parts[0] || 'home';
-    if (name === 'artist') params.name = decodeURIComponent(parts.slice(1).join('/'));
+    if (name === 'artist' || name === 'channel') params.name = decodeURIComponent(parts.slice(1).join('/'));
     if (name === 'playlist') params.id = parts[1];
     if (name === 'album') params.id = parts[1];
     if (name === 'video') params.id = parts[1];
