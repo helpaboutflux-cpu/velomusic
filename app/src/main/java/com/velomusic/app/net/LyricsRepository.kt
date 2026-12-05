@@ -140,15 +140,23 @@ object LyricsRepository {
         val answers = sourceStates[trackId].orEmpty().values
             .mapNotNull { it.lyrics }
             .filter { it.lines.isNotEmpty() }
-        return best(answers)
+        // A recognised caption is never the app's own pick while anything written exists.
+        val written = answers.filter { !it.asr }
+        return best(if (written.isNotEmpty()) written else answers)
     }
 
     fun best(candidates: List<Lyrics>): Lyrics? = candidates.maxWithOrNull(
         compareBy<Lyrics> { rank(it) }.thenBy { it.lines.size }
     )
 
-    /** 3 = word timing, 2 = line timing, 1 = plain words. */
+    /**
+     * 3 = word timing from a lyric file, 2 = line timing, 1 = words without timing (and
+     * the video's own captions, which are a last resort behind a real lyric file), 0 =
+     * speech recognition, which is offered but never chosen by itself.
+     */
     private fun rank(lyrics: Lyrics): Int = when {
+        lyrics.asr -> 0
+        lyrics.source.startsWith("YouTube") -> 1
         lyrics.hasWordTiming -> 3
         lyrics.synced -> 2
         else -> 1
