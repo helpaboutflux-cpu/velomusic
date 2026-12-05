@@ -629,8 +629,12 @@ object ITunes {
             }
             candidates += rows
             found = pick(song, candidates)
-            // A confident answer ends the search: no second request for the same song.
-            if (found != null && matchScore(song, found) >= 46) break
+            // A confident answer ends the search: no second request for the same song. A
+            // remix or an acoustic version is not confident even when it scores well - the
+            // other phrases are asked for the plain recording before settling on it.
+            val confident = found != null && matchScore(song, found) >= 46 &&
+                !OfficialAudio.isRework(found.title, found.artist, song.title)
+            if (confident) break
         }
         matched[key] = found
         found
@@ -647,6 +651,11 @@ object ITunes {
         song.match?.takeIf { it.isNotBlank() }?.let { out.add(it) }
         listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" ").let { out.add(it) }
         song.alias?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+        // The last phrase asks for the plain recording by name, which is the one query that
+        // reliably surfaces an official audio upload over a remix of the same song.
+        if (song.title.isNotBlank()) {
+            out.add((song.title + " " + song.artist + " official audio").trim())
+        }
         return out.toList().take(4)
     }
 

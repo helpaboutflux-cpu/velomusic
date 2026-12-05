@@ -274,6 +274,35 @@ class V163Test {
     }
 
     @Test
+    fun aReworkIsTheSameSongWithTheWrongArrangement() {
+        assertTrue(OfficialAudio.isRework("내꺼 하는 법 (Aiobahn Remix)", "아야츠노 유니", "내꺼 하는 법"))
+        assertTrue(OfficialAudio.isRework("내꺼 하는 법 (Acoustic Ver.)", "아야츠노 유니", "내꺼 하는 법"))
+        assertFalse(OfficialAudio.isRework("내꺼 하는 법", "아야츠노 유니 - Topic", "내꺼 하는 법"))
+        assertFalse(OfficialAudio.isRework("Remix Love", "Official", "Remix Love"))
+
+        val song = track("itunes:9", "내꺼 하는 법", artist = "아야츠노 유니", duration = 132)
+        val remix = Track(
+            "aaaaaaaaaa1",
+            "아야츠노 유니 | '내꺼 하는 법' (Aiobahn Remix) [Official Music Video]",
+            "아야츠노 유니 AYATSUNO YUNI",
+            durationSec = 132,
+            thumbnail = "x"
+        )
+        val original = Track(
+            "aaaaaaaaaa2",
+            "아야츠노 유니 | '내꺼 하는 법' Music Video",
+            "아야츠노 유니 AYATSUNO YUNI",
+            durationSec = 132,
+            thumbnail = "x"
+        )
+        assertTrue(
+            "원곡 뮤직비디오가 리믹스보다 높다",
+            ITunes.matchScore(song, original) > ITunes.matchScore(song, remix)
+        )
+        assertEquals("aaaaaaaaaa2", ITunes.pick(song, listOf(remix, original))?.id)
+    }
+
+    @Test
     fun theSearchAsksForBothNamesOfTheSong() {
         val song = track("itunes:9", "내꺼 하는 법", artist = "아야츠노 유니") .copy(
             match = "내꺼 하는 법 아야츠노 유니",
@@ -282,6 +311,10 @@ class V163Test {
         val phrases = ITunes.matchPhrases(song)
         assertTrue(phrases.contains("내꺼 하는 법 아야츠노 유니"))
         assertTrue("the original spelling is a search key too", phrases.contains("How to be mine Ayatsuno Yuni"))
+        assertTrue(
+            "the plain recording is asked for by name",
+            phrases.any { it.contains("official audio") }
+        )
     }
 
     // ---- home ---------------------------------------------------------------

@@ -124,9 +124,30 @@ object OfficialAudio {
         return instrumentalChannels.any { it -> c.contains(it) }
     }
 
+    /** Words of a reworked version: the same song, arranged differently. */
+    private val reworkWords = listOf(
+        "remix", "리믹스", "mashup", "매시업", "edit", "acoustic", "어쿠스틱",
+        "piano version", "piano ver", "오케스트라", "orchestral", "rearranged",
+        "nightcore", "sped up", "slowed", "8d", "inst", "instrumental", "mr",
+        "karaoke", "노래방", "반주", "cover", "커버", "1시간", "1 hour", "loop"
+    )
+
+    /**
+     * True when this upload is the song arranged as something else: a remix, an acoustic or
+     * piano version, a nightcore edit. It still matches the title (sometimes exactly), so a
+     * plain title match happily plays it - which is what a listener means by "that is not
+     * the song".
+     */
+    fun isRework(title: String, channel: String = "", songTitle: String = ""): Boolean {
+        val t = title.lowercase()
+        val own = songTitle.lowercase()
+        return reworkWords.any { countWord(t, it) > countWord(own, it) }
+    }
+
     /**
      * What this upload's title and channel are worth on top of a title match: a large
-     * penalty for a stage, a bonus for the channels that carry the official audio.
+     * penalty for a stage or a rework, a bonus for the channels that carry the official
+     * audio.
      */
     fun score(title: String, channel: String = "", songTitle: String = ""): Int {
         if (isStage(title, channel, songTitle)) return -90
@@ -137,6 +158,9 @@ object OfficialAudio {
         if (c.endsWith("- topic")) score += 18
         if (audioWords.any { hasWord(t, it) }) score += 10
         if (c.contains("vevo")) score += 6
+        // A remix or an acoustic version is the right song with the wrong arrangement:
+        // playable, but never ahead of the recording the catalogue row describes.
+        if (isRework(title, channel, songTitle)) score -= 22
         return score
     }
 
