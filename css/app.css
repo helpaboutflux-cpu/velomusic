@@ -544,3 +544,11 @@ html[data-theme="dark"] .mood-art{background:linear-gradient(135deg,#26262c,#1a1
   .lyr-tools{padding:6px 0 8px}
   .lyr-line{font-size:18px}
 }
+
+.track-table .tt,.track-table .ta{display:block}
+.track-table .num{position:relative;display:flex;align-items:center;justify-content:flex-end}
+.track-table .num b{font-weight:400}
+.track-table .num .grip{display:none;color:var(--muted-2);cursor:grab}
+.track-table .trow:hover .num b{display:none}
+.track-table .trow:hover .num .grip{display:grid;place-items:center}
+@media(hover:none){.track-table .num b{display:none}.track-table .num .grip{display:grid;place-items:center}}

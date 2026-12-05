@@ -73,7 +73,7 @@
     return `<div class="track-table">
       <div class="thead"><span>#</span><span>제목</span><span class="album">앨범</span><span class="dur">시간</span><span></span></div>
       ${list.map((t, i) => `<div class="trow" data-act="play" data-tk="${UI.reg(t, { list, index: i, playlistId: o.playlistId })}" ${o.drag ? `draggable="true" data-i="${i}"` : ''}>
-        <span class="num">${o.drag ? `<span class="grip" data-act="grip" style="cursor:grab">${window.Icon('drag', 14)}</span>` : (i + 1)}</span>
+        <span class="num">${o.drag ? `<span class="grip" data-act="grip">${window.Icon('drag', 14)}</span><b>${i + 1}</b>` : `<b>${i + 1}</b>`}</span>
         <span class="cell">${UI.art(t.thumbnail)}<span style="min-width:0"><span class="tt">${U.esc(t.title)}</span><span class="ta">${U.esc(t.artist)}</span></span></span>
         <span class="album">${U.esc(t.album || '')}</span>
         <span class="dur">${t.duration ? U.time(t.duration) : ''}</span>
@@ -125,6 +125,7 @@
             <div class="actions">
               <button class="btn" data-act="play-playlist" data-id="${U.attr(p.id)}" ${p.tracks.length ? '' : 'disabled'}>${window.Icon('play', 17)}재생</button>
               <button class="btn line" data-act="shuffle-playlist" data-id="${U.attr(p.id)}" ${p.tracks.length ? '' : 'disabled'}>${window.Icon('shuffle', 17)}셔플</button>
+              <button class="btn line" data-act="playlist-rename" data-id="${U.attr(p.id)}">편집</button>
               <button class="round" data-act="playlist-menu" data-id="${U.attr(p.id)}" aria-label="더보기">${window.Icon('dots', 20)}</button>
             </div>
           </div>

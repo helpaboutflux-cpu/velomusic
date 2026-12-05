@@ -349,6 +349,11 @@
         });
         return;
       }
+      case 'playlist-rename': {
+        const p = window.Store.playlistById(a.dataset.id); if (!p) return;
+        UI.textPrompt('이름 바꾸기', p.name, (name) => { window.Store.mutate((st) => { const x = st.playlists.find((y) => y.id === p.id); if (x) { x.name = name; x.updatedAt = Date.now(); } }); App.render(); });
+        return;
+      }
       case 'new-playlist': UI.textPrompt('새 재생목록', '', (name) => { const p = window.Store.createPlaylist(name); U.toast('재생목록을 만들었습니다'); App.go('#/playlist/' + p.id); }); return;
       case 'library-tab': App.go(`#/library?tab=${a.dataset.tab}`); return;
       case 'search-tab': window.Views.setSearchTab(view, a.dataset.tab); return;
