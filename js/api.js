@@ -32,7 +32,7 @@
     toTrack(r) {
       if (!r || !r.trackId) return null;
       return {
-        id: 'itunes-' + r.trackId,
+        id: 'itunes:' + r.trackId,
         title: r.trackName || r.collectionName || '',
         artist: r.artistName || '',
         album: r.collectionName || null,
@@ -86,7 +86,7 @@
   API.enrichTrack = async (t) => {
     if (!t) return t;
     if (t.preview && t.duration && t.album) return t;
-    const m = /^(?:chart|itunes)-(\d+)$/.exec(String(t.id || ''));
+    const m = /^(?:chart-|itunes:?)(\d+)$/.exec(String(t.id || ''));
     if (!m) return t;
     try {
       const d = await j('https://itunes.apple.com/lookup?id=' + m[1] + '&entity=song');
@@ -368,7 +368,7 @@
           const artist = (e['im:artist'] || {}).label || '';
           const imgs = e['im:image'] || [];
           const img = imgs.length ? imgs[imgs.length - 1].label : null;
-          return { id: 'chart-' + (((e.id || {}).attributes || {})['im:id'] || i), title: name, artist, album: null, thumbnail: big(img), duration: 0, kind: 'MUSIC', match: `${name} ${artist}`.trim(), rank: i + 1 };
+          return { id: 'itunes:' + (((e.id || {}).attributes || {})['im:id'] || i), title: name, artist, album: null, thumbnail: big(img), duration: 0, kind: 'MUSIC', match: `${name} ${artist}`.trim(), rank: i + 1 };
         }).filter((t) => t.title);
         API.chartSource = 'kr';
       }
@@ -398,7 +398,7 @@
             const name = (e['im:name'] || {}).label || '';
             const artist = (e['im:artist'] || {}).label || '';
             const imgs = e['im:image'] || [];
-            return { id: 'chart-' + (((e.id || {}).attributes || {})['im:id'] || i), title: name, artist, album: null, thumbnail: big(imgs.length ? imgs[imgs.length - 1].label : null), duration: 0, kind: 'MUSIC', match: `${name} ${artist}`.trim(), rank: i + 1 };
+            return { id: 'itunes:' + (((e.id || {}).attributes || {})['im:id'] || i), title: name, artist, album: null, thumbnail: big(imgs.length ? imgs[imgs.length - 1].label : null), duration: 0, kind: 'MUSIC', match: `${name} ${artist}`.trim(), rank: i + 1 };
           }).filter((t) => t.title);
           API.chartSource = c;
           break;
@@ -425,7 +425,7 @@
       const am = /^\[([^\]]+)\]/.exec(albumCell.trim());
       if (!title || !artist) return;
       out.push({
-        id: 'melon-' + hashId(title + '|' + artist),
+        id: 'melon:' + hashId(title + '|' + artist),
         title, artist, album: am ? am[1] : null,
         thumbnail: img ? img[1] : null, duration: 0, kind: 'MUSIC',
         match: `${title} ${artist}`, rank,
