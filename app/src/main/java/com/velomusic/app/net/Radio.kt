@@ -38,9 +38,14 @@ object Radio {
     suspend fun related(track: Track, limit: Int = 20, taste: Boolean = true): List<Track> {
         if (track.isLocal || track.id.isBlank()) return emptyList()
 
+        // Anything the listener blocked is not a recommendation, whatever the source says.
+        val blocked = com.velomusic.app.data.BlockStore.currentOrEmpty()
         val music = runCatching { InnerTube.musicRelated(track.id) }.getOrDefault(emptyList())
         val out = LinkedHashSet<Track>(RadioFilter.filter(music, track, limit))
-        if (out.size >= limit) return if (taste) rank(TasteCenter.profile.value, out.toList()) else out.toList()
+        if (out.size >= limit) {
+            val allowed = blocked.filter(out.toList())
+            return if (taste) rank(TasteCenter.profile.value, allowed) else allowed
+        }
 
         // The same artist's popular songs. The catalogue row is matched to a playable
         // official audio stream before it goes into the queue, so it plays like the rest.
@@ -58,7 +63,8 @@ object Radio {
             }.getOrDefault(emptyList())
             fill(out, nearby, track, limit)
         }
-        return if (taste) rank(TasteCenter.profile.value, out.toList()) else out.toList()
+        val allowed = blocked.filter(out.toList())
+        return if (taste) rank(TasteCenter.profile.value, allowed) else allowed
     }
 
     /**
@@ -114,6 +120,7 @@ object Radio {
         }
 
         val queueIds = queue.mapTo(HashSet()) { it.id }
+        val blocked = com.velomusic.app.data.BlockStore.currentOrEmpty()
         val out = ArrayList<Track>()
         for (song in candidates) {
             if (out.size >= limit) break
@@ -122,6 +129,7 @@ object Radio {
             }.getOrNull() ?: continue
             if (playable.needsMatch) continue
             if (playable.kind == TrackKind.SHORT) continue
+            if (blocked.blocks(playable)) continue
             if (!QueuePolicy.accepts(playable.id, queueIds, recentIds, seed.id)) continue
             if (queue.any { RadioFilter.isSameSong(it, playable) }) continue
             if (OfficialAudio.isStage(playable.title, playable.artist, playable.title)) continue

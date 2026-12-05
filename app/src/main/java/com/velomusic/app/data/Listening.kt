@@ -18,7 +18,7 @@ enum class ListenSource(val key: String, val label: String) {
     Playlist("playlist", "재생목록"),
     Library("library", "보관함"),
     Radio("radio", "자동 추천"),
-    Recap("recap", "Recap"),
+    Moment("recap", "Moment"),
     Other("other", "기타");
 
     companion object {

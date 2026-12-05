@@ -57,7 +57,10 @@ class V160Test {
         assertEquals(54f, LyricsSpec.LINE_GAP_DP, 0.01f)
         assertEquals(27f, LyricsSpec.FONT_SP, 0.01f)
         assertEquals(6f, LyricsSpec.TRANSLATION_GAP_DP, 0.01f)
-        assertEquals(1.06f, LyricsSpec.ACTIVE_SCALE, 0.01f)
+        // 1.7.0: the emphasis has to be seen, and the line is laid out narrower so the
+        // grown line still ends inside the screen (0.86 x 1.15 = 0.989).
+        assertEquals(1.15f, LyricsSpec.ACTIVE_SCALE, 0.01f)
+        assertTrue(LyricsSpec.EMPHASIS_WIDTH_FRACTION * LyricsSpec.ACTIVE_SCALE <= 1f)
         assertTrue(LyricsSpec.SCROLL_HOLD_MS >= 3_000L)
         assertTrue(LyricsSpec.WORD_LEAD_MS > 0L)
     }

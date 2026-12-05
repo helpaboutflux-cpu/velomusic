@@ -282,6 +282,11 @@ object PlaybackManager {
     }
 
     private fun refresh(p: Player) {
+        // The home-screen widgets read the player, so every change redraws them (the
+        // updater collapses a burst of changes into one pass).
+        runCatching { appContext?.let { com.velomusic.app.widget.VeloWidgets.request(it) } }
+        // A device that is playing is what the account's other devices see.
+        runCatching { com.velomusic.app.data.RemoteControl.publishNow() }
         val st = _state.value
         val item = p.currentMediaItem
         val id = item?.mediaId

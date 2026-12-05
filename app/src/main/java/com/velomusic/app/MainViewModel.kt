@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.velomusic.app.data.ArtistPage
+import com.velomusic.app.data.BlockStore
 import com.velomusic.app.data.BrowseCard
+import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.ArtistHit
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.Taste
@@ -80,6 +82,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val libraryNotice: StateFlow<String?> = _libraryNotice.asStateFlow()
 
     private var matchJob: Job? = null
+    private var mixJob: Job? = null
     private var feedJob: Job? = null
     private var recsLoadedFor: String? = null
 
@@ -225,12 +228,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Without a VPN YouTube Music's home refuses a Korean address and the two top
         // shelves used to be empty. They are now built from the catalogue and YouTube
         // itself, so the home is full whether or not the music home answered.
+        // "빠르게 선택" is songs, not artists: a tile is a song, and one tap plays it and
+        // starts its radio in the same moment. The row is always there, so the first
+        // screen after a fresh install has something to play with one tap.
+        val quickBlocked = BlockStore.currentOrEmpty()
+        val quick = runCatching { quickPickSongs() }.getOrDefault(emptyList())
+        if (quick.isNotEmpty()) out.add(0, MusicSection("빠르게 선택", tracks = quickBlocked.filter(quick)))
         val haveCards = out.flatMap { it.cards }
-        if (haveCards.size < 2) {
-            val quick = runCatching { quickPickCards() }.getOrDefault(emptyList())
-            if (quick.isNotEmpty()) out.add(0, MusicSection("빠르게 선택", cards = quick))
-        }
-        if (haveCards.size < 2) {
+        if (haveCards.isEmpty()) {
             val curated = runCatching { curationCards() }.getOrDefault(emptyList())
             if (curated.isNotEmpty()) {
                 out.add(MusicSection("큐레이션 플레이리스트", cards = curated))
@@ -248,44 +253,100 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * The "빠르게 선택" tiles without YouTube Music: the artists this account actually
-     * listens to, each with their catalogue cover, and the chart's own artists when the
-     * listener is new. A tile opens the artist page, so one tap is one song away.
+     * The songs of "빠르게 선택": the songs the profile says are loved, then what was heard
+     * lately, then the chart's own songs for someone who is new. Songs, not artists - a
+     * tile is the thing itself, so one tap plays it and sets its recommendations behind it.
      */
-    private suspend fun quickPickCards(): List<BrowseCard> = coroutineScope {
-        val picks = ArrayList<BrowseCard>()
-        val profile = TasteCenter.profile.value
-        profile?.topArtists(5)?.forEach { (name, _) ->
-            if (name.length < 2 || name == "알 수 없음") return@forEach
-            val art = runCatching { ITunes.artistSongs(name, 1) }.getOrDefault(emptyList())
-                .firstOrNull()?.thumbnail
-            picks.add(
-                BrowseCard(
-                    id = "artist:$name",
-                    title = name,
-                    subtitle = "자주 듣는 아티스트",
-                    thumbnail = art,
-                    pageType = "ARTIST"
-                )
-            )
-        }
-        if (picks.size < 4) {
-            val top = runCatching { ITunes.topSongs(30) }.getOrDefault(emptyList())
-            top.groupBy { it.artist }.entries.take(6).forEach { (artist, songs) ->
-                if (picks.size >= 6) return@forEach
-                if (picks.any { it.title == artist }) return@forEach
-                picks.add(
-                    BrowseCard(
-                        id = "artist:$artist",
-                        title = artist,
-                        subtitle = songs.firstOrNull()?.album ?: "지금 인기",
-                        thumbnail = songs.firstOrNull()?.thumbnail,
-                        pageType = "ARTIST"
-                    )
-                )
+    private suspend fun quickPickSongs(): List<Track> = coroutineScope {
+        val out = ArrayList<Track>()
+        val seen = HashSet<String>()
+
+        fun add(list: List<Track>, max: Int) {
+            var added = 0
+            for (track in list) {
+                if (out.size >= 8 || added >= max) return
+                if (track.id.isBlank() || track.kind != TrackKind.MUSIC) continue
+                if (!seen.add(track.id)) continue
+                out.add(track)
+                added++
             }
         }
-        picks.take(6)
+
+        val state = library.state.value
+        val profile = TasteCenter.profile.value
+        val loved = if (profile != null && !profile.isEmpty) {
+            state.favorites.sortedByDescending { profile.trackScore(it) }
+        } else {
+            state.favorites
+        }
+        add(loved, 3)
+        add(state.recent.filter { it.kind == TrackKind.MUSIC }, 3)
+        if (out.size < 6) {
+            add(runCatching { withTimeout(7_000) { ITunes.topSongs(20) } }.getOrDefault(emptyList()), 8)
+        }
+        out.take(8)
+    }
+
+    /**
+     * Re-filters the home shelves after the listener blocked a song or an artist: the row
+     * on screen drops it now, without waiting for the next network load.
+     */
+    fun applyBlocklist() {
+        val blocked = BlockStore.currentOrEmpty()
+        val current = _home.value
+        if (current is UiState.Ready) {
+            _home.value = UiState.Ready(
+                current.data.map { section -> section.copy(tracks = blocked.filter(section.tracks)) }
+                    .filter { it.tracks.isNotEmpty() || it.cards.isNotEmpty() }
+            )
+        }
+    }
+
+    /**
+     * The day's own mix, built once and kept.
+     *
+     * It is a real playlist with the day in its id (`mix_2026-12-06`), written the first
+     * time the home asks after midnight and left alone for the rest of the day, so the row
+     * says the same thing every time it is opened and the mix is still there tomorrow.
+     * The oldest generated mixes beyond two weeks are dropped when a new one is written.
+     */
+    fun ensureDailyMix() {
+        if (!settings.dailyMixEnabled) return
+        if (mixJob?.isActive == true) return
+        val key = DailyMix.key()
+        val id = DailyMix.playlistId(key)
+        val existing = library.state.value.playlists.firstOrNull { it.id == id }
+        if (existing != null && existing.tracks.isNotEmpty()) return
+        mixJob = viewModelScope.launch {
+            runCatching {
+                val state = library.state.value
+                val profile = TasteCenter.profile.value ?: Taste.compute(state.playEvents)
+                val artists = profile.topArtists(3).map { it.first }
+                val artistSongs = artists.map { name ->
+                    async {
+                        runCatching { withTimeout(6_000) { ITunes.artistSongs(name, 8) } }
+                            .getOrDefault(emptyList())
+                    }
+                }.awaitAll().flatten()
+                val newSongs = runCatching { withTimeout(7_000) { ITunes.topSongs(30) } }
+                    .getOrDefault(emptyList())
+                val blocked = BlockStore.get(context).state.value
+                val tracks = DailyMix.compose(
+                    key = key,
+                    profile = profile,
+                    recent = state.recent,
+                    favorites = state.favorites,
+                    artistSongs = artistSongs,
+                    newSongs = newSongs,
+                    blocked = blocked,
+                    limit = 25
+                )
+                if (tracks.isEmpty()) return@launch
+                library.saveDailyMix(id, DailyMix.name(key), tracks)
+                val stale = DailyMix.stale(library.state.value.playlists.map { it.id })
+                stale.forEach { library.deletePlaylist(it) }
+            }
+        }
     }
 
     /**
@@ -816,6 +877,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openArtist(name: String) = loadArtist(name)
+
+    // ------------------------------------------------------------------
+    // Artist news
+    // ------------------------------------------------------------------
+
+    private val _artistNews = MutableStateFlow<List<com.velomusic.app.net.ArtistNewsItem>>(emptyList())
+    val artistNews: StateFlow<List<com.velomusic.app.net.ArtistNewsItem>> = _artistNews.asStateFlow()
+    private var newsJob: Job? = null
+    private var newsFor: String? = null
+
+    /**
+     * The artist's news and concerts, for the section under their songs.
+     *
+     * It is asked for once per artist, after the page is already on screen: the channel's
+     * newest uploads, the concerts around the name, and what other channels posted about
+     * them lately. A failed or empty answer is an empty list, and the page simply does not
+     * draw the section - nothing is invented to fill it.
+     */
+    fun loadArtistNews(name: String, channelUrl: String?, songs: List<Track>, force: Boolean = false) {
+        val key = name.trim()
+        if (key.length < 2) return
+        if (!force && newsFor == key && _artistNews.value.isNotEmpty()) return
+        if (newsJob?.isActive == true && !force && newsFor == key) return
+        newsFor = key
+        newsJob = viewModelScope.launch {
+            if (force) _artistNews.value = emptyList()
+            val items = runCatching {
+                com.velomusic.app.net.ArtistNews.load(key, channelUrl, songs, limit = 9)
+            }.getOrDefault(emptyList())
+            if (newsFor == key) _artistNews.value = items
+        }
+    }
+
+    /** Clears the last artist's news when the page moves to another name. */
+    fun clearArtistNews(name: String) {
+        if (newsFor != null && newsFor != name) {
+            newsFor = null
+            _artistNews.value = emptyList()
+        }
+    }
 
     // ------------------------------------------------------------------
     // Library actions

@@ -139,6 +139,17 @@ fun SettingsScreen(
 
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
+                SettingGroup(
+                    title = "추천 제외",
+                    hint = "차단한 곡은 추천·자동 재생·오늘의 믹스에서 빠집니다"
+                ) {
+                    BlocklistSection()
+                }
+            }
+        }
+
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                 SettingGroup(title = "데이터 관리", hint = "지운 내용은 되돌릴 수 없습니다") {
                     DataSection()
                 }
@@ -148,6 +159,14 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                 SettingGroup(title = "재생") {
+                    CanvasMotionSection()
+                    Spacer(Modifier.height(14.dp))
+                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+                    Spacer(Modifier.height(14.dp))
+                    RemotePlaybackSection()
+                    Spacer(Modifier.height(14.dp))
+                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+                    Spacer(Modifier.height(14.dp))
                     AutoPlaySection()
                     Spacer(Modifier.height(14.dp))
                     Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))

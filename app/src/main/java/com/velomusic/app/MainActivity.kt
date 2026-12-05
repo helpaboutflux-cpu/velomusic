@@ -33,6 +33,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
  */
 object AppIntents {
     val openSettings = MutableStateFlow(0)
+
+    /** A request from a widget: "mix", "recent" or "liked". */
+    data class Start(val kind: String, val n: Int)
+
+    val start = MutableStateFlow<Start?>(null)
+    private var starts = 0
+
+    fun requestStart(kind: String) {
+        if (kind.isBlank()) return
+        starts += 1
+        start.value = Start(kind, starts)
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -77,9 +89,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
             intent.removeExtra(EXTRA_OPEN_SETTINGS)
             AppIntents.openSettings.value = AppIntents.openSettings.value + 1
+        }
+        // A widget's play key opens the app on the shelf it names; the app is in the
+        // foreground then, so starting the song is allowed.
+        intent.getStringExtra(EXTRA_START)?.let { kind ->
+            intent.removeExtra(EXTRA_START)
+            AppIntents.requestStart(kind)
         }
     }
 
@@ -103,5 +122,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_SETTINGS = "open_settings"
+        const val EXTRA_START = "velo_start"
     }
 }

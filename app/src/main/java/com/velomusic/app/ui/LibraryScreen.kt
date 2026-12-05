@@ -76,7 +76,12 @@ fun LibraryScreen(
     /** The same menu, opened from a history row: it carries "기록에서 삭제". */
     onTrackMoreInHistory: (Track) -> Unit = onTrackMore,
     /** Opens the page that holds every playlist and the key that makes a new one. */
-    onOpenAllPlaylists: () -> Unit = onCreatePlaylist
+    onOpenAllPlaylists: () -> Unit = onCreatePlaylist,
+    /**
+     * Opens the whole liked list or the whole history, filtered the way its shelf is:
+     * kind is "liked" or "history", media is "all", "music" or "video".
+     */
+    onOpenSaved: (String, String) -> Unit = { _, _ -> }
 ) {
     val library by vm.library.state.collectAsStateWithLifecycle()
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
@@ -113,7 +118,7 @@ fun LibraryScreen(
     // 나중에 볼 동영상 is one playlist of the account that the library keeps in step with;
     // it is always listed first on the YouTube shelf.
     val watchLater = library.playlists.firstOrNull { it.sourceId == WATCH_LATER_ID }
-    val youtubeLists = library.playlists.filter { it.isSynced && it.sourceId != WATCH_LATER_ID }
+    val youtubeLists = library.playlists.filter { it.isSynced }
     val musicLists = playlists.filter { it.sourceId != WATCH_LATER_ID && !it.isSynced }
     val currentId = player.current?.id
 
@@ -189,32 +194,10 @@ fun LibraryScreen(
                     onRemove = { vm.removeDownload(it) }
                 )
             } else when (view) {
+                // Every shelf opens the same way: this device's own playlists first, then the
+                // songs that were liked, then what was heard last. The two lists are five
+                // rows long here; the whole list is one "모두 보기" away.
                 LibraryView.All -> {
-                    likedSection(
-                        title = "좋아요",
-                        subtitle = "${favorites.size}곡",
-                        tracks = favorites,
-                        pad = pad,
-                        currentId = currentId,
-                        playing = player.playing,
-                        preview = 4,
-                        onPlay = onPlay,
-                        onMore = onTrackMore,
-                        onOpen = null
-                    )
-                    historySection(
-                        title = "최근 기록",
-                        subtitle = "${recentAll.size}건 · 음악과 동영상",
-                        tracks = recentAll,
-                        pad = pad,
-                        currentId = currentId,
-                        playing = player.playing,
-                        preview = 5,
-                        onPlay = onPlay,
-                        onPlayVideo = onPlayVideo,
-                        onMore = onTrackMoreInHistory,
-                        onRemove = { vm.library.removeHistory(it) }
-                    )
                     playlistGrid(
                         title = "내 재생목록",
                         playlists = playlists,
@@ -249,58 +232,37 @@ fun LibraryScreen(
                         onOpenDownloads = { downloadsOpen = true },
                         downloadCount = library.downloads.count { it.status == "done" }
                     )
-                    youtubeAccountSection(
-                        signedIn = signedIn,
-                        account = account,
-                        accountPlaylists = accountPlaylists,
-                        watchLater = watchLater,
-                        syncing = syncing,
-                        importingId = importingId,
+                    likedSection(
+                        title = "좋아요",
+                        subtitle = "${favorites.size}곡",
+                        tracks = favorites,
                         pad = pad,
-                        onOpenLogin = onOpenLogin,
-                        onOpenPlaylist = onOpenPlaylist,
-                        onOpenYouTubePlaylist = onOpenYouTubePlaylist,
-                        onImport = { vm.importPlaylist(it) }
+                        currentId = currentId,
+                        playing = player.playing,
+                        preview = 5,
+                        onPlay = onPlay,
+                        onMore = onTrackMore,
+                        onOpen = { onOpenSaved("liked", "all") }
+                    )
+                    historySection(
+                        title = "최근 기록",
+                        subtitle = "${recentAll.size}건 · 음악과 동영상",
+                        tracks = recentAll,
+                        pad = pad,
+                        currentId = currentId,
+                        playing = player.playing,
+                        preview = 5,
+                        onPlay = onPlay,
+                        onPlayVideo = onPlayVideo,
+                        onMore = onTrackMoreInHistory,
+                        onRemove = { vm.library.removeHistory(it) },
+                        onOpen = { onOpenSaved("history", "all") }
                     )
                 }
 
                 LibraryView.Music -> {
-                    likedSection(
-                        title = "좋아요한 음악",
-                        subtitle = "${musicFavorites.size}곡",
-                        tracks = musicFavorites,
-                        pad = pad,
-                        currentId = currentId,
-                        playing = player.playing,
-                        preview = Int.MAX_VALUE,
-                        onPlay = onPlay,
-                        onMore = onTrackMore,
-                        onOpen = null
-                    )
-                    if (musicFavorites.isEmpty()) {
-                        item {
-                            EmptyBox(
-                                icon = VeloIcons.HeartOutline,
-                                title = "좋아요한 음악이 없어요",
-                                body = "플레이어에서 하트를 누르면 여기에 모입니다."
-                            )
-                        }
-                    }
-                    historySection(
-                        title = "최근 들은 음악",
-                        subtitle = "${recentMusic.size}곡",
-                        tracks = recentMusic,
-                        pad = pad,
-                        currentId = currentId,
-                        playing = player.playing,
-                        preview = 8,
-                        onPlay = onPlay,
-                        onPlayVideo = onPlayVideo,
-                        onMore = onTrackMoreInHistory,
-                        onRemove = { vm.library.removeHistory(it) }
-                    )
                     playlistGrid(
-                        title = "음악 재생목록",
+                        title = "내 재생목록",
                         playlists = musicLists,
                         columns = columns,
                         pad = pad,
@@ -333,21 +295,77 @@ fun LibraryScreen(
                         onOpenDownloads = { downloadsOpen = true },
                         downloadCount = library.downloads.count { it.status == "done" }
                     )
+                    likedSection(
+                        title = "좋아요한 음악",
+                        subtitle = "${musicFavorites.size}곡",
+                        tracks = musicFavorites,
+                        pad = pad,
+                        currentId = currentId,
+                        playing = player.playing,
+                        preview = 5,
+                        onPlay = onPlay,
+                        onMore = onTrackMore,
+                        onOpen = { onOpenSaved("liked", "music") }
+                    )
+                    if (musicFavorites.isEmpty()) {
+                        item {
+                            EmptyBox(
+                                icon = VeloIcons.HeartOutline,
+                                title = "좋아요한 음악이 없어요",
+                                body = "플레이어에서 하트를 누르면 여기에 모입니다."
+                            )
+                        }
+                    }
+                    historySection(
+                        title = "최근 들은 음악",
+                        subtitle = "${recentMusic.size}곡",
+                        tracks = recentMusic,
+                        pad = pad,
+                        currentId = currentId,
+                        playing = player.playing,
+                        preview = 5,
+                        onPlay = onPlay,
+                        onPlayVideo = onPlayVideo,
+                        onMore = onTrackMoreInHistory,
+                        onRemove = { vm.library.removeHistory(it) },
+                        onOpen = { onOpenSaved("history", "music") }
+                    )
                 }
 
                 LibraryView.YouTube -> {
-                    youtubeAccountSection(
-                        signedIn = signedIn,
-                        account = account,
-                        accountPlaylists = accountPlaylists,
-                        watchLater = watchLater,
-                        syncing = syncing,
-                        importingId = importingId,
+                    playlistGrid(
+                        title = "내 재생목록",
+                        playlists = youtubeLists,
+                        columns = columns,
                         pad = pad,
-                        onOpenLogin = onOpenLogin,
+                        all = allPlaylists,
+                        selecting = selecting,
+                        selectedIds = selectedIds,
+                        onToggleAll = { allPlaylists = !allPlaylists },
+                        onCreatePlaylist = onCreatePlaylist,
+                        onOpenAllPlaylists = onOpenAllPlaylists,
                         onOpenPlaylist = onOpenPlaylist,
-                        onOpenYouTubePlaylist = onOpenYouTubePlaylist,
-                        onImport = { vm.importPlaylist(it) }
+                        onSelect = { id, on ->
+                            if (on) {
+                                selecting = true
+                                selectedIds = selectedIds + id
+                            } else {
+                                selectedIds = selectedIds - id
+                            }
+                        },
+                        onSelection = { selecting = it; if (!it) selectedIds = emptySet() },
+                        onDeleteSelected = { ids ->
+                            ids.forEach { vm.library.deletePlaylist(it) }
+                            selecting = false
+                            selectedIds = emptySet()
+                        },
+                        onDownloadSelected = { ids ->
+                            playlists.filter { it.id in ids }.forEach { p -> p.tracks.forEach { vm.download(it) } }
+                            selecting = false
+                            selectedIds = emptySet()
+                        },
+                        onOpenDownloads = { downloadsOpen = true },
+                        downloadCount = library.downloads.count { it.status == "done" }
                     )
                     likedSection(
                         title = "좋아요한 동영상",
@@ -356,10 +374,10 @@ fun LibraryScreen(
                         pad = pad,
                         currentId = currentId,
                         playing = player.playing,
-                        preview = Int.MAX_VALUE,
+                        preview = 5,
                         onPlay = onPlay,
                         onMore = onTrackMore,
-                        onOpen = null,
+                        onOpen = { onOpenSaved("liked", "video") },
                         video = true,
                         onPlayVideo = onPlayVideo
                     )
@@ -372,16 +390,6 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    if (youtubeLists.isNotEmpty()) {
-                        item {
-                            SectionBar("유튜브 재생목록", subtitle = "${youtubeLists.size}개")
-                        }
-                        items(youtubeLists, key = { "ytl-" + it.id }) { list ->
-                            Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
-                                SavedYouTubePlaylistRow(list, { onOpenPlaylist(list.id) })
-                            }
-                        }
-                    }
                     historySection(
                         title = "최근 본 동영상",
                         subtitle = "${recentVideos.size}개",
@@ -389,12 +397,13 @@ fun LibraryScreen(
                         pad = pad,
                         currentId = currentId,
                         playing = player.playing,
-                        preview = 8,
+                        preview = 5,
                         onPlay = onPlay,
                         onPlayVideo = onPlayVideo,
                         onMore = onTrackMoreInHistory,
                         onRemove = { vm.library.removeHistory(it) },
-                        video = true
+                        video = true,
+                        onOpen = { onOpenSaved("history", "video") }
                     )
                 }
             }
@@ -429,7 +438,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.likedSection(
     onPlayVideo: (List<Track>, Int) -> Unit = { _, _ -> }
 ) {
     if (tracks.isEmpty()) return
-    item { SectionBar(title, subtitle = subtitle) }
+    item {
+        SectionBar(
+            title,
+            subtitle = subtitle,
+            action = if (onOpen != null) "모두 보기" else null,
+            onAction = onOpen
+        )
+    }
     item {
         Box(Modifier.padding(horizontal = pad.dp, vertical = 8.dp)) {
             CollectionHeadCard(
@@ -482,10 +498,19 @@ private fun androidx.compose.foundation.lazy.LazyListScope.historySection(
     onPlayVideo: (List<Track>, Int) -> Unit,
     onMore: (Track) -> Unit,
     onRemove: (String) -> Unit,
-    video: Boolean = false
+    video: Boolean = false,
+    /** The whole history, behind the "모두 보기" on the section's own line. */
+    onOpen: (() -> Unit)? = null
 ) {
     if (tracks.isEmpty()) return
-    item { SectionBar(title, subtitle = subtitle) }
+    item {
+        SectionBar(
+            title,
+            subtitle = subtitle,
+            action = if (onOpen != null) "모두 보기" else null,
+            onAction = onOpen
+        )
+    }
     item {
         var confirm by remember { mutableStateOf(false) }
         Row(
@@ -646,15 +671,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.playlistGrid(
         }
     }
     if (playlists.size > 6) {
-        item {
-            val more = playlists.size - 6
-            SectionBar(
-                title,
-                subtitle = if (all) "전체 ${playlists.size}개" else "${more}개 더",
-                action = if (all) "접기" else "모두 보기",
-                onAction = onToggleAll
-            )
-        }
+        // The grid is a shelf, not the list itself: "모두 보기" on the header (and in the
+        // row of the shelf) opens the page that holds every playlist. A second
+        // "내 재생목록 (10개 더) / 모두 보기" bar under the grid repeated the same thing,
+        // which is what the screenshot showed, so the grid ends with its tiles now.
     }
     if (playlists.isEmpty()) {
         item {

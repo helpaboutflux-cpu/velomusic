@@ -162,3 +162,20 @@ fun TrackTopBlur(listState: LazyListState) {
         onDispose { TopBlur.value = 0f }
     }
 }
+
+/**
+ * How tall the status bar is.
+ *
+ * A screen whose own background is not the theme canvas - a gradient, artwork, a colour
+ * field - has to paint that background behind the status bar too, or the strip above the
+ * padded content shows the app's plain canvas as a separate band. The value is the height
+ * to extend the background layer up by.
+ */
+@Composable
+fun statusBarBleed(): androidx.compose.ui.unit.Dp {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val tops = androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(view.rootWindowInsets, view)
+        .getInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars()).top
+    return with(density) { tops.toDp() }
+}

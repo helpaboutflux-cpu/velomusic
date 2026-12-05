@@ -194,6 +194,40 @@ class SettingsStore private constructor(context: Context) {
             prefs.edit().putInt("eq_bass", value).apply()
         }
 
+    // ---- v1.7.0 ----------------------------------------------------------
+
+    private val _canvasMotion = MutableStateFlow(prefs.getBoolean("canvas_motion", true))
+
+    /**
+     * The moving artwork behind the player (the Spotify Canvas feel). On by default, as
+     * the listener chose; switching it off leaves the still, blurred cover.
+     */
+    val canvasMotion: StateFlow<Boolean> = _canvasMotion.asStateFlow()
+
+    fun setCanvasMotion(on: Boolean) {
+        prefs.edit().putBoolean("canvas_motion", on).apply()
+        _canvasMotion.value = on
+    }
+
+    /** Reads the value without a flow, for the player's drawing path. */
+    var canvasMotionEnabled: Boolean
+        get() = prefs.getBoolean("canvas_motion", true)
+        set(value) = setCanvasMotion(value)
+
+    /** Playback control between the account's devices, on by default. */
+    var remoteControlEnabled: Boolean
+        get() = prefs.getBoolean("remote_control", true)
+        set(value) {
+            prefs.edit().putBoolean("remote_control", value).apply()
+        }
+
+    /** Today's mix is built and kept automatically once a day. */
+    var dailyMixEnabled: Boolean
+        get() = prefs.getBoolean("daily_mix", true)
+        set(value) {
+            prefs.edit().putBoolean("daily_mix", value).apply()
+        }
+
     companion object {
         @Volatile private var instance: SettingsStore? = null
 

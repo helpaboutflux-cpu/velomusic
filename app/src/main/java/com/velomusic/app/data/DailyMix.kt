@@ -1,0 +1,135 @@
+package com.velomusic.app.data
+
+import java.util.Calendar
+import java.util.TimeZone
+import kotlin.random.Random
+
+/**
+ * "오늘의 나만의 믹스": one playlist a day, built from what this listener actually does.
+ *
+ * The recipe is the same every day and the material is the listener's own: the songs the
+ * profile says are loved, what was heard in the last days, other songs by the artists that
+ * are played most, and a few new releases to keep the mix from becoming a loop. The day is
+ * the seed - the order is the same all day and a different order tomorrow - so opening the
+ * home twice never reshuffles the mix under the finger.
+ *
+ * The mix is a real playlist with an id of its date (`mix_2026-12-06`). It is written once
+ * per day and kept, so it is still there tomorrow under the same name, and the same day is
+ * never built twice.
+ *
+ * Pure, so the recipe can be tested without a network.
+ */
+data class DailyMixPlan(
+    val id: String,
+    val name: String,
+    /** The line under the name: what the mix was made from. */
+    val recipe: String,
+    val tracks: List<Track>
+)
+
+object DailyMix {
+
+    const val ID_PREFIX = "mix_"
+
+    /** How many generated mixes stay in the library; older ones are pruned. */
+    const val KEEP_DAYS = 14
+
+    /** "2026-12-06", in the device's own time zone. */
+    fun key(now: Long = System.currentTimeMillis(), zone: TimeZone = TimeZone.getDefault()): String {
+        val cal = Calendar.getInstance(zone).apply { timeInMillis = now }
+        val y = cal.get(Calendar.YEAR)
+        val m = cal.get(Calendar.MONTH) + 1
+        val d = cal.get(Calendar.DAY_OF_MONTH)
+        return "%04d-%02d-%02d".format(y, m, d)
+    }
+
+    fun isMix(id: String?): Boolean = id.orEmpty().startsWith(ID_PREFIX)
+
+    fun playlistId(key: String): String = ID_PREFIX + key
+
+    fun keyOfId(id: String): String = id.removePrefix(ID_PREFIX)
+
+    /** "12월 6일의 선곡" - the playlist's own name. */
+    fun name(key: String): String {
+        val parts = key.split('-')
+        val month = parts.getOrNull(1)?.trimStart('0')?.ifBlank { "0" } ?: "0"
+        val day = parts.getOrNull(2)?.trimStart('0')?.ifBlank { "0" } ?: "0"
+        return "${month}월 ${day}일의 선곡"
+    }
+
+    fun recipe(tracks: Int, artists: Int): String =
+        if (artists > 0) "내 취향 · 최근 들은 곡 · 새로운 곡 ${tracks}곡" else "내 취향으로 고른 ${tracks}곡"
+
+    /**
+     * The tracks of the day's mix, in the day's own order.
+     *
+     * [favorites] and [recent] come from the device, [artistSongs] and [newSongs] from the
+     * catalogue for the artists the profile ranks highest. Anything the listener blocked is
+     * removed here too, so a blocked song can never re-enter through the mix.
+     */
+    fun compose(
+        key: String,
+        profile: TasteProfile?,
+        recent: List<Track>,
+        favorites: List<Track>,
+        artistSongs: List<Track> = emptyList(),
+        newSongs: List<Track> = emptyList(),
+        blocked: Blocklist = Blocklist(),
+        limit: Int = 25
+    ): List<Track> {
+        val out = ArrayList<Track>()
+        val seen = HashSet<String>()
+
+        fun add(list: List<Track>, max: Int) {
+            var added = 0
+            for (track in list) {
+                if (out.size >= limit || added >= max) return
+                if (track.id.isBlank() || track.kind != TrackKind.MUSIC) continue
+                if (track.isLocal) continue
+                if (blocked.blocks(track)) continue
+                if (!seen.add(track.id)) continue
+                out.add(track)
+                added++
+            }
+        }
+
+        // Loved songs first, the most loved at the top.
+        val loved = if (profile != null && !profile.isEmpty) {
+            favorites.sortedByDescending { profile.trackScore(it) }
+        } else {
+            favorites
+        }
+        add(loved, 8)
+        // What was heard lately, newest first.
+        add(recent.filter { it.kind == TrackKind.MUSIC }, 8)
+        // Other songs from the artists the profile keeps returning to.
+        val byArtist = if (profile != null && !profile.isEmpty) {
+            val top = profile.topArtists(6).map { it.first }.toSet()
+            artistSongs.filter { TasteProfile.normalize(it.artist) in top } +
+                artistSongs.filter { TasteProfile.normalize(it.artist) !in top }
+        } else {
+            artistSongs
+        }
+        add(byArtist, 6)
+        // A few new releases, so the mix still has something it has never played.
+        add(newSongs, 5)
+
+        // The day decides the order after the first two rows. The most loved song stays on
+        // top: it is the mix's own opening, not a random pick.
+        val head = out.take(2)
+        val tail = out.drop(2)
+        val shuffled = if (tail.size > 1) {
+            val random = Random(key.hashCode())
+            tail.shuffled(random)
+        } else {
+            tail
+        }
+        return (head + shuffled).distinctBy { it.id }.take(limit)
+    }
+
+    /** The keys of the mixes that are older than [KEEP_DAYS], newest first among them. */
+    fun stale(ids: List<String>, now: Long = System.currentTimeMillis(), keep: Int = KEEP_DAYS): Set<String> {
+        val mixes = ids.filter { isMix(it) }.sortedDescending()
+        return mixes.drop(keep).toSet()
+    }
+}

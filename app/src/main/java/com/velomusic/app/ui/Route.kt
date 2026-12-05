@@ -27,8 +27,8 @@ sealed interface Route {
     /** Real listening numbers, built from what was actually played. */
     data object Stats : Route
 
-    /** The story-style playback of those numbers. */
-    data object Recap : Route
+    /** The story-style playback of those numbers, now called Moment. */
+    data object Moment : Route
 
     /** The whole real TOP 100 chart, all hundred rows. */
     data object Top100 : Route
@@ -47,4 +47,7 @@ sealed interface Route {
 
     /** An artist, opened from the player, a song row or a search result. */
     data class Artist(val name: String) : Route
+
+    /** Everything behind a library shelf's "모두 보기": liked songs, or the play history. */
+    data class SavedList(val kind: String, val media: String) : Route
 }

@@ -97,7 +97,7 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
                     Text("청취 통계", style = MaterialTheme.typography.headlineLarge, color = Velo.Text)
                 }
                 Text(
-                    "Recap",
+                    "Moment",
                     style = MaterialTheme.typography.labelLarge,
                     color = Velo.Bg,
                     modifier = Modifier
@@ -361,7 +361,7 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Recap 보기", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+                    Text("Moment 보기", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
                     Text("이 기록을 스토리처럼 넘겨 보세요", style = MaterialTheme.typography.bodyMedium, color = Velo.Muted)
                 }
                 Text("열기", style = MaterialTheme.typography.labelLarge, color = Velo.AccentSoft)

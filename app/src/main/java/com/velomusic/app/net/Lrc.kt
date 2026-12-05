@@ -61,6 +61,8 @@ object Krc {
 
     private val lineTag = Regex("^\\[(\\d+),(\\d+)](.*)$")
     private val wordTag = Regex("<(\\d+),(\\d+),\\d+>([^<]*)")
+    /** The tag alone, so the line's own text (with its spaces) can be read back. */
+    private val wordMark = Regex("<\\d+,\\d+,\\d+>")
 
     /** The UTF-8 text inside a downloaded krc file, or null when it is not one. */
     fun decode(raw: ByteArray): String? = runCatching {
@@ -97,12 +99,17 @@ object Krc {
                 val text = word.groupValues[3].trim()
                 if (text.isEmpty()) null else LyricWord(text, start + offset, start + offset + length)
             }.toList()
+            // The line as it is written, with the tags taken out and nothing else changed:
+            // a syllable-level file splits one word into several tokens (새로 / 움이), and
+            // joining the tokens with spaces would have broken the word in the line that
+            // is not playing. The tokens only carry the timing of each piece.
+            val lineText = body.replace(wordMark, "").replace(Regex("[ \\t]+"), " ").trim()
             when {
                 words.size >= 2 -> out.add(
                     LyricLine(
                         startMs = start,
                         endMs = start + duration,
-                        text = words.joinToString(" ") { it.text },
+                        text = lineText.ifBlank { words.joinToString(" ") { it.text } },
                         words = words
                     )
                 )

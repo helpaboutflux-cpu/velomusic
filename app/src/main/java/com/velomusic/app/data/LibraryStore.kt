@@ -380,6 +380,31 @@ class LibraryStore private constructor(private val context: Context) {
         return playlist
     }
 
+    /**
+     * Writes a generated day's mix as a real playlist under its date id
+     * (`mix_2026-12-06`). The same day written again replaces the rows but keeps the
+     * playlist's own creation time, so it never looks like a new list.
+     */
+    fun saveDailyMix(id: String, name: String, tracks: List<Track>) {
+        if (!DailyMix.isMix(id) || tracks.isEmpty()) return
+        mutate { st ->
+            val existing = st.playlists.firstOrNull { it.id == id }
+            val playlist = Playlist(
+                id = id,
+                name = name.trim().ifEmpty { DailyMix.name(DailyMix.keyOfId(id)) },
+                tracks = tracks.distinctBy { it.id },
+                createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis(),
+                cover = existing?.cover
+            )
+            if (existing == null) {
+                st.copy(playlists = listOf(playlist) + st.playlists)
+            } else {
+                st.copy(playlists = st.playlists.map { if (it.id == id) playlist else it })
+            }
+        }
+    }
+
     fun addToPlaylist(playlistId: String, track: Track) {
         mutate { st ->
             st.copy(playlists = st.playlists.map { p ->

@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">VeloMusic</string>
+
+    <string name="widget_play_label">VeloMusic 재생 제어</string>
+    <string name="widget_play_desc">이전·재생·다음만 있는 작은 재생 제어 위젯</string>
+    <string name="widget_cover_label">VeloMusic 커버</string>
+    <string name="widget_cover_desc">앨범 커버와 곡 정보, 재생 제어가 함께 있는 위젯</string>
+    <string name="widget_lyrics_label">VeloMusic 가사</string>
+    <string name="widget_lyrics_desc">지금 재생 중인 곡의 가사 한 줄을 보여 주는 위젯</string>
+    <string name="widget_mix_label">VeloMusic 오늘의 믹스</string>
+    <string name="widget_mix_desc">오늘의 나만의 믹스를 바로 재생하는 위젯</string>
+    <string name="widget_recent_label">VeloMusic 최근 재생</string>
+    <string name="widget_recent_desc">최근 들은 곡과 좋아요한 곡을 넘겨 보는 위젯</string>
 </resources>

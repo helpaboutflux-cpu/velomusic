@@ -598,7 +598,7 @@ fun RecapMagazineCard(
                 .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 16.dp)
         ) {
             Text(
-                "나의 청취 통계 & Recap",
+                "나의 청취 통계 & Moment",
                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
                 color = Velo.Text,
                 fontWeight = FontWeight.Bold,
@@ -623,7 +623,7 @@ fun RecapMagazineCard(
                         .padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Recap 다시 보기", style = MaterialTheme.typography.labelLarge, color = Velo.Text)
+                    Text("Moment 다시 보기", style = MaterialTheme.typography.labelLarge, color = Velo.Text)
                     Spacer(Modifier.width(4.dp))
                     Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted, modifier = Modifier.size(15.dp))
                 }

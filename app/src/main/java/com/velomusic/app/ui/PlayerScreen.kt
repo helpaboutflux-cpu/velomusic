@@ -6,6 +6,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -103,6 +109,7 @@ import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.Track
 import com.velomusic.app.net.Lrc
 import com.velomusic.app.net.LyricLine
+import com.velomusic.app.net.LyricWord
 import com.velomusic.app.net.Lyrics
 import com.velomusic.app.net.LyricsRepository
 import com.velomusic.app.net.Radio
@@ -414,15 +421,66 @@ fun PlayerOverlay(
 // Backgrounds and colours
 // ---------------------------------------------------------------------------
 
-/** A soft field of the artwork's colour over the theme's canvas, never a translucent sheet. */
+/**
+ * A soft field of the artwork's colour over the theme's canvas, never a translucent sheet.
+ *
+ * With the moving cover on (the default, and a switch in the settings), the artwork is not
+ * a still wash: it drifts and breathes slowly, a second copy of it sits behind at a
+ * different speed, and a band of light crosses the field now and then - the Spotify Canvas
+ * feel, made from the cover the app already has rather than a separate clip per song.
+ */
 @Composable
 private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette) {
     val base = Velo.Bg
     val art = track?.thumbnail
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val moving by settings.canvasMotion.collectAsStateWithLifecycle()
+
+    val transition = rememberInfiniteTransition(label = "canvas")
+    val drift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Restart),
+        label = "canvasDrift"
+    )
+    val breathe by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(9_000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "canvasBreathe"
+    )
+    val slow by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(38_000, easing = LinearEasing), RepeatMode.Restart),
+        label = "canvasSlow"
+    )
+
     Box(Modifier.fillMaxSize().background(base)) {
         if (art != null) {
+            // The far layer: the same cover, larger and slower, so the field has depth.
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+                model = ImageRequest.Builder(context).data(art).crossfade(320).build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val t = if (moving) slow else 0f
+                        scaleX = 1.75f + 0.10f * t
+                        scaleY = 1.75f + 0.10f * t
+                        rotationZ = -6f + 12f * t
+                        alpha = 0.42f
+                        translationX = -size.width * 0.04f * t
+                    }
+                    .blur(64.dp)
+            )
+            AsyncImage(
+                model = ImageRequest.Builder(context)
                     .data(art)
                     .crossfade(320)
                     .build(),
@@ -431,14 +489,37 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette) {
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        // Enlarged so the blurred edges never show the cover's border.
-                        scaleX = 1.28f
-                        scaleY = 1.28f
+                        val angle = drift * 2f * Math.PI.toFloat()
+                        val t = if (moving) 1f else 0f
+                        translationX = (kotlin.math.sin(angle) * size.width * 0.035f) * t
+                        translationY = (kotlin.math.cos(angle * 0.7f) * size.height * 0.02f) * t
+                        // Enlarged so the blurred edges never show the cover's border; it
+                        // breathes a little so the field is never frozen.
+                        val grow = 1.28f + 0.05f * breathe * t
+                        scaleX = grow
+                        scaleY = grow
                     }
                     // 64dp smeared the artwork into a flat wash: 48dp keeps the colours
                     // and the shapes of the cover readable behind the words.
                     .blur(48.dp)
             )
+        }
+        // A band of light that crosses the field, the way a Canvas clip catches the light.
+        if (art != null && moving) {
+            val sweep = (drift + 0.35f) % 1f
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            palette.accent.copy(alpha = 0.16f),
+                            Color.Transparent
+                        ),
+                        start = Offset(size.width * (sweep - 0.35f), 0f),
+                        end = Offset(size.width * (sweep + 0.35f), size.height)
+                    )
+                )
+            }
         }
         // The cover's own colours, animated with the palette, keep the mood moving from
         // song to song. They are laid over the blurred artwork as a *translucent* wash:
@@ -1422,28 +1503,32 @@ object LyricsSpec {
     const val LINE_HEIGHT_SP = 38f
     const val TRANSLATION_GAP_DP = 6f
     /**
-     * The active line's emphasis, as a font-size factor rather than a drawn scale: Compose
-     * then lays the bigger glyphs out again and wraps the line where it really ends, so an
-     * emphasised line can never lose its last letter off the right edge.
+     * The active line's emphasis. Drawn as a layer scale of the line laid out at its normal
+     * size (see [LyricText]); 1.06 was too quiet to be seen at all, so the line that is
+     * playing now grows 15% and reads as "this one".
      */
-    const val ACTIVE_SCALE = 1.06f
+    const val ACTIVE_SCALE = 1.15f
     /** How long a finger's scroll keeps the list from snapping back to the active line. */
     const val SCROLL_HOLD_MS = 3_000L
     /** Words light up a touch early so the beat and the ink land together. */
     const val WORD_LEAD_MS = 120L
-    /** Room kept at the right edge for the 1.06x emphasis, so no letter is ever cut. */
-    const val EMPHASIS_WIDTH_FRACTION = 0.93f
+    /**
+     * The width the line is laid out in, leaving the right edge free for the emphasis.
+     * 0.86 × 1.15 = 0.989 of the column, so the grown line still ends inside the screen
+     * and never loses its last letter.
+     */
+    const val EMPHASIS_WIDTH_FRACTION = 0.86f
 }
 
 /**
  * One lyric line with its optional translation. The active line is full-strength ink; every
  * other line is dimmed and softly blurred.
  *
- * The emphasis is a GPU-layer scale, not a font-size animation: changing the font size every
- * frame re-measured and re-wrapped the whole line sixty times a second, which is what made
- * the words drop frames while the song played. The text is laid out once at its normal size,
- * the right edge keeps [LyricsSpec.EMPHASIS_RESERVE_DP] of room so the grown line can never
- * be cut off, and the layer is scaled from the left middle.
+ * The emphasis is a GPU-layer scale of the line laid out at its normal size, so no word is
+ * re-measured or re-wrapped while the song plays. The line is laid out in
+ * [LyricsSpec.EMPHASIS_WIDTH_FRACTION] of the column and grown from its left middle, so the
+ * 15% emphasis is visible while the right edge stays inside the screen: the scale happens
+ * inside an unclipped full-width box, never against a clip of its own.
  */
 @Composable
 private fun LyricText(
@@ -1461,47 +1546,51 @@ private fun LyricText(
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
         label = "lyricScale"
     )
-    Column(
+    // Tap target is the whole row; only the text itself is scaled, from its left edge.
+    Box(
         Modifier
             .fillMaxWidth()
-            .clipToBounds()
             .clickable(onClick = onClick)
-            .fillMaxWidth(LyricsSpec.EMPHASIS_WIDTH_FRACTION)
-            .graphicsLayer {
-                scaleX = emphasis
-                scaleY = emphasis
-                transformOrigin = TransformOrigin(0f, 0.5f)
-                clip = false
-            }
             .padding(vertical = if (active) 9.dp else 8.dp)
     ) {
-        Text(
-            annotated ?: AnnotatedString(text),
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontSize = LyricsSpec.FONT_SP.sp,
-                lineHeight = LyricsSpec.LINE_HEIGHT_SP.sp,
-                letterSpacing = (-0.7).sp,
-                shadow = if (active && Velo.isDark) {
-                    Shadow(color = ink.copy(alpha = 0.22f), blurRadius = 18f)
-                } else null
-            ),
-            color = ink.copy(alpha = if (active) 1f else alpha),
-            fontWeight = FontWeight.ExtraBold,
-            textAlign = TextAlign.Start
-        )
-        if (!translation.isNullOrBlank()) {
-            Spacer(Modifier.height(LyricsSpec.TRANSLATION_GAP_DP.dp))
+        Column(
+            Modifier
+                .fillMaxWidth(LyricsSpec.EMPHASIS_WIDTH_FRACTION)
+                .graphicsLayer {
+                    scaleX = emphasis
+                    scaleY = emphasis
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                    clip = false
+                }
+        ) {
             Text(
-                translation,
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 15.sp,
-                    lineHeight = 21.sp
+                annotated ?: AnnotatedString(text),
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = LyricsSpec.FONT_SP.sp,
+                    lineHeight = LyricsSpec.LINE_HEIGHT_SP.sp,
+                    letterSpacing = (-0.7).sp,
+                    shadow = if (active && Velo.isDark) {
+                        Shadow(color = ink.copy(alpha = 0.22f), blurRadius = 18f)
+                    } else null
                 ),
-                color = ink.copy(alpha = if (active) 0.86f else (alpha * 0.7f).coerceAtLeast(0.2f)),
-                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis
+                color = ink.copy(alpha = if (active) 1f else alpha),
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Start
             )
+            if (!translation.isNullOrBlank()) {
+                Spacer(Modifier.height(LyricsSpec.TRANSLATION_GAP_DP.dp))
+                Text(
+                    translation,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 21.sp
+                    ),
+                    color = ink.copy(alpha = if (active) 0.86f else (alpha * 0.7f).coerceAtLeast(0.2f)),
+                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1651,7 +1740,21 @@ fun activeLineText(lyrics: Lyrics, positionMs: Long): String? {
     return lyrics.lines.getOrNull(index)?.text ?: lyrics.lines.firstOrNull()?.text
 }
 
-private fun buildSweep(line: LyricLine, position: Long): AnnotatedString = buildAnnotatedString {
+/**
+ * The active line's word-by-word sweep.
+ *
+ * The line is coloured a letter at a time, so the tokens have to be appended one by one -
+ * and that is exactly where the spacing used to disappear: a KRC file splits a line into
+ * syllable tokens (`<0,600,0>새로움이`, `<600,300,0>필요해`), the parser trims each token, and
+ * appending the trimmed tokens glued "새로움이" and "필요해" into "새로움이필요해" while every
+ * inactive line, drawn as the line's own text, kept its space.
+ *
+ * The line's own text is the authority for the gaps: each timed token is found in it, and
+ * whatever sits between the previous token and this one (spaces, punctuation) is appended
+ * with the dim ink. A token that cannot be found (a localised or merged answer) is kept
+ * apart by a single space rather than being glued to its neighbour.
+ */
+internal fun buildSweep(line: LyricLine, position: Long): AnnotatedString = buildAnnotatedString {
     val base = Velo.PlayerInk.copy(alpha = 0.30f)
     val lit = Velo.PlayerInk
     // The word lights up a touch before its own start stamp so the ink lands with the
@@ -1669,14 +1772,19 @@ private fun buildSweep(line: LyricLine, position: Long): AnnotatedString = build
         withStyle(SpanStyle(color = lerp(base, lit, local))) { append(ch) }
     }
 
-    for (word in line.words) {
+    fun appendDim(text: String) {
+        if (text.isEmpty()) return
+        withStyle(SpanStyle(color = base)) { append(text) }
+    }
+
+    fun appendWord(word: LyricWord) {
         val span = (word.endMs - word.startMs).coerceAtLeast(1)
         val raw = ((at - word.startMs).toFloat() / span)
         // A word that has not started yet stays fully dim: without this the first letter
         // of every word was already glowing, which read as a glitch down the line.
         if (raw <= 0f) {
-            withStyle(SpanStyle(color = base)) { append(word.text) }
-            continue
+            appendDim(word.text)
+            return
         }
         val frac = raw.coerceIn(0f, 1f)
         val count = word.text.length.coerceAtLeast(1)
@@ -1685,7 +1793,29 @@ private fun buildSweep(line: LyricLine, position: Long): AnnotatedString = build
             appendChar(ch, center, 1f / count, frac)
         }
     }
+
+    val full = line.text
+    var cursor = 0
+    for (word in line.words) {
+        if (word.text.isBlank()) continue
+        val found = full.indexOf(word.text, cursor)
+        if (found >= 0) {
+            if (found > cursor) appendDim(full.substring(cursor, found))
+            appendWord(word)
+            cursor = found + word.text.length
+        } else {
+            // The tokens no longer spell the line: keep them apart, never glued.
+            if (cursor > 0 && full.getOrNull(cursor - 1)?.isWhitespace() != true) appendDim(" ")
+            appendWord(word)
+        }
+    }
+    // Anything the timed tokens did not cover (closing punctuation, a translation bracket)
+    // is still part of the line and stays on screen.
+    if (full.isNotEmpty() && cursor < full.length) appendDim(full.substring(cursor))
 }
+
+/** The sweep as plain text, for the test that the spaces survive the words. */
+internal fun sweepText(line: LyricLine, position: Long): String = buildSweep(line, position).text
 
 @Composable
 private fun SyncPanel(

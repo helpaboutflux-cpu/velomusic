@@ -132,7 +132,7 @@ fun MeScreen(
                     StatsSummary(stats.totalMs, stats.plays, stats.trackCount, stats.currentStreak)
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        MePill("Recap 보기", filled = true) { onOpenRecap() }
+                        MePill("Moment 보기", filled = true) { onOpenRecap() }
                         MePill("상세 통계", filled = false) { onOpenStats() }
                     }
                 }

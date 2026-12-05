@@ -285,12 +285,35 @@ object LkAuth {
     }
 
     /** The stored payload of this account, or null when there is none yet. */
-    suspend fun fetchState(): JSONObject? = withContext(Dispatchers.IO) {
-        val session = _session.value ?: return@withContext null
-        val token = token() ?: return@withContext null
-        runCatching {
+    suspend fun fetchState(): JSONObject? = fetchRow(STATE_KEY)
+
+    /** Writes the merged payload as this account's one row. */
+    suspend fun putState(payload: JSONObject): Boolean = putRow(STATE_KEY, payload)
+
+    /**
+     * One row of `user_sync_data` by its key. Every device reads and writes rows of its own
+     * key here, so two devices never overwrite each other's document.
+     */
+    suspend fun fetchRow(key: String): JSONObject? = withContext(Dispatchers.IO) {
+        if (key.isBlank()) return@withContext null
+        queryRows("eq", key).firstOrNull()
+    }
+
+    /**
+     * Every row whose key starts with [prefix] (the remote-control rows of all devices).
+     * A failed request or an empty answer is an empty list, never an exception.
+     */
+    suspend fun fetchRows(prefix: String): List<JSONObject> = withContext(Dispatchers.IO) {
+        if (prefix.isBlank()) return@withContext emptyList()
+        queryRows("like", "$prefix*")
+    }
+
+    private suspend fun queryRows(op: String, raw: String): List<JSONObject> {
+        val token = token() ?: return emptyList()
+        return runCatching {
+            val encoded = java.net.URLEncoder.encode(raw, "UTF-8")
             val url = "$PROJECT_URL/rest/v1/user_sync_data" +
-                "?select=value,updated_at&key=eq." + STATE_KEY
+                "?select=key,value,updated_at&key=${op}." + encoded
             Http.get(
                 url,
                 mapOf(
@@ -304,23 +327,30 @@ object LkAuth {
                     throw IllegalStateException(messageOf(text, resp.code))
                 }
                 val arr = JSONArray(text)
-                val row = arr.optJSONObject(0) ?: return@use null
-                val value = row.optJSONObject("value") ?: return@use null
-                value.also { it.put("_remoteUpdatedAt", row.optString("updated_at")) }
+                val out = ArrayList<JSONObject>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val row = arr.optJSONObject(i) ?: continue
+                    val value = row.optJSONObject("value") ?: continue
+                    value.put("__key", row.optString("key"))
+                    value.put("_remoteUpdatedAt", row.optString("updated_at"))
+                    out.add(value)
+                }
+                out
             }
-        }.getOrNull()
+        }.getOrDefault(emptyList())
     }
 
-    /** Writes the merged payload as this account's one row. */
-    suspend fun putState(payload: JSONObject): Boolean = withContext(Dispatchers.IO) {
+    /** Writes one row by key. Nothing else of this account is touched. */
+    suspend fun putRow(key: String, payload: JSONObject): Boolean = withContext(Dispatchers.IO) {
         val session = _session.value ?: return@withContext false
         val token = token() ?: return@withContext false
         runCatching {
             val value = JSONObject(payload.toString())
             value.remove("_remoteUpdatedAt")
+            value.remove("__key")
             val row = JSONObject()
                 .put("user_id", session.userId)
-                .put("key", STATE_KEY)
+                .put("key", key)
                 .put("value", value)
             val body = JSONArray().put(row)
             Http.postJson(

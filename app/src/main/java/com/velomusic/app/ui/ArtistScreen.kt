@@ -8,11 +8,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -75,7 +77,14 @@ fun ArtistScreen(
     val library by vm.library.state.collectAsStateWithLifecycle()
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
     val page = (state as? UiState.Ready)?.data
-    LaunchedEffect(name) { vm.loadArtist(name) }
+    val news by vm.artistNews.collectAsStateWithLifecycle()
+    LaunchedEffect(name) {
+        vm.clearArtistNews(name)
+        vm.loadArtist(name)
+    }
+    LaunchedEffect(page?.name, page?.channelUrl) {
+        page?.let { vm.loadArtistNews(it.name, it.channelUrl, it.songs) }
+    }
 
     val art = page?.banner ?: page?.avatar
     val palette = rememberArtworkPalette(art)
@@ -86,7 +95,15 @@ fun ArtistScreen(
     val songs = page?.songs.orEmpty().distinctBy { it.id }
 
     Box(Modifier.fillMaxSize().background(Velo.Bg).blockTaps()) {
-        // ---- one colour field over the entire page ----------------------------
+        // ---- one colour field over the entire page, behind the status bar too --
+        val bleed = statusBarBleed()
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(maxHeight + bleed)
+                .offset(y = -bleed)
+        ) {
         val deep = if (Velo.isDark) 0.52f else 0.34f
         val top by animateColorAsState(lerp(Velo.Bg, palette.top, deep), tween(700), label = "artistTop")
         val mid by animateColorAsState(lerp(Velo.Bg, palette.mid, deep * 0.82f), tween(700), label = "artistMid")
@@ -131,6 +148,9 @@ fun ArtistScreen(
                     )
                 )
         )
+
+        }
+        }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -286,6 +306,30 @@ fun ArtistScreen(
                 }
             }
 
+            // What the artist is doing now: the channel's newest uploads, the concerts
+            // around the name and the videos other channels posted about them. Every row
+            // is a real video the app can play; when nothing answered, the section is not
+            // drawn at all.
+            if (news.isNotEmpty()) {
+                item {
+                    SectionBar("소식 · 공연", subtitle = "유튜브 채널과 공연 소식")
+                }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = ScreenPad),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(news, key = { "news-" + (it.track?.id ?: it.title) }) { item ->
+                            ArtistNewsCard(
+                                item = item,
+                                onOpen = { item.track?.let { track -> onPlay(listOf(track), 0) } },
+                                onMore = { item.track?.let(onTrackMore) }
+                            )
+                        }
+                    }
+                }
+            }
+
             if (page != null && page.albums.isNotEmpty()) {
                 item { SectionBar("앨범") }
                 item {
@@ -405,4 +449,60 @@ private fun ArtistButton(label: String, filled: Boolean, enabled: Boolean, onCli
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 11.dp)
     )
+}
+
+/** One line of the artist's news: a label, the picture, the words and where it came from. */
+@Composable
+private fun ArtistNewsCard(
+    item: com.velomusic.app.net.ArtistNewsItem,
+    onOpen: () -> Unit,
+    onMore: () -> Unit
+) {
+    Column(
+        Modifier
+            .width(190.dp)
+            .clickable(onClick = onOpen)
+    ) {
+        Box {
+            ArtImage(item.thumbnail, Modifier.fillMaxWidth().height(108.dp), corner = 14.dp)
+            Text(
+                item.kind,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(7.dp)
+                    .clip(CircleShape)
+                    .background(Velo.Text.copy(alpha = 0.9f))
+                    .clickable(onClick = onMore)
+                    .padding(horizontal = 7.dp, vertical = 4.dp)
+            ) {
+                Icon(VeloIcons.More, "더보기", tint = Velo.Bg, modifier = Modifier.size(12.dp))
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            item.title,
+            style = MaterialTheme.typography.titleMedium,
+            fontSize = 13.sp,
+            color = Velo.Text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            item.source,
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.Muted2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }

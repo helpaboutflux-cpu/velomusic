@@ -119,14 +119,19 @@ fun MusicHomeScreen(
     val allCards = sections.flatMap { it.cards }.distinctBy { it.id }
     val quickSection = sections.firstOrNull { it.title == "빠르게 선택" }
     val quickCards = quickSection?.cards?.distinctBy { it.id }.orEmpty().ifEmpty { allCards }
+    // "빠르게 선택" is songs now: a tile is the song itself and plays it in one tap.
+    val quickTracks = quickSection?.tracks.orEmpty()
     val curatedSection = sections.firstOrNull { it.title == "큐레이션 플레이리스트" }
     val curatedCards = curatedSection?.cards?.distinctBy { it.id }.orEmpty().ifEmpty {
         allCards.filter { it !in quickCards }
     }
+    val blocked by remember { com.velomusic.app.data.BlockStore.get(context).state }.collectAsStateWithLifecycle()
     val stats = remember(library.playEvents) { Listening.aggregate(library.playEvents) }
     val chartTracks = (top100State as? UiState.Ready)?.data.orEmpty()
     val artists = remember(stats, library) { artistRows(library, stats) }
-    val similar = remember(library, sections, chartTracks) { similarTracks(library, sections, chartTracks) }
+    val similar = remember(library, sections, chartTracks, blocked) {
+        blocked.filter(similarTracks(library, sections, chartTracks))
+    }
     val mostPlayed = stats.topTracks
         .mapNotNull { count ->
             library.recent.firstOrNull { it.title == count.name }
@@ -135,11 +140,31 @@ fun MusicHomeScreen(
         .distinctBy { it.id }
         .take(8)
     val chart = (top100State as? UiState.Ready)?.data.orEmpty()
+    // The day's own mix, which is a real playlist: the hero opens it like any other list.
+    val dailyMix = remember(library.playlists) {
+        library.playlists.firstOrNull { it.id == com.velomusic.app.data.DailyMix.playlistId(com.velomusic.app.data.DailyMix.key()) }
+            ?: library.playlists.filter { com.velomusic.app.data.DailyMix.isMix(it.id) }
+                .maxByOrNull { it.createdAt }
+    }
+    val mixCard = dailyMix?.let { mix ->
+        BrowseCard(
+            id = "mix:" + mix.id,
+            title = mix.name,
+            subtitle = "내 취향 · 최근 들은 곡 · 새로운 곡 ${mix.tracks.size}곡",
+            thumbnail = mix.tracks.firstOrNull()?.thumbnail ?: mix.tracks.getOrNull(1)?.thumbnail,
+            pageType = "MIX"
+        )
+    }
     val currentId = player.current?.id
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     TrackTopBlur(listState)
 
-    LaunchedEffect(Unit) { vm.loadTop100() }
+    LaunchedEffect(Unit) {
+        vm.loadTop100()
+        // Built once a day, after the home is on screen: the row is there from the first
+        // minute of the day and stays the same until tomorrow.
+        vm.ensureDailyMix()
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth.value
@@ -174,14 +199,17 @@ fun MusicHomeScreen(
             val order = orderedSections(sectionsRaw)
             order.forEach { spec ->
                 when (spec.id) {
-                    "hero" -> if (curatedCards.isNotEmpty() || quickCards.isNotEmpty()) {
-                        item {
-                            HeroCarousel(
-                                cards = curatedCards.take(5).ifEmpty { quickCards.take(5) },
-                                width = width,
-                                pad = pad,
-                                onOpen = onOpenCard
-                            )
+                    "hero" -> {
+                        val hero = (listOfNotNull(mixCard) + curatedCards).distinctBy { it.id }.take(6)
+                        if (hero.isNotEmpty()) {
+                            item {
+                                HeroCarousel(
+                                    cards = hero,
+                                    width = width,
+                                    pad = pad,
+                                    onOpen = onOpenCard
+                                )
+                            }
                         }
                     }
 
@@ -324,23 +352,32 @@ fun MusicHomeScreen(
                         }
                     }
 
-                    "quick" -> if (quickCards.isNotEmpty()) {
+                    "quick" -> if (quickTracks.isNotEmpty()) {
                         item {
                             SectionBar(
                                 "빠르게 선택",
+                                subtitle = "한 번 누르면 바로 재생하고 비슷한 곡이 이어집니다",
                                 action = "전체 보기",
                                 onAction = { onOpenFull("quick") }
                             )
                         }
-                        items(quickCards.take(6).chunked(2)) { row ->
+                        items(quickTracks.take(6).withIndex().chunked(2)) { row ->
                             Row(
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = pad.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                row.forEach { card ->
-                                    QuickPickTile(card, Modifier.weight(1f)) { onOpenCard(card) }
+                                row.forEach { entry ->
+                                    QuickSongTile(
+                                        track = entry.value,
+                                        modifier = Modifier.weight(1f),
+                                        current = entry.value.id == currentId,
+                                        playing = player.playing
+                                    ) {
+                                        val at = entry.index.coerceIn(0, quickTracks.lastIndex)
+                                        onPlay(quickTracks, at, "빠르게 선택")
+                                    }
                                 }
                                 if (row.size == 1) Spacer(Modifier.weight(1f))
                             }
@@ -501,6 +538,54 @@ private fun HeroCarousel(
                 )
             }
         }
+    }
+}
+
+/**
+ * One song of "빠르게 선택": the cover, the song's own name and its artist. A tile is the
+ * song, not the artist behind it - one tap plays it and puts its recommendations behind it.
+ */
+@Composable
+private fun QuickSongTile(
+    track: Track,
+    modifier: Modifier = Modifier,
+    current: Boolean,
+    playing: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier
+            .height(76.dp)
+            .magazineCard(radius = MagazineSpec.TILE_RADIUS_DP.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box {
+            ArtImage(track.thumbnail, Modifier.size(52.dp), corner = 12.dp, iconSize = 20.dp)
+            if (current) NowPlayingOverlay(playing, corner = 12.dp, modifier = Modifier.size(52.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                track.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontSize = 13.5.sp,
+                color = Velo.Text,
+                fontWeight = if (current) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                track.artist,
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 11.5.sp,
+                color = Velo.Muted2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(VeloIcons.Play, null, tint = Velo.Text.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
     }
 }
 

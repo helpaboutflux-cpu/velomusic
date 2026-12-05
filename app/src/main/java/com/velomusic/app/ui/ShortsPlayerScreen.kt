@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.velomusic.app.data.Track
+import com.velomusic.app.net.ShortsFeed
 import com.velomusic.app.player.StreamResolver
 import com.velomusic.app.player.VeloDataSourceFactory
 import com.velomusic.app.ui.theme.Velo
@@ -93,12 +95,20 @@ fun ShortsPlayerScreen(
 ) {
     if (items.isEmpty()) return
     val context = androidx.compose.ui.platform.LocalContext.current
+    // The feed keeps growing: the pager's page count is the list's, so appending a page is
+    // all it takes for the next swipe to land on a real clip.
+    var feed by remember { mutableStateOf(items) }
     val pagerState = rememberPagerState(
         initialPage = startIndex.coerceIn(0, items.size - 1),
-        pageCount = { items.size }
+        pageCount = { feed.size }
     )
+    val scope = rememberCoroutineScope()
     var muted by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
+    var fetching by remember { mutableStateOf(false) }
+    var refills by remember { mutableStateOf(0) }
+    // A clip that plays to its end moves on by itself, the way a short does.
+    var endedPage by remember { mutableStateOf(-1) }
 
     val exo = remember {
         ExoPlayer.Builder(context)
@@ -109,7 +119,9 @@ fun ShortsPlayerScreen(
             )
             .build()
             .apply {
-                repeatMode = Player.REPEAT_MODE_ONE
+                // One play, then the next short: a clip that loops forever never reaches
+                // the end of the feed, and the feed used to end with it.
+                repeatMode = Player.REPEAT_MODE_OFF
                 playWhenReady = true
                 volume = 1f
             }
@@ -119,6 +131,12 @@ fun ShortsPlayerScreen(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playing = isPlaying
             }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    endedPage = pagerState.currentPage
+                }
+            }
         }
         exo.addListener(listener)
         onDispose {
@@ -127,9 +145,9 @@ fun ShortsPlayerScreen(
         }
     }
 
-    val current = items.getOrNull(pagerState.currentPage)
-    LaunchedEffect(pagerState.currentPage) {
-        val track = items.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
+    val current = feed.getOrNull(pagerState.currentPage)
+    LaunchedEffect(pagerState.currentPage, feed.size) {
+        val track = feed.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
         exo.setMediaItem(
             MediaItem.Builder()
                 .setUri(StreamResolver.videoUri(track.id))
@@ -138,6 +156,58 @@ fun ShortsPlayerScreen(
         )
         exo.prepare()
         exo.play()
+
+        // Two clips of runway left is the moment to ask for more, so the swipe after the
+        // next one always has something to show.
+        if (pagerState.currentPage >= feed.size - 3 && !fetching) {
+            fetching = true
+            val seed = track
+            val more = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    ShortsFeed.more(
+                        seen = feed.mapTo(HashSet()) { it.id },
+                        seedTitle = seed.title,
+                        seedArtist = seed.artist,
+                        around = refills,
+                        limit = 12
+                    )
+                }.getOrDefault(emptyList())
+            }
+            if (more.isNotEmpty()) {
+                feed = feed + more
+                refills++
+            }
+            fetching = false
+        }
+    }
+
+    // The end of a clip is a swipe: move to the next page (adding a page first when the
+    // feed is at its end).
+    LaunchedEffect(endedPage, feed.size) {
+        if (endedPage != pagerState.currentPage) return@LaunchedEffect
+        if (pagerState.currentPage < feed.lastIndex) {
+            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+        } else if (!fetching) {
+            fetching = true
+            val seed = feed.getOrNull(pagerState.currentPage)
+            val more = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    ShortsFeed.more(
+                        seen = feed.mapTo(HashSet()) { it.id },
+                        seedTitle = seed?.title,
+                        seedArtist = seed?.artist,
+                        around = refills + 1,
+                        limit = 12
+                    )
+                }.getOrDefault(emptyList())
+            }
+            if (more.isNotEmpty()) {
+                feed = feed + more
+                refills++
+                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+            }
+            fetching = false
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black).blockTaps()) {
@@ -146,7 +216,7 @@ fun ShortsPlayerScreen(
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1
         ) { page ->
-            val track = items[page]
+            val track = feed[page]
             Box(Modifier.fillMaxSize()) {
                 if (page == pagerState.currentPage) {
                     AndroidView(
@@ -250,7 +320,7 @@ fun ShortsPlayerScreen(
             }
             Spacer(Modifier.weight(1f))
             Text(
-                "쇼츠 · ${pagerState.currentPage + 1}/${items.size}",
+                "쇼츠 · ${pagerState.currentPage + 1}/${feed.size}",
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.8f),
                 modifier = Modifier

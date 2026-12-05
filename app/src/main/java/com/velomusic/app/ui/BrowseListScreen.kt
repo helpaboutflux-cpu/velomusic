@@ -1,6 +1,7 @@
 package com.velomusic.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,9 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.UiState
 import com.velomusic.app.data.BrowseCard
+import com.velomusic.app.data.Track
 import com.velomusic.app.ui.theme.Velo
 
 /**
@@ -39,12 +43,16 @@ fun BrowseListScreen(
     vm: MainViewModel,
     which: String,
     onBack: () -> Unit,
-    onOpenCard: (BrowseCard) -> Unit
+    onOpenCard: (BrowseCard) -> Unit,
+    /** A quick pick is a song: one tap plays it and starts its recommendations. */
+    onPlayTrack: (Track) -> Unit = {}
 ) {
     val home by vm.home.collectAsStateWithLifecycle()
     val library by vm.library.state.collectAsStateWithLifecycle()
     val sections = (home as? UiState.Ready)?.data.orEmpty()
     val all = sections.flatMap { it.cards }.distinctBy { it.id }
+    val quickTracks = sections.firstOrNull { it.title == "빠르게 선택" }?.tracks.orEmpty()
+        .distinctBy { it.id }
     val cards = remember(sections, which) {
         if (which == "quick") {
             sections.firstOrNull { it.title == "빠르게 선택" }?.cards?.distinctBy { it.id }.orEmpty()
@@ -56,6 +64,7 @@ fun BrowseListScreen(
         }
     }
     val title = if (which == "quick") "빠르게 선택" else "큐레이션 플레이리스트"
+    val count = if (which == "quick" && quickTracks.isNotEmpty()) quickTracks.size else cards.size
 
     Column(Modifier.fillMaxSize().background(Velo.Bg)) {
         Row(
@@ -67,14 +76,54 @@ fun BrowseListScreen(
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.headlineSmall, color = Velo.Text, fontWeight = FontWeight.Bold)
                 Text(
-                    "${cards.size}개",
+                    "${count}개",
                     style = MaterialTheme.typography.labelMedium,
                     color = Velo.Muted2
                 )
             }
         }
-        if (cards.isEmpty()) {
+        if (cards.isEmpty() && quickTracks.isEmpty()) {
             EmptyBox(VeloIcons.Queue, "목록이 비어 있어요", "홈을 새로고침해 보세요")
+            return@Column
+        }
+        if (which == "quick" && quickTracks.isNotEmpty()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(1),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = ScreenPad, end = ScreenPad, top = 8.dp, bottom = NavStackInset),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items(quickTracks, key = { "qt-" + it.id }) { track ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .magazineCard(radius = 16.dp)
+                            .clickable { onPlayTrack(track) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ArtImage(track.thumbnail, Modifier.size(50.dp), corner = 11.dp, iconSize = 18.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                track.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Velo.Text,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                            Text(
+                                track.artist,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Velo.Muted2,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(VeloIcons.Play, null, tint = Velo.Text.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
             return@Column
         }
         LazyVerticalGrid(

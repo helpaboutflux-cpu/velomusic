@@ -334,6 +334,37 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
+    // A press on a widget's play key: what to start is decided here, with the library in
+    // hand, because the app is already in the foreground when the intent arrives.
+    val startRequest by AppIntents.start.collectAsStateWithLifecycle()
+    LaunchedEffect(startRequest) {
+        val request = startRequest ?: return@LaunchedEffect
+        val playlists = vm.library.state.value.playlists
+        when (request.kind) {
+            "mix" -> {
+                val mix = playlists.firstOrNull {
+                    it.id == com.velomusic.app.data.DailyMix.playlistId(com.velomusic.app.data.DailyMix.key())
+                } ?: playlists.filter { com.velomusic.app.data.DailyMix.isMix(it.id) }.maxByOrNull { it.createdAt }
+                if (mix != null && mix.tracks.isNotEmpty()) {
+                    playTracks(mix.tracks, 0, mix.name, single = false, source = ListenSource.Home)
+                } else {
+                    vm.ensureDailyMix()
+                    tab = Tab.Music
+                }
+            }
+            "recent" -> {
+                val recent = vm.library.state.value.recent
+                    .filter { it.kind == com.velomusic.app.data.TrackKind.MUSIC }
+                    .take(30)
+                if (recent.isNotEmpty()) playTracks(recent, 0, "최근 재생", single = false, source = ListenSource.Library)
+            }
+            "liked" -> {
+                val liked = vm.library.state.value.favorites.take(30)
+                if (liked.isNotEmpty()) playTracks(liked, 0, "좋아요", single = false, source = ListenSource.Library)
+            }
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize().background(Velo.Bg)) {
         val windowWidthDp = maxWidth.value
         val tablet = MagazineSpec.isTablet(windowWidthDp)
@@ -428,9 +459,22 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     route is Route.Stats -> StatsScreen(
                         vm = vm,
                         onBack = { detail = null },
-                        onOpenRecap = { detail = Route.Recap }
+                        onOpenRecap = { detail = Route.Moment }
                     )
-                    route is Route.Recap -> RecapScreen(vm = vm, onBack = { detail = null })
+                    route is Route.Moment -> MomentScreen(vm = vm, onBack = { detail = null })
+                    route is Route.SavedList -> SavedListScreen(
+                        vm = vm,
+                        kind = route.kind,
+                        media = route.media,
+                        onBack = { detail = null },
+                        onPlay = { list, index -> playTracks(list, index, "보관함", source = ListenSource.Library) },
+                        onPlayVideo = { list, index -> playVideos(list, index, source = ListenSource.Library) },
+                        onTrackMore = { actionTrack = it },
+                        onTrackMoreInHistory = {
+                            actionContext = SheetContext.History
+                            actionTrack = it
+                        }
+                    )
                     route is Route.Artist -> ArtistScreen(
                         vm = vm,
                         name = route.name,
@@ -442,7 +486,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         vm = vm,
                         which = route.which,
                         onBack = { detail = null },
-                        onOpenCard = { card -> detail = cardRoute(card) }
+                        onOpenCard = { card -> detail = cardRoute(card) },
+                        onPlayTrack = { track ->
+                            playTracks(listOf(track), 0, "빠르게 선택", single = true, source = ListenSource.Home)
+                        }
                     )
                     route is Route.Playlists -> PlaylistsScreen(
                         vm = vm,
@@ -499,6 +546,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                                     // A tile built without YouTube Music: an artist page
                                     // or a real YouTube playlist, opened as itself.
                                     card.id.startsWith("artist:") -> Route.Artist(card.title)
+                                    // The day's own mix is a real playlist, opened like one.
+                                    card.id.startsWith("mix:") -> Route.LocalPlaylist(card.id.removePrefix("mix:"))
                                     card.id.startsWith("ytpl:") -> Route.YtPlaylist(card.id.removePrefix("ytpl:"))
                                     else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
                                 }
@@ -553,7 +602,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         Tab.Me -> MeScreen(
                             vm = vm,
                             onOpenStats = { detail = Route.Stats },
-                            onOpenRecap = { detail = Route.Recap },
+                            onOpenRecap = { detail = Route.Moment },
                             onOpenSettings = { detail = Route.Settings },
                             onOpenYouTubeLogin = {
                                 loginFromSettings = false
@@ -575,13 +624,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             onPlayVideo = { list, index -> playVideos(list, index) },
                             onTrackMore = { actionTrack = it },
                             onOpenStats = { detail = Route.Stats },
-                            onOpenRecap = { detail = Route.Recap },
+                            onOpenRecap = { detail = Route.Moment },
                             // A history row's menu carries "재생 기록에서 삭제", a saved row's does not.
                             onTrackMoreInHistory = {
                                 actionContext = SheetContext.History
                                 actionTrack = it
                             },
-                            onOpenAllPlaylists = { detail = Route.Playlists }
+                            onOpenAllPlaylists = { detail = Route.Playlists },
+                            onOpenSaved = { kind, media -> detail = Route.SavedList(kind, media) }
                         )
                     }
                 }
@@ -946,6 +996,41 @@ private fun TrackActionsSheet(
                 }
                 SheetAction(if (fav) VeloIcons.Heart else VeloIcons.HeartOutline, if (fav) "좋아요 취소" else "좋아요", if (fav) Velo.Accent else Velo.Text) {
                     vm.toggleFavorite(track)
+                }
+                // Keeping a song - or everything by its artist - out of the recommendations.
+                // The choice lands at once: the song leaves the queue behind the player, the
+                // home rows on screen and every radio that is built from now on.
+                val blocks = com.velomusic.app.data.BlockStore.get(context)
+                val blockedSong = blocks.isTrackBlocked(track.id)
+                val blockedArtist = track.artist.isNotBlank() && blocks.isArtistBlocked(track.artist)
+                if (track.id.length == 11 && !track.isLocal) {
+                    SheetAction(
+                        if (blockedSong) VeloIcons.Check else VeloIcons.Close,
+                        if (blockedSong) "이 노래 추천 다시 받기" else "이 노래 추천 안 함",
+                        Velo.Text
+                    ) {
+                        if (blockedSong) blocks.unblockTrack(track.id)
+                        else {
+                            blocks.blockTrack(track)
+                            PlaybackManager.removeFromQueue(track.id)
+                            PlaybackManager.setNotice("이 노래는 이제 추천에 나오지 않습니다")
+                        }
+                        vm.applyBlocklist()
+                    }
+                }
+                if (track.artist.isNotBlank()) {
+                    SheetAction(
+                        if (blockedArtist) VeloIcons.Check else VeloIcons.Close,
+                        if (blockedArtist) "이 아티스트 추천 다시 받기" else "이 아티스트 추천 안 함",
+                        Velo.Text
+                    ) {
+                        if (blockedArtist) blocks.unblockArtist(track.artist)
+                        else {
+                            blocks.blockArtist(track.artist)
+                            PlaybackManager.setNotice("${track.artist} 곡은 이제 추천에 나오지 않습니다")
+                        }
+                        vm.applyBlocklist()
+                    }
                 }
                 SheetAction(VeloIcons.Plus, "재생목록에 추가", Velo.Text) { page = 1 }
                 if (track.id.length == 11 && !track.isLocal) {

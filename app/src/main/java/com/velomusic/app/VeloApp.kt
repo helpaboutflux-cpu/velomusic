@@ -3,7 +3,9 @@ package com.velomusic.app
 import android.app.Application
 import com.velomusic.app.audio.AudioEffects
 import com.velomusic.app.data.LibraryStore
+import com.velomusic.app.data.BlockStore
 import com.velomusic.app.data.LkAuth
+import com.velomusic.app.data.RemoteControl
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.VeloSync
 import com.velomusic.app.net.Translate
@@ -36,6 +38,10 @@ class VeloApp : Application() {
         // the process, not in a screen: they keep working while the player is closed.
         runCatching { LkAuth.init(this) }
         runCatching { VeloSync.start(this) }
+        // Reads the blocklist before any recommendation can be built, and keeps the
+        // other device's playback state in view while the account is signed in.
+        runCatching { BlockStore.get(this) }
+        runCatching { RemoteControl.start(this) }
         runCatching { LyricsSync.start(this) }
         Thread {
             runCatching { YouTubeSource.init() }
