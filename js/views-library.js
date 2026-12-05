@@ -121,7 +121,7 @@
       <div class="pl-hero">
         <div class="blurband"></div>
         <div class="pl-in">
-          <div class="cover4">${covers.length ? covers.map((c) => `<img src="${U.attr(c)}" alt="">`).join('') : `<span style="display:grid;place-items:center;height:100%;grid-column:span 2;grid-row:span 2;color:var(--muted-2)">${window.Icon('list', 48)}</span>`}</div>
+          <div class="cover4 ${covers.length ? '' : 'empty'}">${covers.length ? covers.map((c) => `<img src="${U.attr(c)}" alt="">`).join('') : `<span style="display:grid;place-items:center;height:100%;grid-column:span 2;grid-row:span 2;color:var(--muted-2)">${window.Icon('list', 40)}</span>`}</div>
           <div class="pl-info">
             <div class="label">PLAYLIST</div>
             <h1>${U.esc(p.name)}</h1>

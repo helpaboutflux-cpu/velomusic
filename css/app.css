@@ -569,3 +569,5 @@ html[data-theme="dark"] .pl-wash::after{background:linear-gradient(180deg,rgba(1
 .psrc{flex:none}
 .psrc .pill{cursor:pointer}
 .lyrics-wrap{min-height:0}
+
+.pl-hero .cover4.empty{width:min(56vw,190px);background:var(--surface)}
