@@ -1,0 +1,49 @@
+package com.velomusic.app
+
+import android.app.Application
+import com.velomusic.app.audio.AudioEffects
+import com.velomusic.app.data.LibraryStore
+import com.velomusic.app.data.LkAuth
+import com.velomusic.app.data.SettingsStore
+import com.velomusic.app.data.VeloSync
+import com.velomusic.app.net.Translate
+import com.velomusic.app.net.YouTubeAuth
+import com.velomusic.app.net.YouTubeSource
+import com.velomusic.app.player.LyricsSync
+import com.velomusic.app.player.PlaybackManager
+import com.velomusic.app.util.UpdateNotifier
+
+class VeloApp : Application() {
+
+    override fun onCreate() {
+        super.onCreate()
+        // Nothing in the process start may end the app. A file or a preference left by an
+        // older build can be unreadable, and a start-up that throws here would close the
+        // app before any screen exists: every step stands on its own.
+        runCatching { LibraryStore.get(this) }
+        // Search method, Korean-recommendation toggle and the optional music relay are
+        // handed to the request layer before any screen can search.
+        runCatching { SettingsStore.get(this).applyToNetwork() }
+        // The saved equaliser is known before the first player exists, so a session that
+        // opens seconds later already has the listener's curve.
+        runCatching { AudioEffects.restore(SettingsStore.get(this)) }
+        runCatching { Translate.init(this) }
+        // A session left over from a previous launch has to be readable before the first
+        // request, otherwise the home feed loads as an anonymous visitor once.
+        runCatching { YouTubeAuth.init(this) }
+        runCatching { UpdateNotifier.ensureChannel(this) }
+        // The LK account, its background sync and the automatic lyric finder all live in
+        // the process, not in a screen: they keep working while the player is closed.
+        runCatching { LkAuth.init(this) }
+        runCatching { VeloSync.start(this) }
+        runCatching { LyricsSync.start(this) }
+        Thread {
+            runCatching { YouTubeSource.init() }
+            runCatching { com.velomusic.app.net.InnerTube.warmUp() }
+        }.start()
+    }
+
+    override fun onTerminate() {
+        super.onTerminate()
+    }
+}

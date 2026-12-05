@@ -1,0 +1,1082 @@
+package com.velomusic.app.player
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionToken
+import androidx.media3.exoplayer.ExoPlayer
+import com.velomusic.app.audio.AudioEffects
+import com.google.common.util.concurrent.ListenableFuture
+import com.velomusic.app.data.LibraryStore
+import com.velomusic.app.data.ListenSource
+import com.velomusic.app.data.Track
+import com.velomusic.app.net.InnerTube
+import com.velomusic.app.net.Radio
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.asStateFlow
+
+data class PlayerState(
+    val current: Track? = null,
+    val queue: List<Track> = emptyList(),
+    val index: Int = 0,
+    val playing: Boolean = false,
+    val buffering: Boolean = false,
+    val videoMode: Boolean = false,
+    val durationMs: Long = 0L,
+    /** Playhead of the item that is playing, refreshed with the player's own reports. */
+    val positionMs: Long = 0L,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val shuffle: Boolean = false,
+    val error: String? = null,
+    val notice: String? = null,
+    val queueTitle: String = ""
+) {
+    val hasNext: Boolean get() = index < queue.size - 1 || repeatMode == Player.REPEAT_MODE_ALL
+    val hasPrevious: Boolean get() = index > 0
+}
+
+/**
+ * Single owner of the playback queue. The service owns the ExoPlayer; the UI talks to it
+ * through a MediaController. Both live in the same process, and this object is the one
+ * place that maps media ids back to full [Track] records.
+ */
+@UnstableApi
+object PlaybackManager {
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var controller: MediaController? = null
+    private var appContext: Context? = null
+    private var player: Player? = null
+    private var exo: ExoPlayer? = null
+    private var pending: ((MediaController) -> Unit)? = null
+    private var lastMediaId: String? = null
+    /** Where the queue that is playing came from, for the listening statistics. */
+    @Volatile private var currentSource: ListenSource = ListenSource.Other
+    /** A single-song play: recommendations belong behind it and the queue refills. */
+    @Volatile private var radioMode: Boolean = false
+    /** A chart, a playlist or the library: its own order runs first, then recommendations. */
+    @Volatile private var listMode: Boolean = false
+    private var refillJob: Job? = null
+    /** Playhead seen by the listen ticker, so a transition can tell "finished" from "skipped". */
+    @Volatile private var lastPositionMs: Long = 0L
+    private var retried = HashSet<String>()
+    private var connectAttempts = 0
+
+    private val _state = MutableStateFlow(PlayerState())
+    val state: StateFlow<PlayerState> = _state.asStateFlow()
+
+    private val _servicePlayer = MutableStateFlow<Player?>(null)
+
+    /** The ExoPlayer owned by the service. The video surface has to wait for it to exist,
+     *  so it is exposed as state and not only as a getter. */
+    val servicePlayerFlow: StateFlow<Player?> = _servicePlayer.asStateFlow()
+
+    private val tracksById = HashMap<String, Track>()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** Items already nudged once because a player sat in BUFFERING with nothing to play. */
+    private val unstickTried = HashSet<String>()
+    private var bufferingSince = 0L
+
+    val isConnected: Boolean get() = controller != null
+
+    fun controller(): MediaController? = controller
+
+    /** The ExoPlayer instance owned by the service, for the in-app video surface. */
+    fun servicePlayer(): Player? = player
+
+    /** Called from the service; lets us react without a controller in the same process. */
+    fun attach(context: Context, exo: Player, session: MediaSession) {
+        appContext = context.applicationContext
+        player = exo
+        this.exo = exo as? ExoPlayer
+        _servicePlayer.value = exo
+        exo.addListener(serviceListener)
+        runCatching { (exo as? ExoPlayer)?.let { AudioEffects.attach(context.applicationContext, it.audioSessionId) } }
+        startWatchdog()
+        startListenTicker()
+        val c = controller
+        if (c != null) {
+            // A controller already exists; keep the state in sync.
+            restoreFromController(c)
+        } else {
+            ensureController(context)
+        }
+    }
+
+    /**
+     * A player can sit in BUFFERING forever when a stream url dies before the first byte
+     * arrives: no error is reported, the notification shows a spinner at 0:00 and the app
+     * looks like it is playing. This nudges the item once with a fresh url and, if that
+     * does not help, says what happened instead of spinning.
+     */
+    private fun startWatchdog() {
+        if (watchdog != null) return
+        watchdog = scope.launch {
+            while (true) {
+                delay(2000)
+                checkBuffering()
+            }
+        }
+    }
+
+    private var watchdog: Job? = null
+    private var listenJob: Job? = null
+
+    /**
+     * Counts the milliseconds that are actually heard. The open listen is written by
+     * LibraryStore, so the statistics and the recap come from real playback and never from
+     * a random generator.
+     */
+    private fun startListenTicker() {
+        if (listenJob != null) return
+        listenJob = scope.launch {
+            var last = android.os.SystemClock.elapsedRealtime()
+            var pending = 0L
+            while (true) {
+                delay(2000)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val delta = (now - last).coerceAtMost(5000L)
+                last = now
+                val c = controller
+                val playing = c != null && c.isPlaying && c.playbackState == Player.STATE_READY
+                if (playing) {
+                    pending += delta
+                    runCatching { c?.currentPosition?.let { lastPositionMs = it } }
+                }
+                // The library file is rewritten on every save, so the count is flushed
+                // every ten seconds (and as soon as playback pauses).
+                if (pending > 0L && (pending >= 10_000L || !playing)) {
+                    appContext?.let { LibraryStore.get(it).addListened(pending) }
+                    pending = 0L
+                }
+            }
+        }
+    }
+
+    private fun checkBuffering() {
+        val c = controller ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (c.playbackState != Player.STATE_BUFFERING) {
+            bufferingSince = 0L
+            return
+        }
+        if (bufferingSince == 0L) {
+            bufferingSince = now
+            return
+        }
+        val stalled = now - bufferingSince
+        val id = c.currentMediaItem?.mediaId ?: return
+        if (stalled >= 8000 && unstickTried.add(id)) {
+            StreamResolver.invalidate(id)
+            runCatching {
+                c.prepare()
+                if (c.playWhenReady) c.play()
+            }
+            return
+        }
+        if (stalled >= 26000) {
+            bufferingSince = 0L
+            _state.value = _state.value.copy(
+                buffering = false,
+                playing = false,
+                error = "재생이 멈췄습니다. 다시 눌러 주세요"
+            )
+        }
+    }
+
+    fun detach() {
+        player = null
+        exo = null
+        _servicePlayer.value = null
+        val c = controller
+        controller = null
+        runCatching { c?.release() }
+        _state.value = _state.value.copy(playing = false, buffering = false)
+    }
+
+    /**
+     * Connects to the playback service. A failed connect used to leave the future set
+     * forever, so every later play() call queued work onto a controller that would never
+     * exist and the app stayed silent. Now the future is cleared and a few retries follow.
+     */
+    fun ensureController(context: Context) {
+        appContext = context.applicationContext
+        if (controller != null || controllerFuture != null) return
+        val ctx = appContext ?: return
+        val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
+        val future = MediaController.Builder(ctx, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            val c = runCatching { future.get() }.getOrNull()
+            controllerFuture = null
+            if (c != null) {
+                connectAttempts = 0
+                controller = c
+                c.addListener(uiListener)
+                val run = pending
+                pending = null
+                run?.invoke(c)
+                // The player may have moved on while no controller was attached (the app
+                // was closed, the activity was recreated): read the real timeline now.
+                restoreFromController(c)
+            } else {
+                if (connectAttempts < 3) {
+                    connectAttempts++
+                    mainHandler.postDelayed({ appContext?.let { ensureController(it) } }, 1200)
+                } else {
+                    connectAttempts = 0
+                    _state.value = _state.value.copy(
+                        buffering = false,
+                        error = "재생 엔진에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요"
+                    )
+                }
+            }
+        }, ContextCompat.getMainExecutor(ctx))
+    }
+
+    private fun withController(block: (MediaController) -> Unit) {
+        val c = controller
+        if (c != null) {
+            block(c)
+            return
+        }
+        pending = block
+        appContext?.let { ensureController(it) }
+    }
+
+    private fun refresh(p: Player) {
+        val st = _state.value
+        val item = p.currentMediaItem
+        val id = item?.mediaId
+        val videoMode = StreamResolver.isVideoHost(item?.localConfiguration?.uri?.host)
+        // A track that is not in the in-memory map (the process was restarted, or the row
+        // came from the player's own timeline) is rebuilt from the item's metadata.
+        val track = id?.let { mediaId ->
+            tracksById[mediaId] ?: PlaybackRestore.trackOf(item, videoMode)?.also { tracksById[it.id] = it }
+        }
+        val queue = queueFromTimeline(p, st.queue, videoMode)
+        // The timeline only holds playable rows, so its index is not the row on screen.
+        // The media id is the one thing both lists share.
+        val queueIndex = id?.let { mediaId -> queue.indexOfFirst { it.id == mediaId } } ?: -1
+        val healthy = p.isPlaying || p.playbackState == Player.STATE_READY
+        _state.value = st.copy(
+            current = track ?: st.current,
+            queue = queue,
+            index = if (queueIndex >= 0) queueIndex else p.currentMediaItemIndex.coerceAtLeast(0),
+            playing = p.isPlaying,
+            buffering = p.playbackState == Player.STATE_BUFFERING,
+            durationMs = if (p.duration > 0 && p.duration != C.TIME_UNSET) p.duration else st.durationMs,
+            positionMs = runCatching { p.currentPosition }.getOrDefault(st.positionMs),
+            repeatMode = p.repeatMode,
+            shuffle = p.shuffleModeEnabled,
+            videoMode = videoMode,
+            error = if (healthy) null else st.error
+        )
+        if (id != null && id != lastMediaId) {
+            val previousDuration = st.durationMs
+            val nextTrack = track
+            val wasFirst = lastMediaId == null
+            lastMediaId = id
+            if (nextTrack != null) {
+                appContext?.let { ctx ->
+                    val store = LibraryStore.get(ctx)
+                    // Close the song that just ended before the next one opens. The
+                    // playhead was within a ticker step of the real position, so a listen
+                    // that reached the end counts as completed and a song left early as a
+                    // skip.
+                    if (!wasFirst) {
+                        val reachedEnd = previousDuration > 0 &&
+                            lastPositionMs >= previousDuration - 3_500L
+                        val leftEarly = !reachedEnd && previousDuration > 0 &&
+                            lastPositionMs < previousDuration * 0.7
+                        store.finishListen(completed = reachedEnd, skipped = leftEarly)
+                    }
+                    store.addRecent(nextTrack)
+                    // A new track starts a new listen; the ticker grows it while it plays.
+                    store.beginListen(nextTrack, currentSource)
+                    if (nextTrack.durationSec > 0) {
+                        store.setListenDuration(nextTrack.durationSec * 1000L)
+                    }
+                }
+                // Warm the full-size cover so the notification has it by the time it draws.
+                ArtworkCache.request(nextTrack.thumbnail)
+            }
+            lastPositionMs = 0L
+        } else if (id != null) {
+            // The player reports the real length a moment after the item starts.
+            val dur = _state.value.durationMs
+            if (dur > 0L && track != null) {
+                appContext?.let { LibraryStore.get(it).setListenDuration(dur) }
+            }
+        }
+    }
+
+    /**
+     * The queue as the player actually holds it.
+     *
+     * When the app's list and the timeline name the same songs the app's list is kept (it
+     * still holds catalogue rows the player skipped). When they differ — a fresh controller
+     * onto a running session — the timeline is read back into tracks, which is what fixes
+     * the player showing the song from before the app was closed.
+     */
+    private fun queueFromTimeline(p: Player, known: List<Track>, video: Boolean): List<Track> {
+        val count = runCatching { p.mediaItemCount }.getOrDefault(0)
+        if (count == 0) return known
+        val items = ArrayList<MediaItem>(count)
+        for (i in 0 until count) {
+            runCatching { p.getMediaItemAt(i) }.getOrNull()?.let { items.add(it) }
+        }
+        if (PlaybackRestore.matches(known, items)) return known
+        val knownIds = known.mapTo(HashSet()) { it.id }
+        val timelineIds = items.map { it.mediaId }
+        if (timelineIds.all { it in knownIds } && timelineIds.size < known.size) {
+            // Same songs, fewer playable rows: keep the richer local queue.
+            return known
+        }
+        val rebuilt = PlaybackRestore.queueOf(items, video)
+        rebuilt.forEach { tracksById[it.id] = it }
+        return if (rebuilt.isEmpty()) known else rebuilt
+    }
+
+    /**
+     * Re-reads the whole player after a (re)connection: the queue, the song that is really
+     * playing, the playhead and whether it is playing. Called when the controller connects
+     * and every time the app comes back to the foreground.
+     */
+    private fun restoreFromController(p: Player) {
+        val video = StreamResolver.isVideoHost(p.currentMediaItem?.localConfiguration?.uri?.host)
+        val count = runCatching { p.mediaItemCount }.getOrDefault(0)
+        if (count > 0) {
+            val items = ArrayList<MediaItem>(count)
+            for (i in 0 until count) runCatching { p.getMediaItemAt(i) }.getOrNull()?.let { items.add(it) }
+            val tracks = PlaybackRestore.queueOf(items, video)
+            tracks.forEach { tracksById[it.id] = it }
+            if (tracks.isNotEmpty()) {
+                val currentId = p.currentMediaItem?.mediaId
+                val index = PlaybackRestore.indexOf(tracks, currentId).coerceAtLeast(0)
+                val st = _state.value
+                _state.value = st.copy(
+                    queue = tracks,
+                    index = index,
+                    current = tracks.getOrNull(index) ?: st.current,
+                    playing = p.isPlaying,
+                    buffering = p.playbackState == Player.STATE_BUFFERING,
+                    durationMs = if (p.duration > 0 && p.duration != C.TIME_UNSET) p.duration else st.durationMs,
+                    positionMs = runCatching { p.currentPosition }.getOrDefault(st.positionMs),
+                    videoMode = video,
+                    error = null
+                )
+            }
+        }
+        refresh(p)
+    }
+
+    /**
+     * Foreground resume: make sure a controller exists and read the player again. Without
+     * this the state kept whatever song was on screen when the app was last used, even
+     * when the service had already moved on to the next one.
+     */
+    fun refreshNow() {
+        val c = controller
+        if (c != null) {
+            runCatching { restoreFromController(c) }
+            if (_state.value.buffering && c.playbackState == Player.STATE_READY) {
+                _state.value = _state.value.copy(buffering = false)
+            }
+        } else {
+            appContext?.let { ensureController(it) }
+        }
+    }
+
+    @Suppress("unused")
+    private fun sync(p: Player) {
+        val st = _state.value
+        _state.value = st.copy(
+            playing = p.isPlaying,
+            buffering = p.playbackState == Player.STATE_BUFFERING,
+            index = p.currentMediaItemIndex,
+            durationMs = if (p.duration > 0) p.duration else st.durationMs
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Playback commands
+    // ------------------------------------------------------------------
+
+    /**
+     * A controller command must never take the app down. A rejected command (a race with
+     * a released player, a stale index) is reported in the player instead of thrown from
+     * the click that made it.
+     */
+    private inline fun guarded(what: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            _state.value = _state.value.copy(buffering = false, error = "$what: ${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    fun play(
+        context: Context,
+        list: List<Track>,
+        startIndex: Int,
+        title: String = "",
+        videoItemIndex: Int? = null,
+        /** A single song tapped in a list: the rest of its queue becomes recommendations. */
+        radio: Boolean = false,
+        /** The screen the song was started from, for the statistics. */
+        source: ListenSource = ListenSource.Other
+    ) {
+        val plan = QueuePlan.of(list, startIndex)
+        val track = plan.startTrack ?: return
+        currentSource = source
+        radioMode = radio
+        listMode = !radio && plan.queue.size > 1
+        lastPositionMs = 0L
+        connectAttempts = 0
+        unstickTried.clear()
+        bufferingSince = 0L
+        ensureController(context)
+        plan.queue.forEach { tracksById[it.id] = it }
+        ArtworkCache.request(track.thumbnail)
+        val video = videoItemIndex != null
+        _state.value = _state.value.copy(
+            queue = plan.queue,
+            index = plan.startIndex,
+            current = track,
+            queueTitle = title,
+            videoMode = video,
+            buffering = true,
+            playing = false,
+            durationMs = (track.durationSec * 1000L).coerceAtLeast(0L),
+            error = null,
+            notice = null
+        )
+        // Only rows that can play become media items. A catalogue row still waiting for
+        // its match would otherwise hand ExoPlayer a `velo://audio/itunes:…` uri and
+        // leave the queue out of step with what the screen shows.
+        val items = plan.queue
+            .filter { QueuePlan.isPlayable(it) }
+            .map { buildItem(it, video = video && !it.isLocal) }
+        withController { c ->
+            if (plan.playerStartIndex in items.indices) {
+                guarded("재생을 시작하지 못했습니다") {
+                    c.setMediaItems(items, plan.playerStartIndex, 0L)
+                    c.prepare()
+                    c.play()
+                }
+            }
+        }
+        prefetchAround(plan.queue, plan.startIndex)
+        if (radio && plan.playerStartIndex >= 0) startRadio(track, plan.startIndex) else maybeAutoRadio()
+    }
+
+    /**
+     * Fills what plays after a single tapped song with its recommendations. The tapped song
+     * starts at once; the recommendation list arrives a moment later and replaces whatever
+     * list the tap came from behind it.
+     */
+    fun startRadio(track: Track, queueIndex: Int) {
+        if (track.isLocal || track.needsMatch || track.id.isBlank()) return
+        if (_state.value.videoMode) return
+        // Marked before the lookup starts: the player's own transition event can arrive
+        // first and would otherwise append the same recommendations a second time.
+        radioAsked.add(track.id)
+        radioJob?.cancel()
+        radioJob = scope.launch {
+            val items = runCatching { Radio.related(track) }.getOrDefault(emptyList())
+            if (items.isEmpty()) return@launch
+            val st = _state.value
+            if (st.current?.id != track.id) return@launch
+            val head = st.queue.take(queueIndex + 1)
+            val fresh = items.filter { it.id != track.id && it.id.isNotBlank() }
+                .filter { QueuePlan.isPlayable(it) }
+                .distinctBy { it.id }
+            val next = head + fresh
+            _state.value = st.copy(queue = next)
+            withController { c ->
+                guarded("추천 목록을 대기열에 넣지 못했습니다") {
+                    val from = QueuePlan.playerPositionOf(st.queue, queueIndex + 1).coerceIn(0, c.mediaItemCount)
+                    c.removeMediaItems(from, c.mediaItemCount)
+                    val add = fresh.map { buildItem(it, video = false) }
+                    if (add.isNotEmpty()) c.addMediaItems(add)
+                }
+            }
+            prefetchAround(next, queueIndex)
+        }
+    }
+
+    /** Tracks whose recommendations were already asked for, so a repeat play does not redo it. */
+    private val radioAsked = HashSet<String>()
+    private var radioJob: Job? = null
+
+    /**
+     * Puts what YouTube Music plays after this song into the queue, but only when nothing is
+     * waiting behind it. A playlist keeps its own order and only gets recommendations once
+     * its last song is reached; a song played from a search result continues straight into
+     * the recommendations.
+     */
+    private fun maybeAutoRadio() {
+        val st = _state.value
+        val track = st.current ?: return
+        if (track.isLocal || track.id.isBlank()) return
+        if (st.videoMode) return
+        // A chart or a playlist keeps its own rows; only a single-song queue asks for
+        // recommendations once its last row is reached.
+        if (!QueuePolicy.startsRecommendations(radioMode)) {
+            if (st.index < st.queue.lastIndex) return
+        }
+        if (!radioAsked.add(track.id)) return
+        radioJob?.cancel()
+        radioJob = scope.launch {
+            val items = runCatching { Radio.related(track) }.getOrDefault(emptyList())
+            if (items.isNotEmpty()) {
+                appendQueue(items)
+                val now = _state.value
+                prefetchAround(now.queue, now.index)
+            }
+        }
+    }
+
+    /**
+     * Shows the item that was just tapped before its stream has been looked up, so a slow
+     * lookup reads as buffering instead of as a tap that did nothing.
+     */
+    fun showPending(
+        list: List<Track>,
+        startIndex: Int,
+        title: String,
+        video: Boolean,
+        source: ListenSource = ListenSource.Other
+    ) {
+        val plan = QueuePlan.of(list, startIndex)
+        val track = plan.startTrack ?: return
+        currentSource = source
+        radioMode = false
+        listMode = false
+        lastPositionMs = 0L
+        tracksById[track.id] = track
+        ArtworkCache.request(track.thumbnail)
+        _state.value = _state.value.copy(
+            queue = plan.queue,
+            index = plan.startIndex,
+            current = track,
+            queueTitle = title,
+            videoMode = video,
+            buffering = true,
+            playing = false,
+            durationMs = (track.durationSec * 1000L).coerceAtLeast(0L),
+            error = null,
+            notice = null
+        )
+    }
+
+    fun enqueue(track: Track) {
+        if (!QueuePlan.isPlayable(track)) {
+            _state.value = _state.value.copy(notice = "이 곡은 아직 재생할 수 있는 음원을 찾지 못했습니다")
+            return
+        }
+        tracksById[track.id] = track
+        withController { c -> guarded("대기열에 넣지 못했습니다") { c.addMediaItem(buildItem(track, video = false)) } }
+        val st = _state.value
+        if (st.queue.none { it.id == track.id }) {
+            _state.value = st.copy(queue = st.queue + track)
+        }
+    }
+
+    /**
+     * Adds items behind what is playing without touching it. The watch screen uses this for
+     * YouTube's related videos: the tapped video keeps playing and the recommendations
+     * become the queue, so "next" and automatic advance carry on with them.
+     */
+    fun appendQueue(list: List<Track>) {
+        val st = _state.value
+        val known = st.queue.mapTo(HashSet()) { it.id }
+        val add = list.filter { it.id.isNotBlank() && it.id !in known && QueuePlan.isPlayable(it) }
+            .distinctBy { it.id }
+        if (add.isEmpty()) return
+        add.forEach { tracksById[it.id] = it }
+        withController { c ->
+            guarded("추천을 대기열에 넣지 못했습니다") {
+                val existing = (0 until c.mediaItemCount)
+                    .mapTo(HashSet()) { c.getMediaItemAt(it).mediaId }
+                val items = add.filter { it.id !in existing }
+                    .map { buildItem(it, video = st.videoMode && !it.isLocal) }
+                if (items.isNotEmpty()) c.addMediaItems(items)
+            }
+        }
+        _state.value = _state.value.copy(queue = _state.value.queue + add)
+    }
+
+    fun playSingle(
+        context: Context,
+        track: Track,
+        video: Boolean = false,
+        source: ListenSource = ListenSource.Other
+    ) {
+        play(context, listOf(track), 0, if (video) "YouTube" else "", if (video) 0 else null, source = source)
+    }
+
+    fun toggle() {
+        withController { c -> guarded("재생 상태를 바꾸지 못했습니다") { if (c.isPlaying) c.pause() else c.play() } }
+    }
+
+    fun playPause(context: Context) {
+        if (controller == null) {
+            val t = _state.value.current ?: return
+            play(context, _state.value.queue.ifEmpty { listOf(t) }, _state.value.index)
+            return
+        }
+        toggle()
+    }
+
+    fun next() {
+        withController { c ->
+            guarded("다음 곡으로 넘어가지 못했습니다") {
+                if (c.hasNextMediaItem()) c.seekToNextMediaItem()
+                else if (c.repeatMode == Player.REPEAT_MODE_ALL && c.mediaItemCount > 0) c.seekTo(0, 0)
+            }
+        }
+    }
+
+    fun previous() {
+        withController { c ->
+            guarded("이전 곡으로 돌아가지 못했습니다") {
+                if (c.currentPosition > 4000) c.seekTo(0)
+                else if (c.hasPreviousMediaItem()) c.seekToPreviousMediaItem()
+                else c.seekTo(0)
+            }
+        }
+    }
+
+    /** [queueIndex] is the row on screen, not the index in the player timeline. */
+    fun seekTo(queueIndex: Int) {
+        val st = _state.value
+        val track = st.queue.getOrNull(queueIndex) ?: return
+        if (!QueuePlan.isPlayable(track)) {
+            _state.value = st.copy(notice = "이 곡은 아직 재생할 수 있는 음원을 찾지 못했습니다")
+            return
+        }
+        val position = QueuePlan.playerPositionOf(st.queue, queueIndex)
+        withController { c ->
+            if (position in 0 until c.mediaItemCount) {
+                guarded("그 곡으로 이동하지 못했습니다") {
+                    c.seekTo(position, 0)
+                    c.play()
+                }
+            }
+        }
+    }
+
+    fun seekToPosition(ms: Long) {
+        withController { it.seekTo(ms.coerceAtLeast(0)) }
+    }
+
+    fun cycleRepeat() {
+        withController { c ->
+            guarded("반복 모드를 바꾸지 못했습니다") {
+                val next = when (c.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+                c.repeatMode = next
+            }
+        }
+    }
+
+    fun toggleShuffle() {
+        withController { c -> guarded("셔플을 바꾸지 못했습니다") { c.shuffleModeEnabled = !c.shuffleModeEnabled } }
+    }
+
+    fun currentPosition(): Long = runCatching { controller?.currentPosition ?: 0L }.getOrDefault(0L)
+
+    fun currentTrack(): Track? = _state.value.current
+
+    fun clearNotice() {
+        _state.value = _state.value.copy(notice = null)
+    }
+
+    fun clearError() {
+        _state.value = _state.value.copy(error = null)
+    }
+
+    fun reportError(message: String) {
+        _state.value = _state.value.copy(error = message)
+    }
+
+    fun setNotice(message: String) {
+        _state.value = _state.value.copy(notice = message)
+    }
+
+    /** Switches the current item between audio only and video. */
+    fun setVideoMode(context: Context, on: Boolean) {
+        val c = controller ?: return
+        val st = _state.value
+        val track = st.current ?: return
+        if (on) {
+            if (track.isLocal) {
+                _state.value = st.copy(notice = "저장한 오디오 파일에는 영상이 없습니다")
+                return
+            }
+            if (!QueuePlan.isPlayable(track)) {
+                _state.value = st.copy(notice = "이 영상은 아직 준비되지 않았습니다")
+                return
+            }
+            val cached = StreamResolver.cached(track.id)
+            if (cached == null) {
+                _state.value = st.copy(buffering = true)
+                scope.launch {
+                    val data = runCatching {
+                        kotlinx.coroutines.withContext(Dispatchers.IO) { StreamResolver.player(track.id) }
+                    }.getOrNull()
+                    applyVideoMode(context, track, on, data != null && StreamResolver.canPlayVideo(data))
+                }
+                return
+            }
+            if (!StreamResolver.canPlayVideo(cached)) {
+                _state.value = st.copy(notice = "이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다")
+                return
+            }
+        } else {
+            // Turning the picture off does not need a new stream: the muxed item that is
+            // playing keeps going and only its video track is switched off. Replacing the
+            // item here used to re-prepare at 0:00, which is what left the notification
+            // spinning while the audio had already stopped.
+            runCatching {
+                c.trackSelectionParameters = c.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                    .build()
+            }
+            _state.value = st.copy(videoMode = false, buffering = false)
+            return
+        }
+        applyVideoMode(context, track, on, true)
+    }
+
+    private fun applyVideoMode(context: Context, track: Track, on: Boolean, supported: Boolean) {
+        val c = controller ?: return
+        val st = _state.value
+        if (!supported || !QueuePlan.isPlayable(track)) {
+            _state.value = st.copy(buffering = false, notice = "이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다")
+            return
+        }
+        val index = c.currentMediaItemIndex
+        if (index !in 0 until c.mediaItemCount) {
+            _state.value = st.copy(buffering = false)
+            return
+        }
+        val position = c.currentPosition
+        val wasPlaying = c.isPlaying
+        val hadVideo = StreamResolver.isVideoHost(c.currentMediaItem?.localConfiguration?.uri?.host)
+        if (hadVideo == on) {
+            // Already the right variant: only the video track has to be switched.
+            runCatching {
+                c.trackSelectionParameters = c.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !on)
+                    .build()
+            }
+            _state.value = _state.value.copy(videoMode = on, buffering = false)
+            return
+        }
+        guarded("화면 모드를 바꾸지 못했습니다") {
+            c.replaceMediaItem(index, buildItem(track, on))
+            c.prepare()
+            c.seekTo(index, position)
+            if (wasPlaying) c.play()
+        }
+        _state.value = _state.value.copy(videoMode = on, buffering = true)
+    }
+
+    /**
+     * Swaps a catalogue row for its playable version without touching what is playing.
+     *
+     * A row that was skipped by the timeline (it had no stream yet) is inserted at the
+     * position it has among the playable rows; a row that was already playing is replaced
+     * in place. Rows are resolved in list order, so the insert lands where the screen
+     * shows the song.
+     */
+    fun replaceTrack(oldId: String, track: Track) {
+        tracksById[track.id] = track
+        val st = _state.value
+        val pos = st.queue.indexOfFirst { it.id == oldId }
+        if (pos < 0) return
+        val wasPlayable = QueuePlan.isPlayable(st.queue[pos])
+        val nextQueue = st.queue.toMutableList().also { it[pos] = track }
+        val nextCurrent = if (st.current?.id == oldId) track else st.current
+        _state.value = st.copy(queue = nextQueue, current = nextCurrent)
+        if (oldId == track.id) return
+        withController { c ->
+            guarded("다음 곡을 준비하지 못했습니다") {
+                if (wasPlayable) {
+                    for (i in 0 until c.mediaItemCount) {
+                        if (c.getMediaItemAt(i).mediaId == oldId && i != c.currentMediaItemIndex) {
+                            c.replaceMediaItem(i, buildItem(track, video = st.videoMode && !track.isLocal))
+                        }
+                    }
+                } else if (QueuePlan.isPlayable(track)) {
+                    val at = QueuePlan.playerPositionOf(nextQueue, pos).coerceIn(0, c.mediaItemCount)
+                    c.addMediaItems(at, listOf(buildItem(track, video = st.videoMode && !track.isLocal)))
+                }
+            }
+        }
+    }
+
+    fun removeFromQueue(trackId: String) {
+        val st = _state.value
+        val pos = st.queue.indexOfFirst { it.id == trackId }
+        if (pos < 0) return
+        val wasPlayable = QueuePlan.isPlayable(st.queue[pos])
+        val q = st.queue.filterNot { it.id == trackId }
+        _state.value = st.copy(queue = q)
+        if (!wasPlayable) return
+        withController { c ->
+            guarded("대기열에서 빼지 못했습니다") {
+                var idx = -1
+                for (i in 0 until c.mediaItemCount) {
+                    if (c.getMediaItemAt(i).mediaId == trackId) { idx = i; break }
+                }
+                if (idx >= 0) c.removeMediaItem(idx)
+            }
+        }
+    }
+
+    /**
+     * Moves a row of the app's queue, as the listener dragged it.
+     *
+     * The app's queue holds catalogue rows that the player timeline skipped, so the move
+     * is done on the app's list and mirrors onto the player's own positions; the playing
+     * song keeps playing and its index is corrected when it moved.
+     */
+    fun moveQueueItem(from: Int, to: Int) {
+        val st = _state.value
+        if (from == to || from !in st.queue.indices || to !in st.queue.indices) return
+        val next = QueuePolicy.moved(st.queue, from, to)
+        val currentId = st.current?.id
+        val newIndex = if (currentId == null) st.index else next.indexOfFirst { it.id == currentId }
+        _state.value = st.copy(
+            queue = next,
+            index = if (newIndex >= 0) newIndex else st.index
+        )
+        val a = QueuePlan.playerPositionOf(st.queue, from)
+        val b = QueuePlan.playerPositionOf(st.queue, to)
+        withController { c ->
+            if (a in 0 until c.mediaItemCount && b in 0 until c.mediaItemCount) {
+                guarded("대기열 순서를 바꾸지 못했습니다") { c.moveMediaItem(a, b) }
+            }
+        }
+    }
+
+    fun moveInQueue(from: Int, to: Int) {
+        withController { c ->
+            if (from in 0 until c.mediaItemCount && to in 0 until c.mediaItemCount) {
+                c.moveMediaItem(from, to)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Media items
+    // ------------------------------------------------------------------
+
+    fun buildItem(track: Track, video: Boolean): MediaItem {
+        // A catalogue id can never become a stream uri: the item would ask YouTube for a
+        // video called "itunes:1234". Callers hand over playable rows only; this is the
+        // last line of defence.
+        val uri: Uri = if (track.isLocal) {
+            Uri.parse("file://${track.localPath}")
+        } else if (!QueuePlan.isPlayable(track)) {
+            Uri.EMPTY
+        } else if (video) {
+            // A muxed stream when YouTube has one, otherwise the picture half that the media
+            // source merges with the audio (see VeloMediaSourceFactory).
+            Uri.parse(StreamResolver.videoPlaybackUri(track.id))
+        } else {
+            Uri.parse(StreamResolver.audioUri(track.id))
+        }
+        // Never hand the media session a list-sized still: One UI stretches the
+        // notification background from this image, and a 60px `w60` thumbnail looks
+        // broken there. The sharp url and, when already downloaded, the bitmap itself go
+        // into the metadata.
+        val highRes = ArtworkCache.highRes(track.thumbnail)
+        val artworkBytes = ArtworkCache.peek(track.thumbnail)
+        val metadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album)
+            // Everything the app needs to reconstruct this row after a restart, so a fresh
+            // controller can show the real current song instead of the last one on screen.
+            .setExtras(PlaybackRestore.extrasOf(track))
+            .setDurationMs(if (track.durationSec > 0) track.durationSec * 1000 else null)
+            .setArtworkUri(highRes?.let { Uri.parse(it) } ?: track.thumbnail?.let { Uri.parse(it) })
+            .apply {
+                if (artworkBytes != null) {
+                    setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
+            }
+            .setIsPlayable(true)
+            .setIsBrowsable(false)
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(uri)
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
+    private fun prefetchAround(list: List<Track>, index: Int) {
+        // Warm the next track only: its stream url and the first chunk of audio, so a
+        // next tap starts at once. One track is the point where this stays harmless —
+        // asking YouTube for a whole visible list up front is what gets an address
+        // bot-checked, and then nothing plays at all.
+        val ctx = appContext ?: return
+        val next = list.getOrNull(index + 1) ?: return
+        if (!QueuePlan.isPlayable(next) || next.isLocal) return
+        ArtworkCache.request(next.thumbnail)
+        Thread {
+            runCatching { StreamResolver.prefetch(next.id) }
+            PlaybackCache.prefetch(ctx, next.id)
+        }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    /**
+     * Keeps a radio queue from ever running dry.
+     *
+     * A few songs before the end of a single-song queue, more recommendations are fetched
+     * in the background and appended. The rule is [QueuePolicy.shouldRefill]; the songs
+     * already queued and the last played ones are excluded, so the queue grows without
+     * repeats and the music continues without a gap.
+     */
+    private fun maybeRefill() {
+        val st = _state.value
+        if (st.videoMode) return
+        if (!QueuePolicy.shouldRefill(radioMode, listMode, st.index, st.queue.size)) return
+        if (refillJob?.isActive == true) return
+        val ctx = appContext ?: return
+        refillJob = scope.launch {
+            val recent = runCatching {
+                LibraryStore.get(ctx).state.value.recent.take(20).mapTo(HashSet()) { it.id }
+            }.getOrDefault(emptySet())
+            val more = runCatching { Radio.extend(st.current, _state.value.queue, recent, 10) }
+                .getOrDefault(emptyList())
+            if (more.isNotEmpty()) {
+                appendQueue(more)
+                prefetchAround(_state.value.queue, _state.value.index)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Listeners
+    // ------------------------------------------------------------------
+
+    private val serviceListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // The controller listener keeps the queue state; nothing extra is needed
+            // here, but the service player still reports it so a missing controller
+            // never leaves the UI without a transition signal.
+            mediaItem?.mediaId?.let { id -> tracksById[id] }
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            // A fresh session (the player recreates it after a gap) needs the equaliser
+            // moved onto it, otherwise the panel keeps its values and the sound ignores
+            // them.
+            appContext?.let { ctx -> runCatching { AudioEffects.attach(ctx, audioSessionId) } }
+        }
+    }
+
+    private val uiListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            refresh(player)
+            if (player.playbackState == Player.STATE_READY) {
+                // A fresh, working stream: allow one retry again for this item later.
+                player.currentMediaItem?.mediaId?.let { retried.remove(it) }
+            }
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                val item = player.currentMediaItem
+                val track = item?.mediaId?.let { tracksById[it] }
+                if (track != null) {
+                    if (_state.value.videoMode) {
+                        // Video mode applies to the item the user asked for only.
+                        _state.value = _state.value.copy(videoMode = false)
+                    }
+                    _state.value = _state.value.copy(current = track, index = player.currentMediaItemIndex)
+                }
+                maybeAutoRadio()
+                maybeRefill()
+            }
+            if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) &&
+                player.playbackState == Player.STATE_ENDED &&
+                player.repeatMode == Player.REPEAT_MODE_OFF
+            ) {
+                _state.value = _state.value.copy(playing = false)
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val c = controller
+            val id = c?.currentMediaItem?.mediaId
+            val retryable = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+            if (id != null && retryable && retried.add(id)) {
+                // The stream url probably died (403 after a while, or a wrong agent).
+                // Drop it and try once more from a fresh player response.
+                StreamResolver.invalidate(id)
+                _state.value = _state.value.copy(buffering = true, error = null)
+                mainHandler.post {
+                    controller?.let { cc ->
+                        val pos = cc.currentPosition
+                        cc.prepare()
+                        if (pos > 0) cc.seekTo(pos)
+                        cc.play()
+                    }
+                }
+                return
+            }
+            val cause = error.cause?.message?.takeIf { it.isNotBlank() }
+                ?: error.message?.takeIf { it.isNotBlank() }
+            // "Could not fetch any client streams" / "Sign in to confirm you're not a bot"
+            // is YouTube shutting its door for a while, not a broken song. Say so, so the
+            // listener waits a minute instead of believing the app is broken.
+            val refused = generateSequence(error as Throwable?) { it.cause }
+                .mapNotNull { it.message }
+                .any { InnerTube.isRefusal(it) }
+            _state.value = _state.value.copy(
+                buffering = false,
+                playing = false,
+                error = if (refused) {
+                    "재생할 수 없습니다: 유튜브가 지금 재생 요청을 잠시 막고 있어요. 1~2분 뒤 다시 시도해 주세요"
+                } else {
+                    "재생할 수 없습니다: ${cause ?: error.errorCodeName}"
+                }
+            )
+        }
+    }
+}

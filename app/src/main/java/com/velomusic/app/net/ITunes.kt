@@ -1,0 +1,526 @@
+package com.velomusic.app.net
+
+import com.velomusic.app.data.ArtistHit
+import com.velomusic.app.data.BrowseCard
+import com.velomusic.app.data.Track
+import com.velomusic.app.data.TrackKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+
+/**
+ * Apple's public iTunes Search API. It answers from a Korean IP without a VPN or a key,
+ * carries the artist, album, length and a square cover for every song, and has no
+ * per-address limit worth worrying about. The catalogue only supplies metadata: the
+ * stream still comes from YouTube, so a song found here is matched to a video before it
+ * plays ([match]).
+ */
+object ITunes {
+
+    private val cache = ConcurrentHashMap<String, List<Track>>()
+    private val matched = ConcurrentHashMap<String, Track?>()
+
+    /** iTunes serves the cover at whatever square size the url asks for. */
+    fun artwork(url100: String?, size: Int = 600): String? {
+        if (url100.isNullOrBlank()) return null
+        // The square size in the path is whatever the feed asked for (100, 170, ...).
+        val square = Regex("\\d+x\\d+(bb)?")
+        return square.replace(url100) { match -> "${size}x$size" + (match.groupValues[1]) }
+    }
+
+    fun searchUrl(term: String, limit: Int = 25, country: String = "KR"): String {
+        val q = URLEncoder.encode(term, "UTF-8")
+        return "https://itunes.apple.com/search" +
+            "?term=$q&country=$country&media=music&entity=song&limit=$limit&lang=ko_kr"
+    }
+
+    /**
+     * Reads the `results` array. A song with no preview artwork still counts: the row is
+     * useful, and the matcher will use the video's own still for it.
+     */
+    fun parse(json: String): List<Track> {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("results") ?: return emptyList()
+        val out = ArrayList<Track>(arr.length())
+        val seen = HashSet<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val title = o.optString("trackName").trim()
+            val artist = o.optString("artistName").trim()
+            if (title.isEmpty()) continue
+            val trackId = o.optLong("trackId").takeIf { it > 0 }
+                ?: (title + artist).hashCode().toLong().let { if (it < 0) -it else it }
+            val album = o.optString("collectionName").takeIf { it.isNotBlank() }
+            // The same recording is listed on the single and the album; one row is enough.
+            val key = (title + "|" + artist).lowercase()
+            if (!seen.add(key)) continue
+            out.add(
+                Track(
+                    id = "itunes:$trackId",
+                    title = title,
+                    artist = artist.ifEmpty { "Various Artists" },
+                    album = album,
+                    thumbnail = artwork(o.optString("artworkUrl100").takeIf { it.isNotBlank() }),
+                    durationSec = (o.optLong("trackTimeMillis") / 1000L).coerceAtLeast(0L),
+                    kind = TrackKind.MUSIC,
+                    explicit = o.optString("trackExplicitness") == "explicit",
+                    match = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+                )
+            )
+        }
+        return out
+    }
+
+    /**
+     * The Korean iTunes storefront has no music catalogue (Apple Music kr is streaming only),
+     * so a `country=KR` search answers an empty list. The same song is in the US store, so
+     * KR is tried first and the US store answers when KR has nothing. Once KR came back
+     * empty it is not asked again in this process.
+     */
+    @Volatile private var krStorefrontHasMusic: Boolean? = null
+
+    fun storefronts(krWorks: Boolean?): List<String> =
+        if (krWorks == false) listOf("US") else listOf("KR", "US")
+
+    suspend fun search(term: String, limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
+        val q = term.trim()
+        if (q.isEmpty()) return@withContext emptyList()
+        cache[q]?.let { return@withContext it }
+        var result = emptyList<Track>()
+        for (country in storefronts(krStorefrontHasMusic)) {
+            val found = fetch(q, limit, country)
+            if (country == "KR") krStorefrontHasMusic = found.isNotEmpty()
+            if (found.isNotEmpty()) {
+                result = found
+                break
+            }
+        }
+        if (result.isNotEmpty()) cache[q] = result
+        result
+    }
+
+    private fun fetch(term: String, limit: Int, country: String): List<Track> = runCatching {
+        Http.get(searchUrl(term, limit, country)).use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IllegalStateException("iTunes 검색 ${resp.code}")
+            parse(body)
+        }
+    }.getOrDefault(emptyList())
+
+    // ------------------------------------------------------------------
+    // Charts (home screen without a VPN)
+    // ------------------------------------------------------------------
+
+    /**
+     * Apple's public chart feeds. Both answer from a Korean IP without a key or a VPN and
+     * carry the same metadata as a search - title, artist, album, square cover - so the
+     * home screen has real popular songs even when YouTube Music refuses the request.
+     * The stream is still found on YouTube when a song is played, as with any search row.
+     */
+    private data class CachedChart(val at: Long, val tracks: List<Track>)
+
+    private val charts = ConcurrentHashMap<String, CachedChart>()
+    private const val CHART_TTL_MS = 30L * 60 * 1000
+
+    /** "지금 인기": the most played songs of the Korean store. */
+    suspend fun topSongs(limit: Int = 30): List<Track> = chart("top:$limit") {
+        val url = "https://rss.marketingtools.apple.com/api/v2/kr/music/most-played/" +
+            "$limit/songs.json"
+        val fromApple = runCatching {
+            Http.get(url, mapOf("Accept" to "application/json")).use { resp ->
+                if (!resp.isSuccessful) emptyList() else parseChart(resp.body?.string().orEmpty())
+            }
+        }.getOrDefault(emptyList())
+        if (fromApple.isNotEmpty()) fromApple
+        else fetchChartRss("https://itunes.apple.com/kr/rss/topsongs/limit=$limit/json")
+    }
+
+    /** A genre's popular songs, e.g. 51 K-Pop, 14 Pop. Empty when the store has none. */
+    suspend fun genreSongs(genreId: Int, limit: Int = 20): List<Track> = chart("genre:$genreId:$limit") {
+        fetchChartRss("https://itunes.apple.com/kr/rss/topsongs/limit=$limit/genre=$genreId/json")
+    }
+
+    private suspend fun chart(key: String, load: suspend () -> List<Track>): List<Track> =
+        withContext(Dispatchers.IO) {
+            charts[key]?.let { cached ->
+                if (System.currentTimeMillis() - cached.at < CHART_TTL_MS) return@withContext cached.tracks
+            }
+            val tracks = runCatching { load() }.getOrDefault(emptyList())
+            if (tracks.isNotEmpty()) charts[key] = CachedChart(System.currentTimeMillis(), tracks)
+            tracks
+        }
+
+    private fun fetchChartRss(url: String): List<Track> = runCatching {
+        Http.get(url, mapOf("Accept" to "application/json")).use { resp ->
+            if (!resp.isSuccessful) emptyList() else parseRssChart(resp.body?.string().orEmpty())
+        }
+    }.getOrDefault(emptyList())
+
+    /** The `rss.marketingtools.apple.com` shape: `feed.results[]`. Pure for the tests. */
+    fun parseChart(json: String): List<Track> {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+        val results = root.optJSONObject("feed")?.optJSONArray("results") ?: return emptyList()
+        val out = ArrayList<Track>(results.length())
+        for (i in 0 until results.length()) {
+            val o = results.optJSONObject(i) ?: continue
+            val title = o.optString("name").trim()
+            val artist = o.optString("artistName").trim()
+            if (title.isEmpty()) continue
+            val id = o.optString("id").trim()
+            out.add(
+                Track(
+                    id = "itunes:" + (id.ifEmpty { title + artist }),
+                    title = title,
+                    artist = artist.ifEmpty { "Various Artists" },
+                    thumbnail = artwork(o.optString("artworkUrl100").takeIf { it.isNotBlank() }),
+                    durationSec = 0L,
+                    kind = TrackKind.MUSIC,
+                    match = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+                )
+            )
+        }
+        return out
+    }
+
+    /** The legacy `itunes.apple.com/kr/rss/topsongs/.../json` shape: `feed.entry[]`. */
+    fun parseRssChart(json: String): List<Track> {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+        val feed = root.optJSONObject("feed") ?: return emptyList()
+        val entries = feed.optJSONArray("entry") ?: JSONArray().apply { feed.optJSONObject("entry")?.let { put(it) } }
+        val out = ArrayList<Track>(entries.length())
+        val seen = HashSet<String>()
+        for (i in 0 until entries.length()) {
+            val e = entries.optJSONObject(i) ?: continue
+            val title = e.optJSONObject("im:name")?.optString("label").orEmpty().trim()
+            val artist = e.optJSONObject("im:artist")?.optString("label").orEmpty().trim()
+            if (title.isEmpty()) continue
+            val key = (title + "|" + artist).lowercase()
+            if (!seen.add(key)) continue
+            val imId = e.optJSONObject("id")?.optJSONObject("attributes")?.optString("im:id").orEmpty()
+            val images = e.optJSONArray("im:image")
+            var cover: String? = null
+            if (images != null) {
+                var bestHeight = -1
+                for (j in 0 until images.length()) {
+                    val img = images.optJSONObject(j) ?: continue
+                    val h = img.optJSONObject("attributes")?.optString("height")?.toIntOrNull() ?: 0
+                    if (h >= bestHeight) {
+                        bestHeight = h
+                        cover = img.optString("label").takeIf { it.isNotBlank() }
+                    }
+                }
+            }
+            out.add(
+                Track(
+                    id = "itunes:" + (imId.ifEmpty { title + artist }),
+                    title = title,
+                    artist = artist.ifEmpty { "Various Artists" },
+                    album = e.optJSONObject("im:collection")?.optJSONObject("im:name")?.optString("label")
+                        ?.takeIf { it.isNotBlank() },
+                    thumbnail = artwork(cover),
+                    durationSec = 0L,
+                    kind = TrackKind.MUSIC,
+                    match = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+                )
+            )
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------
+    // Artists (search row + the artist page)
+    // ------------------------------------------------------------------
+
+    /**
+     * The artist rows under a music search.
+     *
+     * One request answers both questions: songs are searched with the name as the artist
+     * (`attribute=artistTerm`), then grouped by artist, so every row already has the
+     * artist's cover (their best song's artwork) and their most popular songs without a
+     * second round trip. `lang=ko_kr` keeps the Korean names the way the listener knows
+     * them instead of the English store's translation.
+     */
+    fun artistSearchUrl(term: String, limit: Int = 40, country: String = "KR"): String {
+        val q = URLEncoder.encode(term, "UTF-8")
+        return "https://itunes.apple.com/search" +
+            "?term=$q&country=$country&media=music&entity=song&attribute=artistTerm" +
+            "&limit=$limit&lang=ko_kr"
+    }
+
+    suspend fun artistSearch(term: String, limit: Int = 8): List<ArtistHit> = withContext(Dispatchers.IO) {
+        val q = term.trim()
+        if (q.length < 2) return@withContext emptyList()
+        val songs = runCatching {
+            Http.get(artistSearchUrl(q)).use { resp ->
+                if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
+            }
+        }.getOrDefault(emptyList())
+        hits(q, songs, limit)
+    }
+
+    /** Groups catalogue songs into artist rows. Pure, so the matching can be tested. */
+    fun hits(query: String, songs: List<Track>, limit: Int = 8): List<ArtistHit> {
+        val needle = normalize(query)
+        val byArtist = LinkedHashMap<String, MutableList<Track>>()
+        songs.forEach { song ->
+            val name = song.artist.trim()
+            if (name.isBlank() || name.equals("Various Artists", true)) return@forEach
+            byArtist.getOrPut(name) { ArrayList() }.add(song)
+        }
+        return byArtist.entries
+            .filter { (name, list) ->
+                val key = normalize(name)
+                // The endpoint already filtered by artist; this keeps the exact and
+                // near-exact names ahead of the rest of the answer.
+                key.isNotEmpty() && (key.contains(needle) || needle.contains(key) || list.size >= 2)
+            }
+            .sortedByDescending { it.value.size }
+            .take(limit)
+            .map { (name, list) ->
+                ArtistHit(
+                    id = "itunes_artist:" + normalize(name),
+                    name = name,
+                    thumbnail = artwork(list.firstOrNull()?.thumbnail, 400) ?: list.firstOrNull()?.thumbnail,
+                    subtitle = list.firstOrNull()?.album.orEmpty(),
+                    songs = list.take(10)
+                )
+            }
+    }
+
+    /** The artist's popular songs, from the catalogue's artist index. */
+    suspend fun artistSongs(name: String, limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
+        val q = name.trim()
+        if (q.length < 2) return@withContext emptyList()
+        val term = URLEncoder.encode(q, "UTF-8")
+        for (country in storefronts(krStorefrontHasMusic)) {
+            val found = runCatching {
+                Http.get(
+                    "https://itunes.apple.com/search?term=$term&country=$country&media=music" +
+                        "&entity=song&attribute=artistTerm&limit=$limit&lang=ko_kr"
+                ).use { resp ->
+                    if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
+                }
+            }.getOrDefault(emptyList())
+            if (found.isNotEmpty()) return@withContext found
+        }
+        emptyList()
+    }
+
+    /** The artist's albums, as the cards the artist page shows. */
+    suspend fun artistAlbums(name: String, limit: Int = 12): List<BrowseCard> = withContext(Dispatchers.IO) {
+        val q = name.trim()
+        if (q.length < 2) return@withContext emptyList()
+        val term = URLEncoder.encode(q, "UTF-8")
+        val url = "https://itunes.apple.com/search?term=$term&country=KR&media=music" +
+            "&entity=album&attribute=artistTerm&limit=$limit&lang=ko_kr"
+        val body = runCatching {
+            Http.get(url).use { resp -> if (!resp.isSuccessful) "" else resp.body?.string().orEmpty() }
+        }.getOrDefault("")
+        parseAlbums(body, name)
+    }
+
+    /** `results[]` of an album search. Pure for the tests. */
+    fun parseAlbums(json: String, artist: String = ""): List<BrowseCard> {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("results") ?: return emptyList()
+        val out = ArrayList<BrowseCard>(arr.length())
+        val seen = HashSet<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val title = o.optString("collectionName").trim()
+            if (title.isEmpty()) continue
+            val key = title.lowercase()
+            if (!seen.add(key)) continue
+            out.add(
+                BrowseCard(
+                    id = "itunes_album:" + o.optLong("collectionId"),
+                    title = title,
+                    subtitle = o.optString("artistName").ifBlank { artist },
+                    thumbnail = artwork(o.optString("artworkUrl100").takeIf { it.isNotBlank() }),
+                    pageType = "ALBUM"
+                )
+            )
+        }
+        return out
+    }
+
+    /**
+     * The same song under another name.
+     *
+     * A Korean release is often in the lyric databases only under its English title (아일릿
+     * "체포하겠어" is `ILLIT – NOT CUTE ANYMORE`), so the Korean search answers nothing while
+     * the English one has a synced file. The US storefront spells the same recording with
+     * its English title, so its answer is used as a second set of lyric queries.
+     */
+    suspend fun alternateTitles(track: Track): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val out = LinkedHashSet<Pair<String, String>>()
+        // A catalogue row already knows its numeric Apple id: the US lookup of that exact
+        // record returns the English title of the same recording.
+        val numeric = track.id.removePrefix("itunes:").takeIf { it.all { c -> c.isDigit() } }
+        if (numeric != null) {
+            runCatching {
+                Http.get("https://itunes.apple.com/lookup?id=$numeric&country=us&lang=ko_kr").use { resp ->
+                    if (resp.isSuccessful) parse(resp.body?.string().orEmpty()) else emptyList()
+                }
+            }.getOrDefault(emptyList()).forEach { song ->
+                addAlternate(out, track, song)
+            }
+        }
+        if (out.size >= 4) return@withContext out.toList()
+        // Otherwise the US store is searched with the same words; the row whose length and
+        // artist match is the same song under its English title.
+        val term = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
+        runCatching {
+            Http.get(
+                "https://itunes.apple.com/search?term=" + URLEncoder.encode(term, "UTF-8") +
+                    "&country=us&media=music&entity=song&limit=12&lang=ko_kr"
+            ).use { resp -> if (resp.isSuccessful) parse(resp.body?.string().orEmpty()) else emptyList() }
+        }.getOrDefault(emptyList()).forEach { song ->
+            addAlternate(out, track, song)
+        }
+        out.toList().take(4)
+    }
+
+    private fun addAlternate(out: MutableSet<Pair<String, String>>, original: Track, song: Track) {
+        if (song.title.isBlank()) return
+        if (song.title.equals(original.title, true)) return
+        if (song.artist.equals(original.artist, true).not() && song.artist.isBlank()) return
+        // Only a row that is plausibly the same recording: same artist, and a length that
+        // is not a different edit of the song.
+        val sameArtist = normalize(song.artist).contains(normalize(original.artist)) ||
+            normalize(original.artist).contains(normalize(song.artist))
+        if (!sameArtist) return
+        if (original.durationSec > 0 && song.durationSec > 0 &&
+            abs(original.durationSec - song.durationSec) > 40
+        ) return
+        out.add(song.title to song.artist)
+    }
+
+    // ------------------------------------------------------------------
+    // Matching a catalogue song to a playable video
+    // ------------------------------------------------------------------
+
+    private val noise = Regex(
+        "\\b(official|video|music video|mv|m/v|lyric|lyrics|audio|visualizer|" +
+            "remaster(ed)?|live|performance|version|ver\\.?|feat\\.?|ft\\.?|prod\\.?)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun normalize(value: String): String =
+        value.lowercase()
+            .replace(noise, " ")
+            .replace(Regex("[\\[\\](){}'\"`,.!~·-]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    /**
+     * How likely [candidate] is the video of [song]. Higher is better; a negative score
+     * means "not this song". Pure so the choice can be tested without the network.
+     */
+    fun matchScore(song: Track, candidate: Track): Int {
+        val songTitle = normalize(song.title)
+        val candTitle = normalize(candidate.title)
+        if (songTitle.isEmpty() || candTitle.isEmpty()) return -100
+        var score = 0
+        when {
+            candTitle == songTitle -> score += 60
+            candTitle.startsWith(songTitle) || songTitle.startsWith(candTitle) -> score += 40
+            candTitle.contains(songTitle) -> score += 28
+            else -> {
+                // Every meaningful word of the title has to be in the video title.
+                val words = songTitle.split(' ').filter { it.length > 1 }
+                val hit = words.count { candTitle.contains(it) }
+                if (words.isEmpty() || hit * 2 < words.size) return -100
+                score += hit * 12
+            }
+        }
+        val artist = normalize(song.artist)
+        if (artist.isNotEmpty()) {
+            val uploader = normalize(candidate.artist)
+            when {
+                uploader.contains(artist) || artist.contains(uploader) -> score += 22
+                artist.split(' ').any { part -> part.length > 2 && uploader.contains(part) } -> score += 10
+                else -> score -= 8
+            }
+        }
+        // The upload itself: the official audio of the song, or a stage. A music show stage,
+        // a fancam or a concert cut matches the title exactly (the stage words are even
+        // stripped from the normalized title), which is how one of them used to be played
+        // instead of the recording. It is now pushed far below every official upload.
+        score += OfficialAudio.score(candidate.title, candidate.artist, song.title)
+        // A lyric video, a cover or a reaction is the same song but not the recording the
+        // catalogue row describes; they were winning on a title match alone.
+        if (candidate.title.contains("가사", true) || candidate.title.contains("lyrics", true)) score -= 18
+        if (candidate.title.contains("커버", true) || candidate.title.contains("cover", true)) score -= 14
+        if (candidate.title.contains("리액션", true) || candidate.title.contains("reaction", true)) score -= 30
+        if (candidate.title.contains("1시간", true) || candidate.title.contains("hour", true)) score -= 30
+        if (candidate.kind == TrackKind.SHORT) score -= 60
+        if (song.durationSec > 0 && candidate.durationSec > 0) {
+            val diff = abs(song.durationSec - candidate.durationSec)
+            score += when {
+                diff <= 3 -> 20
+                diff <= 8 -> 12
+                diff <= 20 -> 4
+                diff > 90 -> -25
+                else -> 0
+            }
+        }
+        return score
+    }
+
+    /** The best candidate for [song], or null when nothing scores well enough. */
+    fun pick(song: Track, candidates: List<Track>): Track? {
+        val scored = candidates
+            .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
+            // A stage recording is never the song: when the only uploads of it are stages,
+            // the row is left unmatched and the queue moves on rather than playing a fan
+            // recording of the song.
+            .filter { !OfficialAudio.isStage(it.title, it.artist, song.title) }
+            .map { it to matchScore(song, it) }
+            .filter { it.second >= 26 }
+            .sortedByDescending { it.second }
+        val best = scored.firstOrNull() ?: return null
+        val chosen = best.first
+        // Keep the catalogue's own cover and length: those are exact. Only the id has to
+        // become a YouTube id so the stream resolver can play it.
+        return chosen.copy(
+            title = song.title,
+            artist = song.artist,
+            album = song.album ?: chosen.album,
+            thumbnail = song.thumbnail ?: chosen.thumbnail,
+            durationSec = if (song.durationSec > 0) song.durationSec else chosen.durationSec,
+            kind = TrackKind.MUSIC,
+            match = null
+        )
+    }
+
+    /** Finds the playable version of a catalogue song. Cached per title/artist. */
+    suspend fun match(song: Track): Track? = withContext(Dispatchers.IO) {
+        if (!song.needsMatch) return@withContext song
+        val key = (song.match ?: (song.title + " " + song.artist)).lowercase()
+        if (matched.containsKey(key)) return@withContext matched[key]
+        val phrase = song.match ?: listOf(song.title, song.artist).joinToString(" ")
+        // The web search answers in one request, without starting NewPipeExtractor; the
+        // extractor is only asked when that came back empty. This is the difference
+        // between a tap that plays and a spinner on the first song of a session.
+        val fast = runCatching { InnerTube.webSearch(phrase, limit = 12) }.getOrDefault(emptyList())
+        val candidates = if (fast.isNotEmpty()) {
+            fast
+        } else {
+            runCatching { YouTubeSource.videoCandidates(phrase, limit = 12) }.getOrDefault(emptyList())
+        }
+        val found = pick(song, candidates)
+        matched[key] = found
+        found
+    }
+
+    fun forgetMatches() {
+        matched.clear()
+        cache.clear()
+        charts.clear()
+    }
+}

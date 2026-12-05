@@ -1,0 +1,157 @@
+package com.velomusic.app.player
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import java.io.IOException
+
+/**
+ * A DataSource that accepts `velo://` uris and opens the real googlevideo url behind
+ * them. Keeping the queue in velo uris means ExoPlayer can hold the whole queue (and the
+ * notification can show next/previous) without resolving every stream up front.
+ *
+ * Two things matter here:
+ *  - googlevideo binds a url to the user agent that requested it, so every open sets the
+ *    agent of the client that issued *this* url (see [ResolvedStream.userAgent]) rather
+ *    than one fixed app string.
+ *  - ExoPlayer's loader only handles [IOException]. A resolver failure handed up as
+ *    IllegalStateException kills the loading thread and the UI waits in silence, so any
+ *    other throwable is wrapped, and a 403/410 gets one fresh resolve before giving up.
+ */
+@OptIn(UnstableApi::class)
+class VeloDataSource : BaseDataSource(true) {
+
+    private var upstream: DefaultHttpDataSource? = null
+    private var bytesRemaining: Long = 0
+    private var opened = false
+    private var currentUri: Uri? = null
+
+    private class Target(val spec: DataSpec, val userAgent: String)
+
+    @Throws(IOException::class)
+    override fun open(dataSpec: DataSpec): Long {
+        transferInitializing(dataSpec)
+        currentUri = dataSpec.uri
+        val videoId = if (dataSpec.uri.scheme == StreamResolver.SCHEME) {
+            dataSpec.uri.lastPathSegment
+        } else {
+            null
+        }
+
+        var attempt = 0
+        while (true) {
+            val target = try {
+                resolveTarget(dataSpec)
+            } catch (e: IOException) {
+                throw e
+            } catch (t: Throwable) {
+                throw IOException("스트림을 준비하지 못했습니다: ${t.message ?: t.javaClass.simpleName}", t)
+            }
+
+            try {
+                val length = openUpstream(target.spec, target.userAgent)
+                bytesRemaining = length
+                opened = true
+                transferStarted(dataSpec)
+                return length
+            } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                closeUpstream()
+                val expired = e.responseCode == 403 || e.responseCode == 410
+                if (expired && videoId != null && attempt < 2) {
+                    attempt++
+                    // First a fresh url (it may simply have aged out). If that is refused
+                    // too, the agent itself is the problem: drop that client for this
+                    // video and let the resolver pick the next one.
+                    if (attempt >= 2) StreamResolver.rejectAgent(videoId, target.userAgent)
+                    StreamResolver.invalidate(videoId)
+                    continue
+                }
+                throw IOException(
+                    "스트림 요청이 거부되었습니다 (HTTP ${e.responseCode})",
+                    e
+                )
+            } catch (e: IOException) {
+                closeUpstream()
+                throw e
+            }
+        }
+    }
+
+    private fun resolveTarget(dataSpec: DataSpec): Target {
+        if (dataSpec.uri.scheme != StreamResolver.SCHEME) {
+            return Target(dataSpec, DEFAULT_AGENT)
+        }
+        val resolved = StreamResolver.resolveBlocking(dataSpec.uri)
+        return Target(
+            dataSpec.buildUpon().setUri(Uri.parse(resolved.url)).build(),
+            resolved.userAgent.ifBlank { DEFAULT_AGENT }
+        )
+    }
+
+    @Throws(IOException::class)
+    private fun openUpstream(spec: DataSpec, userAgent: String): Long {
+        closeUpstream()
+        val http = DefaultHttpDataSource.Factory()
+            .setUserAgent(userAgent)
+            .setConnectTimeoutMs(20_000)
+            .setReadTimeoutMs(30_000)
+            .setAllowCrossProtocolRedirects(true)
+            .createDataSource()
+        upstream = http
+        return http.open(spec)
+    }
+
+    private fun closeUpstream() {
+        try {
+            upstream?.close()
+        } catch (_: IOException) {
+            // The next open replaces it anyway.
+        } finally {
+            upstream = null
+        }
+    }
+
+    @Throws(IOException::class)
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (bytesRemaining == 0L) return -1
+        val upstream = this.upstream ?: return -1
+        val toRead = if (bytesRemaining == -1L) length else minOf(bytesRemaining, length.toLong()).toInt()
+        val read = upstream.read(buffer, offset, toRead)
+        if (read == -1) return -1
+        if (bytesRemaining != -1L) bytesRemaining -= read
+        bytesTransferred(read)
+        return read
+    }
+
+    override fun getUri(): Uri? = currentUri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = upstream?.responseHeaders ?: emptyMap()
+
+    @Throws(IOException::class)
+    override fun close() {
+        try {
+            closeUpstream()
+        } finally {
+            currentUri = null
+            if (opened) {
+                opened = false
+                transferEnded()
+            }
+        }
+    }
+
+    companion object {
+        /** Only used for the rare non-velo spec; every velo url carries its own agent. */
+        const val DEFAULT_AGENT = "VeloMusic/1.0.1 (Android)"
+    }
+}
+
+class VeloDataSourceFactory : DataSource.Factory {
+    override fun createDataSource(): DataSource = VeloDataSource()
+}

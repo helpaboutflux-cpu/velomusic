@@ -1,0 +1,804 @@
+package com.velomusic.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.velomusic.app.data.BrowseCard
+import com.velomusic.app.data.Playlist
+import com.velomusic.app.data.Track
+import com.velomusic.app.ui.theme.Velo
+
+// ---------------------------------------------------------------------------
+// The design's building blocks
+// ---------------------------------------------------------------------------
+
+/**
+ * A card of the magazine layout: a flat fill and one hairline border, nothing else.
+ *
+ * 1.5.0 removed every shadow in the app. A card now reads through its surface colour and
+ * its edge, which is what makes a page of many boxes look settled instead of stacked.
+ */
+@Composable
+fun Modifier.magazineCard(
+    radius: Dp = MagazineSpec.CARD_RADIUS_DP.dp,
+    fill: Color = Velo.Surface,
+    line: Color = Velo.Line,
+    elevation: Dp = 0.dp
+): Modifier {
+    val shape = RoundedCornerShape(radius)
+    return this
+        .clip(shape)
+        .background(fill)
+        .border(0.8.dp, line, shape)
+}
+
+/** The very large, tight screen title of the reference: Home, 검색, 보관함, 유튜브, 설정. */
+@Composable
+fun MagazineTitle(
+    title: String,
+    modifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val size = MagazineSpec.titleSize(maxWidth.value)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = MagazineSpec.pad(maxWidth.value).dp,
+                    end = 16.dp,
+                    top = 20.dp,
+                    bottom = 8.dp
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    fontSize = size.sp,
+                    lineHeight = (size * 1.08f).sp,
+                    letterSpacing = (-1.4f).sp
+                ),
+                fontWeight = FontWeight.Bold,
+                color = Velo.Text,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            actions()
+        }
+    }
+}
+
+/** The round white header key (search, settings) of the reference. */
+@Composable
+fun HeaderCircleButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    size: Dp = 44.dp,
+    iconSize: Dp = 20.dp,
+    active: Boolean = false
+) {
+    val shape = CircleShape
+    Box(
+        Modifier
+            .size(size)
+            .clip(shape)
+            .background(if (active) Velo.Text else Velo.Surface)
+            .border(0.8.dp, if (active) Velo.Text else Velo.Line, shape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (active) Velo.Bg else Velo.Text,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+/** Section title with the "전체 보기 >" affordance on the right. */
+@Composable
+fun SectionBar(
+    title: String,
+    modifier: Modifier = Modifier,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+    subtitle: String? = null
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(start = ScreenPad, end = 12.dp)
+            .padding(top = 22.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                color = Velo.Text,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.labelMedium, color = Velo.Muted2)
+            }
+        }
+        if (action != null && onAction != null) {
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(action, style = MaterialTheme.typography.labelLarge, color = Velo.Muted)
+                Spacer(Modifier.width(3.dp))
+                Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(15.dp))
+            }
+        }
+    }
+}
+
+/** A compact white tile: thumbnail, title, subtitle, chevron. Two per row on the phone. */
+@Composable
+fun QuickPickTile(
+    card: BrowseCard,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier
+            .height(84.dp)
+            .magazineCard(radius = MagazineSpec.TILE_RADIUS_DP.dp)
+            .clickable(onClick = onClick)
+            .padding(start = 10.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ArtImage(card.thumbnail, Modifier.size(46.dp), corner = 11.dp, iconSize = 18.dp)
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                card.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Velo.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (card.subtitle.isNotBlank()) {
+                Text(
+                    card.subtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = 11.sp,
+                    color = Velo.Muted2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(13.dp))
+    }
+}
+
+/**
+ * The big curated card: full-bleed artwork, the title and subtitle printed top-left, the
+ * small source label bottom-left and a round play key bottom-right.
+ */
+@Composable
+fun CuratedCard(
+    card: BrowseCard,
+    width: Dp,
+    height: Dp,
+    onOpen: () -> Unit,
+    onPlay: () -> Unit
+) {
+    Box(
+        Modifier
+            .width(width)
+            .height(height)
+            .pressScale(onClick = onOpen, scale = 0.985f)
+            .clip(RoundedCornerShape(MagazineSpec.CARD_RADIUS_DP.dp))
+            .background(Velo.Surface2)
+    ) {
+        ArtImage(
+            card.thumbnail,
+            Modifier.fillMaxSize(),
+            corner = MagazineSpec.CARD_RADIUS_DP.dp,
+            iconSize = 40.dp
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.46f),
+                        0.34f to Color.Black.copy(alpha = 0.10f),
+                        0.68f to Color.Black.copy(alpha = 0.16f),
+                        1f to Color.Black.copy(alpha = 0.62f)
+                    )
+                )
+        )
+        Column(
+            Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp)
+        ) {
+            Text(
+                card.title,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 21.sp,
+                    lineHeight = 26.sp
+                ),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (card.subtitle.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    card.subtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = 11.5.sp,
+                    color = Color.White.copy(alpha = 0.86f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Text(
+            "VELOMUSIC",
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+            fontSize = 9.sp,
+            color = Color.White.copy(alpha = 0.78f),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 16.dp, bottom = 16.dp)
+        )
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 14.dp, bottom = 14.dp)
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.94f))
+                .clickable(onClick = onPlay),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(VeloIcons.Play, "재생", tint = Color(0xFF101014), modifier = Modifier.size(19.dp))
+        }
+    }
+}
+
+/** The round white play key drawn over artwork cards. */
+@Composable
+fun ArtPlayButton(
+    onClick: () -> Unit,
+    size: Dp = 40.dp
+) {
+    Box(
+        Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.95f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(VeloIcons.Play, "재생", tint = Color(0xFF101014), modifier = Modifier.size(size * 0.42f))
+    }
+}
+
+
+/**
+ * The play key that sits on a cover, in frosted glass.
+ *
+ * The cover itself is the blur source, so the key shows the artwork's own colours through
+ * a soft blur instead of a flat white circle: the picture stays the subject and the key
+ * still reads at a glance. The thin light border keeps its edge on a bright cover.
+ */
+@Composable
+fun CoverPlayButton(
+    hazeState: HazeState,
+    onClick: () -> Unit,
+    size: Dp = 40.dp
+) {
+    Box(
+        Modifier
+            .size(size)
+            .hazeChild(
+                state = hazeState,
+                shape = CircleShape,
+                style = HazeStyle(
+                    backgroundColor = Color.Transparent,
+                    tints = listOf(HazeTint(Color.White.copy(alpha = 0.16f))),
+                    blurRadius = 18.dp,
+                    noiseFactor = 0.03f
+                )
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            VeloIcons.Play,
+            "재생",
+            tint = Color.White,
+            modifier = Modifier.size(size * 0.40f)
+        )
+    }
+}
+
+/** Marks a cover as the source its own play key blurs. */
+fun Modifier.coverHazeSource(state: HazeState): Modifier = this.haze(state)
+
+/** A playlist tile of the 2/3/4-column grid: artwork first, then name and length. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PlaylistGridCard(
+    playlist: Playlist,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+    onLongPress: (() -> Unit)? = null
+) {
+    Row(
+        modifier
+            .height(64.dp)
+            .magazineCard(radius = MagazineSpec.TILE_RADIUS_DP.dp)
+            .then(
+                if (selected) Modifier.border(1.4.dp, Velo.Accent, RoundedCornerShape(MagazineSpec.TILE_RADIUS_DP.dp))
+                else Modifier
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongPress
+            )
+            .padding(start = 9.dp, end = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ArtImage(playlist.tracks.firstOrNull()?.thumbnail, Modifier.size(40.dp), corner = 10.dp, iconSize = 16.dp)
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                playlist.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = Velo.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "${playlist.tracks.size}곡",
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 11.sp,
+                color = Velo.Muted2
+            )
+        }
+    }
+}
+
+/** A numbered suggestion pill of "인기 검색어": number, then the words. */
+@Composable
+fun NumberedSearchPill(
+    index: Int,
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier
+            .height(44.dp)
+            .magazineCard(radius = 14.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            index.toString(),
+            style = MaterialTheme.typography.labelLarge,
+            color = Velo.Muted2,
+            modifier = Modifier.width(18.dp)
+        )
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Velo.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * One song row, designed to sit inside a white card: 48dp artwork, title, subtitle, a play
+ * key and the "more" key. The row itself opens the song.
+ */
+@Composable
+fun CardSongRow(
+    track: Track,
+    onClick: () -> Unit,
+    onPlay: () -> Unit,
+    onMore: (() -> Unit)? = null,
+    subtitle: String? = null,
+    current: Boolean = false,
+    playing: Boolean = false,
+    showDivider: Boolean = true
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .pressScale(onClick = onClick, scale = 0.99f)
+                .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box {
+                ArtImage(track.thumbnail, Modifier.size(48.dp), corner = 11.dp, iconSize = 18.dp)
+                if (current) NowPlayingOverlay(playing, corner = 11.dp, modifier = Modifier.size(48.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 14.5.sp,
+                    color = if (current) Velo.Text else Velo.Text,
+                    fontWeight = if (current) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    subtitle ?: track.artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 12.sp,
+                    color = Velo.Muted2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconAction(VeloIcons.Play, "재생", onPlay, size = 17.dp, tint = Velo.Text)
+            if (onMore != null) {
+                IconAction(VeloIcons.More, "더보기", onMore, size = 17.dp, tint = Velo.Muted2)
+            }
+        }
+        if (showDivider) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 70.dp)
+                    .height(0.8.dp)
+                    .background(Velo.Line)
+            )
+        }
+    }
+}
+
+/** A white card that groups rows together, with the reference's corner radius. */
+@Composable
+fun CardGroup(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .magazineCard()
+            .padding(vertical = 2.dp),
+        content = content
+    )
+}
+
+/** A wide gradient card used for the listening recap block in the library. */
+@Composable
+fun RecapMagazineCard(
+    plays: Int,
+    artists: Int,
+    hours: String,
+    period: String,
+    artwork: String?,
+    onOpen: () -> Unit,
+    onOpenStats: (() -> Unit)? = null
+) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(210.dp)
+            .magazineCard(radius = 24.dp, fill = Velo.Surface)
+    ) {
+        // A soft lavender field, as in the reference; the last artwork sits on the right.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            if (Velo.isDark) Color(0xFF1D1A2B) else Color(0xFFEDE9F7),
+                            if (Velo.isDark) Color(0xFF17151F) else Color(0xFFF7F5FB)
+                        )
+                    )
+                )
+        )
+        if (artwork != null) {
+            ArtImage(
+                artwork,
+                Modifier
+                    .fillMaxHeight()
+                    .width(190.dp)
+                    .align(Alignment.CenterEnd),
+                corner = 24.dp,
+                iconSize = 30.dp
+            )
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(230.dp)
+                    .align(Alignment.CenterEnd)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                if (Velo.isDark) Color(0xFF1B1826) else Color(0xFFF3F0FA),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 16.dp)
+        ) {
+            Text(
+                "나의 청취 통계 & Recap",
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                color = Velo.Text,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(period, style = MaterialTheme.typography.labelMedium, color = Velo.Muted)
+            Spacer(Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                RecapNumber(plays.toString(), "총 재생 곡 수")
+                RecapNumber(artists.toString(), "아티스트")
+                RecapNumber(hours, "총 감상 시간(시간)")
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.14f else 0.92f))
+                        .clickable(onClick = onOpen)
+                        .padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Recap 다시 보기", style = MaterialTheme.typography.labelLarge, color = Velo.Text)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted, modifier = Modifier.size(15.dp))
+                }
+                if (onOpenStats != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "통계 자세히",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Velo.Text.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.10f else 0.7f))
+                            .clickable(onClick = onOpenStats)
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecapNumber(value: String, label: String) {
+    Column {
+        Text(
+            value,
+            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
+            color = Velo.Text,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Velo.Muted, maxLines = 1)
+    }
+}
+
+/** A grouped block of the settings screen: a card with its own title and contents. */
+@Composable
+fun SettingGroup(
+    title: String,
+    modifier: Modifier = Modifier,
+    hint: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .magazineCard(radius = 24.dp)
+            .padding(horizontal = 16.dp, vertical = 16.dp)
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 17.sp),
+            color = Velo.Text,
+            fontWeight = FontWeight.Bold
+        )
+        if (hint != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(hint, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
+        }
+        Spacer(Modifier.height(12.dp))
+        content()
+    }
+}
+
+/** The icon + title + subtitle + chevron row of the settings and account cards. */
+@Composable
+fun InfoRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    showDivider: Boolean = true
+) {
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Velo.Surface2),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = Velo.Text, modifier = Modifier.size(17.dp))
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = Velo.Text, maxLines = 1)
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Velo.Muted2,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (trailing != null) {
+                trailing()
+            } else if (onClick != null) {
+                Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(17.dp))
+            }
+        }
+        if (showDivider) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 45.dp)
+                    .height(0.8.dp)
+                    .background(Velo.Line)
+            )
+        }
+    }
+}
+
+/** The capsule filter row of the library: one white capsule per view. */
+@Composable
+fun CapsuleFilter(
+    options: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = ScreenPad),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        options.forEach { option ->
+            val active = option == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .magazineCard(
+                        radius = 20.dp,
+                        fill = if (active) Velo.Text else Velo.Surface,
+                        line = if (active) Velo.Text else Velo.Line
+                    )
+                    .clickable { onSelect(option) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    option,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (active) Velo.Bg else Velo.Muted,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+/** The pagination-free section label used by the results lists. */
+@Composable
+fun CountLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = Velo.Muted,
+        modifier = Modifier.padding(start = ScreenPad, top = 14.dp, bottom = 8.dp)
+    )
+}
+
+/** Colour of a mood card's scrim: dark ink so white type always reads. */
+@Composable
+fun moodScrim(): Brush = Brush.verticalGradient(
+    listOf(
+        Color.Black.copy(alpha = 0.30f),
+        Color.Black.copy(alpha = 0.18f),
+        Color.Black.copy(alpha = 0.62f)
+    )
+)
+
+/** Pads a list so the last row clears the floating chrome. */
+val MagazineListInset: Dp = NavStackInset

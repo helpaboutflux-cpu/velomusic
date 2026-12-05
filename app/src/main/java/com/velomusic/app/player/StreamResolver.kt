@@ -1,0 +1,281 @@
+package com.velomusic.app.player
+
+import android.net.Uri
+import com.velomusic.app.net.Format
+import com.velomusic.app.net.Http
+import com.velomusic.app.net.InnerTube
+import com.velomusic.app.net.PlayerData
+import com.velomusic.app.net.YouTubeSource
+import kotlinx.coroutines.runBlocking
+import java.util.concurrent.ConcurrentHashMap
+
+data class ResolvedStream(
+    val url: String,
+    val mime: String,
+    val itag: Int,
+    val height: Int,
+    /** The user agent that asked YouTube for this url. googlevideo links are bound to
+     *  it, so a different one comes back as 403. */
+    val userAgent: String
+)
+
+/**
+ * Turns a `velo://audio/{id}` or `velo://video/{id}` uri into a real googlevideo url.
+ * Player responses are cached for a couple of hours, which is well inside the lifetime
+ * of a stream url.
+ */
+/**
+ * The stream urls that were already worked out, kept for a short while.
+ *
+ * Asking YouTube for a player answer and picking a format takes a second or two; doing it
+ * while the listener is looking at a list means the song starts on the first beat instead
+ * of buffering. googlevideo urls live for hours, but they are bound to the agent and to
+ * the IP that asked, so the entry expires well before that.
+ */
+object StreamUrlCache {
+    private class Item(val stream: ResolvedStream, val at: Long)
+
+    private const val TTL_MS = 22L * 60 * 1000
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Item>()
+
+    fun get(kind: String, id: String): ResolvedStream? {
+        val hit = map["$kind:$id"] ?: return null
+        if (System.currentTimeMillis() - hit.at >= TTL_MS) return null
+        return hit.stream
+    }
+
+    fun put(kind: String, id: String, stream: ResolvedStream) {
+        map["$kind:$id"] = Item(stream, System.currentTimeMillis())
+    }
+
+    fun clear() = map.clear()
+
+    fun size(): Int = map.size
+}
+
+object StreamResolver {
+
+    const val SCHEME = "velo"
+
+    /** `velo://audio/{id}`: the best audio-only stream. */
+    const val HOST_AUDIO = "audio"
+
+    /** `velo://video/{id}`: one file with picture and sound (a progressive stream). */
+    const val HOST_VIDEO = "video"
+
+    /** `velo://videoonly/{id}`: the picture alone, merged with [HOST_AUDIO] by the player. */
+    const val HOST_VIDEO_ONLY = "videoonly"
+
+    /** `velo://merged/{id}`: a pair the media source plays as one item (see VeloMediaSource). */
+    const val HOST_MERGED = "merged"
+
+    /** An item that shows a picture, whichever way its streams are combined. */
+    fun isVideoHost(host: String?): Boolean = host == HOST_VIDEO || host == HOST_MERGED
+
+    private const val TTL_MS = 100L * 60 * 60 * 1000 // 100 minutes
+
+    private data class Cached(val data: PlayerData, val at: Long)
+
+    private val cache = ConcurrentHashMap<String, Cached>()
+    private val locks = ConcurrentHashMap<String, Any>()
+
+    /** Agents whose urls for a video came back 403/410 twice: try another client. */
+    private val rejected = ConcurrentHashMap<String, MutableSet<String>>()
+
+    fun rejectAgent(videoId: String, userAgent: String) {
+        if (userAgent.isBlank()) return
+        rejected.getOrPut(videoId) { java.util.concurrent.ConcurrentHashMap.newKeySet() }.add(userAgent)
+    }
+
+    fun rejectedAgents(videoId: String): Set<String> = rejected[videoId]?.toSet().orEmpty()
+
+    fun clearRejections() {
+        rejected.clear()
+    }
+
+    private fun skippedAgents(videoId: String): Set<String> = rejected[videoId]?.toSet().orEmpty()
+
+    fun audioUri(videoId: String): String = "$SCHEME://$HOST_AUDIO/$videoId"
+    fun videoUri(videoId: String): String = "$SCHEME://$HOST_VIDEO/$videoId"
+    fun videoOnlyUri(videoId: String): String = "$SCHEME://$HOST_VIDEO_ONLY/$videoId"
+    fun mergedUri(videoId: String): String = "$SCHEME://$HOST_MERGED/$videoId"
+
+    /**
+     * The uri a video-mode item should carry. A progressive file (itag 18 and friends) is
+     * one request; when YouTube only offers separate video and audio for this id, the item
+     * is flagged as merged and the media source joins the two streams. Which of the two it
+     * is has to be decided while the item is built, so the already-fetched player answer is
+     * consulted; without one the muxed form is assumed and the player retries on failure.
+     */
+    fun videoPlaybackUri(videoId: String): String {
+        val data = cached(videoId) ?: return videoUri(videoId)
+        if (data.progressive.any { it.url != null }) return videoUri(videoId)
+        return if (chooseVideoOnly(data) != null && chooseAudio(data) != null) mergedUri(videoId)
+        else videoUri(videoId)
+    }
+
+    fun isVelo(uri: Uri): Boolean = uri.scheme == SCHEME
+
+    fun player(videoId: String, force: Boolean = false): PlayerData {
+        val skip = skippedAgents(videoId)
+        val hit = cache[videoId]
+        if (!force && hit != null &&
+            System.currentTimeMillis() - hit.at < TTL_MS &&
+            skip.none { it == hit.data.userAgent }
+        ) return hit.data
+        val lock = locks.getOrPut(videoId) { Any() }
+        synchronized(lock) {
+            val skipNow = skippedAgents(videoId)
+            val again = cache[videoId]
+            if (!force && again != null &&
+                System.currentTimeMillis() - again.at < TTL_MS &&
+                skipNow.none { it == again.data.userAgent }
+            ) return again.data
+            val data = InnerTube.playerBlocking(videoId, skipNow)
+            if (data.playable) cache[videoId] = Cached(data, System.currentTimeMillis())
+            return data
+        }
+    }
+
+    fun cached(videoId: String): PlayerData? {
+        val hit = cache[videoId] ?: return null
+        if (System.currentTimeMillis() - hit.at >= TTL_MS) return null
+        if (skippedAgents(videoId).any { it == hit.data.userAgent }) return null
+        return hit.data
+    }
+
+    fun invalidate(videoId: String) {
+        cache.remove(videoId)
+    }
+
+    fun captions(videoId: String): List<com.velomusic.app.net.CaptionTrack> =
+        runCatching { InnerTube.captionTracks(videoId) }.getOrDefault(emptyList())
+
+    /** "YouTube is holding playback back", told apart by [InnerTube.isRefusal]. */
+    const val REFUSED_MESSAGE = "유튜브가 잠시 재생 요청을 막고 있습니다"
+
+    /**
+     * After a refusal, the endpoint is left alone for a while: a tap during that window
+     * gets the message at once instead of another chain of requests, which is what turns a
+     * short bot check into a long one. YouTube's gate lifts on its own within minutes.
+     */
+    private const val REFUSAL_COOLDOWN_MS = 45_000L
+
+    @Volatile private var blockedUntil = 0L
+
+    fun coolingDown(now: Long = System.currentTimeMillis()): Boolean = now < blockedUntil
+
+    fun noteRefusal(now: Long = System.currentTimeMillis()) {
+        blockedUntil = now + REFUSAL_COOLDOWN_MS
+    }
+
+    fun clearRefusal() {
+        blockedUntil = 0L
+    }
+
+    /** Blocking on purpose: called from ExoPlayer's loading thread. */
+    fun resolveBlocking(uri: Uri, retry: Boolean = true): ResolvedStream {
+        val kind = uri.host ?: HOST_AUDIO
+        val id = uri.lastPathSegment ?: throw IllegalArgumentException("no video id")
+        val wantVideo = kind == HOST_VIDEO || kind == HOST_VIDEO_ONLY || kind == HOST_MERGED
+        // A url worked out a moment ago (by the list the listener tapped in) plays at once.
+        StreamUrlCache.get(if (wantVideo) "video" else "audio", id)?.let { return it }
+
+        if (coolingDown()) throw IllegalStateException(REFUSED_MESSAGE)
+
+        val data = player(id)
+        val picked = pick(data, wantVideo, kind)
+        if (picked != null && picked.url != null) {
+            clearRefusal()
+            val agent = data.userAgent.takeIf { it.isNotBlank() } ?: Http.USER_AGENT
+            val resolved = ResolvedStream(picked.url, picked.mime, picked.itag, picked.height, agent)
+            StreamUrlCache.put(if (wantVideo) "video" else "audio", id, resolved)
+            return resolved
+        }
+
+        // Fall back to NewPipeExtractor, which also solves signature ciphers.
+        val npe = runCatching { runBlocking { YouTubeSource.streams(id) } }.getOrNull()
+        if (npe != null) {
+            if (wantVideo) {
+                npe.video.maxByOrNull { it.height }?.let {
+                    return ResolvedStream(it.url, it.mime, 0, it.height, YouTubeSource.NPE_USER_AGENT)
+                }
+            } else {
+                npe.audio.filter { it.mime.contains("mp4") }.maxByOrNull { it.bitrate }?.let {
+                    return ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
+                } ?: npe.audio.maxByOrNull { it.bitrate }?.let {
+                    return ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
+                }
+            }
+        }
+
+        if (retry && !data.refused) {
+            invalidate(id)
+            return resolveBlocking(uri, false)
+        }
+        if (data.refused) noteRefusal()
+        throw IllegalStateException(data.reason ?: "스트림 주소를 찾지 못했습니다")
+    }
+
+    /** The format a uri of this host asks for, out of one player answer. */
+    private fun pick(data: PlayerData, wantVideo: Boolean, kind: String): Format? = if (wantVideo) {
+        // The merged item is played from its two halves; if it ever arrives here whole,
+        // the picture half is what it asks for.
+        chooseVideo(data) ?: if (kind == HOST_VIDEO_ONLY || kind == HOST_MERGED) chooseVideoOnly(data) else null
+    } else {
+        chooseAudio(data)
+    }
+
+    fun chooseAudio(data: PlayerData): Format? {
+        val withUrl = data.audio.filter { it.url != null }
+        if (withUrl.isEmpty()) return null
+        val mp4 = withUrl.filter { it.mime.contains("mp4") }
+        return (if (mp4.isNotEmpty()) mp4 else withUrl).maxByOrNull { it.bitrate }
+    }
+
+    fun chooseVideo(data: PlayerData): Format? {
+        val progressive = data.progressive.filter { it.url != null && it.height > 0 }
+        if (progressive.isNotEmpty()) {
+            val sorted = progressive.sortedBy { it.height }
+            return sorted.lastOrNull { it.height <= 720 } ?: sorted.first()
+        }
+        // A video-only stream cannot be played with sound on its own; the player merges it
+        // with the audio stream instead (see [canPlayVideo]).
+        return null
+    }
+
+    /** The picture-only half of a video this app has to merge (highest up to 1080p). */
+    fun chooseVideoOnly(data: PlayerData): Format? {
+        val videos = data.video.filter { it.url != null && it.height > 0 }
+        if (videos.isEmpty()) return null
+        val capped = videos.filter { it.height <= 1080 }
+        val pool = if (capped.isNotEmpty()) capped else videos
+        return pool.maxByOrNull { it.height }
+    }
+
+    /**
+     * Whether this video can be shown at all: either as one progressive file, or as a
+     * picture-only stream merged with the audio stream. A video with neither used to fall
+     * back to sound only, which is what "some videos do not play as video" was.
+     */
+    fun canPlayVideo(data: PlayerData): Boolean =
+        chooseVideo(data) != null || (chooseVideoOnly(data) != null && chooseAudio(data) != null)
+
+    fun prefetch(videoId: String) {
+        runCatching { player(videoId) }
+    }
+
+    /** "OPUS" / "AAC" / "M4A" for the badge next to the title, when it is known. */
+    fun codecLabel(videoId: String): String? {
+        val data = cached(videoId) ?: return null
+        val format = chooseAudio(data) ?: return null
+        val mime = format.mime.lowercase()
+        return when {
+            mime.contains("opus") -> "OPUS"
+            mime.contains("webm") -> "WEBM"
+            mime.contains("mp4a") || mime.contains("aac") -> "AAC"
+            mime.contains("mp4") -> "M4A"
+            else -> null
+        }
+    }
+}

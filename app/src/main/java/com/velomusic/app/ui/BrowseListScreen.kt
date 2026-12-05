@@ -1,0 +1,123 @@
+package com.velomusic.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.velomusic.app.MainViewModel
+import com.velomusic.app.UiState
+import com.velomusic.app.data.BrowseCard
+import com.velomusic.app.ui.theme.Velo
+
+/**
+ * The whole list behind a home row's "전체 보기": every quick pick, or every curated
+ * playlist, instead of the first card that row happened to open before.
+ */
+@Composable
+fun BrowseListScreen(
+    vm: MainViewModel,
+    which: String,
+    onBack: () -> Unit,
+    onOpenCard: (BrowseCard) -> Unit
+) {
+    val home by vm.home.collectAsStateWithLifecycle()
+    val library by vm.library.state.collectAsStateWithLifecycle()
+    val sections = (home as? UiState.Ready)?.data.orEmpty()
+    val all = sections.flatMap { it.cards }.distinctBy { it.id }
+    val cards = remember(sections, which) {
+        if (which == "quick") {
+            sections.firstOrNull { it.title == "빠르게 선택" }?.cards?.distinctBy { it.id }.orEmpty()
+                .ifEmpty { all }
+        } else {
+            val quick = sections.firstOrNull { it.title == "빠르게 선택" }?.cards?.map { it.id }?.toSet().orEmpty()
+            sections.firstOrNull { it.title == "큐레이션 플레이리스트" }?.cards?.distinctBy { it.id }.orEmpty()
+                .ifEmpty { all.filterNot { it.id in quick } }
+        }
+    }
+    val title = if (which == "quick") "빠르게 선택" else "큐레이션 플레이리스트"
+
+    Column(Modifier.fillMaxSize().background(Velo.Bg)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 10.dp, end = ScreenPad, top = 14.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconAction(VeloIcons.Back, "뒤로", onBack, size = 22.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.headlineSmall, color = Velo.Text, fontWeight = FontWeight.Bold)
+                Text(
+                    "${cards.size}개",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Velo.Muted2
+                )
+            }
+        }
+        if (cards.isEmpty()) {
+            EmptyBox(VeloIcons.Queue, "목록이 비어 있어요", "홈을 새로고침해 보세요")
+            return@Column
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = ScreenPad, end = ScreenPad, top = 8.dp, bottom = NavStackInset),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(cards, key = { it.id }) { card ->
+                if (which == "quick") {
+                    QuickPickTile(card, Modifier.fillMaxWidth()) { onOpenCard(card) }
+                } else {
+                    Box(Modifier.fillMaxWidth()) {
+                        MagazineAlbumCardPublic(card) { onOpenCard(card) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The album card of the home rows, at the width the grid gives it. */
+@Composable
+private fun MagazineAlbumCardPublic(card: BrowseCard, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().pressScale(onClick = onClick)) {
+        Box {
+            ArtImage(card.thumbnail, Modifier.fillMaxWidth().height(150.dp), corner = 16.dp)
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            card.title,
+            style = MaterialTheme.typography.titleMedium,
+            color = Velo.Text,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+        Text(
+            card.subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.Muted2,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+    }
+}

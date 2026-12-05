@@ -1,0 +1,126 @@
+package com.velomusic.app.net
+
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.util.concurrent.TimeUnit
+
+/** Shared HTTP client. YouTube hands out its consent/visitor cookies on the first
+ *  request, and the InnerTube player endpoint refuses requests without them, so one
+ *  cookie jar is kept for the whole app. */
+object Http {
+
+    /** Browsing (web pages, lyrics sites). YouTube API calls pass the user agent of the
+     *  client whose JSON they send instead; see [InnerTube]. */
+    const val USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    /** Korean UI and Korean titles, whatever the device locale is. */
+    const val ACCEPT_LANGUAGE = "Accept-Language"
+
+    private val JSON = "application/json; charset=utf-8".toMediaType()
+
+    private class Jar : CookieJar {
+        val store = HashMap<String, MutableList<Cookie>>()
+
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            synchronized(store) {
+                val list = store.getOrPut(url.host) { ArrayList() }
+                cookies.forEach { incoming ->
+                    list.removeAll { it.name == incoming.name }
+                    list.add(incoming)
+                }
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            synchronized(store) {
+                val now = System.currentTimeMillis()
+                return store[url.host].orEmpty().filter { it.expiresAt > now }
+            }
+        }
+    }
+
+    private val jar = Jar()
+
+    val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cookieJar(jar)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            // One call can never hold a screen open longer than this, however the network
+            // behaves: a lyric or playlist lookup that is stuck is abandoned and retried
+            // rather than silently waiting for minutes.
+            .callTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    /**
+     * The client for requests made as the signed-in listener. It carries no cookie jar at
+     * all, so the `Cookie` header assembled from the in-app sign-in is the only one on the
+     * wire: the anonymous jar cannot overwrite it, and playback requests (which must stay
+     * anonymous) never pick up an account cookie by accident.
+     */
+    val authClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    fun get(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        userAgent: String = USER_AGENT
+    ): Response {
+        val b = Request.Builder().url(url)
+        applyHeaders(b, headers, userAgent)
+        return client.newCall(b.build()).execute()
+    }
+
+    /** Drops every cookie the app was holding: used when the YouTube account is removed. */
+    fun clearCookies() {
+        synchronized(jar.store) { jar.store.clear() }
+    }
+
+    fun postJson(
+        url: String,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+        userAgent: String = USER_AGENT,
+        useAuthClient: Boolean = false
+    ): Response {
+        val b = Request.Builder()
+            .url(url)
+            .post(body.toRequestBody(JSON))
+        applyHeaders(b, headers, userAgent)
+        return (if (useAuthClient) authClient else client).newCall(b.build()).execute()
+    }
+
+    /** The user agent goes on first so that a client profile can never be mixed with the
+     *  browser string: YouTube binds a googlevideo url to the agent that requested it. */
+    private fun applyHeaders(builder: Request.Builder, headers: Map<String, String>, userAgent: String) {
+        builder.header("User-Agent", userAgent)
+        // Korean first, always. YouTube and every lyrics/catalogue source pick the
+        // language of the titles they answer from this header; without it the phone's own
+        // locale can come back as English ("Through the Night" instead of "밤편지").
+        if (headers.keys.none { it.equals("Accept-Language", ignoreCase = true) }) {
+            builder.header(ACCEPT_LANGUAGE, "ko-KR,ko;q=0.9,en;q=0.7")
+        }
+        headers.forEach { (name, value) ->
+            if (!name.equals("User-Agent", ignoreCase = true)) builder.header(name, value)
+        }
+    }
+}

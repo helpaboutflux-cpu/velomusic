@@ -1,0 +1,510 @@
+package com.velomusic.app.data
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+data class LibraryState(
+    val favorites: List<Track> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val recent: List<Track> = emptyList(),
+    val downloads: List<DownloadRecord> = emptyList(),
+    /** Per-song lyric sync nudges in milliseconds, remembered across restarts. */
+    val lyricOffsets: Map<String, Long> = emptyMap(),
+    /** When each liked song was liked, so a month can report the likes it collected. */
+    val likedTimes: Map<String, Long> = emptyMap(),
+    /** Every real listen, newest first. The source of the statistics and the recap. */
+    val playEvents: List<PlayEvent> = emptyList(),
+    /**
+     * Likes the listener removed here that the account still holds. A sync must not put
+     * them back: the heart that was turned off stays off until it is turned on again.
+     */
+    val hiddenLikes: Set<String> = emptySet(),
+    /** Artists the listener follows, in the order they were followed. */
+    val followedArtists: List<String> = emptyList()
+) { 
+    fun stats(): ListeningStats = Listening.aggregate(playEvents)
+
+    fun isFavorite(id: String): Boolean = favorites.any { it.id == id }
+
+    fun follows(name: String): Boolean = followedArtists.any { it.equals(name.trim(), true) }
+
+    fun playlistsWith(trackId: String): List<Playlist> = playlists.filter { p -> p.tracks.any { it.id == trackId } }
+}
+
+/**
+ * Everything that belongs to the listener is kept on the device: liked songs,
+ * playlists, the play history and offline downloads. One JSON file, written off the
+ * main thread.
+ */
+class LibraryStore private constructor(private val context: Context) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val file = File(context.filesDir, "library.json")
+    private val lock = Any()
+
+    private val _state = MutableStateFlow(LibraryState())
+    val state: StateFlow<LibraryState> = _state.asStateFlow()
+
+    init {
+        _state.value = read()
+    }
+
+    private fun read(): LibraryState {
+        if (!file.exists()) return LibraryState()
+        return runCatching {
+            val root = JSONObject(file.readText())
+            LibraryState(
+                favorites = tracks(root.optJSONArray("favorites")),
+                playlists = playlists(root.optJSONArray("playlists")),
+                recent = tracks(root.optJSONArray("recent")),
+                downloads = downloads(root.optJSONArray("downloads")),
+                lyricOffsets = offsets(root.optJSONObject("lyricOffsets")),
+                likedTimes = offsets(root.optJSONObject("likedTimes")),
+                playEvents = events(root.optJSONArray("playEvents")),
+                hiddenLikes = stringSet(root.optJSONArray("hiddenLikes")),
+                followedArtists = stringList(root.optJSONArray("followedArtists"))
+            )
+        }.getOrDefault(LibraryState())
+    }
+
+    private fun offsets(obj: JSONObject?): Map<String, Long> {
+        if (obj == null) return emptyMap()
+        val out = HashMap<String, Long>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            out[key] = obj.optLong(key)
+        }
+        return out
+    }
+
+    private fun tracks(arr: JSONArray?): List<Track> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<Track>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(Track.fromJson(it)) }
+        return out
+    }
+
+    private fun playlists(arr: JSONArray?): List<Playlist> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<Playlist>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(Playlist.fromJson(it)) }
+        return out
+    }
+
+    private fun stringSet(arr: JSONArray?): Set<String> {
+        if (arr == null) return emptySet()
+        val out = LinkedHashSet<String>(arr.length())
+        for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let { out.add(it) }
+        return out
+    }
+
+    private fun stringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { out.add(it) }
+        return out
+    }
+
+    // ---- followed artists ------------------------------------------------
+
+    /** Follow or unfollow an artist; the name is the key the artist pages use. */
+    fun toggleFollow(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        mutate { st ->
+            val already = st.followedArtists.any { it.equals(clean, true) }
+            st.copy(
+                followedArtists = if (already) {
+                    st.followedArtists.filterNot { it.equals(clean, true) }
+                } else {
+                    listOf(clean) + st.followedArtists
+                }
+            )
+        }
+    }
+
+    fun isFollowing(name: String): Boolean = state.value.follows(name)
+
+    private fun events(arr: JSONArray?): List<PlayEvent> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<PlayEvent>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(PlayEvent.fromJson(it)) }
+        return out
+    }
+
+    private fun downloads(arr: JSONArray?): List<DownloadRecord> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<DownloadRecord>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val t = o.optJSONObject("track") ?: continue
+            out.add(
+                DownloadRecord(
+                    track = Track.fromJson(t),
+                    jobId = o.optLong("jobId"),
+                    path = o.optString("path"),
+                    status = o.optString("status", "pending")
+                )
+            )
+        }
+        return out
+    }
+
+    private fun persist(snapshot: LibraryState) {
+        val root = JSONObject().apply {
+            put("favorites", JSONArray().apply { snapshot.favorites.forEach { put(it.toJson()) } })
+            put("playlists", JSONArray().apply { snapshot.playlists.forEach { put(it.toJson()) } })
+            put("recent", JSONArray().apply { snapshot.recent.forEach { put(it.toJson()) } })
+            put(
+                "downloads", JSONArray().apply {
+                    snapshot.downloads.forEach { d ->
+                        put(
+                            JSONObject().apply {
+                                put("track", d.track.toJson())
+                                put("jobId", d.jobId)
+                                put("path", d.path)
+                                put("status", d.status)
+                            }
+                        )
+                    }
+                }
+            )
+            put("lyricOffsets", JSONObject().apply {
+                snapshot.lyricOffsets.forEach { (id, ms) -> put(id, ms) }
+            })
+            put("likedTimes", JSONObject().apply {
+                snapshot.likedTimes.forEach { (id, at) -> put(id, at) }
+            })
+            put("playEvents", JSONArray().apply { snapshot.playEvents.forEach { put(it.toJson()) } })
+            put("hiddenLikes", JSONArray().apply { snapshot.hiddenLikes.forEach { put(it) } })
+            put("followedArtists", JSONArray().apply { snapshot.followedArtists.forEach { put(it) } })
+        }
+        synchronized(lock) {
+            val tmp = File(context.filesDir, "library.json.tmp")
+            tmp.writeText(root.toString())
+            if (file.exists()) file.delete()
+            tmp.renameTo(file)
+        }
+    }
+
+    private fun mutate(block: (LibraryState) -> LibraryState) {
+        val next = block(_state.value)
+        _state.value = next
+        scope.launch { persist(next) }
+    }
+
+    // ---- favorites -------------------------------------------------------
+
+    fun toggleFavorite(track: Track) {
+        mutate { st ->
+            if (st.isFavorite(track.id)) {
+                st.copy(
+                    favorites = st.favorites.filterNot { it.id == track.id },
+                    hiddenLikes = st.hiddenLikes + track.id,
+                    likedTimes = st.likedTimes - track.id
+                )
+            } else {
+                val times = st.likedTimes.toMutableMap()
+                times.putIfAbsent(track.id, System.currentTimeMillis())
+                st.copy(
+                    favorites = listOf(track) + st.favorites,
+                    hiddenLikes = st.hiddenLikes - track.id,
+                    likedTimes = times
+                )
+            }
+        }
+    }
+
+    /**
+     * Folds the account's liked songs into the app's own likes.
+     *
+     * The listener likes a song in the YouTube app or in YouTube Music and expects to find
+     * it here: the two used to be separate lists, so a like made outside the app was
+     * invisible. Rows that are already liked keep their place and their local copy (a
+     * downloaded file, for example); new ones are added at the end in the account's own
+     * order, oldest like first, so the newest like is on top. Nothing is ever removed here:
+     * un-liking is the listener's own action.
+     */
+    fun mergeFavorites(incoming: List<Track>) {
+        if (incoming.isEmpty()) return
+        mutate { st ->
+            val known = st.favorites.mapTo(HashSet()) { it.id }
+            val added = incoming
+                .filter { it.id.isNotBlank() && it.id !in st.hiddenLikes && known.add(it.id) }
+                .reversed()
+            if (added.isEmpty()) st else {
+                val now = System.currentTimeMillis()
+                val times = st.likedTimes.toMutableMap()
+                added.forEach { times.putIfAbsent(it.id, now) }
+                st.copy(favorites = added + st.favorites, likedTimes = times)
+            }
+        }
+    }
+
+    /**
+     * Makes the local playlist that mirrors a YouTube playlist match it.
+     *
+     * The playlist is found by [sourceId], never by name, so a playlist the listener made
+     * by hand is never taken over. A first sync creates it; later ones keep its local id
+     * and replace its rows with the account's current order, adding anything new. Returns
+     * the local playlist's row count after the sync.
+     */
+    fun syncYouTubePlaylist(sourceId: String, name: String, tracks: List<Track>): Int {
+        if (sourceId.isBlank()) return 0
+        val existing = _state.value.playlists.firstOrNull { it.sourceId == sourceId }
+        if (tracks.isEmpty()) return existing?.tracks?.size ?: 0
+        if (existing == null) {
+            val playlist = Playlist(
+                id = "pl_yt_" + sourceId.take(10),
+                name = name.trim().ifEmpty { "유튜브 재생목록" },
+                tracks = tracks.distinctBy { it.id },
+                sourceId = sourceId
+            )
+            // A playlist with that id can already be there from an interrupted sync.
+            mutate { st ->
+                if (st.playlists.any { it.id == playlist.id }) st
+                else st.copy(playlists = st.playlists + playlist)
+            }
+            return playlist.tracks.size
+        }
+        val merged = tracks.distinctBy { it.id }
+        mutate { st ->
+            st.copy(
+                playlists = st.playlists.map { p ->
+                    if (p.sourceId != sourceId) p
+                    else p.copy(
+                        name = name.trim().ifEmpty { p.name },
+                        tracks = merged,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                }
+            )
+        }
+        return merged.size
+    }
+
+    /** How many playlists this account already mirrors, for the sync progress line. */
+    fun syncedPlaylistCount(): Int = _state.value.playlists.count { it.isSynced }
+
+    // ---- history ---------------------------------------------------------
+
+    fun addRecent(track: Track) {
+        mutate { st ->
+            val next = (listOf(track) + st.recent.filterNot { it.id == track.id }).take(80)
+            st.copy(recent = next)
+        }
+    }
+
+    fun clearRecent() = mutate { it.copy(recent = emptyList()) }
+
+    /** Drops one song from the play history; older copies of it go too. */
+    fun removeHistory(trackId: String) = mutate { st ->
+        st.copy(recent = st.recent.filterNot { it.id == trackId })
+    }
+
+    /** Empties the play history in one go. */
+    fun clearHistory() = mutate { it.copy(recent = emptyList()) }
+
+    // ---- playlists -------------------------------------------------------
+
+    fun createPlaylist(name: String, first: Track? = null): Playlist {
+        val playlist = Playlist(
+            id = "pl_" + UUID.randomUUID().toString().take(8),
+            name = name.trim().ifEmpty { "새 재생목록" },
+            tracks = first?.let { listOf(it) } ?: emptyList(),
+            updatedAt = System.currentTimeMillis()
+        )
+        mutate { it.copy(playlists = it.playlists + playlist) }
+        return playlist
+    }
+
+    fun addToPlaylist(playlistId: String, track: Track) {
+        mutate { st ->
+            st.copy(playlists = st.playlists.map { p ->
+                if (p.id != playlistId) p
+                else if (p.tracks.any { it.id == track.id }) p
+                else p.copy(tracks = p.tracks + track, updatedAt = System.currentTimeMillis())
+            })
+        }
+    }
+
+    fun removeFromPlaylist(playlistId: String, trackId: String) {
+        mutate { st ->
+            st.copy(playlists = st.playlists.map { p ->
+                if (p.id != playlistId) p
+                else p.copy(tracks = p.tracks.filterNot { it.id == trackId }, updatedAt = System.currentTimeMillis())
+            })
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        mutate { st -> st.copy(playlists = st.playlists.filterNot { it.id == playlistId }) }
+    }
+
+    fun renamePlaylist(playlistId: String, name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        mutate { st ->
+            st.copy(
+                playlists = st.playlists.map {
+                    if (it.id == playlistId) it.copy(name = clean, updatedAt = System.currentTimeMillis()) else it
+                }
+            )
+        }
+    }
+
+    // ---- downloads -------------------------------------------------------
+
+    fun addDownload(track: Track, jobId: Long, path: String) {
+        mutate { st ->
+            st.copy(
+                downloads = listOf(DownloadRecord(track, jobId, path, "pending")) +
+                    st.downloads.filterNot { it.track.id == track.id }
+            )
+        }
+    }
+
+    fun updateDownload(trackId: String, status: String?, path: String?, localPath: String? = null) {
+        mutate { st ->
+            st.copy(
+                downloads = st.downloads.map { d ->
+                    if (d.track.id != trackId) d
+                    else d.copy(
+                        status = status ?: d.status,
+                        path = path ?: d.path,
+                        track = if (localPath != null) d.track.copy(localPath = localPath) else d.track
+                    )
+                }
+            )
+        }
+    }
+
+    fun removeDownload(trackId: String) {
+        mutate { st -> st.copy(downloads = st.downloads.filterNot { it.track.id == trackId }) }
+    }
+
+    fun downloadedTrack(trackId: String): Track? = _state.value.downloads.firstOrNull { it.track.id == trackId }?.track
+
+    // ---- listening history -----------------------------------------------
+
+    /** The event being counted right now, so ticks know which record to grow. */
+    @Volatile private var liveEventId: String? = null
+
+    /**
+     * Opens a new listen for [track]. Called when the player actually moves onto a track;
+     * the event then grows with [addListened] while audio plays.
+     */
+    fun beginListen(track: Track, source: ListenSource = ListenSource.Other): String {
+        val event = PlayEvent.begin(
+            track = track,
+            source = source,
+            durationMs = track.durationSec * 1000L
+        )
+        liveEventId = event.id
+        mutate { st -> st.copy(playEvents = (listOf(event) + st.playEvents).take(MAX_EVENTS)) }
+        return event.id
+    }
+
+    fun currentListenId(): String? = liveEventId
+
+    /** Adds heard milliseconds to the open event (or the last one when none is open). */
+    fun addListened(ms: Long) {
+        if (ms <= 0L) return
+        val id = liveEventId ?: return
+        mutate { st ->
+            st.copy(
+                playEvents = st.playEvents.map { e ->
+                    if (e.id == id) e.copy(listenedMs = e.listenedMs + ms) else e
+                }
+            )
+        }
+    }
+
+    /** Ends the open listen: a pause longer than a tick should not keep adding time. */
+    fun endListen() {
+        liveEventId = null
+    }
+
+    /**
+     * Records how the listen ended: heard to the end, or skipped on purpose. The player
+     * calls this as it moves onto the next song, so the completion and skip ratios are
+     * built from what really happened, not from a guess made later.
+     */
+    fun finishListen(completed: Boolean, skipped: Boolean) {
+        val id = liveEventId ?: return
+        liveEventId = null
+        mutate { st ->
+            st.copy(
+                playEvents = st.playEvents.map { e ->
+                    if (e.id != id) e
+                    else e.copy(
+                        completed = e.completed || completed,
+                        skipped = e.skipped || (skipped && !completed)
+                    )
+                }
+            )
+        }
+    }
+
+    /** The length the player reported for the open listen, 0 when unknown. */
+    fun currentListenDuration(): Long {
+        val id = liveEventId ?: return 0L
+        return _state.value.playEvents.firstOrNull { it.id == id }?.durationMs ?: 0L
+    }
+
+    /** Updates the open listen's duration once the player knows it. */
+    fun setListenDuration(durationMs: Long) {
+        if (durationMs <= 0L) return
+        val id = liveEventId ?: return
+        mutate { st ->
+            st.copy(
+                playEvents = st.playEvents.map { e ->
+                    if (e.id == id && e.durationMs <= 0L) e.copy(durationMs = durationMs) else e
+                }
+            )
+        }
+    }
+
+    /** Replaces the whole library with a merged snapshot (used by the LK sync). */
+    fun replaceAll(next: LibraryState) {
+        _state.value = next
+        scope.launch { persist(next) }
+    }
+
+    fun clearListening() = mutate { it.copy(playEvents = emptyList()) }
+
+    // ---- lyric sync ------------------------------------------------------
+
+    fun lyricOffset(trackId: String): Long = _state.value.lyricOffsets[trackId] ?: 0L
+
+    fun setLyricOffset(trackId: String, ms: Long) {
+        mutate { st ->
+            val next = st.lyricOffsets.toMutableMap()
+            if (ms == 0L) next.remove(trackId) else next[trackId] = ms.coerceIn(-15_000L, 15_000L)
+            st.copy(lyricOffsets = next)
+        }
+    }
+
+    companion object {
+        /** Two thousand listens is months of history at a few hundred bytes each. */
+        const val MAX_EVENTS = 2000
+
+        @Volatile private var instance: LibraryStore? = null
+
+        fun get(context: Context): LibraryStore =
+            instance ?: synchronized(this) {
+                instance ?: LibraryStore(context.applicationContext).also { instance = it }
+            }
+    }
+}

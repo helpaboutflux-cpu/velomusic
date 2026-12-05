@@ -1,0 +1,1518 @@
+package com.velomusic.app.ui
+
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.velomusic.app.MainViewModel
+import com.velomusic.app.SearchMode
+import com.velomusic.app.AppIntents
+import com.velomusic.app.data.LibraryStore
+import com.velomusic.app.data.ListenSource
+import com.velomusic.app.data.VeloSync
+import com.velomusic.app.data.Playlist
+import com.velomusic.app.data.Track
+import com.velomusic.app.net.YouTubeAuth
+import com.velomusic.app.player.LyricsSync
+import com.velomusic.app.player.PlaybackManager
+import com.velomusic.app.player.QueuePlan
+import com.velomusic.app.player.StreamResolver
+import com.velomusic.app.ui.theme.Velo
+import com.velomusic.app.util.ExportCenter
+import com.velomusic.app.util.ExportFormat
+import com.velomusic.app.util.ExportState
+import com.velomusic.app.util.formatTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
+
+/** The page a browse card opens: an artist, a real YouTube playlist, or a catalogue page. */
+private fun cardRoute(card: com.velomusic.app.data.BrowseCard): Route = when {
+    card.id.startsWith("artist:") -> Route.Artist(card.title)
+    card.id.startsWith("ytpl:") -> Route.YtPlaylist(card.id.removePrefix("ytpl:"))
+    else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
+}
+
+/** Which list the track sheet was opened from, so its delete action is the right one. */
+sealed interface SheetContext {
+    data object Shelf : SheetContext
+    data object History : SheetContext
+    data object Queue : SheetContext
+    data class Playlist(val playlistId: String) : SheetContext
+}
+
+object PipFlags {
+    @Volatile
+    var videoVisible: Boolean = false
+
+    var inPip by mutableStateOf(false)
+}
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    Music("홈", VeloIcons.Home),
+    Search("검색", VeloIcons.Search),
+    Library("보관함", VeloIcons.Library),
+    YouTube("유튜브", VeloIcons.YouTube),
+    /** Settings, account and statistics in one place. */
+    Me("나", VeloIcons.Person)
+}
+
+/** The shell's fixed numbers, kept here so the tests can check them without a screen. */
+object NavSpec {
+    /** Five destinations, icons only. */
+    const val TAB_COUNT = 5
+    const val SHOW_LABELS = false
+    const val BAR_HEIGHT_DP = 64f
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VeloRoot(vm: MainViewModel = viewModel()) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tab by remember { mutableStateOf(Tab.Music) }
+    var detail by remember { mutableStateOf<Route?>(null) }
+    var playerOpen by remember { mutableStateOf(false) }
+    var videoOpen by remember { mutableStateOf(false) }
+    var actionTrack by remember { mutableStateOf<Track?>(null) }
+    var createPlaylistOpen by remember { mutableStateOf(false) }
+    var commentsTrack by remember { mutableStateOf<Track?>(null) }
+    var actionContext by remember { mutableStateOf<SheetContext>(SheetContext.Shelf) }
+    // Shorts open as their own full-screen pager, outside the detail stack.
+    var shorts by remember { mutableStateOf<Pair<List<Track>, Int>?>(null) }
+    // The sign-in screen returns to settings when it was opened from there.
+    var loginFromSettings by remember { mutableStateOf(false) }
+
+    val state by PlaybackManager.state.collectAsStateWithLifecycle()
+    val library by vm.library.state.collectAsStateWithLifecycle()
+    val exportState by ExportCenter.state.collectAsStateWithLifecycle()
+    val exportHidden by ExportCenter.hidden.collectAsStateWithLifecycle()
+    val exportVisible = !exportHidden && exportState !is ExportState.Idle
+    val hazeState = remember { HazeState() }
+
+    PipFlags.videoVisible = videoOpen
+
+    LaunchedEffect(Unit) { vm.loadHome() }
+    // The player service may have moved on while the app was closed: read it back before
+    // the first frame, and keep the account sync and the lyrics finder running.
+    LaunchedEffect(Unit) {
+        // Nothing that talks to the player, the account or the network may take the
+        // first screen down with it: each start-up step stands on its own.
+        runCatching { PlaybackManager.ensureController(context) }
+        runCatching { PlaybackManager.refreshNow() }
+        runCatching { LyricsSync.start(context) }
+        runCatching { VeloSync.start(context) }
+    }
+    LaunchedEffect(Unit) { runCatching { UpdateCenter.autoCheck(context) } }
+    LaunchedEffect(Unit) {
+        runCatching {
+            YouTubeAuth.init(context)
+            if (YouTubeAuth.isSignedIn()) vm.loadYouTubeLibrary()
+        }
+    }
+
+    val openSettingsSignal by AppIntents.openSettings.collectAsStateWithLifecycle()
+    LaunchedEffect(openSettingsSignal) {
+        if (openSettingsSignal > 0) {
+            playerOpen = false
+            videoOpen = false
+            detail = Route.Settings
+        }
+    }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                UpdateCenter.recheckPermission(context)
+                // The song on screen must be the song that is playing, even when the app
+                // spent time in the background and the queue moved on without it.
+                PlaybackManager.refreshNow()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, "android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionLauncher.launch("android.permission.POST_NOTIFICATIONS")
+        }
+    }
+
+    LaunchedEffect(state.videoMode) {
+        if (state.videoMode && !videoOpen) {
+            playerOpen = false
+            videoOpen = true
+        } else if (!state.videoMode && videoOpen) {
+            videoOpen = false
+        }
+    }
+
+    BackHandler(enabled = videoOpen || playerOpen || detail != null || shorts != null) {
+        when {
+            shorts != null -> shorts = null
+            videoOpen -> {
+                PlaybackManager.setVideoMode(context, false)
+                videoOpen = false
+            }
+            playerOpen -> playerOpen = false
+            else -> detail = null
+        }
+    }
+
+    /** Resolves the other catalogue rows of a queue in the background after it starts. */
+    fun resolveQueue(list: List<Track>, played: Track) {
+        val rows = list.filter { it.needsMatch && it.id != played.id }.take(12)
+        if (rows.isEmpty()) return
+        scope.launch {
+            rows.forEach { row ->
+                val resolved = vm.resolveForPlayback(row)
+                if (!resolved.needsMatch) PlaybackManager.replaceTrack(row.id, resolved)
+            }
+        }
+    }
+
+    fun playTracks(
+        list: List<Track>,
+        index: Int,
+        title: String,
+        single: Boolean = false,
+        source: ListenSource = ListenSource.Other
+    ) {
+        if (list.isEmpty()) return
+        val start = index.coerceIn(0, list.size - 1)
+        val selected = list[start]
+        videoOpen = false
+        playerOpen = true
+        // A single song tapped in a search or on the home screen starts its own queue: the
+        // recommendations for it become what plays next, not the rest of the list it was
+        // found in. A playlist keeps its own order.
+        val queue = if (single) listOf(selected) else list
+        val queueStart = if (single) 0 else start
+        if (selected.needsMatch) {
+            // A catalogue song: show it at once, then find its YouTube stream.
+            PlaybackManager.showPending(queue, queueStart, title, video = false, source = source)
+            scope.launch {
+                val resolved = vm.resolveForPlayback(selected)
+                if (resolved.needsMatch) {
+                    PlaybackManager.setNotice("재생할 음원을 찾지 못했습니다")
+                    return@launch
+                }
+                val updated = queue.toMutableList().also { it[queueStart] = resolved }
+                PlaybackManager.play(context, updated, queueStart, title, radio = single, source = source)
+                if (!single) resolveQueue(updated, resolved)
+            }
+            return
+        }
+        PlaybackManager.play(context, queue, queueStart, title, radio = single, source = source)
+        if (!single) resolveQueue(queue, selected)
+    }
+
+    fun playVideos(list: List<Track>, index: Int, source: ListenSource = ListenSource.YouTube) {
+        if (list.isEmpty()) return
+        val start = index.coerceIn(0, list.size - 1)
+        val track = list[start]
+        // Only the tapped video starts the queue: the watch screen asks YouTube for the
+        // related videos and appends those, so the list under the player is what YouTube
+        // recommends for this video instead of the search results that led here.
+        val queue = listOf(track)
+        // Put the tap on screen at once (buffering) and open the video screen, so the
+        // player lookup below never looks like a tap that did nothing.
+        PlaybackManager.showPending(queue, 0, "YouTube", video = true, source = source)
+        playerOpen = false
+        videoOpen = true
+        scope.launch {
+            val hasVideo = withContext(Dispatchers.IO) {
+                runCatching {
+                    StreamResolver.canPlayVideo(StreamResolver.player(track.id))
+                }.getOrDefault(false)
+            }
+            PlaybackManager.play(context, queue, 0, "YouTube", if (hasVideo) 0 else null, source = source)
+            if (!hasVideo) {
+                PlaybackManager.setNotice("이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다")
+                videoOpen = false
+                playerOpen = true
+            }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(Velo.Bg)) {
+        val windowWidthDp = maxWidth.value
+        val tablet = MagazineSpec.isTablet(windowWidthDp)
+        SideEffect { NavStackInset = if (tablet) 24.dp else 196.dp }
+        // The floating glass (mini player, bottom bar, the banner above them, the top blur)
+        // must never sit inside the node that carries `haze`: Haze 1.1.0 refuses to draw a
+        // hazeChild during its own source's content pass and throws
+        // "Layout nodes using Modifier.haze and Modifier.hazeChild can not be descendants
+        // of each other". Only the scrolling content is marked as the source; every glass
+        // bar is its sibling, drawn after it.
+        Box(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize()) {
+        if (tablet) {
+            // The rail is measured once by this BoxWithConstraints and drawn at exactly that
+            // width. A BoxWithConstraints of its own used to sit inside the Row and take the
+            // whole leftover width, which pushed the content column to 0dp: the tablet showed
+            // the sidebar and an empty canvas.
+            TabletRail(
+                current = tab,
+                settingsOpen = detail is Route.Settings,
+                widthDp = MagazineSpec.railWidth(windowWidthDp),
+                onSelect = { t ->
+                    tab = t
+                    detail = null
+                },
+                onSettings = { detail = Route.Settings }
+            )
+        }
+        // fill = true on both weights matters on DeX: when the window widens mid-session
+        // Compose re-measures this column, and a weight without fill could hand the body
+        // 0dp for a frame - the rail painted, the right side white.
+        Column(Modifier.weight(1f, fill = true).fillMaxHeight()) {
+        Box(
+            Modifier
+                .weight(1f, fill = true)
+                .fillMaxSize()
+                .background(Velo.Bg)
+                .statusBarsPadding()
+                .haze(hazeState)
+        ) {
+            // Every screen keeps a horizontal direction: a detail page slides in from the
+            // right and leaves back to the right, the tab under it fades in underneath.
+            AnimatedContent(
+                modifier = Modifier.fillMaxSize(),
+                targetState = detail,
+                transitionSpec = {
+                    if (targetState != null) {
+                        (slideInHorizontally(
+                            animationSpec = tween(300, easing = FastOutSlowInEasing)
+                        ) { width -> width } + fadeIn(tween(240)))
+                            .togetherWith(fadeOut(tween(170)))
+                    } else {
+                        fadeIn(tween(240))
+                            .togetherWith(
+                                slideOutHorizontally(
+                                    animationSpec = tween(280, easing = FastOutSlowInEasing)
+                                ) { width -> width } + fadeOut(tween(200))
+                            )
+                    }
+                },
+                label = "detail"
+            ) { route ->
+                when {
+                    route is Route.Settings -> SettingsScreen(
+                        onBack = { detail = null },
+                        onOpenLogin = {
+                            loginFromSettings = true
+                            detail = Route.YoutubeLogin
+                        },
+                        onSignOut = { vm.clearYouTubeAccount() }
+                    )
+                    route is Route.YoutubeLogin -> YouTubeLoginScreen(
+                        onBack = { detail = if (loginFromSettings) Route.Settings else null },
+                        onSignedIn = {
+                            vm.loadHome(force = true)
+                            vm.loadYouTubeLibrary(force = true)
+                        }
+                    )
+                    route is Route.YtChannel -> ChannelScreen(
+                        url = route.url,
+                        name = route.name,
+                        onBack = { detail = null },
+                        onPlayVideo = { list, index -> playVideos(list, index) },
+                        onOpenPlaylist = { url -> detail = Route.YtPlaylist(url) },
+                        onTrackMore = { actionTrack = it }
+                    )
+                    route is Route.Subscriptions -> SubscriptionsScreen(
+                        vm = vm,
+                        onBack = { detail = null },
+                        onOpenChannel = { url, name -> detail = Route.YtChannel(url, name) }
+                    )
+                    route is Route.Stats -> StatsScreen(
+                        vm = vm,
+                        onBack = { detail = null },
+                        onOpenRecap = { detail = Route.Recap }
+                    )
+                    route is Route.Recap -> RecapScreen(vm = vm, onBack = { detail = null })
+                    route is Route.Artist -> ArtistScreen(
+                        vm = vm,
+                        name = route.name,
+                        onBack = { detail = null },
+                        onPlay = { list, index -> playTracks(list, index, route.name, single = true, source = ListenSource.Search) },
+                        onTrackMore = { actionTrack = it }
+                    )
+                    route is Route.BrowseList -> BrowseListScreen(
+                        vm = vm,
+                        which = route.which,
+                        onBack = { detail = null },
+                        onOpenCard = { card -> detail = cardRoute(card) }
+                    )
+                    route is Route.Artists -> ArtistsScreen(
+                        vm = vm,
+                        onBack = { detail = null },
+                        onOpenArtist = { n -> detail = Route.Artist(n) }
+                    )
+                    route is Route.Top100 -> Top100Screen(
+                        vm = vm,
+                        onBack = { detail = null },
+                        onPlay = { list, index -> playTracks(list, index, "TOP 100 차트", source = ListenSource.Top100) },
+                        onTrackMore = { actionTrack = it }
+                    )
+                    route != null -> CollectionScreen(
+                        route = route,
+                        vm = vm,
+                        onBack = { detail = null },
+                        onPlay = { list, index -> playTracks(list, index, "재생", source = ListenSource.Playlist) },
+                        onTrackMore = {
+                            actionContext = if (route is Route.LocalPlaylist) {
+                                SheetContext.Playlist(route.id)
+                            } else SheetContext.Shelf
+                            actionTrack = it
+                        }
+                    )
+                    else -> AnimatedContent(
+                        modifier = Modifier.fillMaxSize(),
+                        targetState = tab,
+                        transitionSpec = {
+                            val forward = targetState.ordinal >= initialState.ordinal
+                            (fadeIn(tween(230)) + slideInHorizontally(
+                                animationSpec = tween(280, easing = FastOutSlowInEasing)
+                            ) { width -> if (forward) width / 14 else -width / 14 })
+                                .togetherWith(
+                                    fadeOut(tween(170)) + slideOutHorizontally(
+                                        animationSpec = tween(240, easing = FastOutSlowInEasing)
+                                    ) { width -> if (forward) -width / 14 else width / 14 }
+                                )
+                        },
+                        label = "tabs"
+                    ) { t ->
+                    when (t) {
+                        Tab.Music -> MusicHomeScreen(
+                            vm = vm,
+                            onSearch = { vm.setMode(SearchMode.MUSIC); tab = Tab.Search },
+                            onOpenSettings = { detail = Route.Settings },
+                            onOpenCard = { card ->
+                                detail = when {
+                                    // A tile built without YouTube Music: an artist page
+                                    // or a real YouTube playlist, opened as itself.
+                                    card.id.startsWith("artist:") -> Route.Artist(card.title)
+                                    card.id.startsWith("ytpl:") -> Route.YtPlaylist(card.id.removePrefix("ytpl:"))
+                                    else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
+                                }
+                            },
+                            onTrackMore = { actionTrack = it },
+                            onOpenTop100 = { detail = Route.Top100 },
+                            onOpenArtists = { detail = Route.Artists },
+                            onOpenArtist = { detail = Route.Artist(it) },
+                            onOpenFull = { which -> detail = Route.BrowseList(which) },
+                            onPlay = { list, index, title ->
+                                playTracks(list, index, title, single = true, source = ListenSource.Home)
+                            },
+                            onPlayList = { list, index, title ->
+                                playTracks(list, index, title, single = false, source = ListenSource.Top100)
+                            }
+                        )
+                        Tab.YouTube -> YouTubeScreen(
+                            vm = vm,
+                            onOpenSearch = { vm.setMode(SearchMode.YOUTUBE); tab = Tab.Search },
+                            onQuickSearch = { q ->
+                                vm.setMode(SearchMode.YOUTUBE)
+                                vm.onQueryChange(q)
+                                vm.submitSearch()
+                                tab = Tab.Search
+                            },
+                            onPlayVideo = { list, index -> playVideos(list, index) },
+                            onTrackMore = { actionTrack = it },
+                            onOpenLogin = {
+                                loginFromSettings = false
+                                detail = Route.YoutubeLogin
+                            },
+                            onOpenChannel = { url, name -> detail = Route.YtChannel(url, name) },
+                            onOpenPlaylist = { url -> detail = Route.YtPlaylist(url) },
+                            onOpenSubscriptions = { detail = Route.Subscriptions },
+                            onOpenShorts = { list, index ->
+                                // The shorts player has its own sound; the music queue waits.
+                                runCatching { PlaybackManager.controller()?.pause() }
+                                shorts = list to index
+                            }
+                        )
+                        Tab.Search -> SearchScreen(
+                            vm = vm,
+                            onPlayMusic = { list, index ->
+                                playTracks(list, index, "검색 결과", single = true, source = ListenSource.Search)
+                            },
+                            onPlayVideo = { list, index -> playVideos(list, index) },
+                            onOpenChannel = { channel -> detail = Route.YtChannel(channel.url, channel.name) },
+                            onOpenPlaylist = { playlist -> detail = Route.YtPlaylist(playlist.url) },
+                            onTrackMore = { actionTrack = it },
+                            onOpenSettings = { detail = Route.Settings }
+                        )
+                        Tab.Me -> MeScreen(
+                            vm = vm,
+                            onOpenStats = { detail = Route.Stats },
+                            onOpenRecap = { detail = Route.Recap },
+                            onOpenSettings = { detail = Route.Settings },
+                            onOpenYouTubeLogin = {
+                                loginFromSettings = false
+                                detail = Route.YoutubeLogin
+                            },
+                            onSignOutYouTube = { vm.clearYouTubeAccount() }
+                        )
+                        Tab.Library -> LibraryScreen(
+                            vm = vm,
+                            onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
+                            onCreatePlaylist = { createPlaylistOpen = true },
+                            onOpenSettings = { detail = Route.Settings },
+                            onOpenLogin = {
+                                loginFromSettings = false
+                                detail = Route.YoutubeLogin
+                            },
+                            onOpenYouTubePlaylist = { url -> detail = Route.YtPlaylist(url) },
+                            onPlay = { list, index -> playTracks(list, index, "보관함", source = ListenSource.Library) },
+                            onPlayVideo = { list, index -> playVideos(list, index) },
+                            onTrackMore = { actionTrack = it },
+                            onOpenStats = { detail = Route.Stats },
+                            onOpenRecap = { detail = Route.Recap }
+                        )
+                    }
+                }
+                }
+            }
+        }
+        }
+
+        if (tablet) {
+            Column(Modifier.fillMaxWidth()) {
+                CompositionLocalProvider(LocalHazeState provides hazeState) {
+                    ExportBanner(
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .padding(bottom = if (exportVisible) 6.dp else 0.dp)
+                    )
+                    UpdateBanner(
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .padding(bottom = 6.dp)
+                    )
+                }
+                TabletNowPlayingBar(
+                    state = state,
+                    onOpen = { playerOpen = true },
+                    onPlayPause = { PlaybackManager.playPause(context) },
+                    onNext = { PlaybackManager.next() },
+                    onPrevious = { PlaybackManager.previous() },
+                    onToggleFavorite = { state.current?.let { vm.toggleFavorite(it) } },
+                    onMore = { state.current?.let { actionTrack = it } },
+                    onQueue = { playerOpen = true }
+                )
+            }
+        }
+        }
+        }
+
+        // The blur that gathers under the status bar as a list scrolls.
+        TopBlurOverlay(
+            hazeState = hazeState,
+            strength = if (detail == null && !playerOpen && !videoOpen && shorts == null) TopBlur.value else 0f
+        )
+
+        if (!tablet && !playerOpen && !videoOpen && shorts == null) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CompositionLocalProvider(LocalHazeState provides hazeState) {
+                    ExportBanner(
+                        modifier = Modifier.padding(bottom = if (state.current != null || exportVisible) 9.dp else 0.dp)
+                    )
+                    UpdateBanner(
+                        modifier = Modifier.padding(bottom = if (state.current != null) 9.dp else 0.dp)
+                    )
+                    if (state.current != null) {
+                        MiniPlayer(
+                            state = state,
+                            onOpen = { playerOpen = true },
+                            onPlayPause = { PlaybackManager.playPause(context) },
+                            onNext = { PlaybackManager.next() }
+                        )
+                        Spacer(Modifier.height(9.dp))
+                    }
+                    FloatingNavBar(current = tab) { t ->
+                        // A second tap on 검색 while search is already open focuses the
+                        // field and brings the keyboard up, the way a search key should.
+                        if (t == Tab.Search && tab == Tab.Search) SearchFocus.bump()
+                        tab = t
+                        detail = null
+                    }
+                }
+            }
+        }
+
+        PlayerOverlay(
+            open = playerOpen,
+            onClose = { playerOpen = false },
+            onOpenVideo = {
+                playerOpen = false
+                videoOpen = true
+            },
+            onTrackMore = {
+                actionContext = SheetContext.Queue
+                actionTrack = it
+            },
+            onAddToPlaylist = {
+                actionContext = SheetContext.Queue
+                actionTrack = it
+            },
+            onDownload = { vm.download(it) },
+            onToggleFavorite = { vm.toggleFavorite(it) },
+            onOpenArtist = { name ->
+                playerOpen = false
+                detail = Route.Artist(name)
+            },
+            onMoreSheet = {
+                actionContext = SheetContext.Queue
+                actionTrack = it
+            }
+        )
+
+        AnimatedVisibility(
+            visible = videoOpen,
+            enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
+            exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(220, easing = FastOutSlowInEasing)) + fadeOut(tween(180))
+        ) {
+            VideoScreen(
+                onClose = {
+                    PlaybackManager.setVideoMode(context, false)
+                    videoOpen = false
+                },
+                onOpenPlayer = {
+                    videoOpen = false
+                    playerOpen = true
+                },
+                onTrackMore = { actionTrack = it },
+                onAddToPlaylist = { actionTrack = it },
+                onDownload = { vm.download(it) }
+            )
+        }
+
+        shorts?.let { (list, start) ->
+            ShortsPlayerScreen(
+                items = list,
+                startIndex = start,
+                onClose = { shorts = null },
+                onToggleFavorite = { vm.toggleFavorite(it) },
+                onOpenComments = { commentsTrack = it }
+            )
+        }
+
+        commentsTrack?.let { track ->
+            CommentsSheet(track = track, onDismiss = { commentsTrack = null })
+        }
+
+        actionTrack?.let { track ->
+            TrackActionsSheet(
+                track = track,
+                vm = vm,
+                onDismiss = { actionTrack = null },
+                onPlayNext = { PlaybackManager.enqueue(track) },
+                onOpenComments = { commentsTrack = it },
+                onOpenArtist = { name -> detail = Route.Artist(name) },
+                onOpenVideo = { t ->
+                    val playable = !t.isLocal && QueuePlan.isPlayable(t)
+                    if (playable) {
+                        playerOpen = false
+                        videoOpen = true
+                        PlaybackManager.setVideoMode(context, true)
+                    }
+                },
+                sheetContext = actionContext
+            )
+        }
+
+        if (createPlaylistOpen) {
+            CreatePlaylistSheet(
+                onCreate = { name ->
+                    vm.library.createPlaylist(name)
+                    createPlaylistOpen = false
+                    tab = Tab.Library
+                    detail = null
+                },
+                onDismiss = { createPlaylistOpen = false }
+            )
+        }
+    }
+}
+
+/**
+ * The floating capsule bar: five destinations, icons only, and one animated pill that
+ * slides under the selected one. The label under each icon is gone, so the bar reads as
+ * five quiet symbols; the selected destination keeps its pill and a brighter icon.
+ */
+@Composable
+private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
+    val tabs = Tab.entries
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .height(NavSpec.BAR_HEIGHT_DP.dp)
+            .glass(shape = CircleShape, fill = Velo.Glass, borderAlpha = 0.16f, blurRadius = 34.dp)
+            .padding(7.dp)
+    ) {
+        val itemWidth = maxWidth / tabs.size
+        val index = tabs.indexOf(current).coerceAtLeast(0)
+        val position by animateFloatAsState(
+            targetValue = index.toFloat(),
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+            label = "navPill"
+        )
+
+        Box(
+            Modifier
+                .offset(x = itemWidth * position)
+                .width(itemWidth)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(Velo.wash(0.12f))
+        )
+
+        Row(Modifier.fillMaxSize()) {
+            tabs.forEach { t ->
+                val selected = t == current
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .clickable { onSelect(t) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        t.icon,
+                        contentDescription = t.label,
+                        tint = if (selected) Velo.Text else Velo.Muted2,
+                        modifier = Modifier.size(if (selected) 23.dp else 22.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrackActionsSheet(
+    track: Track,
+    vm: MainViewModel,
+    onDismiss: () -> Unit,
+    onPlayNext: () -> Unit,
+    onOpenComments: (Track) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    /** Opens this song's video; the player's own sheet carries it too. */
+    onOpenVideo: (Track) -> Unit = {},
+    /** Where the sheet was opened: a playlist row, the history, the queue, or a shelf. */
+    sheetContext: SheetContext = SheetContext.Shelf
+) {
+    val context = LocalContext.current
+    val library by vm.library.state.collectAsStateWithLifecycle()
+    val exportState by ExportCenter.state.collectAsStateWithLifecycle()
+    val playback by PlaybackManager.state.collectAsStateWithLifecycle()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var page by remember { mutableStateOf(0) }
+    var newName by remember { mutableStateOf("" ) }
+    var pendingFormat by remember { mutableStateOf<ExportFormat?>(null) }
+    val fav = library.isFavorite(track.id)
+    val saved = library.downloads.any { it.track.id == track.id && it.status != "failed" }
+    val playlistsWith = library.playlists.filter { p -> p.tracks.any { it.id == track.id } }
+    val inHistory = library.recent.any { it.id == track.id }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val format = pendingFormat
+        pendingFormat = null
+        if (granted && format != null) ExportCenter.export(context, track, format)
+    }
+
+    fun exportTo(format: ExportFormat) {
+        if (ExportCenter.needsStoragePermission(context)) {
+            pendingFormat = format
+            storagePermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            ExportCenter.export(context, track, format)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        // A sheet over the player should still show its colours: a little transparency
+        // lets the artwork behind read through the surface instead of a flat block.
+        containerColor = Velo.Surface.copy(alpha = if (Velo.isDark) 0.96f else 0.94f),
+        contentColor = Velo.Text,
+        dragHandle = { SheetHandle() }
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ArtImage(track.thumbnail, Modifier.size(56.dp), corner = 12.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        track.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Velo.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = Velo.Muted, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+
+            if (page == 0) {
+                // Repeat and shuffle belong to the queue, but they sit here so the "..."
+                // is the single place for everything about what is playing.
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val repeatOn = playback.repeatMode != androidx.media3.common.Player.REPEAT_MODE_OFF
+                    SheetToggle(
+                        icon = if (playback.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) VeloIcons.RepeatOne else VeloIcons.Repeat,
+                        label = if (repeatOn) "반복 켬" else "반복",
+                        active = repeatOn,
+                        modifier = Modifier.weight(1f)
+                    ) { PlaybackManager.cycleRepeat() }
+                    SheetToggle(
+                        icon = VeloIcons.Shuffle,
+                        label = if (playback.shuffle) "셔플 켬" else "셔플",
+                        active = playback.shuffle,
+                        modifier = Modifier.weight(1f)
+                    ) { PlaybackManager.toggleShuffle() }
+                }
+                if (track.artist.isNotBlank() || sheetContext is SheetContext.Queue) {
+                    SheetAction(VeloIcons.Person, "아티스트 정보", Velo.Text) {
+                        onOpenArtist(track.artist)
+                        onDismiss()
+                    }
+                }
+                SheetAction(if (fav) VeloIcons.Heart else VeloIcons.HeartOutline, if (fav) "좋아요 취소" else "좋아요", if (fav) Velo.Accent else Velo.Text) {
+                    vm.toggleFavorite(track)
+                }
+                SheetAction(VeloIcons.Plus, "재생목록에 추가", Velo.Text) { page = 1 }
+                if (track.id.length == 11 && !track.isLocal) {
+                    SheetAction(VeloIcons.Queue, "댓글 보기", Velo.Text) {
+                        onOpenComments(track)
+                        onDismiss()
+                    }
+                }
+                SheetAction(VeloIcons.Queue, "대기열에 추가", Velo.Text) {
+                    onPlayNext()
+                    onDismiss()
+                }
+                SheetAction(
+                    VeloIcons.Download,
+                    if (saved) "오프라인 저장 삭제" else "오프라인 저장",
+                    if (saved) Velo.Teal else Velo.Text
+                ) {
+                    if (saved) vm.removeDownload(track.id) else vm.download(track)
+                    if (!saved) onDismiss()
+                }
+                if (track.kind != com.velomusic.app.data.TrackKind.MUSIC) {
+                    SheetAction(VeloIcons.Video, "MP4로 기기 저장", Velo.Text) {
+                        exportTo(ExportFormat.MP4)
+                        onDismiss()
+                    }
+                }
+                if (track.id.length == 11 && !track.isLocal && track.kind == com.velomusic.app.data.TrackKind.MUSIC) {
+                    SheetAction(VeloIcons.Video, "영상으로 보기", Velo.Text) {
+                        onOpenVideo(track)
+                        onDismiss()
+                    }
+                }
+                SheetAction(VeloIcons.Music, "MP3로 기기 저장", Velo.Text) {
+                    exportTo(ExportFormat.MP3)
+                    onDismiss()
+                }
+                // The queue that is playing can be kept as a playlist in one tap.
+                if (sheetContext is SheetContext.Queue || playback.queue.size > 1) {
+                    SheetAction(VeloIcons.Plus, "현재 재생 목록 저장", Velo.Text) {
+                        val name = playback.queueTitle.ifBlank { "재생목록" }
+                        vm.library.createPlaylist(
+                            if (playback.queueTitle.isBlank()) "저장한 재생목록" else "$name 저장"
+                        )
+                        val saved = vm.library.state.value.playlists.firstOrNull {
+                            it.name == (if (playback.queueTitle.isBlank()) "저장한 재생목록" else "$name 저장")
+                        }
+                        if (saved != null) {
+                            playback.queue.forEach { row -> vm.library.addToPlaylist(saved.id, row) }
+                        }
+                        onDismiss()
+                    }
+                }
+                val state = exportState
+                if (state is ExportState.Running && state.trackId == track.id) {
+                    Spacer(Modifier.height(10.dp))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Velo.Surface2)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            "${state.format.label} 저장 중 · ${(state.progress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Velo.Text
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(Velo.wash(0.12f))
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(state.progress)
+                                    .height(3.dp)
+                                    .clip(CircleShape)
+                                    .background(Velo.Accent)
+                            )
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            "Download/VeloMusic 폴더에 저장됩니다",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Velo.Muted2
+                        )
+                    }
+                }
+                // The delete action follows the list the sheet was opened from, so a
+                // playlist row never offers "재생 기록에서 삭제".
+                when (sheetContext) {
+                    is SheetContext.Playlist -> {
+                        Spacer(Modifier.height(6.dp))
+                        SheetAction(VeloIcons.Trash, "이 재생목록에서 삭제", Velo.Danger) {
+                            vm.library.removeFromPlaylist(sheetContext.playlistId, track.id)
+                            onDismiss()
+                        }
+                    }
+                    SheetContext.History -> if (inHistory) {
+                        Spacer(Modifier.height(6.dp))
+                        SheetAction(VeloIcons.Clock, "재생 기록에서 삭제", Velo.Danger) {
+                            vm.library.removeHistory(track.id)
+                        }
+                    }
+                    SheetContext.Queue -> {
+                        Spacer(Modifier.height(6.dp))
+                        SheetAction(VeloIcons.Trash, "대기열에서 삭제", Velo.Danger) {
+                            PlaybackManager.removeFromQueue(track.id)
+                            onDismiss()
+                        }
+                    }
+                    SheetContext.Shelf -> Unit
+                }
+                if (playlistsWith.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "저장된 재생목록: " + playlistsWith.joinToString(", ") { it.name },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Velo.Muted2
+                    )
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconAction(VeloIcons.Back, "뒤로", { page = 0 }, size = 18.dp, tint = Velo.Muted)
+                    Text("재생목록 선택", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+                }
+                Spacer(Modifier.height(6.dp))
+                if (library.playlists.isEmpty()) {
+                    Text(
+                        "재생목록이 없습니다. 아래에서 새로 만들어 보세요.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Velo.Muted,
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                }
+                library.playlists.forEach { playlist ->
+                    val contains = playlist.tracks.any { it.id == track.id }
+                    SheetAction(
+                        if (contains) VeloIcons.Check else VeloIcons.Queue,
+                        playlist.name,
+                        if (contains) Velo.Teal else Velo.Text
+                    ) {
+                        if (!contains) vm.library.addToPlaylist(playlist.id, track)
+                        onDismiss()
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Velo.Surface2)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        BasicTextField(
+                            value = newName,
+                            onValueChange = { newName = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Velo.Text),
+                            cursorBrush = SolidColor(Velo.Accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                if (newName.isNotBlank()) {
+                                    vm.library.createPlaylist(newName, track)
+                                    newName = ""
+                                    onDismiss()
+                                }
+                            }),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
+                        )
+                        if (newName.isEmpty()) {
+                            Text("새 재생목록 이름", style = MaterialTheme.typography.bodyLarge, color = Velo.Muted2, modifier = Modifier.padding(vertical = 12.dp))
+                        }
+                    }
+                    Text(
+                        "만들기",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (newName.isBlank()) Velo.Muted2 else Velo.Accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = newName.isNotBlank()) {
+                                vm.library.createPlaylist(newName, track)
+                                newName = ""
+                                onDismiss()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The slim notice for "this is being written into Download/VeloMusic". It keeps the
+ * progress of a long export on screen after the sheet that started it is gone, and stays
+ * out of the way on the next launch.
+ */
+@Composable
+private fun ExportBanner(modifier: Modifier = Modifier) {
+    val state by ExportCenter.state.collectAsStateWithLifecycle()
+    val hidden by ExportCenter.hidden.collectAsStateWithLifecycle()
+    if (hidden || state is ExportState.Idle) return
+    val running = state as? ExportState.Running
+    val done = state as? ExportState.Done
+    val failed = state as? ExportState.Failed
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .glass(shape = VeloShapes.Bar, fill = Velo.GlassStrong, borderAlpha = 0.16f)
+            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape).background(Velo.Accent.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(VeloIcons.Download, null, tint = Velo.AccentSoft, modifier = Modifier.size(17.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                when {
+                    running != null -> "${running.format.label} 저장 중"
+                    done != null -> "${done.format.label} 저장 완료"
+                    else -> "${failed?.format?.label ?: ""} 저장 실패"
+                },
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp),
+                color = Velo.Text,
+                maxLines = 1
+            )
+            Text(
+                when {
+                    running != null -> running.stage + " · " + (running.progress * 100).toInt() + "%"
+                    done != null -> done.path
+                    else -> failed?.message ?: ""
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = when {
+                    failed != null -> Velo.Danger
+                    done != null -> Velo.Teal
+                    else -> Velo.Muted
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (running != null) {
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(Velo.wash(0.12f))
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(running.progress)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(Velo.Accent)
+                    )
+                }
+            }
+        }
+        IconAction(VeloIcons.Close, "닫기", { ExportCenter.dismiss() }, size = 14.dp, tint = Velo.Muted2)
+    }
+}
+
+@Composable
+private fun SheetToggle(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) Velo.Accent.copy(alpha = 0.16f) else Velo.Surface2)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = if (active) Velo.Accent else Velo.Text, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (active) Velo.Accent else Velo.Text,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun SheetAction(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(Velo.Surface2),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(label, style = MaterialTheme.typography.titleMedium, color = Velo.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.weight(1f))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CreatePlaylistSheet(onCreate: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Velo.Surface,
+        dragHandle = { SheetHandle() }
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Text("새 재생목록", style = MaterialTheme.typography.titleLarge, color = Velo.Text)
+            Spacer(Modifier.height(12.dp))
+            BasicTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Velo.Text),
+                cursorBrush = SolidColor(Velo.Accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onCreate(name) }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Velo.Surface2)
+                    .padding(14.dp)
+            )
+            if (name.isBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text("이름을 입력해 주세요", style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
+            }
+            Spacer(Modifier.height(16.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (name.isBlank()) Velo.Surface3 else Velo.Text)
+                    .clickable(enabled = name.isNotBlank()) { onCreate(name) }
+                    .padding(vertical = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "만들기",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (name.isBlank()) Velo.Muted2 else Velo.Bg
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SheetHandle() {
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(Velo.Surface3))
+    }
+}
+
+
+/** Scroll position of the screen that is on top, as a 0..1 strength for the top blur. */
+object TopBlur {
+    var value by androidx.compose.runtime.mutableFloatStateOf(0f)
+}
+
+/**
+ * Draws the blurred header band. The list content is the haze source, so text that slides
+ * under the status bar melts into a soft tint instead of running into the clock.
+ */
+@Composable
+private fun TopBlurOverlay(hazeState: HazeState, strength: Float) {
+    if (strength <= 0.01f) return
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(96.dp)
+            .hazeChild(
+                state = hazeState,
+                shape = androidx.compose.ui.graphics.RectangleShape,
+                style = HazeStyle(
+                    backgroundColor = Velo.Bg,
+                    tints = listOf(HazeTint(Velo.Bg.copy(alpha = 0.72f))),
+                    blurRadius = 26.dp,
+                    noiseFactor = 0.03f
+                )
+            )
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Velo.Bg.copy(alpha = 0.55f * strength),
+                        Velo.Bg.copy(alpha = 0.18f * strength),
+                        Color.Transparent
+                    )
+                )
+            )
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Tablet shell
+// ---------------------------------------------------------------------------
+
+/**
+ * The left rail of the large-screen layout: the wordmark, five destinations, one white
+ * card marking where the app is. The capsule bar at the bottom is gone here, because the
+ * rail and the unified player bar replace it.
+ */
+@Composable
+private fun TabletRail(
+    current: Tab,
+    settingsOpen: Boolean,
+    widthDp: Float,
+    onSelect: (Tab) -> Unit,
+    onSettings: () -> Unit
+) {
+    Column(
+        Modifier
+            .width(widthDp.dp)
+            .fillMaxHeight()
+            .statusBarsPadding()
+            .padding(start = 14.dp, top = 14.dp, bottom = 14.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(
+                Brush.verticalGradient(
+                    if (Velo.isDark) {
+                        listOf(Velo.Surface, Velo.Surface2)
+                    } else {
+                        listOf(Color(0xFFFEFEFF), Color(0xFFF3EEF6), Color(0xFFFBF7F8))
+                    }
+                )
+            )
+            .border(0.8.dp, Velo.Line, RoundedCornerShape(28.dp))
+            .padding(horizontal = 12.dp, vertical = 18.dp)
+    ) {
+        Text(
+            "VELOMUSIC",
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 3.4.sp),
+            fontSize = 10.sp,
+            color = Velo.Muted,
+            modifier = Modifier.padding(start = 14.dp, bottom = 18.dp)
+        )
+
+        val items = listOf(
+            Triple(Tab.Music, VeloIcons.Home, "홈"),
+            Triple(Tab.Search, VeloIcons.Search, "검색"),
+            Triple(Tab.Library, VeloIcons.Library, "보관함"),
+            Triple(Tab.YouTube, VeloIcons.YouTube, "유튜브"),
+            Triple(Tab.Me, VeloIcons.Person, "나")
+        )
+        items.forEach { (target, icon, label) ->
+            RailItem(
+                icon = icon,
+                label = label,
+                selected = current == target,
+                onClick = { onSelect(target) }
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+        // Settings lives inside "나" now; the rail keeps one direct way in for the tablet.
+        RailItem(
+            icon = VeloIcons.Settings,
+            label = "설정",
+            selected = settingsOpen,
+            onClick = onSettings
+        )
+    }
+}
+
+@Composable
+private fun RailItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+
+            .clip(shape)
+            .background(if (selected) Velo.Surface else Color.Transparent)
+            .then(if (selected) Modifier.border(0.8.dp, Velo.Line, shape) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (selected) Velo.Text else Velo.Muted,
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(Modifier.width(13.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.titleMedium,
+            fontSize = 15.sp,
+            color = if (selected) Velo.Text else Velo.Muted,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * The one player bar of the tablet layout: what is playing, the transport, the seek bar and
+ * the two keys that open the queue and the song's menu. Tapping the rest of the bar opens
+ * the full player.
+ */
+@Composable
+private fun TabletNowPlayingBar(
+    state: com.velomusic.app.player.PlayerState,
+    onOpen: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onMore: () -> Unit,
+    onQueue: () -> Unit
+) {
+    val track = state.current ?: return
+    val context = LocalContext.current
+    val library by LibraryStore.get(context).state.collectAsStateWithLifecycle()
+    val favorite = library.isFavorite(track.id)
+    val position = rememberPlaybackPosition(state.playing, track.id, smooth = false)
+    val duration = state.durationMs.takeIf { it > 0 } ?: track.durationSec * 1000
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        val wide = maxWidth >= 560.dp
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(86.dp)
+                .magazineCard(radius = 26.dp, fill = Velo.GlassStrong)
+                .clickable(onClick = onOpen)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ArtImage(track.thumbnail, Modifier.size(58.dp), corner = 14.dp)
+            Spacer(Modifier.width(13.dp))
+            Column(Modifier.width(if (wide) 150.dp else 110.dp)) {
+                Text(
+                    track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 14.5.sp,
+                    color = Velo.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    track.artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 12.sp,
+                    color = Velo.Muted2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            if (wide) {
+                IconAction(
+                    if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline,
+                    "좋아요",
+                    onToggleFavorite,
+                    size = 19.dp,
+                    tint = if (favorite) Velo.Text else Velo.Muted
+                )
+                IconAction(VeloIcons.More, "더보기", onMore, size = 19.dp, tint = Velo.Muted)
+            }
+            Spacer(Modifier.weight(1f))
+            if (wide) {
+                IconAction(VeloIcons.Shuffle, "셔플", { PlaybackManager.toggleShuffle() }, size = 18.dp, tint = Velo.Muted)
+            }
+            IconAction(VeloIcons.Previous, "이전 곡", onPrevious, size = 23.dp, tint = Velo.Text)
+            Spacer(Modifier.width(6.dp))
+            Box(
+                Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(Velo.Text)
+                    .clickable(onClick = onPlayPause),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (state.playing) VeloIcons.Pause else VeloIcons.Play,
+                    contentDescription = if (state.playing) "일시정지" else "재생",
+                    tint = Velo.Bg,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            IconAction(VeloIcons.Next, "다음 곡", onNext, size = 23.dp, tint = Velo.Text)
+            if (wide) {
+                IconAction(VeloIcons.Repeat, "반복", { PlaybackManager.cycleRepeat() }, size = 18.dp, tint = Velo.Muted)
+            }
+            Spacer(Modifier.width(10.dp))
+            if (wide) {
+                // The bar carries no progress line: just the two times, so the blurred
+                // artwork behind it stays clean.
+                Text(
+                    formatTime(position) + " / " + formatTime(duration),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Velo.Muted2
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            IconAction(VeloIcons.Queue, "대기열", onQueue, size = 19.dp, tint = Velo.Muted)
+        }
+    }
+}

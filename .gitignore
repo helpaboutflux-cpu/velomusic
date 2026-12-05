@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+hs_err_pid*.log
+
+# signing key and passwords never leave the build machine
+signing/
+signing.properties
+*.jks
+*.keystore

@@ -1,0 +1,805 @@
+package com.velomusic.app
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.velomusic.app.data.ArtistPage
+import com.velomusic.app.data.BrowseCard
+import com.velomusic.app.data.ArtistHit
+import com.velomusic.app.data.LibraryStore
+import com.velomusic.app.data.Taste
+import com.velomusic.app.data.TasteCenter
+import com.velomusic.app.data.MusicSearch
+import com.velomusic.app.data.MusicSection
+import com.velomusic.app.data.PlaylistCard
+import com.velomusic.app.data.SearchResults
+import com.velomusic.app.data.TrackKind
+import com.velomusic.app.data.SettingsStore
+import com.velomusic.app.data.Track
+import com.velomusic.app.net.ITunes
+import com.velomusic.app.net.LyricHit
+import com.velomusic.app.net.LyricsSearch
+import com.velomusic.app.net.InnerTube
+import com.velomusic.app.net.YouTubeAuth
+import com.velomusic.app.net.YouTubeSource
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import com.velomusic.app.data.YouTubeLibrary
+import com.velomusic.app.util.DownloadService
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+sealed interface UiState<out T> {
+    data object Idle : UiState<Nothing>
+    data object Loading : UiState<Nothing>
+    data class Ready<T>(val data: T) : UiState<T>
+    data class Failed(val message: String) : UiState<Nothing>
+}
+
+enum class SearchMode { MUSIC, YOUTUBE, LYRICS }
+
+data class SearchPayload(
+    val music: List<Track> = emptyList(),
+    val youtube: SearchResults = SearchResults(),
+    /** Artists that matched the same query, shown as their own row above the songs. */
+    val artists: List<ArtistHit> = emptyList()
+)
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val context: Application = app
+    val library = LibraryStore.get(app)
+    val settings = SettingsStore.get(app)
+
+    /** Which catalogue the 음악 search uses; mirrors the setting for the search screen. */
+    val musicSearch: StateFlow<MusicSearch> = settings.musicSearch
+
+    private val _searchNotice = MutableStateFlow<String?>(null)
+    val searchNotice: StateFlow<String?> = _searchNotice.asStateFlow()
+
+    /** Watch home feed: the account's algorithm, or trending videos when signed out. */
+    private val _recommendations = MutableStateFlow<UiState<List<Track>>>(UiState.Idle)
+    val recommendations: StateFlow<UiState<List<Track>>> = _recommendations.asStateFlow()
+
+    private val _shorts = MutableStateFlow<UiState<List<Track>>>(UiState.Idle)
+    val shorts: StateFlow<UiState<List<Track>>> = _shorts.asStateFlow()
+
+    private val _importingId = MutableStateFlow<String?>(null)
+    val importingId: StateFlow<String?> = _importingId.asStateFlow()
+
+    private val _libraryNotice = MutableStateFlow<String?>(null)
+    val libraryNotice: StateFlow<String?> = _libraryNotice.asStateFlow()
+
+    private var matchJob: Job? = null
+    private var feedJob: Job? = null
+    private var recsLoadedFor: String? = null
+
+    private val _home = MutableStateFlow<UiState<List<MusicSection>>>(UiState.Loading)
+    val home: StateFlow<UiState<List<MusicSection>>> = _home.asStateFlow()
+
+    private val _charts = MutableStateFlow<UiState<List<MusicSection>>>(UiState.Loading)
+    val charts: StateFlow<UiState<List<MusicSection>>> = _charts.asStateFlow()
+
+    private val _trending = MutableStateFlow<UiState<List<Track>>>(UiState.Loading)
+    val trending: StateFlow<UiState<List<Track>>> = _trending.asStateFlow()
+
+    /** The full real chart: one hundred ranked songs from Apple's Korean chart feed. */
+    private val _top100 = MutableStateFlow<UiState<List<Track>>>(UiState.Idle)
+    val top100: StateFlow<UiState<List<Track>>> = _top100.asStateFlow()
+    private var top100Job: Job? = null
+    private var top100Loaded = false
+
+    private val _query = MutableStateFlow("")
+    val query: StateFlow<String> = _query.asStateFlow()
+
+    private val _mode = MutableStateFlow(SearchMode.MUSIC)
+    val mode: StateFlow<SearchMode> = _mode.asStateFlow()
+
+    private val _search = MutableStateFlow<UiState<SearchPayload>>(UiState.Idle)
+    val search: StateFlow<UiState<SearchPayload>> = _search.asStateFlow()
+
+    private val _lyrics = MutableStateFlow<UiState<List<LyricHit>>>(UiState.Idle)
+    val lyricsResult: StateFlow<UiState<List<LyricHit>>> = _lyrics.asStateFlow()
+    private var lyricsJob: Job? = null
+
+    private val _ytFilter = MutableStateFlow(YouTubeSource.Filter.ALL)
+    val ytFilter: StateFlow<YouTubeSource.Filter> = _ytFilter.asStateFlow()
+
+    private val _ytLibrary = MutableStateFlow<UiState<YouTubeLibrary>>(UiState.Idle)
+    val ytLibrary: StateFlow<UiState<YouTubeLibrary>> = _ytLibrary.asStateFlow()
+
+    private var ytLibraryJob: Job? = null
+    private var ytLibraryLoaded = false
+
+    /** How many YouTube playlists are still being copied into the library. */
+    private val _ytSync = MutableStateFlow(0)
+    val ytSync: StateFlow<Int> = _ytSync.asStateFlow()
+    private var ytSyncJob: Job? = null
+    private val ytSyncedAt = HashMap<String, Long>()
+
+    private var homeJob: Job? = null
+    private var chartJob: Job? = null
+    private var trendJob: Job? = null
+    private var searchJob: Job? = null
+    private var homeLoaded = false
+    private var chartsLoaded = false
+    private var trendingLoaded = false
+
+    fun loadHome(force: Boolean = false) {
+        if (homeJob?.isActive == true) return
+        if (homeLoaded && !force) return
+        homeJob = viewModelScope.launch {
+            if (force || _home.value !is UiState.Ready) _home.value = UiState.Loading
+            val fetched = runCatching { buildHome() }.getOrDefault(emptyList())
+            // The shelves are re-ordered with the listener's own taste profile before they
+            // are drawn, so the songs and playlists already loved come first.
+            val sections = Taste.orderSections(TasteCenter.profile.value, fetched)
+            homeLoaded = sections.isNotEmpty()
+            _home.value = if (sections.isEmpty()) {
+                UiState.Failed("추천 목록을 불러오지 못했습니다")
+            } else {
+                UiState.Ready(sections)
+            }
+        }
+        if (chartJob?.isActive != true && (!chartsLoaded || force)) {
+            chartJob = viewModelScope.launch {
+                if (force || _charts.value !is UiState.Ready) _charts.value = UiState.Loading
+                runCatching { InnerTube.musicCharts() }
+                    .onSuccess {
+                        chartsLoaded = true
+                        _charts.value = if (it.isEmpty()) UiState.Failed("차트를 불러오지 못했습니다") else UiState.Ready(it)
+                    }
+                    .onFailure { _charts.value = UiState.Failed(it.message ?: "네트워크 오류") }
+            }
+        }
+    }
+
+    /**
+     * The home screen without a VPN.
+     *
+     * YouTube Music's home page is the one source that refuses a Korean IP, and the
+     * screen used to be empty whenever it did. Apple's public Korean chart feeds answer
+     * from the same network, so the first rows are real songs with covers and are matched
+     * to a YouTube stream only when one is played; the Music shelves and YouTube's own
+     * trending videos are added on top when they answer. Every source is asked at the same
+     * time, so a slow or blocked one does not hold the page.
+     */
+    private suspend fun buildHome(): List<MusicSection> = coroutineScope {
+        // Every source is asked at the same time and given a short budget: a blocked
+        // endpoint must not hold the whole page, and the genre rows are fetched in
+        // parallel instead of one after another.
+        val top = async {
+            runCatching { withTimeout(8_000) { ITunes.topSongs(30) } }.getOrDefault(emptyList())
+        }
+        val mixes = async {
+            val genres = listOf(
+                51 to "K-POP 믹스",
+                14 to "팝 믹스",
+                18 to "힙합 믹스",
+                15 to "R&B 믹스",
+                17 to "댄스 믹스"
+            )
+            genres.map { (id, label) ->
+                async {
+                    label to runCatching { withTimeout(8_000) { ITunes.genreSongs(id, 15) } }
+                        .getOrDefault(emptyList())
+                }
+            }.map { it.await() }
+        }
+        val musicHome = async {
+            runCatching {
+                withTimeout(9_000) { InnerTube.musicHome(signedIn = YouTubeAuth.isSignedIn()) }
+            }.getOrDefault(emptyList())
+        }
+        val chartSongs = async {
+            runCatching { withTimeout(9_000) { InnerTube.chartPlaylistTracks() } }.getOrDefault(emptyList())
+        }
+        val trending = async {
+            runCatching { withTimeout(9_000) { YouTubeSource.trending() } }.getOrDefault(emptyList())
+        }
+
+        val out = ArrayList<MusicSection>()
+        val topSongs = top.await()
+        if (topSongs.isNotEmpty()) {
+            out.add(MusicSection("지금 인기", tracks = topSongs))
+        }
+        if (topSongs.isNotEmpty()) {
+            mixes.await().forEach { (label, tracks) ->
+                if (tracks.isNotEmpty()) out.add(MusicSection(label, tracks = tracks))
+            }
+        }
+        for (section in musicHome.await()) {
+            if (section.tracks.isEmpty() && section.cards.isEmpty()) continue
+            if (out.any { it.title == section.title }) continue
+            out.add(section)
+        }
+        // Without a VPN YouTube Music's home refuses a Korean address and the two top
+        // shelves used to be empty. They are now built from the catalogue and YouTube
+        // itself, so the home is full whether or not the music home answered.
+        val haveCards = out.flatMap { it.cards }
+        if (haveCards.size < 2) {
+            val quick = runCatching { quickPickCards() }.getOrDefault(emptyList())
+            if (quick.isNotEmpty()) out.add(0, MusicSection("빠르게 선택", cards = quick))
+        }
+        if (haveCards.size < 2) {
+            val curated = runCatching { curationCards() }.getOrDefault(emptyList())
+            if (curated.isNotEmpty()) {
+                out.add(MusicSection("큐레이션 플레이리스트", cards = curated))
+            }
+        }
+        if (topSongs.isEmpty()) {
+            val chart = chartSongs.await()
+            if (chart.isNotEmpty()) out.add(MusicSection("지금 인기", tracks = chart.take(30)))
+        }
+        val videos = trending.await()
+        if (videos.isNotEmpty() && out.size < 8) {
+            out.add(MusicSection("지금 뜨는 영상", tracks = videos.take(20)))
+        }
+        out
+    }
+
+    /**
+     * The "빠르게 선택" tiles without YouTube Music: the artists this account actually
+     * listens to, each with their catalogue cover, and the chart's own artists when the
+     * listener is new. A tile opens the artist page, so one tap is one song away.
+     */
+    private suspend fun quickPickCards(): List<BrowseCard> = coroutineScope {
+        val picks = ArrayList<BrowseCard>()
+        val profile = TasteCenter.profile.value
+        profile?.topArtists(5)?.forEach { (name, _) ->
+            if (name.length < 2 || name == "알 수 없음") return@forEach
+            val art = runCatching { ITunes.artistSongs(name, 1) }.getOrDefault(emptyList())
+                .firstOrNull()?.thumbnail
+            picks.add(
+                BrowseCard(
+                    id = "artist:$name",
+                    title = name,
+                    subtitle = "자주 듣는 아티스트",
+                    thumbnail = art,
+                    pageType = "ARTIST"
+                )
+            )
+        }
+        if (picks.size < 4) {
+            val top = runCatching { ITunes.topSongs(30) }.getOrDefault(emptyList())
+            top.groupBy { it.artist }.entries.take(6).forEach { (artist, songs) ->
+                if (picks.size >= 6) return@forEach
+                if (picks.any { it.title == artist }) return@forEach
+                picks.add(
+                    BrowseCard(
+                        id = "artist:$artist",
+                        title = artist,
+                        subtitle = songs.firstOrNull()?.album ?: "지금 인기",
+                        thumbnail = songs.firstOrNull()?.thumbnail,
+                        pageType = "ARTIST"
+                    )
+                )
+            }
+        }
+        picks.take(6)
+    }
+
+    /**
+     * The curated shelf without YouTube Music: real playlists from YouTube for the moods
+     * and genres around what this account listens to. Nothing is invented locally; a card
+     * is a playlist that exists on YouTube and opens its real track list.
+     */
+    private suspend fun curationCards(): List<BrowseCard> = coroutineScope {
+        val profile = TasteCenter.profile.value
+        val queries = LinkedHashSet<String>()
+        profile?.topArtists(2)?.forEach { (name, _) ->
+            if (name.length >= 2) queries.add("$name 플레이리스트")
+        }
+        listOf(
+            "YouTube Music K-POP 플레이리스트",
+            "YouTube Music 발라드 플레이리스트",
+            "YouTube Music 힙합 플레이리스트",
+            "YouTube Music 드라이브 플레이리스트",
+            "YouTube Music 새벽 감성 플레이리스트",
+            "YouTube Music 인디 플레이리스트"
+        ).forEach { queries.add(it) }
+
+        val cards = ArrayList<BrowseCard>()
+        val seen = HashSet<String>()
+        for (q in queries) {
+            if (cards.size >= 6) break
+            val res = runCatching { withTimeout(6_000) { YouTubeSource.search(q, YouTubeSource.Filter.PLAYLISTS) } }
+                .getOrDefault(SearchResults())
+            res.playlists.forEach { playlist ->
+                if (cards.size >= 6) return@forEach
+                val id = InnerTube.playlistIdOf(playlist.url)
+                if (id.isBlank() || !seen.add(id)) return@forEach
+                val official = playlist.title.contains("YouTube Music", true) ||
+                    playlist.uploader.orEmpty().contains("YouTube Music", true) ||
+                    id.startsWith("RD") || id.startsWith("OLAK")
+                if (!official && playlist.streamCount > 200) {
+                    // A big playlist from a real channel is still a real playlist; a tiny
+                    // personal upload is not what a curated shelf should offer.
+                } else if (!official) {
+                    return@forEach
+                }
+                cards.add(
+                    BrowseCard(
+                        id = "ytpl:" + playlist.url,
+                        title = playlist.title,
+                        subtitle = playlist.uploader ?: "YouTube 재생목록",
+                        thumbnail = playlist.thumbnail,
+                        pageType = "YT_PLAYLIST"
+                    )
+                )
+            }
+        }
+        cards
+    }
+
+    /**
+     * The TOP 100 chart, read from the same public Korean chart feed the home screen uses.
+     * It is asked for when the chart screen or the home chart row needs it, not at launch.
+     */
+    fun loadTop100(force: Boolean = false) {
+        if (top100Job?.isActive == true) return
+        if (top100Loaded && !force) return
+        top100Job = viewModelScope.launch {
+            if (force || _top100.value !is UiState.Ready) _top100.value = UiState.Loading
+            runCatching { ITunes.topSongs(100) }
+                .onSuccess { songs ->
+                    top100Loaded = songs.isNotEmpty()
+                    _top100.value = if (songs.isEmpty()) {
+                        UiState.Failed("차트를 불러오지 못했습니다")
+                    } else {
+                        UiState.Ready(songs)
+                    }
+                }
+                .onFailure { _top100.value = UiState.Failed(it.message ?: "네트워크 오류") }
+        }
+    }
+
+    fun loadTrending(force: Boolean = false) {
+        if (trendJob?.isActive == true) return
+        if (trendingLoaded && !force) return
+        trendJob = viewModelScope.launch {
+            if (force || _trending.value !is UiState.Ready) _trending.value = UiState.Loading
+            runCatching { InnerTube.trendingVideos() }
+                .onSuccess {
+                    trendingLoaded = it.isNotEmpty()
+                    _trending.value = if (it.isEmpty()) UiState.Failed("인기 영상을 불러오지 못했습니다") else UiState.Ready(it)
+                }
+                .onFailure { _trending.value = UiState.Failed(it.message ?: "네트워크 오류") }
+        }
+    }
+
+    fun setMusicSearch(method: MusicSearch) {
+        settings.setMusicSearch(method)
+        // The next search follows the new catalogue; a result already on screen stays.
+        if (_mode.value == SearchMode.MUSIC && _query.value.isNotBlank()) scheduleSearch(immediate = true)
+    }
+
+    fun dismissSearchNotice() {
+        _searchNotice.value = null
+    }
+
+    fun dismissLibraryNotice() {
+        _libraryNotice.value = null
+    }
+
+    fun setMode(mode: SearchMode) {
+        if (_mode.value == mode) return
+        _mode.value = mode
+        if (_query.value.isNotBlank()) scheduleSearch(immediate = true)
+    }
+
+    fun setYtFilter(filter: YouTubeSource.Filter) {
+        if (_ytFilter.value == filter) return
+        _ytFilter.value = filter
+        if (_mode.value == SearchMode.YOUTUBE && _query.value.isNotBlank()) scheduleSearch(immediate = true)
+    }
+
+    fun onQueryChange(value: String) {
+        _query.value = value
+        if (value.isBlank()) {
+            searchJob?.cancel()
+            _search.value = UiState.Idle
+            return
+        }
+        scheduleSearch()
+    }
+
+    fun submitSearch() {
+        if (_query.value.isBlank()) return
+        if (_mode.value == SearchMode.LYRICS) {
+            searchLyrics(_query.value)
+            return
+        }
+        scheduleSearch(immediate = true)
+    }
+
+    /** Searches the words themselves, on a line typed from memory. */
+    fun searchLyrics(query: String) {
+        val q = query.trim()
+        lyricsJob?.cancel()
+        if (q.length < 2) {
+            _lyrics.value = UiState.Idle
+            return
+        }
+        lyricsJob = viewModelScope.launch {
+            _lyrics.value = UiState.Loading
+            val hits = runCatching { withTimeout(20_000) { LyricsSearch.search(q) } }.getOrDefault(emptyList())
+            _lyrics.value = if (hits.isEmpty()) UiState.Failed("가사를 찾지 못했습니다") else UiState.Ready(hits)
+        }
+    }
+
+    private fun scheduleSearch(immediate: Boolean = false) {
+        searchJob?.cancel()
+        val q = _query.value.trim()
+        if (q.isEmpty()) {
+            _search.value = UiState.Idle
+            return
+        }
+        matchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            if (!immediate) delay(420)
+            _search.value = UiState.Loading
+            _searchNotice.value = null
+            val mode = _mode.value
+            val method = settings.musicSearch.value
+            runCatching {
+                if (mode == SearchMode.MUSIC) {
+                    // Artists are asked for in the same round as the songs, so the row
+                    // above the songs is already there when the answer arrives.
+                    val artists = runCatching {
+                        withTimeout(6_000) { ITunes.artistSearch(q, 6) }
+                    }.getOrDefault(emptyList())
+                    when (method) {
+                        MusicSearch.ITUNES_MATCH -> {
+                            val songs = ITunes.search(q)
+                            if (songs.isEmpty()) {
+                                // A catalogue with nothing for this query usually means the
+                                // song is only on YouTube; answer from there instead.
+                                SearchPayload(music = YouTubeSource.musicSearch(q), artists = artists)
+                            } else {
+                                SearchPayload(music = songs, artists = artists)
+                            }
+                        }
+                        MusicSearch.YOUTUBE_AUDIO ->
+                            SearchPayload(music = YouTubeSource.musicSearch(q), artists = artists)
+                        MusicSearch.YOUTUBE_MUSIC -> {
+                            runCatching { InnerTube.musicSearch(q) }
+                                .getOrElse { error ->
+                                    _searchNotice.value =
+                                        "유튜브 뮤직 검색이 응답하지 않아 유튜브 검색으로 대신했습니다"
+                                    YouTubeSource.musicSearch(q)
+                                }
+                                .let { SearchPayload(music = it, artists = artists) }
+                        }
+                    }
+                } else {
+                    val yt = YouTubeSource.search(q, _ytFilter.value)
+                    SearchPayload(youtube = yt)
+                }
+            }.onSuccess { payload ->
+                val empty = payload.music.isEmpty() && payload.artists.isEmpty() &&
+                    payload.youtube.videos.isEmpty() &&
+                    payload.youtube.channels.isEmpty() && payload.youtube.playlists.isEmpty()
+                _search.value = if (empty) UiState.Failed("결과가 없습니다") else UiState.Ready(payload)
+                if (mode == SearchMode.MUSIC && method == MusicSearch.ITUNES_MATCH && payload.music.isNotEmpty()) {
+                    startMatching(q, payload.music)
+                }
+            }.onFailure {
+                _search.value = UiState.Failed(it.message ?: "검색에 실패했습니다")
+            }
+        }
+    }
+
+    /**
+     * Turns catalogue rows into playable rows in the background. Each result keeps its
+     * catalogue cover and length; only the id changes to the YouTube video that has the
+     * audio. The list is updated as matches arrive, so nothing waits for the whole page.
+     */
+    private fun startMatching(query: String, songs: List<Track>) {
+        matchJob?.cancel()
+        matchJob = viewModelScope.launch {
+            val targets = songs.filter { it.needsMatch }.take(20)
+            targets.chunked(4).forEach { chunk ->
+                val results = coroutineScope {
+                    chunk.map { song -> async { song to runCatching { ITunes.match(song) }.getOrNull() } }
+                        .awaitAll()
+                }
+                val current = _search.value
+                if (query != _query.value.trim() || current !is UiState.Ready) return@launch
+                val byOldId = results.mapNotNull { (song, matched) ->
+                    matched?.let { song.id to it } ?: (song.id to song)
+                }.toMap()
+                _search.value = UiState.Ready(
+                    current.data.copy(
+                        music = current.data.music.map { row -> byOldId[row.id] ?: row }
+                    )
+                )
+            }
+        }
+    }
+
+    /** Resolves one catalogue row right before it plays, if the background matcher missed it. */
+    suspend fun resolveForPlayback(track: Track): Track =
+        if (track.needsMatch) (ITunes.match(track) ?: track.copy(match = null, id = track.id)) else track
+
+    fun retrySearch() = scheduleSearch(immediate = true)
+
+    /**
+     * The signed-in library: subscriptions, saved playlists and liked songs. Only asked
+     * for while an account is attached, and re-asked when the account changes.
+     */
+    fun loadYouTubeLibrary(force: Boolean = false) {
+        if (!YouTubeAuth.isSignedIn()) {
+            _ytLibrary.value = UiState.Idle
+            ytLibraryLoaded = false
+            return
+        }
+        if (ytLibraryJob?.isActive == true) return
+        if (ytLibraryLoaded && !force) return
+        ytLibraryJob = viewModelScope.launch {
+            if (force || _ytLibrary.value !is UiState.Ready) _ytLibrary.value = UiState.Loading
+            runCatching {
+                // The web library is read first: it answers from a Korean address without a
+                // VPN and holds every playlist of the account, including the ordinary
+                // YouTube ones that were never opened in YouTube Music.
+                val cards = InnerTube.accountPlaylists()
+                val liked = InnerTube.accountLikedSongs()
+                // The account's likes are the app's likes: one list, whichever app the
+                // heart was pressed in.
+                library.mergeFavorites(liked)
+                YouTubeLibrary(
+                    subscriptions = runCatching { InnerTube.subscriptions() }.getOrDefault(emptyList()),
+                    playlists = cards,
+                    liked = liked
+                )
+            }.onSuccess { loaded ->
+                ytLibraryLoaded = loaded.subscriptions.isNotEmpty() || loaded.playlists.isNotEmpty() || loaded.liked.isNotEmpty()
+                _ytLibrary.value = if (ytLibraryLoaded) UiState.Ready(loaded) else UiState.Failed("계정의 보관함을 불러오지 못했습니다")
+                // Every playlist of the account becomes a playlist of this app, in the
+                // background, so the library screen is the same list with or without a VPN.
+                syncAccountPlaylists(loaded.playlists, force)
+            }.onFailure {
+                _ytLibrary.value = UiState.Failed(it.message ?: "계정의 보관함을 불러오지 못했습니다")
+            }
+        }
+    }
+
+    /**
+     * Copies every playlist of the account into the local library.
+     *
+     * A sync is a read of the account and a write to this device's library only: nothing
+     * is changed on YouTube. Playlists already mirrored are refreshed in place under the
+     * same local playlist, so the grid does not fill with copies; the account's id is the
+     * key, never the name, so a hand-made playlist is never overwritten. Re-syncing the
+     * same account within [SYNC_INTERVAL_MS] is skipped unless it was asked for by hand.
+     */
+    private fun syncAccountPlaylists(cards: List<PlaylistCard>, force: Boolean) {
+        if (cards.isEmpty()) return
+        if (ytSyncJob?.isActive == true) return
+        ytSyncJob = viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val todo = cards.filter { card ->
+                val id = InnerTube.playlistIdOf(card.url)
+                id.isNotBlank() && (force || now - (ytSyncedAt[id] ?: 0L) > SYNC_INTERVAL_MS)
+            }
+            if (todo.isEmpty()) return@launch
+            _ytSync.value = todo.size
+            todo.chunked(2).forEach { chunk ->
+                coroutineScope {
+                    chunk.map { card ->
+                        async {
+                            val id = InnerTube.playlistIdOf(card.url)
+                            val tracks = runCatching { InnerTube.playlistTracks(id) }.getOrDefault(emptyList())
+                            if (tracks.isNotEmpty()) {
+                                library.syncYouTubePlaylist(id, card.title, tracks)
+                                ytSyncedAt[id] = System.currentTimeMillis()
+                            }
+                            _ytSync.update { (it - 1).coerceAtLeast(0) }
+                        }
+                    }.awaitAll()
+                }
+            }
+            _ytSync.value = 0
+        }
+    }
+
+    /** Called after signing out: the personalised rows go away with the session. */
+    fun clearYouTubeAccount() {
+        _ytLibrary.value = UiState.Idle
+        ytLibraryLoaded = false
+        _ytSync.value = 0
+        ytSyncedAt.clear()
+        homeLoaded = false
+        recsLoadedFor = null
+        _recommendations.value = UiState.Idle
+        _shorts.value = UiState.Idle
+        loadHome(force = true)
+    }
+
+    /**
+     * The YouTube tab's feed. Signed in it is the account's own home algorithm; signed out
+     * it falls back to the trending music videos. The shorts shelf is read alongside.
+     */
+    fun loadYouTubeFeed(force: Boolean = false) {
+        val signed = YouTubeAuth.isSignedIn()
+        val key = if (signed) "account" else "anon"
+        if (!force && recsLoadedFor == key) return
+        if (feedJob?.isActive == true && !force) return
+        feedJob = viewModelScope.launch {
+            recsLoadedFor = key
+            if (force || _recommendations.value !is UiState.Ready) _recommendations.value = UiState.Loading
+            val recs = runCatching {
+                if (signed) InnerTube.homeRecommendations() else emptyList()
+            }.getOrDefault(emptyList())
+            val songs = if (recs.isNotEmpty()) recs else runCatching { InnerTube.trendingVideos() }.getOrDefault(emptyList())
+            _recommendations.value =
+                if (songs.isEmpty()) UiState.Failed("추천 영상을 불러오지 못했습니다") else UiState.Ready(songs)
+
+            if (force || _shorts.value !is UiState.Ready) _shorts.value = UiState.Loading
+            val clips = runCatching { InnerTube.homeShorts() }.getOrDefault(emptyList())
+            _shorts.value =
+                if (clips.isEmpty()) UiState.Failed("쇼츠를 불러오지 못했습니다") else UiState.Ready(clips)
+        }
+    }
+
+    /**
+     * Saves one of the account's YouTube playlists into the local library, so it survives
+     * signing out and plays like any other local playlist.
+     */
+    fun importPlaylist(card: PlaylistCard) {
+        if (_importingId.value != null) return
+        _importingId.value = card.url
+        viewModelScope.launch {
+            runCatching { YouTubeSource.playlist(card.url) }
+                .onSuccess { collection ->
+                    if (collection.tracks.isEmpty()) {
+                        _libraryNotice.value = "가져올 곡이 없는 재생목록입니다"
+                    } else {
+                        val playlist = library.createPlaylist(
+                            collection.title.ifBlank { card.title.ifBlank { "유튜브 재생목록" } },
+                            collection.tracks.first()
+                        )
+                        collection.tracks.drop(1).forEach { library.addToPlaylist(playlist.id, it) }
+                        _libraryNotice.value =
+                            "'${playlist.name}' 재생목록으로 저장했습니다 · ${collection.tracks.size}곡"
+                    }
+                }
+                .onFailure { _libraryNotice.value = it.message ?: "재생목록을 가져오지 못했습니다" }
+            _importingId.value = null
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Artist page
+    // ------------------------------------------------------------------
+
+    private val _artist = MutableStateFlow<UiState<ArtistPage?>>(UiState.Idle)
+    val artist: StateFlow<UiState<ArtistPage?>> = _artist.asStateFlow()
+    private val artistCache = HashMap<String, ArtistPage>()
+    private var artistJob: Job? = null
+
+    /**
+     * The artist page's content: the catalogue's songs and albums for the name, plus the
+     * videos YouTube has for it. All three are asked at the same time and each is allowed
+     * a short budget, so a slow video search never keeps the songs off the screen.
+     */
+    fun loadArtist(name: String, force: Boolean = false) {
+        val key = name.trim()
+        if (key.isEmpty()) return
+        artistCache[key]?.let {
+            if (!force) {
+                _artist.value = UiState.Ready(it)
+                return
+            }
+        }
+        if (artistJob?.isActive == true && !force) return
+        artistJob = viewModelScope.launch {
+            _artist.value = UiState.Loading
+            val songs = async {
+                runCatching { withTimeout(9_000) { ITunes.artistSongs(key, 24) } }.getOrDefault(emptyList())
+            }
+            val albums = async {
+                runCatching { withTimeout(9_000) { ITunes.artistAlbums(key, 12) } }.getOrDefault(emptyList())
+            }
+            val videos = async {
+                runCatching {
+                    withTimeout(8_000) {
+                        YouTubeSource.search(key, YouTubeSource.Filter.ALL).videos.take(12)
+                    }
+                }.getOrDefault(emptyList())
+            }
+            // The official channel is the artist's real face: its avatar is the profile
+            // picture YouTube uses everywhere, and it is a far better portrait than the
+            // first album cover. A name that matches (or contains) the artist wins; the
+            // biggest subscriber count breaks a tie.
+            val channel = async {
+                runCatching {
+                    withTimeout(7_000) {
+                        val channels = YouTubeSource.search(key, YouTubeSource.Filter.CHANNELS).channels
+                        val norm = key.lowercase().replace(" ", "")
+                        channels.firstOrNull { c ->
+                            val n = c.name.lowercase().replace(" ", "")
+                            n == norm || n.contains(norm) || norm.contains(n)
+                        } ?: channels.maxByOrNull { it.subscribers }
+                    }
+                }.getOrNull()
+            }
+            val channelHit = channel.await()
+            val page = ArtistPage(
+                name = key,
+                avatar = channelHit?.thumbnail ?: songs.await().firstOrNull()?.thumbnail,
+                banner = channelHit?.thumbnail,
+                channelUrl = channelHit?.url,
+                subscribers = channelHit?.subscribers ?: -1L,
+                songs = songs.await(),
+                albums = albums.await(),
+                videos = videos.await()
+            )
+            artistCache[key] = page
+            _artist.value = UiState.Ready(page)
+        }
+    }
+
+    fun openArtist(name: String) = loadArtist(name)
+
+    // ------------------------------------------------------------------
+    // Library actions
+    // ------------------------------------------------------------------
+
+    /**
+     * The heart. It always changes the app's own list first; when a YouTube account is
+     * connected the same like is sent to it in the background, so a like made here is a
+     * like in the account. A failed request never takes the app's like back.
+     */
+    fun toggleFavorite(track: Track) {
+        library.toggleFavorite(track)
+        val liked = library.state.value.isFavorite(track.id)
+        if (liked || YouTubeAuth.isSignedIn()) {
+            if (YouTubeAuth.isSignedIn() && track.id.length == 11 && !track.isLocal) {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { com.velomusic.app.net.InnerTube.setLike(track.id, liked) }
+                }
+            }
+        }
+    }
+
+    fun isFavorite(trackId: String): Boolean = library.state.value.isFavorite(trackId)
+
+    fun download(track: Track) {
+        if (track.needsMatch) {
+            viewModelScope.launch {
+                val resolved = resolveForPlayback(track)
+                if (resolved.needsMatch) {
+                    _libraryNotice.value = "저장할 음원을 찾지 못했습니다"
+                } else {
+                    download(resolved)
+                }
+            }
+            return
+        }
+        val existing = library.state.value.downloads.firstOrNull { it.track.id == track.id }
+        if (existing != null && existing.status != "failed") return
+        library.addDownload(track, 0, "")
+        DownloadService.start(context, track)
+    }
+
+    fun removeDownload(trackId: String) {
+        val record = library.state.value.downloads.firstOrNull { it.track.id == trackId } ?: return
+        runCatching { java.io.File(record.path).delete() }
+        library.removeDownload(trackId)
+    }
+
+    companion object {
+        /** The account's playlists are re-read at most this often unless a refresh was asked. */
+        private const val SYNC_INTERVAL_MS = 10L * 60 * 1000
+    }
+}

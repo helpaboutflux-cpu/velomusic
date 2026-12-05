@@ -1,0 +1,341 @@
+package com.velomusic.app.data
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What the account card in the "나" tab shows. */
+data class SyncState(
+    val signedIn: Boolean = false,
+    val syncing: Boolean = false,
+    val lastAt: Long = 0L,
+    val error: String? = null,
+    /** A short line about what the last sync actually did. */
+    val message: String? = null,
+    /** How many listens the account holds, for the summary line. */
+    val remoteEvents: Int = 0
+)
+
+/**
+ * Merging two devices' libraries.
+ *
+ * Every list is merged as a union and nothing is deleted: a like made on the tablet is a
+ * like on the phone, a playlist grows with the rows the other device added, and a listen is
+ * the same listen (by its event id) even when both devices counted part of the song. The
+ * one field that is not unioned is the play time of an event, where the longer count wins.
+ * Pure, so the merge can be tested without a network or a phone.
+ */
+object SyncMerge {
+
+    fun toPayload(state: LibraryState, taste: TasteProfile?, device: String): JSONObject = JSONObject().apply {
+        put("v", 1)
+        put("savedAt", System.currentTimeMillis())
+        put("device", device)
+        put("favorites", JSONArray().apply { state.favorites.forEach { put(it.toJson()) } })
+        put("hiddenLikes", JSONArray().apply { state.hiddenLikes.forEach { put(it) } })
+        put("followedArtists", JSONArray().apply { state.followedArtists.forEach { put(it) } })
+        put("likedTimes", JSONObject().apply { state.likedTimes.forEach { (id, at) -> put(id, at) } })
+        put("playlists", JSONArray().apply { state.playlists.forEach { put(it.toJson()) } })
+        put("events", JSONArray().apply { state.playEvents.forEach { put(it.toJson()) } })
+        if (taste != null) put("taste", taste.toJson())
+    }
+
+    fun remoteEvents(payload: JSONObject?): Int =
+        payload?.optJSONArray("events")?.length() ?: 0
+
+    fun remoteTaste(payload: JSONObject?): TasteProfile? =
+        TasteProfile.fromJson(payload?.optJSONObject("taste"))
+
+    fun merge(local: LibraryState, remote: JSONObject?): LibraryState {
+        if (remote == null) return local
+
+        val remoteFavorites = tracks(remote.optJSONArray("favorites"))
+        val favorites = ArrayList<Track>(local.favorites)
+        val known = favorites.mapTo(HashSet()) { it.id }
+        remoteFavorites.forEach { track ->
+            if (track.id.isNotBlank() && track.id !in local.hiddenLikes && known.add(track.id)) {
+                favorites.add(track)
+            }
+        }
+
+        val hidden = LinkedHashSet(local.hiddenLikes)
+        remote.optJSONArray("hiddenLikes")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let { hidden.add(it) }
+        }
+
+        val playlists = mergePlaylists(local.playlists, playlists(remote.optJSONArray("playlists")))
+        val events = mergeEvents(local.playEvents, events(remote.optJSONArray("events")))
+        val likedTimes = mergeLikeTimes(local.likedTimes, remote.optJSONObject("likedTimes"))
+
+        return local.copy(
+            favorites = favorites.filterNot { it.id in hidden },
+            hiddenLikes = hidden,
+            playlists = playlists,
+            playEvents = events,
+            likedTimes = likedTimes,
+            followedArtists = mergeFollows(local.followedArtists, remote.optJSONArray("followedArtists"))
+        )
+    }
+
+    /** Followed artists are a union: following on one device follows on both. */
+    fun mergeFollows(local: List<String>, remote: JSONArray?): List<String> {
+        if (remote == null || remote.length() == 0) return local
+        val out = LinkedHashSet<String>(local)
+        for (i in 0 until remote.length()) {
+            remote.optString(i).trim().takeIf { it.isNotBlank() }?.let { out.add(it) }
+        }
+        return out.toList()
+    }
+
+    /** The earlier like time wins: it is when the listener liked it, not when we learned. */
+    fun mergeLikeTimes(local: Map<String, Long>, remote: JSONObject?): Map<String, Long> {
+        if (remote == null) return local
+        val out = HashMap<String, Long>(local)
+        val keys = remote.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val at = remote.optLong(key)
+            if (at <= 0L) continue
+            val mine = out[key]
+            out[key] = if (mine == null || mine <= 0L) at else minOf(mine, at)
+        }
+        return out
+    }
+
+    /**
+     * A playlist on both devices becomes one playlist: its rows are unioned in local order
+     * first, and the name of the copy that changed last wins. A locally created playlist is
+     * never taken over by a remote one with the same name; only the id is the key.
+     */
+    fun mergePlaylists(local: List<Playlist>, remote: List<Playlist>): List<Playlist> {
+        if (remote.isEmpty()) return local
+        val byId = LinkedHashMap<String, Playlist>()
+        local.forEach { byId[it.id] = it }
+        remote.forEach { other ->
+            if (other.id.isBlank()) return@forEach
+            val mine = byId[other.id]
+            byId[other.id] = if (mine == null) other else {
+                val rows = ArrayList<Track>(mine.tracks)
+                val seen = rows.mapTo(HashSet()) { it.id }
+                other.tracks.forEach { if (it.id.isNotBlank() && seen.add(it.id)) rows.add(it) }
+                val newer = if (other.updatedAt > mine.updatedAt) other else mine
+                mine.copy(
+                    name = newer.name,
+                    tracks = rows,
+                    createdAt = minOf(mine.createdAt, other.createdAt),
+                    sourceId = mine.sourceId ?: other.sourceId,
+                    updatedAt = maxOf(mine.updatedAt, other.updatedAt)
+                )
+            }
+        }
+        return byId.values.toList()
+    }
+
+    /**
+     * One listen is one event: the copies share an id, so a song counted on both devices
+     * is not double-counted. The longer play time wins and a completion on either side
+     * stays a completion.
+     */
+    fun mergeEvents(local: List<PlayEvent>, remote: List<PlayEvent>): List<PlayEvent> {
+        if (remote.isEmpty()) return local
+        val byId = LinkedHashMap<String, PlayEvent>()
+        local.forEach { byId[it.id] = it }
+        remote.forEach { other ->
+            if (other.id.isBlank()) return@forEach
+            val mine = byId[other.id]
+            byId[other.id] = if (mine == null) other else {
+                val keep = if (other.listenedMs > mine.listenedMs) other else mine
+                keep.copy(
+                    durationMs = maxOf(mine.durationMs, other.durationMs),
+                    completed = mine.completed || other.completed,
+                    skipped = (mine.skipped || other.skipped) && !(mine.completed || other.completed),
+                    thumbnail = keep.thumbnail ?: mine.thumbnail ?: other.thumbnail,
+                    album = keep.album ?: mine.album ?: other.album,
+                    source = if (keep.source == ListenSource.Other.key) {
+                        if (mine.source != ListenSource.Other.key) mine.source else other.source
+                    } else keep.source
+                )
+            }
+        }
+        return byId.values
+            .sortedByDescending { it.startedAt }
+            .take(LibraryStore.MAX_EVENTS)
+    }
+
+    private fun tracks(arr: JSONArray?): List<Track> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<Track>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(Track.fromJson(it)) }
+        return out
+    }
+
+    private fun playlists(arr: JSONArray?): List<Playlist> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<Playlist>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(Playlist.fromJson(it)) }
+        return out
+    }
+
+    private fun events(arr: JSONArray?): List<PlayEvent> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<PlayEvent>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(PlayEvent.fromJson(it)) }
+        return out
+    }
+}
+
+/**
+ * The taste profile the app actually uses: computed from this device's listens, merged with
+ * whatever the account carries, and refreshed when the library changes. Radio and the home
+ * shelves read [profile] instead of recomputing on every recomposition.
+ */
+object TasteCenter {
+    private val _profile = MutableStateFlow<TasteProfile?>(null)
+    val profile: StateFlow<TasteProfile?> = _profile.asStateFlow()
+
+    private var job: Job? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    fun observe(store: LibraryStore) {
+        job?.cancel()
+        job = scope.launch {
+            store.state.collect { state ->
+                _profile.value = Taste.compute(state.playEvents)
+            }
+        }
+    }
+
+    fun refresh(events: List<PlayEvent>) {
+        _profile.value = Taste.compute(events)
+    }
+
+    fun mergeRemote(remote: TasteProfile?) {
+        if (remote == null || remote.isEmpty) return
+        val local = _profile.value
+        _profile.value = if (local == null || local.isEmpty) remote else Taste.merge(local, remote)
+    }
+}
+
+/**
+ * Keeps the library in step with the LK account.
+ *
+ * One JSON document per account holds the likes, the playlists, every listen and the taste
+ * profile. The device writes it four seconds after a change (and never more than once a
+ * minute for a burst of ticks), reads the account's copy first, unions the two, applies the
+ * result locally and writes it back. The merge is [SyncMerge], so nothing that either
+ * device knows is lost.
+ */
+object VeloSync {
+
+    private const val DEBOUNCE_MS = 4_000L
+    private const val MIN_INTERVAL_MS = 45_000L
+
+    private val _state = MutableStateFlow(SyncState())
+    val state: StateFlow<SyncState> = _state.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scheduled: Job? = null
+    private var watching: Job? = null
+    private var lastAt = 0L
+    private var applying = false
+    private var store: LibraryStore? = null
+    private var deviceName: String = "Android"
+
+    fun start(context: Context) {
+        LkAuth.init(context)
+        val lib = LibraryStore.get(context)
+        store = lib
+        deviceName = runCatching { android.os.Build.MODEL }.getOrDefault("Android")
+        _state.value = _state.value.copy(signedIn = LkAuth.isSignedIn, lastAt = lastAt)
+        if (watching == null) {
+            watching = scope.launch {
+                lib.state.collect { if (!applying && LkAuth.isSignedIn) schedule() }
+            }
+        }
+        TasteCenter.observe(lib)
+        if (LkAuth.isSignedIn) syncNow()
+    }
+
+    /** Called after a successful sign-in. */
+    fun onSignedIn() {
+        _state.value = _state.value.copy(signedIn = true, error = null)
+        syncNow()
+    }
+
+    fun signOut() {
+        LkAuth.signOut()
+        scheduled?.cancel()
+        _state.value = SyncState(signedIn = false, lastAt = lastAt)
+    }
+
+    /** A manual "지금 동기화" from the account card. */
+    fun syncNow() {
+        val lib = store ?: return
+        if (!LkAuth.isSignedIn) {
+            _state.value = _state.value.copy(signedIn = false)
+            return
+        }
+        if (_state.value.syncing) return
+        _state.value = _state.value.copy(syncing = true, error = null)
+        scope.launch {
+            runCatching { syncOnce(lib) }
+                .onSuccess { count ->
+                    lastAt = System.currentTimeMillis()
+                    _state.value = _state.value.copy(
+                        signedIn = true,
+                        syncing = false,
+                        lastAt = lastAt,
+                        error = null,
+                        remoteEvents = count,
+                        message = "기록 ${count}건이 계정과 맞춰졌습니다"
+                    )
+                }
+                .onFailure { err ->
+                    _state.value = _state.value.copy(
+                        syncing = false,
+                        error = err.message ?: "동기화하지 못했습니다",
+                        lastAt = lastAt
+                    )
+                }
+        }
+    }
+
+    private suspend fun syncOnce(lib: LibraryStore): Int {
+        val remote = LkAuth.fetchState()
+        val remoteTaste = SyncMerge.remoteTaste(remote)
+        val merged = SyncMerge.merge(lib.state.value, remote)
+        val before = lib.state.value
+        if (merged != before) {
+            applying = true
+            try {
+                lib.replaceAll(merged)
+            } finally {
+                applying = false
+            }
+        }
+        TasteCenter.refresh(merged.playEvents)
+        TasteCenter.mergeRemote(remoteTaste)
+        val payload = SyncMerge.toPayload(merged, TasteCenter.profile.value, deviceName)
+        LkAuth.putState(payload)
+        return merged.playEvents.size
+    }
+
+    private fun schedule() {
+        scheduled?.cancel()
+        scheduled = scope.launch {
+            delay(DEBOUNCE_MS)
+            val wait = MIN_INTERVAL_MS - (System.currentTimeMillis() - lastAt)
+            if (wait > 0) delay(wait)
+            syncNow()
+        }
+    }
+}

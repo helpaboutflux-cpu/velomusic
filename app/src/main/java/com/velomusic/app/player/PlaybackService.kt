@@ -1,0 +1,206 @@
+package com.velomusic.app.player
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Bundle
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionCommands
+import com.velomusic.app.MainActivity
+import com.velomusic.app.R
+import com.velomusic.app.data.LibraryStore
+import com.velomusic.app.data.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+/**
+ * Foreground media session: keeps audio playing with the screen off, drives the lock
+ * screen / notification controls and the headset buttons.
+ *
+ * The session also publishes one custom button - the heart - next to the transport keys
+ * in the media notification, which is the slot the Android 13 media panel and Samsung's
+ * now bar draw. It mirrors the app's liked songs and writes back to the same store, so a
+ * tap in the notification and a tap in the player are the same action.
+ */
+@UnstableApi
+class PlaybackService : MediaSessionService() {
+
+    private var player: ExoPlayer? = null
+    private var session: MediaSession? = null
+    private var libraryJob: Job? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** The heart's command as the notification sends it. */
+    companion object {
+        const val ACTION_TOGGLE_FAVORITE = "com.velomusic.app.TOGGLE_FAVORITE"
+
+        /** Exposed for the unit test that checks the command's shape. */
+        fun favoriteCommand(): SessionCommand = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(30_000, 120_000, 1_500, 3_000)
+            .build()
+
+        val exo = ExoPlayer.Builder(this)
+            // Video items that YouTube only serves as a picture stream plus a sound stream
+            // are joined here; every other item is prepared exactly as before.
+            .setMediaSourceFactory(VeloMediaSourceFactory(this))
+            .setLoadControl(loadControl)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .setUsage(C.USAGE_MEDIA)
+                    .build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+
+        player = exo
+
+        val notification = DefaultMediaNotificationProvider.Builder(this).build().apply {
+            setSmallIcon(R.drawable.ic_stat_velo)
+        }
+        setMediaNotificationProvider(notification)
+
+        val sessionActivity = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val mediaSession = MediaSession.Builder(this, exo)
+            .setSessionActivity(sessionActivity)
+            .setCallback(object : MediaSession.Callback {
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): MediaSession.ConnectionResult =
+                    MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailablePlayerCommands(
+                            MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                                .add(Player.COMMAND_SET_MEDIA_ITEM)
+                                .add(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                                .build()
+                        )
+                        .setAvailableSessionCommands(
+                            MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                                .buildUpon()
+                                .add(favoriteCommand())
+                                .build()
+                        )
+                        .build()
+
+                override fun onCustomCommand(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle
+                ): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.SessionResult> {
+                    if (customCommand.customAction == ACTION_TOGGLE_FAVORITE) {
+                        toggleFavorite()
+                        return com.google.common.util.concurrent.Futures.immediateFuture(
+                            androidx.media3.session.SessionResult(
+                                androidx.media3.session.SessionResult.RESULT_SUCCESS
+                            )
+                        )
+                    }
+                    return super.onCustomCommand(session, controller, customCommand, args)
+                }
+            })
+            .build()
+
+        session = mediaSession
+        PlaybackManager.attach(this, exo, mediaSession)
+        refreshFavoriteButton()
+
+        exo.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                refreshFavoriteButton()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                refreshFavoriteButton()
+            }
+        })
+
+        // A like made anywhere else (the player, the shelf, the sheet) redraws the heart on
+        // the notification at the same moment.
+        libraryJob = scope.launch {
+            LibraryStore.get(this@PlaybackService).state.collectLatest { refreshFavoriteButton() }
+        }
+    }
+
+    /** The song the session is on, from the app's own state (it carries the artist etc.). */
+    private fun currentTrack(): Track? = PlaybackManager.state.value.current
+
+    private fun isFavorite(): Boolean {
+        val track = currentTrack() ?: return false
+        return runCatching { LibraryStore.get(this).state.value.isFavorite(track.id) }.getOrDefault(false)
+    }
+
+    private fun toggleFavorite() {
+        val track = currentTrack() ?: return
+        runCatching { LibraryStore.get(this).toggleFavorite(track) }
+        refreshFavoriteButton()
+    }
+
+    /** Rewrites the one custom button so its icon matches the current song's like state. */
+    private fun refreshFavoriteButton() {
+        val s = session ?: return
+        val track = currentTrack()
+        val liked = isFavorite()
+        val button = CommandButton.Builder()
+            .setDisplayName(if (liked) "좋아요 취소" else "좋아요")
+            .setIconResId(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
+            .setSessionCommand(favoriteCommand())
+            .setEnabled(track != null)
+            .build()
+        runCatching { s.setCustomLayout(listOf(button)) }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val p = player
+        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) {
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        libraryJob?.cancel()
+        scope.cancel()
+        PlaybackManager.detach()
+        session?.run {
+            player.release()
+            release()
+        }
+        session = null
+        player = null
+        super.onDestroy()
+    }
+}

@@ -1,0 +1,47 @@
+package com.velomusic.app.ui
+
+/** Where the app currently is. Simple state navigation, no navigation library. */
+sealed interface Route {
+    data object Music : Route
+    data object YouTube : Route
+    data object Search : Route
+    data object Library : Route
+
+    /** The one settings screen the whole app shares. */
+    data object Settings : Route
+
+    data class MusicBrowse(
+        val id: String,
+        val title: String,
+        val subtitle: String,
+        val thumbnail: String?
+    ) : Route
+
+    data class YtPlaylist(val url: String) : Route
+    data class YtChannel(val url: String, val name: String) : Route
+    data class LocalPlaylist(val id: String) : Route
+
+    /** Every channel the account subscribes to. */
+    data object Subscriptions : Route
+
+    /** Real listening numbers, built from what was actually played. */
+    data object Stats : Route
+
+    /** The story-style playback of those numbers. */
+    data object Recap : Route
+
+    /** The whole real TOP 100 chart, all hundred rows. */
+    data object Top100 : Route
+
+    /** The artist shelf: followed artists and the ones listened to most. */
+    data object Artists : Route
+
+    /** The full list behind a home row: "quick" or "curated". */
+    data class BrowseList(val which: String) : Route
+
+    /** Full screen Google sign-in for YouTube (no popup, its own route). */
+    data object YoutubeLogin : Route
+
+    /** An artist, opened from the player, a song row or a search result. */
+    data class Artist(val name: String) : Route
+}

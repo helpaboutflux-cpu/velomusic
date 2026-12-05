@@ -1,0 +1,142 @@
+import java.io.File
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val localSigning = Properties().apply {
+    val f = rootProject.file("signing.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val keystorePath = System.getenv("KEYSTORE_PATH") ?: localSigning.getProperty("storeFile")
+val keystoreFile = keystorePath?.let { path ->
+    val candidate = File(path)
+    if (candidate.isAbsolute) candidate else rootProject.file(path)
+}
+val hasKeystore = keystoreFile?.exists() == true
+
+android {
+    namespace = "com.velomusic.app"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.velomusic.app"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 15
+        versionName = "1.6.1"
+    }
+
+    signingConfigs {
+        create("release") {
+            if (hasKeystore) {
+                storeFile = keystoreFile
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                    ?: localSigning.getProperty("storePassword") ?: "velomusic"
+                keyAlias = System.getenv("KEY_ALIAS")
+                    ?: localSigning.getProperty("keyAlias") ?: "velomusic"
+                keyPassword = System.getenv("KEY_PASSWORD")
+                    ?: localSigning.getProperty("keyPassword") ?: "velomusic"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = if (hasKeystore) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+        }
+        debug {
+            applicationIdSuffix = ".debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // The build sandbox leaves user.home as "?" and mounts /tmp on 128MB, which
+            // Robolectric's jar cache cannot work with; keep both inside the build dir.
+            val scratch = layout.buildDirectory.dir("test-scratch").get().asFile
+            it.doFirst {
+                scratch.mkdirs()
+                scratch.resolve("home").mkdirs()
+                scratch.resolve("tmp").mkdirs()
+            }
+            it.systemProperty("user.home", System.getenv("HOME") ?: scratch.resolve("home").absolutePath)
+            it.systemProperty("java.io.tmpdir", scratch.resolve("tmp").absolutePath)
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/*.kotlin_module"
+            )
+        }
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+
+    implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-session:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
+
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("androidx.palette:palette-ktx:1.0.0")
+    // Real backdrop blur for the floating glass bars (API 31+; older versions get the scrim).
+    implementation("dev.chrisbanes.haze:haze:1.1.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+
+    // A pure Java port of the LAME MP3 encoder, used only when a song or a video is
+    // saved into Download/VeloMusic as a real .mp3 (no native binary, no extra download).
+    implementation("de.sciss:jump3r:1.0.5")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    testImplementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+}

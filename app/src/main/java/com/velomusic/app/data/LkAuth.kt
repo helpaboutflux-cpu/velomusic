@@ -1,0 +1,411 @@
+package com.velomusic.app.data
+
+import android.content.Context
+import com.velomusic.app.net.Http
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * The listener's LK account, the one every Lemon soft page shares.
+ *
+ * VeloMusic talks to the same `soft-hub` Supabase project as the web apps: the same e-mail
+ * and password (or the same six-digit code the LK sign-in mail carries), the same session,
+ * and the same per-user store (`user_sync_data`, one row per key). Nothing here is a new
+ * account system; it is the existing LK ID, used from the phone.
+ *
+ * The session is kept in [SecurePrefs] under a key of the Android keystore, so the refresh
+ * token on disk is useless without this app on this device.
+ */
+object LkAuth {
+
+    /** The public project settings of LK ID (`lemon-cloud-config.js`). */
+    const val PROJECT_URL = "https://dgqagaiaykmrmmyxqtol.supabase.co"
+    const val ANON_KEY = "sb_publishable_RJ0U_IQwByuK-3Sqa9j0uQ_l_7AmZEY"
+
+    /** The row VeloMusic keeps in `user_sync_data`. */
+    const val STATE_KEY = "velomusic:v1"
+
+    /** The LK account page: Google, email + password and the six-digit code, all in one. */
+    const val WEB_LOGIN_PAGE =
+        "https://helpaboutflux-cpu.github.io/cream-ai-hub-android/auth.html"
+
+    private const val PREF_SESSION = "lk_session"
+    private const val REFRESH_MARGIN_MS = 90_000L
+
+    data class Session(
+        val accessToken: String,
+        val refreshToken: String,
+        val expiresAt: Long,
+        val userId: String,
+        val email: String,
+        val name: String = ""
+    ) {
+        fun isFresh(now: Long = System.currentTimeMillis()): Boolean =
+            accessToken.isNotBlank() && (expiresAt <= 0L || now < expiresAt - REFRESH_MARGIN_MS)
+
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("access_token", accessToken)
+            put("refresh_token", refreshToken)
+            put("expires_at", expiresAt)
+            put("user_id", userId)
+            put("email", email)
+            put("name", name)
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject?): Session? {
+                if (o == null) return null
+                val token = o.optString("access_token")
+                if (token.isBlank()) return null
+                return Session(
+                    accessToken = token,
+                    refreshToken = o.optString("refresh_token"),
+                    expiresAt = o.optLong("expires_at"),
+                    userId = o.optString("user_id"),
+                    email = o.optString("email"),
+                    name = o.optString("name")
+                )
+            }
+        }
+    }
+
+    private val _session = MutableStateFlow<Session?>(null)
+    val session: StateFlow<Session?> = _session.asStateFlow()
+
+    private var appContext: Context? = null
+    private val refreshing = AtomicBoolean(false)
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        if (_session.value != null) return
+        val raw = SecurePrefs.get(context, PREF_SESSION) ?: return
+        _session.value = runCatching { Session.fromJson(JSONObject(raw)) }.getOrNull()
+    }
+
+    val isSignedIn: Boolean get() = _session.value != null
+    val email: String get() = _session.value?.email.orEmpty()
+    val name: String get() = _session.value?.name.orEmpty().ifBlank { email.substringBefore('@') }
+    val userId: String get() = _session.value?.userId.orEmpty()
+
+    private fun store(session: Session?) {
+        _session.value = session
+        val ctx = appContext ?: return
+        if (session == null) SecurePrefs.remove(ctx, PREF_SESSION)
+        else SecurePrefs.put(ctx, PREF_SESSION, session.toJson().toString())
+    }
+
+    // ------------------------------------------------------------------
+    // Sign-in
+    // ------------------------------------------------------------------
+
+    /** Asks Supabase for the six-digit code mail. Existing accounts only, unless asked. */
+    suspend fun sendCode(email: String, createUser: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
+        val mail = email.trim()
+        if (mail.isEmpty() || !mail.contains('@')) {
+            return@withContext Result.failure(IllegalArgumentException("이메일을 확인해 주세요"))
+        }
+        runCatching {
+            val body = JSONObject()
+                .put("email", mail)
+                .put("create_user", createUser)
+            val resp = Http.postJson(
+                "$PROJECT_URL/auth/v1/otp",
+                body.toString(),
+                mapOf("apikey" to ANON_KEY)
+            )
+            resp.use {
+                val text = it.body?.string().orEmpty()
+                if (!it.isSuccessful) {
+                    // A project that does not let the code sign-up create accounts answers
+                    // 422 `otp_disabled`. That is not a network failure: it says this
+                    // address is not an LK ID yet, and the screen offers to create one.
+                    if (it.code == 422 && text.contains("otp_disabled", true)) {
+                        throw NotRegistered(
+                            "이 이메일은 아직 LK ID에 가입되어 있지 않습니다.\n" +
+                                "계정을 만들거나 비밀번호·LK 웹 로그인을 이용해 주세요."
+                        )
+                    }
+                    throw IllegalStateException(messageOf(text, it.code))
+                }
+            }
+        }
+    }
+
+    /** The address has no LK ID: the screen may offer to create one. */
+    class NotRegistered(message: String) : IllegalStateException(message)
+
+    /**
+     * Adopts a session that was won in the web sign-in (Google OAuth inside the WebView).
+     * The tokens come from the redirect fragment; the account itself is read from
+     * `/auth/v1/user` with that access token, so the row written here is the same row the
+     * LK web pages write.
+     */
+    suspend fun adoptWebSession(
+        accessToken: String,
+        refreshToken: String,
+        expiresInSeconds: Long
+    ): Result<Session> = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("로그인 응답에 토큰이 없습니다"))
+        }
+        runCatching {
+            val user = runCatching {
+                Http.get(
+                    "$PROJECT_URL/auth/v1/user",
+                    mapOf(
+                        "apikey" to ANON_KEY,
+                        "Authorization" to "Bearer $accessToken",
+                        "Accept" to "application/json"
+                    )
+                ).use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) null else JSONObject(text)
+                }
+            }.getOrNull()
+            val meta = user?.optJSONObject("user_metadata")
+            val mail = user?.optString("email").orEmpty()
+            Session(
+                accessToken = accessToken,
+                refreshToken = refreshToken,
+                expiresAt = System.currentTimeMillis() +
+                    (if (expiresInSeconds > 0) expiresInSeconds else 3600L) * 1000L,
+                userId = user?.optString("id").orEmpty(),
+                email = mail,
+                name = meta?.optString("full_name").orEmpty()
+                    .ifBlank { meta?.optString("name").orEmpty() }
+                    .ifBlank { mail.substringBefore('@') }
+            )
+        }.map { session ->
+            store(session)
+            session
+        }
+    }
+
+    /** Verifies the mailed code and keeps the session it returns. */
+    suspend fun verifyCode(email: String, code: String): Result<Session> = withContext(Dispatchers.IO) {
+        val mail = email.trim()
+        val token = code.filter { it.isDigit() }.take(8)
+        if (token.length < 6) {
+            return@withContext Result.failure(IllegalArgumentException("인증 코드 6자리를 입력해 주세요"))
+        }
+        runCatching {
+            val body = JSONObject()
+                .put("type", "email")
+                .put("email", mail)
+                .put("token", token)
+            val json = post("$PROJECT_URL/auth/v1/verify", body)
+            readSession(json) ?: throw IllegalStateException("로그인 응답에 세션이 없습니다")
+        }.map { session ->
+            store(session)
+            session
+        }
+    }
+
+    /** E-mail + password, the same grant the LK sign-in form uses. */
+    suspend fun signIn(email: String, password: String): Result<Session> = withContext(Dispatchers.IO) {
+        val mail = email.trim()
+        if (mail.isEmpty() || password.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("이메일과 비밀번호를 입력해 주세요"))
+        }
+        runCatching {
+            val body = JSONObject().put("email", mail).put("password", password)
+            val json = post("$PROJECT_URL/auth/v1/token?grant_type=password", body)
+            readSession(json) ?: throw IllegalStateException("로그인하지 못했습니다")
+        }.map { session ->
+            store(session)
+            session
+        }
+    }
+
+    fun signOut() {
+        val ctx = appContext
+        val session = _session.value
+        if (session != null && ctx != null) {
+            Thread {
+                // Best effort: the device stops using the session either way.
+                runCatching {
+                    Http.postJson(
+                        "$PROJECT_URL/auth/v1/logout",
+                        "{}",
+                        mapOf(
+                            "apikey" to ANON_KEY,
+                            "Authorization" to "Bearer ${session.accessToken}"
+                        )
+                    ).close()
+                }
+            }.apply { isDaemon = true }.start()
+        }
+        store(null)
+    }
+
+    // ------------------------------------------------------------------
+    // REST
+    // ------------------------------------------------------------------
+
+    /** A fresh access token, refreshing it when the stored one is about to expire. */
+    suspend fun token(): String? = withContext(Dispatchers.IO) {
+        val current = _session.value ?: return@withContext null
+        if (current.isFresh()) return@withContext current.accessToken
+        if (!refreshing.compareAndSet(false, true)) {
+            // Another coroutine is already refreshing: wait for it instead of racing.
+            repeat(20) {
+                kotlinx.coroutines.delay(150)
+                val now = _session.value
+                if (now != null && now.isFresh()) return@withContext now.accessToken
+                if (now == null) return@withContext null
+            }
+            return@withContext _session.value?.accessToken
+        }
+        try {
+            if (current.refreshToken.isBlank()) {
+                store(null)
+                return@withContext null
+            }
+            val body = JSONObject().put("refresh_token", current.refreshToken)
+            val json = runCatching {
+                post("$PROJECT_URL/auth/v1/token?grant_type=refresh_token", body)
+            }.getOrNull()
+            val refreshed = readSession(json)
+            if (refreshed == null) {
+                store(null)
+                null
+            } else {
+                store(refreshed)
+                refreshed.accessToken
+            }
+        } finally {
+            refreshing.set(false)
+        }
+    }
+
+    /** The stored payload of this account, or null when there is none yet. */
+    suspend fun fetchState(): JSONObject? = withContext(Dispatchers.IO) {
+        val session = _session.value ?: return@withContext null
+        val token = token() ?: return@withContext null
+        runCatching {
+            val url = "$PROJECT_URL/rest/v1/user_sync_data" +
+                "?select=value,updated_at&key=eq." + STATE_KEY
+            Http.get(
+                url,
+                mapOf(
+                    "apikey" to ANON_KEY,
+                    "Authorization" to "Bearer $token",
+                    "Accept" to "application/json"
+                )
+            ).use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(messageOf(text, resp.code))
+                }
+                val arr = JSONArray(text)
+                val row = arr.optJSONObject(0) ?: return@use null
+                val value = row.optJSONObject("value") ?: return@use null
+                value.also { it.put("_remoteUpdatedAt", row.optString("updated_at")) }
+            }
+        }.getOrNull()
+    }
+
+    /** Writes the merged payload as this account's one row. */
+    suspend fun putState(payload: JSONObject): Boolean = withContext(Dispatchers.IO) {
+        val session = _session.value ?: return@withContext false
+        val token = token() ?: return@withContext false
+        runCatching {
+            val value = JSONObject(payload.toString())
+            value.remove("_remoteUpdatedAt")
+            val row = JSONObject()
+                .put("user_id", session.userId)
+                .put("key", STATE_KEY)
+                .put("value", value)
+            val body = JSONArray().put(row)
+            Http.postJson(
+                "$PROJECT_URL/rest/v1/user_sync_data?on_conflict=user_id,key",
+                body.toString(),
+                mapOf(
+                    "apikey" to ANON_KEY,
+                    "Authorization" to "Bearer $token",
+                    "Prefer" to "resolution=merge-duplicates,return=minimal"
+                )
+            ).use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(messageOf(resp.body?.string().orEmpty(), resp.code))
+                }
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+
+    private fun post(url: String, body: JSONObject): JSONObject {
+        Http.postJson(
+            url,
+            body.toString(),
+            mapOf("apikey" to ANON_KEY, "Content-Type" to "application/json")
+        ).use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IllegalStateException(messageOf(text, resp.code))
+            return runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+        }
+    }
+
+    private fun readSession(json: JSONObject?): Session? {
+        json ?: return null
+        val access = json.optString("access_token")
+        if (access.isBlank()) return null
+        val user = json.optJSONObject("user")
+        val meta = user?.optJSONObject("user_metadata")
+        val expiresIn = json.optLong("expires_in", 3600L)
+        val email = user?.optString("email").orEmpty()
+        return Session(
+            accessToken = access,
+            refreshToken = json.optString("refresh_token"),
+            expiresAt = System.currentTimeMillis() + expiresIn * 1000L,
+            userId = user?.optString("id").orEmpty(),
+            email = email,
+            name = meta?.optString("full_name").orEmpty()
+                .ifBlank { meta?.optString("name").orEmpty() }
+                .ifBlank { email.substringBefore('@') }
+        )
+    }
+
+    /** The message Supabase sent, or a short Korean line when it sent none. */
+    private fun messageOf(text: String, code: Int): String {
+        val parsed = runCatching { JSONObject(text) }.getOrNull()
+        val raw = parsed?.optString("msg").orEmpty()
+            .ifBlank { parsed?.optString("error_description").orEmpty() }
+            .ifBlank { parsed?.optString("message").orEmpty() }
+            .ifBlank { parsed?.optString("error").orEmpty() }
+        return when {
+            raw.isNotBlank() -> when {
+                raw.contains("Invalid login", true) -> "이메일 또는 비밀번호가 맞지 않습니다"
+                raw.contains("Email not confirmed", true) -> "이메일 인증이 필요합니다"
+                raw.contains("Signups not allowed", true) || raw.contains("otp_disabled", true) ->
+                    "이 이메일은 아직 LK ID에 가입되어 있지 않습니다"
+                raw.contains("For security purposes", true) || raw.contains("rate limit", true) ||
+                    raw.contains("over_email_send_rate_limit", true) ->
+                    "메일 전송이 잠시 제한되었습니다. 몇 분 뒤 다시 시도해 주세요"
+                raw.contains("Email address", true) && raw.contains("invalid", true) ->
+                    "이메일 주소 형식이 올바르지 않습니다"
+                raw.contains("Token has expired", true) || raw.contains("expired", true) ->
+                    "코드가 만료되었습니다. 다시 받아 주세요"
+                raw.contains("Invalid OTP", true) || raw.contains("invalid", true) ->
+                    "인증 코드가 맞지 않습니다"
+                else -> raw
+            }
+            code == 400 -> "요청을 처리하지 못했습니다 (400)"
+            code == 401 -> "로그인이 필요합니다"
+            code == 403 -> "권한이 없습니다"
+            code == 422 -> "메일을 보내지 못했습니다. 비밀번호나 LK 웹 로그인을 이용해 주세요"
+            code == 429 -> "메일 전송이 잠시 제한되었습니다. 몇 분 뒤 다시 시도해 주세요"
+            else -> "네트워크 오류 ($code)"
+        }
+    }
+}
