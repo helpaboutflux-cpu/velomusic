@@ -157,7 +157,7 @@
     liked: (el) => window.Views.liked(el),
     recent: (el) => window.Views.recent(el),
     video: (el, p) => window.Views.video(el, p.id),
-    channel: (el, p) => window.Views.channel(el, p.name || p.q || ''),
+    channel: (el, p) => window.Views.channel(el, p.name || p.q || '', p.url || ''),
     ytmore: (el, p) => window.Views.ytMore(el, p.q || ''),
   });
 
@@ -368,7 +368,7 @@
       }
       case 'yt-tab': App.go(`#/youtube?tab=${a.dataset.tab}`); return;
       case 'yt-more': App.go(`#/ytmore?q=${encodeURIComponent(a.dataset.name || '')}`); return;
-      case 'channel': App.go('#/channel/' + encodeURIComponent(a.dataset.name || '')); return;
+      case 'channel': App.go('#/channel/' + encodeURIComponent(a.dataset.name || '') + (a.dataset.url ? '?url=' + encodeURIComponent(a.dataset.url) : '')); return;
       case 'add-channel': UI.textPrompt('채널 추가', '', async (name) => {
         U.toast('채널을 찾는 중…');
         const raw = await API.piped.searchRaw(name, 'channels');
