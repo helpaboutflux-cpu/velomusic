@@ -4,20 +4,17 @@
   const Views = window.Views = window.Views || {};
 
   const chartCache = { at: 0, list: [] };
-  function chartLabel() {
-    const st = API.chartStore;
-    return st === 'jp' ? 'Apple Music 일본 차트' : st === 'us' ? 'Apple Music 미국 차트' : 'Apple Music 한국 차트';
-  }
+  function chartLabel() { return API.chartLabel ? API.chartLabel() : '한국 TOP 100'; }
 
   async function top100() {
-    if (chartCache.list.length && Date.now() - chartCache.at < 6 * 3600e3) return chartCache.list;
+    if (chartCache.list.length && Date.now() - chartCache.at < 3 * 3600e3) return chartCache.list;
     try {
-      const list = await API.itunes.chart(100);
-      if (list.length) {
+      const list = await API.krChart();
+      if (list && list.length) {
         chartCache.list = list; chartCache.at = Date.now();
-        try { sessionStorage.setItem('velo.chart', JSON.stringify({ at: chartCache.at, list })); } catch {}
+        try { sessionStorage.setItem('velo.chart', JSON.stringify({ at: chartCache.at, list: list.slice(0, 100) })); } catch {}
       }
-      return list;
+      return list || [];
     } catch {
       try { const raw = JSON.parse(sessionStorage.getItem('velo.chart') || 'null'); if (raw) return raw.list; } catch {}
       return [];
@@ -187,12 +184,13 @@
   };
 
   Views.top100 = async function (el) {
-    el.innerHTML = `<div class="page"><h1 class="h1">TOP 100</h1><div class="sub mt8">${chartLabel()} · 1위부터 100위까지</div>
+    el.innerHTML = `<div class="page"><h1 class="h1">TOP 100</h1><div class="sub mt8" id="t100sub">${chartLabel()} · 1위부터 100위까지</div>
       <div class="segment mt16"><button class="pill" data-act="top100-play">전체 재생</button></div>
       <div id="t100" class="mt16">${UI.skeletonRows(8)}</div></div>`;
     const list = await top100();
     const box = el.querySelector('#t100'); if (!box) return;
     if (!list.length) { box.innerHTML = UI.empty('waveform', '차트를 불러오지 못했습니다', '잠시 뒤 다시 열어 주세요.'); return; }
+    const sub = el.querySelector('#t100sub'); if (sub) sub.textContent = `${chartLabel()} · 1위부터 ${list.length}위까지`;
     el._list = list;
     box.innerHTML = `<div class="track-table">
       <div class="thead"><span>#</span><span>제목</span><span class="album">앨범</span><span class="dur">시간</span><span></span></div>

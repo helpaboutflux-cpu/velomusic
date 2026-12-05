@@ -344,6 +344,102 @@
   };
 
 
+
+  // ---------- Korean TOP 100 (Melon chart, through the CORS-readable reader) ----------
+  const KR_KEY = 'velomusic.krchart.v1';
+  const hashId = (str) => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0; return h.toString(36); };
+
+  API.krChart = async (force) => {
+    try {
+      const cached = JSON.parse(localStorage.getItem(KR_KEY) || 'null');
+      if (!force && cached && cached.list && cached.list.length && Date.now() - cached.at < 3 * 3600e3) return cached.list;
+    } catch {}
+    let list = [];
+    // 1) iTunes Korean RSS (empty in many storefronts now, but try first: fastest)
+    try {
+      const d = await j('https://itunes.apple.com/kr/rss/topsongs/limit=100/json', null, 12000);
+      const entries = (d.feed && d.feed.entry) || [];
+      if (entries.length) {
+        list = entries.map((e, i) => {
+          const name = (e['im:name'] || {}).label || '';
+          const artist = (e['im:artist'] || {}).label || '';
+          const imgs = e['im:image'] || [];
+          const img = imgs.length ? imgs[imgs.length - 1].label : null;
+          return { id: 'chart-' + (((e.id || {}).attributes || {})['im:id'] || i), title: name, artist, album: null, thumbnail: big(img), duration: 0, kind: 'MUSIC', match: `${name} ${artist}`.trim(), rank: i + 1 };
+        }).filter((t) => t.title);
+        API.chartSource = 'kr';
+      }
+    } catch {}
+    // 2) Melon realtime chart — Korean TOP 100 with artwork
+    if (!list.length) {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 30000);
+        const r = await fetch('https://r.jina.ai/https://www.melon.com/chart/index.htm', { signal: ctrl.signal, referrerPolicy: 'no-referrer' });
+        clearTimeout(timer);
+        if (r.ok) {
+          const text = await r.text();
+          list = API.parseMelon(text);
+          if (list.length) API.chartSource = 'melon';
+        }
+      } catch (e) { /* fall through */ }
+    }
+    // 3) Other Apple storefronts (honestly labelled)
+    if (!list.length) {
+      for (const c of ['jp', 'us']) {
+        try {
+          const d2 = await j(`https://itunes.apple.com/${c}/rss/topsongs/limit=100/json`, null, 12000);
+          const entries = (d2.feed && d2.feed.entry) || [];
+          if (!entries.length) continue;
+          list = entries.map((e, i) => {
+            const name = (e['im:name'] || {}).label || '';
+            const artist = (e['im:artist'] || {}).label || '';
+            const imgs = e['im:image'] || [];
+            return { id: 'chart-' + (((e.id || {}).attributes || {})['im:id'] || i), title: name, artist, album: null, thumbnail: big(imgs.length ? imgs[imgs.length - 1].label : null), duration: 0, kind: 'MUSIC', match: `${name} ${artist}`.trim(), rank: i + 1 };
+          }).filter((t) => t.title);
+          API.chartSource = c;
+          break;
+        } catch {}
+      }
+    }
+    if (list.length) { try { localStorage.setItem(KR_KEY, JSON.stringify({ at: Date.now(), list: list.slice(0, 100) })); } catch {} }
+    return list;
+  };
+
+  API.parseMelon = (text) => {
+    const out = [];
+    String(text || '').split(/\r?\n/).forEach((line) => {
+      if (!/^\|\s*\|\s*\d+\s*위\s*\|/.test(line)) return;
+      const parts = line.split(' | ');
+      if (parts.length < 6) return;
+      const rank = parseInt((parts[1] || '').replace(/[^\d]/g, ''), 10);
+      const img = (parts[3] || '').match(/\((https:\/\/cdnimg[^)\s]+)\)/);
+      const cell = (parts[5] || '').replace(/\s+/g, ' ').trim();
+      const m = /^(.*?)\s*\[([^\]]+)\]/.exec(cell);
+      const title = (m ? m[1] : cell).trim();
+      const artist = (m ? m[2] : '').split(',').map((x) => x.trim()).filter(Boolean).join(', ');
+      const albumCell = parts[6] || '';
+      const am = /^\[([^\]]+)\]/.exec(albumCell.trim());
+      if (!title || !artist) return;
+      out.push({
+        id: 'melon-' + hashId(title + '|' + artist),
+        title, artist, album: am ? am[1] : null,
+        thumbnail: img ? img[1] : null, duration: 0, kind: 'MUSIC',
+        match: `${title} ${artist}`, rank,
+      });
+    });
+    return out.sort((a, b) => a.rank - b.rank);
+  };
+
+  API.chartLabel = () => {
+    const s = API.chartSource;
+    if (s === 'melon') return '멜론 실시간 차트';
+    if (s === 'kr') return 'Apple Music 한국 차트';
+    if (s === 'jp') return 'Apple Music 일본 차트';
+    if (s === 'us') return 'Apple Music 미국 차트';
+    return '한국 TOP 100';
+  };
+
   // ================= Piped (YouTube metadata + optional audio streams) =================
   const PIPED_BASES = [
     'https://pipedapi.ducks.party',
