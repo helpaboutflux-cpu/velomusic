@@ -571,3 +571,6 @@ html[data-theme="dark"] .pl-wash::after{background:linear-gradient(180deg,rgba(1
 .lyrics-wrap{min-height:0}
 
 .pl-hero .cover4.empty{width:min(56vw,190px);background:var(--surface)}
+
+/* home TOP 100 stays two rows: 3 columns show six, 4 columns show eight */
+@media(min-width:1200px) and (max-width:1679px){#home-chart .top-item:nth-child(n+7){display:none}}
