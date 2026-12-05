@@ -86,30 +86,38 @@
     }
 
     if (tab === 'shorts') {
-      body.innerHTML = `<div class="shorts-feed" id="sf">${UI.loading('쇼츠를 찾는 중')}</div>`;
-      const list = (await search('shorts 인기', 'videos')).filter((v) => v.duration && v.duration <= 95);
+      const chips = ['춤', '요리', '운동', '브이로그', '반려동물', 'ASMR', '축구', '게임'];
+      body.innerHTML = `<div class="searchbar" style="margin-bottom:12px">${window.Icon('search')}<input id="sq" type="search" placeholder="쇼츠로 볼 영상 검색" aria-label="쇼츠 검색"></div>
+        <div class="chips">${chips.map((c) => `<button class="pill" data-act="shorts-search" data-q="${c}">${c}</button>`).join('')}</div>
+        <div class="section-note">웹에서는 유튜브 쇼츠 피드를 직접 받을 수 없어, 검색한 영상을 세로 화면으로 이어 봅니다.</div>
+        <div id="sf" class="shorts-feed mt16"></div>`;
+      const sq = body.querySelector('#sq');
       const feed = body.querySelector('#sf');
-      if (!body.isConnected || !feed) return;
-      if (!list.length) { feed.innerHTML = UI.empty('shorts', '쇼츠를 찾지 못했습니다', '잠시 뒤 다시 열어 보세요.'); return; }
-      feed.innerHTML = list.slice(0, 10).map((v, i) => `<div class="short" data-i="${i}">
-        <div class="short-cover">${window.Icon('playCircle', 46)}</div>
-        <div class="sinfo"><b>${U.esc(v.title)}</b><div style="opacity:.7;font-size:12px;margin-top:3px">${U.esc(v.artist)}</div>
-        <button class="btn sm" style="margin-top:10px;background:#fff;color:#0a0a0e" data-act="video" data-vid="${U.attr(v.videoId)}" data-tk="${UI.reg(v)}">재생</button></div>
-      </div>`).join('');
-      const io = new IntersectionObserver((entries) => {
-        entries.forEach((en) => {
-          if (!en.isIntersecting) return;
-          const box = en.target; const v = list[Number(box.dataset.i)]; if (!v) return;
-          if (!box.querySelector('iframe')) {
+      const run = async (q) => {
+        if (!q) return;
+        feed.innerHTML = UI.loading('영상을 찾는 중');
+        const list = await search(q, 'videos');
+        if (!feed.isConnected) return;
+        if (!list.length) { feed.innerHTML = UI.empty('shorts', '영상을 찾지 못했습니다', '다른 검색어로 시도해 보세요.'); return; }
+        feed.innerHTML = list.slice(0, 8).map((v, i) => `<div class="short" data-i="${i}">
+          <div class="short-cover">${window.Icon('playCircle', 46)}</div>
+          <div class="sinfo"><b>${U.esc(v.title)}</b><div style="opacity:.7;font-size:12px;margin-top:3px">${U.esc(v.artist)}</div>
+          <button class="btn sm" style="margin-top:10px;background:#fff;color:#0a0a0e" data-act="video" data-vid="${U.attr(v.videoId)}" data-tk="${UI.reg(v)}">재생</button></div>
+        </div>`).join('');
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach((en) => {
+            if (!en.isIntersecting) return;
+            const box = en.target; const v = list[Number(box.dataset.i)]; if (!v || box.querySelector('iframe')) return;
             const f = document.createElement('iframe');
             f.src = `https://www.youtube.com/embed/${v.videoId}?playsinline=1&modestbranding=1&rel=0&autoplay=0`;
-            f.allow = 'autoplay; encrypted-media; picture-in-picture';
-            f.allowFullscreen = true; f.title = v.title;
+            f.allow = 'autoplay; encrypted-media; picture-in-picture'; f.allowFullscreen = true; f.title = v.title;
             box.insertBefore(f, box.firstChild);
-          }
-        });
-      }, { threshold: 0.55 });
-      feed.querySelectorAll('.short').forEach((s) => io.observe(s));
+          });
+        }, { threshold: 0.55 });
+        feed.querySelectorAll('.short').forEach((s) => io.observe(s));
+      };
+      sq.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(sq.value.trim()); });
+      el._shortsSearch = run;
     }
   };
 

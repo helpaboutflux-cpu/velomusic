@@ -538,7 +538,9 @@
     },
     async channel(idOrUrl) {
       try {
-        const path = idOrUrl.startsWith('http') ? '/channel/' + encodeURIComponent(idOrUrl) : '/channel/' + idOrUrl;
+        const m = /(?:channel\/)([A-Za-z0-9_-]{10,})/.exec(String(idOrUrl || ''));
+        const id = m ? m[1] : String(idOrUrl || '').trim();
+        const path = '/channel/' + encodeURIComponent(id);
         const d = await Piped.get(path, 12000);
         const videos = (d.relatedStreams || d.videos || []).map(pipedTrack).filter(Boolean);
         return { name: d.name || '', avatar: d.avatarUrl || null, banner: d.bannerUrl || null, description: d.description || '', videos };

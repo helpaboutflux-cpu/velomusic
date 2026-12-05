@@ -369,11 +369,30 @@
       case 'yt-tab': App.go(`#/youtube?tab=${a.dataset.tab}`); return;
       case 'yt-more': App.go(`#/ytmore?q=${encodeURIComponent(a.dataset.name || '')}`); return;
       case 'channel': App.go('#/channel/' + encodeURIComponent(a.dataset.name || '')); return;
-      case 'add-channel': UI.textPrompt('채널 추가', '', (name) => {
-        const ch = { name, url: 'https://www.youtube.com/results?search_query=' + encodeURIComponent(name), thumbnail: null, addedAt: Date.now() };
-        window.Store.toggleChannel(ch);
-        U.toast(`‘${name}’ 채널을 더했습니다`); App.render();
+      case 'add-channel': UI.textPrompt('채널 추가', '', async (name) => {
+        U.toast('채널을 찾는 중…');
+        const raw = await API.piped.searchRaw(name, 'channels');
+        const items = raw && raw.items ? raw.items.filter((x) => x.type === 'channel') : [];
+        if (!items.length) { U.toast('채널을 찾지 못했습니다'); return; }
+        U.sheet({
+          title: '채널 선택', sub: '구독할 채널을 고르세요',
+          body: `<div class="sheet-list">${items.slice(0, 8).map((c, i) => `<button class="sheet-item" data-ch="${i}">${UI.art(c.thumbnail, { cls: 'round', style: 'width:36px;height:36px;border-radius:50%' })}<span style="flex:1;min-width:0"><b style="display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${U.esc(c.name)}</b><small>${c.subscribers ? U.num(c.subscribers) + '명' : '채널'}</small></span></button>`).join('')}</div>`,
+          onMount: (body, close) => body.addEventListener('click', (ev) => {
+            const bt = ev.target.closest('[data-ch]'); if (!bt) return;
+            const c = items[Number(bt.dataset.ch)]; close();
+            const ch = { name: c.name || name, url: c.url || '', thumbnail: c.thumbnail || null, addedAt: Date.now() };
+            if (!window.Store.state.channels.some((x) => x.url && x.url === ch.url)) window.Store.toggleChannel(ch);
+            U.toast(`‘${ch.name}’ 채널을 더했습니다`); App.go('#/youtube?tab=subs');
+          }),
+        });
       }, { label: '채널 이름', placeholder: '예: 채널 이름' }); return;
+      case 'shorts-search': {
+        const q = a.dataset.q || '';
+        const inp = view.querySelector('#sq'); if (inp) { inp.value = q; }
+        if (view._shortsSearch) view._shortsSearch(q);
+        const sb = document.createElement('div'); // clear chips highlight not needed
+        return;
+      }
       case 'yt-search-play': {
         const q = a.dataset.q;
         Player.play({ id: 'search-' + U.uid(6), title: q, artist: '유튜브 검색', kind: 'VIDEO', match: q }, { replace: true, source: 'youtube' });
