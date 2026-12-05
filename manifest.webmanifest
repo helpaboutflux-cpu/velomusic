@@ -1,0 +1,14 @@
+{
+  "name": "VeloMusic",
+  "short_name": "VeloMusic",
+  "description": "유튜브 뮤직과 유튜브를 한 화면에서. 좋아요와 재생목록은 LK 계정으로 이어집니다.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "lang": "ko",
+  "icons": [
+    { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

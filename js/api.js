@@ -1,0 +1,513 @@
+/* Catalogue, lyrics, translation and YouTube metadata. Everything here is CORS-safe or degrades quietly. */
+(function () {
+  const U = window.U;
+  const API = {};
+
+  const j = async (url, opts, ms) => {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), ms || 12000);
+    try {
+      const r = await fetch(url, Object.assign({ signal: ctrl.signal, referrerPolicy: 'no-referrer' }, opts || {}));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    } finally { clearTimeout(t); }
+  };
+
+  const big = (u) => (u || '').replace(/\/\d+x\d+(bb)?\.(jpg|png)/, '/600x600bb.$2').replace('/100x100bb', '/600x600bb');
+
+  // ================= iTunes =================
+  API.itunes = {
+    async search(term, opts) {
+      const o = Object.assign({ country: 'KR', media: 'music', entity: 'song', limit: 25, lang: 'ko_kr' }, opts || {});
+      const stores = o.country === 'KR' ? ['KR', 'JP', 'US'] : [o.country];
+      for (const country of stores) {
+        try {
+          const data = await j('https://itunes.apple.com/search?' + U.qs({ term, country, media: o.media, entity: o.entity, limit: o.limit, lang: o.lang }));
+          const list = (data.results || []).map(API.itunes.toTrack).filter((t) => t && t.title);
+          if (list.length) return list;
+        } catch (e) { /* next storefront */ }
+      }
+      return [];
+    },
+    toTrack(r) {
+      if (!r || !r.trackId) return null;
+      return {
+        id: 'itunes-' + r.trackId,
+        title: r.trackName || r.collectionName || '',
+        artist: r.artistName || '',
+        album: r.collectionName || null,
+        thumbnail: big(r.artworkUrl100 || r.artworkUrl60),
+        duration: Math.round((r.trackTimeMillis || 0) / 1000),
+        kind: 'MUSIC',
+        explicit: /explicit/i.test(r.trackExplicitness || ''),
+        match: `${r.trackName || ''} ${r.artistName || ''}`.trim(),
+        alias: null,
+        preview: r.previewUrl || null,
+        itunesId: r.trackId,
+        genre: r.primaryGenreName || '',
+        collectionId: r.collectionId || null,
+      };
+    },
+    async chart(limit, store) {
+      const stores = store ? [store] : ['kr', 'jp', 'us'];
+      let entries = [], country = 'kr';
+      for (const c of stores) {
+        try {
+          const data = await j(`https://itunes.apple.com/${c}/rss/topsongs/limit=${limit || 100}/json`, null, 15000);
+          const e = (data.feed && data.feed.entry) || [];
+          if (e.length) { entries = e; country = c; break; }
+        } catch (err) { /* next storefront */ }
+      }
+      API.chartStore = country;
+      return entries.map((e, i) => {
+        const name = (e['im:name'] || {}).label || '';
+        const artist = (e['im:artist'] || {}).label || '';
+        const imgs = e['im:image'] || [];
+        const img = imgs.length ? imgs[imgs.length - 1].label : null;
+        const id = ((e.id || {}).attributes || {})['im:id'] || ('chart-' + i);
+        return {
+          id: 'chart-' + id, title: name, artist, album: (e['im:collection'] && e['im:collection']['im:name'] && e['im:collection']['im:name'].label) || null,
+          thumbnail: big(img), duration: 0, kind: 'MUSIC', explicit: false, match: `${name} ${artist}`.trim(), rank: i + 1,
+        };
+      }).filter((t) => t.title);
+    },
+    async lookup(collectionId, entity) {
+      const data = await j('https://itunes.apple.com/lookup?' + U.qs({ id: collectionId, entity: entity || 'song', country: 'KR', limit: 200 }));
+      return (data.results || []).map(API.itunes.toTrack).filter(Boolean);
+    },
+    async artist(term) {
+      const o = Object.assign({ country: 'KR', media: 'music', entity: 'musicArtist', limit: 12, lang: 'ko_kr' }, term || {});
+      const data = await j('https://itunes.apple.com/search?' + U.qs({ term: o.term, country: o.country, media: o.media, entity: 'musicArtist', limit: o.limit }));
+      return (data.results || []).map((r) => ({ id: r.artistId, name: r.artistName, genre: r.primaryGenreName, url: r.artistLinkUrl }));
+    },
+  };
+
+
+  API.enrichTrack = async (t) => {
+    if (!t) return t;
+    if (t.preview && t.duration && t.album) return t;
+    const m = /^(?:chart|itunes)-(\d+)$/.exec(String(t.id || ''));
+    if (!m) return t;
+    try {
+      const d = await j('https://itunes.apple.com/lookup?id=' + m[1] + '&entity=song');
+      const r = (d.results || [])[0];
+      if (r) {
+        t.preview = t.preview || r.previewUrl || null;
+        t.duration = t.duration || Math.round((r.trackTimeMillis || 0) / 1000);
+        t.album = t.album || r.collectionName || null;
+        t.thumbnail = t.thumbnail || big(r.artworkUrl100);
+        t.title = t.title || r.trackName || '';
+        t.artist = t.artist || r.artistName || '';
+      }
+    } catch {}
+    return t;
+  };
+
+  // ================= Lyrics =================
+  const lrcTime = (s) => {
+    const m = /^\[(\d+):(\d+(?:[.:]\d+)?)\]/.exec(s);
+    if (!m) return null;
+    return parseInt(m[1], 10) * 60 + parseFloat(m[2].replace(':', '.'));
+  };
+
+  API.parseLrc = (text) => {
+    if (!text) return [];
+    const out = [];
+    String(text).split(/\r?\n/).forEach((raw) => {
+      const stamps = raw.match(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g);
+      if (!stamps) return;
+      const textPart = raw.replace(/\[[^\]]*\]/g, '').trim();
+      if (!textPart) return;
+      stamps.forEach((st) => {
+        const m = /\[(\d+):(\d+(?:[.:]\d+)?)\]/.exec(st);
+        const t = parseInt(m[1], 10) * 60 + parseFloat(m[2].replace(':', '.'));
+        out.push({ t, text: textPart, words: API.parseInlineWords(textPart) });
+      });
+    });
+    return out.sort((a, b) => a.t - b.t);
+  };
+
+  // enhanced LRC / krc style <mm:ss.xx>word
+  API.parseInlineWords = (line) => {
+    const re = /<(\d+):(\d+(?:\.\d+)?)>([^<]*)/g;
+    const words = []; let m;
+    while ((m = re.exec(line))) {
+      const t = parseInt(m[1], 10) * 60 + parseFloat(m[2]);
+      const w = m[3];
+      if (w) words.push({ t, w });
+    }
+    return words.length > 1 ? words : null;
+  };
+
+  API.lyrics = {
+    async lrclibSearch(q, limit) {
+      const data = await j('https://lrclib.net/api/search?' + U.qs({ q, limit: limit || 8 }), null, 12000);
+      return Array.isArray(data) ? data : [];
+    },
+    async lrclibGet(title, artist, album, duration) {
+      const url = 'https://lrclib.net/api/get?' + U.qs({ track_name: title, artist_name: artist, album_name: album || undefined, duration: duration ? Math.round(duration) : undefined });
+      try { return await j(url, null, 12000); } catch { return null; }
+    },
+    async ovh(title, artist) {
+      const data = await j(`https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`, null, 12000);
+      return data && data.lyrics ? data.lyrics : null;
+    },
+    async netease(q, track) {
+      if (API._proxyDead && Date.now() - API._proxyDead < 30 * 60e3) return null;
+      const out = await API.proxy('https://music.163.com/api/search/get/web?' + U.qs({ s: q, type: 1, limit: 3 }), 'json');
+      if (!out) return null;
+      const song = ((out.result || {}).songs || [])[0];
+      if (!song) return null;
+      const lyr = await API.proxy('https://music.163.com/api/song/lyric?id=' + song.id + '&lv=-1&kv=-1&tv=-1', 'json');
+      if (!out) API._proxyDead = Date.now();
+      const raw = lyr && lyr.lrc && lyr.lrc.lyric;
+      if (!raw) return null;
+      const lines = API.parseLrc(raw);
+      return lines.length ? { lines, source: 'NetEase' } : null;
+    },
+    async kugou(q) {
+      const out = await API.proxy('https://mobileservice.kugou.com/api/v3/search/song?' + U.qs({ format: 'json', keyword: q, page: 1, pagesize: 3 }), 'json');
+      const info = out && out.data && out.data.info && out.data.info[0];
+      if (!info) return null;
+      return null; // krc needs binary decode; handled as unavailable rather than shown wrong
+    },
+  };
+
+  // A tiny proxy chain for the sources that send no CORS header. If none answers, the source is skipped.
+  const PROXIES = [
+    (u) => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u),
+    (u) => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u),
+    (u) => 'https://corsproxy.io/?url=' + encodeURIComponent(u),
+  ];
+  API.proxy = async (url, kind) => {
+    for (const p of PROXIES) {
+      try {
+        const r = await U.withTimeout(fetch(p(url), { referrerPolicy: 'no-referrer' }), 7000, '프록시');
+        if (!r.ok) continue;
+        const text = await r.text();
+        if (!text || text.length < 2) continue;
+        if (kind === 'json') { try { return JSON.parse(text); } catch { continue; } }
+        return text;
+      } catch { }
+    }
+    return null;
+  };
+
+  /** Pick the best lyric set for a track. Fast synced sources first, then a short race for the rest. */
+  const lyricCache = new Map();
+  const cap = (p, ms, fallback) => Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]);
+  API.findLyrics = async (track, opts) => {
+    const force = opts && opts.force;
+    const key = `${track.title}|${track.artist}|${track.duration || ''}`;
+    if (!force && lyricCache.has(key)) return lyricCache.get(key);
+    const title = track.title.replace(/\s*\(.*?(feat|with|ft)\..*?\)/i, '').trim();
+    const artist = (track.artist || '').split(/,|&|feat\./i)[0].trim();
+    const dur = track.duration || 0;
+
+    const shape = (r, source) => {
+      if (!r) return null;
+      if (r.syncedLyrics) return { source, synced: true, lines: API.parseLrc(r.syncedLyrics) };
+      if (r.plainLyrics) return { source, synced: false, lines: String(r.plainLyrics).split(/\r?\n/).filter(Boolean).map((text) => ({ t: null, text })) };
+      return null;
+    };
+
+    // 1) LRCLIB exact + search together (both answer in well under a second normally)
+    let found = null;
+    const [exact, list] = await Promise.all([
+      cap(API.lyrics.lrclibGet(title, artist, track.album, dur).catch(() => null), 7000, null),
+      cap(API.lyrics.lrclibSearch(`${title} ${artist}`, 10).catch(() => []), 7000, []),
+    ]);
+    const exactShape = shape(exact, 'LRCLIB');
+    const scored = (list || []).map((r) => {
+      let sc = 0;
+      if ((r.syncedLyrics || '').trim()) sc += 3;
+      if ((r.trackName || '').toLowerCase() === title.toLowerCase()) sc += 3;
+      if (artist && (r.artistName || '').toLowerCase().includes(artist.toLowerCase().split(' ')[0])) sc += 2;
+      if (dur && r.duration && Math.abs(r.duration - dur) <= 4) sc += 2;
+      return { r, sc };
+    }).sort((a, b) => b.sc - a.sc);
+    const searchShape = scored[0] ? shape(scored[0].r, 'LRCLIB') : null;
+    if (exactShape && exactShape.synced) found = exactShape;
+    else if (searchShape && searchShape.synced) found = searchShape;
+    else found = exactShape || searchShape;
+
+    // 2) nothing synced yet: give NetEase and lyrics.ovh a short race
+    if (!found || !found.synced) {
+      const [ne, ovh] = await Promise.all([
+        cap(API.lyrics.netease(`${title} ${artist}`, track).catch(() => null), 4500, null),
+        cap(API.lyrics.ovh(title, artist).catch(() => null), 5000, null),
+      ]);
+      const neShape = ne && ne.lines && ne.lines.length ? { source: 'NetEase', synced: true, lines: ne.lines } : null;
+      const ovhShape = ovh ? { source: 'lyrics.ovh', synced: false, lines: String(ovh).split(/\r?\n/).map((x) => x.trim()).filter(Boolean).map((text) => ({ t: null, text })) } : null;
+      if (neShape) found = neShape;
+      else if (!found && ovhShape) found = ovhShape;
+    }
+    lyricCache.set(key, found);
+    return found;
+  };
+
+  API.lyricsByQuery = async (q) => {
+    const list = await API.lyrics.lrclibSearch(q, 12);
+    return list.map((r) => ({
+      id: r.id, title: r.trackName, artist: r.artistName, album: r.albumName,
+      duration: r.duration, synced: !!r.syncedLyrics,
+    }));
+  };
+
+  // ================= translate =================
+  const trCache = new Map();
+  API.translateLines = async (lines, target) => {
+    const tl = target || 'ko';
+    const texts = lines.map((l) => l.text || '');
+    const key = tl + '|' + texts.join('\n');
+    if (trCache.has(key)) return trCache.get(key);
+    let out = null;
+    // Google's public gtx endpoint (works from most browsers; may rate-limit)
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${tl}&dt=t&q=` + encodeURIComponent(texts.join('\n'));
+      const data = await U.withTimeout(j(url, null, 9000), 9500, '번역');
+      if (Array.isArray(data) && Array.isArray(data[0])) {
+        const joined = data[0].map((p) => p[0] || '').join('');
+        const parts = joined.split('\n');
+        if (parts.length === texts.length) { out = parts; }
+        else if (parts.length > 1 && texts.length > 1) { out = texts.map((_, i) => parts[i] || ''); }
+        else out = texts.map(() => joined);
+      }
+    } catch { }
+    if (!out) {
+      // MyMemory free API: chunked, no key
+      try {
+        out = [];
+        for (let i = 0; i < texts.length; i += 6) {
+          const chunk = texts.slice(i, i + 6);
+          const q = chunk.join('\n').slice(0, 480);
+          const data = await j(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=auto|${tl}`, null, 9000);
+          const tr = (data.responseData && data.responseData.translatedText) || '';
+          const parts = tr.split('\n');
+          chunk.forEach((_, k) => out.push(parts[k] || (parts.length === 1 ? (k === 0 ? parts[0] : '') : '')));
+        }
+        if (out.every((x) => !x)) out = null;
+      } catch { out = null; }
+    }
+    if (out) trCache.set(key, out);
+    return out;
+  };
+
+  // ================= YouTube metadata =================
+  const oeCache = new Map();
+  API.oembed = async (id) => {
+    if (!id) return null;
+    if (oeCache.has(id)) return oeCache.get(id);
+    try {
+      const data = await j(`https://www.youtube.com/oembed?url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}&format=json`, null, 8000);
+      const meta = { id, title: data.title || '', author: data.author_name || '', authorUrl: data.author_url || '', thumbnail: `https://i.ytimg.com/vi/${id}/mqdefault.jpg` };
+      oeCache.set(id, meta);
+      return meta;
+    } catch { return null; }
+  };
+
+  // Search suggestions (JSONP, so no CORS problem at all).
+  API.suggest = (q) => new Promise((resolve) => {
+    if (!q) return resolve([]);
+    const cb = 'veloSug' + U.uid(6);
+    const s = document.createElement('script');
+    let done = false;
+    const cleanup = () => { try { delete window[cb]; } catch {} s.remove(); };
+    const timer = setTimeout(() => { if (!done) { done = true; cleanup(); resolve([]); } }, 3500);
+    window[cb] = (data) => {
+      done = true; clearTimeout(timer);
+      const list = (data && data[1]) || [];
+      cleanup();
+      resolve(list.map((x) => (Array.isArray(x) ? x[0] : x)).filter(Boolean).slice(0, 8));
+    };
+    s.src = `https://suggestqueries.google.com/complete/search?client=youtube&ds=yt&hl=ko&q=${encodeURIComponent(q)}&callback=${cb}`;
+    s.onerror = () => { if (!done) { done = true; clearTimeout(timer); cleanup(); resolve([]); } };
+    document.head.appendChild(s);
+  });
+
+  API.thumb = (id) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+  API.thumbHQ = (id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+
+
+  // Related tracks for continuous listening (catalogue based — no YouTube key needed).
+  API.related = async (track) => {
+    if (!track) return [];
+    try {
+      const artist = (track.artist || '').split(/,|&|feat\./i)[0].trim();
+      const list = artist ? await API.itunes.search(artist, { limit: 12 }) : [];
+      const liked = new Set(window.Store.state.favorites.map((f) => f.id));
+      const out = list.filter((t) => t.id !== track.id && !liked.has(t.id)).slice(0, 6);
+      if (out.length) return out;
+      const chart = await API.itunes.chart(20);
+      return chart.filter((t) => t.id !== track.id).slice(0, 6);
+    } catch { return []; }
+  };
+
+
+  // ================= Piped (YouTube metadata + optional audio streams) =================
+  const PIPED_BASES = [
+    'https://pipedapi.ducks.party',
+    'https://pipedapi.kavin.rocks',
+    'https://pipedapi.adminforge.de',
+    'https://pipedapi.leptons.xyz',
+    'https://pipedapi.orangenet.cc',
+    'https://pipedapi.reallyaweso.me',
+    'https://pipedapi.astartes.nl',
+    'https://piped-api.lunar.icu',
+  ];
+  const PIPED_KEY = 'velomusic.piped.base';
+
+  const Piped = {
+    base: null,
+    checkedAt: 0,
+    busy: null,
+    async ensure(force) {
+      if (!force && Piped.base && Date.now() - Piped.checkedAt < 10 * 60e3) return Piped.base;
+      if (Piped.busy) return Piped.busy;
+      Piped.busy = (async () => {
+        let list = PIPED_BASES.slice();
+        try { const saved = localStorage.getItem(PIPED_KEY); if (saved) list = [saved].concat(list.filter((x) => x !== saved)); } catch {}
+        for (const b of list) {
+          try {
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), 4500);
+            const r = await fetch(b + '/search?q=music&filter=videos', { signal: ctrl.signal, referrerPolicy: 'no-referrer' });
+            clearTimeout(t);
+            if (!r.ok) continue;
+            const d = await r.json();
+            if (d && Array.isArray(d.items)) {
+              Piped.base = b; Piped.checkedAt = Date.now();
+              try { localStorage.setItem(PIPED_KEY, b); } catch {}
+              return b;
+            }
+          } catch (e) { /* next instance */ }
+        }
+        Piped.base = null;
+        throw new Error('유튜브 검색 서버에 연결하지 못했습니다');
+      })().finally(() => { Piped.busy = null; });
+      return Piped.busy;
+    },
+    async get(path, ms) {
+      const base = await Piped.ensure();
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), ms || 9000);
+      try {
+        const r = await fetch(base + path, { signal: ctrl.signal, referrerPolicy: 'no-referrer' });
+        if (r.status >= 500) { Piped.checkedAt = 0; throw new Error('인스턴스 오류 ' + r.status); }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return await r.json();
+      } finally { clearTimeout(t); }
+    },
+  };
+
+  const vidOf = (u) => {
+    const m = /(?:[?&]v=|youtu\.be\/|\/shorts\/)([A-Za-z0-9_-]{11})/.exec(String(u || ''));
+    return m ? m[1] : (String(u || '').length === 11 ? u : '');
+  };
+  const cleanThumb = (u) => u ? String(u).replace(/&rs=[^&]*/, '').replace(/\?host=[^&]*&?/, '?') : null;
+
+  function pipedTrack(x) {
+    const id = vidOf(x.url) || vidOf(x.videoId) || '';
+    if (!id) return null;
+    return {
+      id, videoId: id, title: x.title || 'YouTube', artist: x.uploaderName || x.uploader || 'YouTube',
+      thumbnail: x.thumbnail || API.thumbHQ(id), duration: Number(x.duration) || 0, kind: 'VIDEO',
+      album: null, match: null, views: x.views, uploaded: x.uploadedDate || null,
+      channelUrl: x.uploaderUrl || '', type: x.type,
+    };
+  }
+
+  API.piped = {
+    ensure: Piped.ensure,
+    async search(q, filter, limit) {
+      try {
+        const d = await Piped.get('/search?q=' + encodeURIComponent(q) + '&filter=' + (filter || 'videos'));
+        const items = (d.items || []);
+        const tracks = items.map(pipedTrack).filter(Boolean);
+        return tracks.slice(0, limit || 30);
+      } catch (e) { return []; }
+    },
+    async searchRaw(q, filter) {
+      try { return await Piped.get('/search?q=' + encodeURIComponent(q) + '&filter=' + (filter || 'all')); }
+      catch { return null; }
+    },
+    async trending(region) {
+      try {
+        const d = await Piped.get('/trending?region=' + (region || 'KR'));
+        return (Array.isArray(d) ? d : []).map(pipedTrack).filter(Boolean);
+      } catch { return []; }
+    },
+    async channel(idOrUrl) {
+      try {
+        const path = idOrUrl.startsWith('http') ? '/channel/' + encodeURIComponent(idOrUrl) : '/channel/' + idOrUrl;
+        const d = await Piped.get(path, 12000);
+        const videos = (d.relatedStreams || d.videos || []).map(pipedTrack).filter(Boolean);
+        return { name: d.name || '', avatar: d.avatarUrl || null, banner: d.bannerUrl || null, description: d.description || '', videos };
+      } catch { return null; }
+    },
+    async streams(id) {
+      try {
+        const d = await Piped.get('/streams/' + id, 10000);
+        const audio = (d.audioStreams || []).filter((a) => a && a.url).map((a) => ({ url: a.url, mime: a.mimeType || '', bitrate: a.bitrate || 0 }));
+        audio.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+        return { audio, video: (d.videoStreams || []), title: d.title, uploader: d.uploader, duration: d.duration };
+      } catch { return null; }
+    },
+    async suggestions(q) {
+      try {
+        const d = await Piped.get('/suggestions?query=' + encodeURIComponent(q), 5000);
+        return Array.isArray(d) ? d.slice(0, 8) : [];
+      } catch { return []; }
+    },
+  };
+
+  // ---------- song -> YouTube video matching ----------
+  const matchCache = new Map();
+  const BAD = /(\bmr\b|inst\.?|instrumental|노래방|반주|karaoke|cover|커버|nightcore|slowed|reverb|1\s*시간|1\s*hour|playlist|모음|full album|sped up|8d)/i;
+  function scoreVideo(track, v) {
+    const title = (v.title || '').toLowerCase();
+    const want = (track.title || '').toLowerCase();
+    const artist = (track.artist || '').toLowerCase();
+    let s = 0;
+    if (title.includes(want)) s += 6;
+    else {
+      const words = want.split(/\s+/).filter((w) => w.length > 1);
+      const hit = words.filter((w) => title.includes(w)).length;
+      s += words.length ? (hit / words.length) * 4 : 0;
+    }
+    if (artist && (title.includes(artist) || (v.artist || '').toLowerCase().includes(artist))) s += 4;
+    if (v.artist && artist && v.artist.toLowerCase().includes(artist.split(' ')[0])) s += 2;
+    if (track.duration && v.duration) {
+      const d = Math.abs(v.duration - track.duration);
+      if (d <= 3) s += 4; else if (d <= 8) s += 1; else if (d > 45) s -= 3;
+    }
+    if (/- topic|vevo|official audio|official video|뮤직비디오|m\/v/i.test(v.title + ' ' + v.artist)) s += 1.5;
+    if (BAD.test(v.title || '')) s -= 6;
+    return s;
+  }
+
+  API.matchVideo = async (track) => {
+    if (!track) return null;
+    const key = `${track.title}|${track.artist}|${track.duration || ''}`;
+    if (matchCache.has(key)) return matchCache.get(key);
+    const queries = [`${track.title} ${track.artist}`, `${track.title} ${track.artist} official`, track.alias ? `${track.alias} ${track.artist}` : null, `${track.title}`].filter(Boolean);
+    const filters = ['music_songs', 'videos'];
+    let best = null, bestScore = -1;
+    for (const q of queries.slice(0, 2)) {
+      for (const f of filters) {
+        const list = await API.piped.search(q, f, 12);
+        list.forEach((v) => { const sc = scoreVideo(track, v); if (sc > bestScore) { bestScore = sc; best = v; } });
+        if (best && bestScore >= 10) break;
+      }
+      if (best && bestScore >= 10) break;
+    }
+    if (best && bestScore >= 3) { matchCache.set(key, best); return best; }
+    matchCache.set(key, null);
+    return null;
+  };
+
+  // YouTube search used by the 유튜브 tab and the search page.
+  API.ytSearch = async (q, filter) => API.piped.search(q, filter || 'videos', 30);
+
+  window.API = API;
+})();
