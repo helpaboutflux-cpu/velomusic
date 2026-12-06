@@ -564,6 +564,7 @@
     if (id) { await playById(id, startAt); return; }
     if (cur.preview) { U.toast('음원을 찾지 못해 30초 미리듣기로 재생합니다'); playDirect(cur.preview, startAt, true); return; }
     P.error = '이 곡의 음원을 찾지 못했습니다';
+    clearHold();
     P.playing = false; P.buffering = false; emit();
   }
 
@@ -614,7 +615,7 @@
     const cur = currentTrack();
     API.matchVideo(cur || { title: query, artist: '' }).then((v) => {
       if (v) { cur.videoId = v.videoId; playById(v.videoId, 0); }
-      else { P.error = '음원을 찾지 못했습니다'; P.playing = false; emit(); }
+      else { clearHold(); P.error = '음원을 찾지 못했습니다'; P.playing = false; emit(); }
     });
   };
   function sameTrack(a, b) { return a && b && (a.id === b.id || (a.title === b.title && a.artist === b.artist)); }
