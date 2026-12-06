@@ -250,6 +250,9 @@
     return artistMerge(out, [], limit, names);
   }
 
+  /** A take that is not the song itself: a backing track, a sped-up edit, a cover. */
+  const ARTIST_JUNK = /(^|[\s([\-])(inst\.?|instrumental|sped up|speed up|nightcore|slowed|reverb|karaoke|노래방|반주|\bmr\b)(?=[\s)\]\-]|$)/i;
+
   async function artistFromYouTube(names, display, limit) {
     const own = [], other = [];
     const add = (list, strict) => (list || []).forEach((v) => {
@@ -262,7 +265,7 @@
       const ownChannel = artistMatches(channel, names);
       if (strict && !(ownChannel || names.some((n) => artNorm(raw).includes(artNorm(n))))) return;
       const title = cleanArtistTitle(raw, names);
-      if (!title) return;
+      if (!title || ARTIST_JUNK.test(title)) return;
       const row = {
         id, videoId: id, title, artist: display, thumbnail: v.thumbnail || API.thumbHQ(id),
         duration: dur, kind: 'MUSIC', album: null, match: `${title} ${display}`.trim(), preview: null,
