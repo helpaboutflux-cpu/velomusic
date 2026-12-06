@@ -88,5 +88,5 @@ Velo Connect, 설정 실험실(공간 음향·모노 오디오·Dolby Atmos 및 
 ## 빌드
 
 - `versionCode 21` / `versionName 1.7.3`
-- 단위 테스트: 기존 24개 클래스 전부 통과 + `V173Test` 17건 추가
+- 단위 테스트: 24개 클래스 **248건 전부 통과** (`V173Test` 18건 신규 — 아티스트 표기·Velo Connect JSON·모노 믹스·추천 순서·스토어 순서)
 - 서명: `signing/velomusic-release.jks`(alias `velomusic`, SHA-256 `d1aa01e6…41ba73`) — 이전 빌드와 같은 키
