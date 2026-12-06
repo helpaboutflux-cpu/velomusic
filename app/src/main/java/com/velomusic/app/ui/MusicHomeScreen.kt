@@ -1141,6 +1141,7 @@ private fun MagazineAlbumCard(card: BrowseCard, width: androidx.compose.ui.unit.
     Column(
         Modifier
             .width(width)
+            .containerOrigin(morphKeyOf(card), 18.dp)
             .pressScale(onClick = onClick)
     ) {
         Box {

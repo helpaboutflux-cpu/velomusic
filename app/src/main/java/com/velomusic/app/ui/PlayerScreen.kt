@@ -24,6 +24,15 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import com.velomusic.app.net.YouTubeSource
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -140,7 +149,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 
-private enum class PlayerMode { Cover, Lyrics, Queue, More, Recommended }
+private enum class PlayerMode { Cover, Lyrics, Queue, More, Recommended, Explore }
 
 /**
  * The player's colours.
@@ -232,6 +241,16 @@ fun PlayerOverlay(
     }
     var syncOpen by remember(track?.id) { mutableStateOf(false) }
 
+    // The page that grows out of the cover: 0 is the player, 1 is a page filling the screen.
+    // It runs on the reference's own springs - open with a little give so it lands, close
+    // without a bounce so it slides back into its slot.
+    val header = remember { Animatable(0f) }
+    val pageOpen = mode != PlayerMode.Cover
+    LaunchedEffect(pageOpen, flowSpeed) {
+        if (pageOpen) header.animateTo(1f, PageMotion.openSpec(flowSpeed))
+        else header.animateTo(0f, PageMotion.closeSpec(flowSpeed))
+    }
+
     // Everything about the words comes from LyricsSync, which looks them up on every track
     // change even while this screen is closed. Nothing from the previous song survives: the
     // state is keyed by the track id.
@@ -309,6 +328,10 @@ fun PlayerOverlay(
             width = coverPx,
             height = coverPx
         )
+        // Where a page's header holds the cover: the reference's 60dp thumbnail, 36dp in from
+        // the left, 28dp under the status bar.
+        val headerRect = MorphSpec.lyricsArtRect(widthPx, statusTopPx, d)
+        val phoneGeometry = rememberPhoneGeometry(widthPx, heightPx, statusTopPx, d)
         val cardFrom = FlowBounds.miniCard
             ?: WaterFlow.fallbackCard(widthPx, heightPx, d, navBottomPx)
         val coverFrom = FlowBounds.miniCover ?: WaterFlow.fallbackCover(cardFrom, d)
@@ -360,57 +383,122 @@ fun PlayerOverlay(
                 AlbumBackdrop(track, palette)
             }
 
-            // The flying cover: exactly the mini player's small tile at the start, exactly
-            // the player's square at the end, sliding and growing between the two.
-            if (!tablet && flow < WaterFlow.LANDED) {
-                Box(
-                    Modifier
-                        .offset {
-                            IntOffset(coverRect.left.roundToInt(), coverRect.top.roundToInt())
-                        }
-                        .size(with(density) { coverRect.width.toDp() })
-                        .clip(RoundedCornerShape(WaterFlow.coverRadiusDp(WaterFlow.coverProgress(flow)).dp))
-                ) {
-                    ArtImage(
-                        track?.thumbnail,
-                        Modifier.fillMaxSize(),
-                        corner = WaterFlow.coverRadiusDp(WaterFlow.coverProgress(flow)).dp
-                    )
-                }
-            }
-
-            // The mini player's own row, riding the card and growing with it, then handing
-            // over to the player's title and keys. Centered in the card, clipped by it, so
-            // the letters never spill out of the shape the card is at that frame.
+            // The quad that flies: the cover (its travel and its growth on separate
+            // curves, its mirror under it, its sides dissolving while it is in the air),
+            // the words and the three keys, each from where the bar has them to where the
+            // page has them. The reference's own measurements, on VeloMusic's layout.
             if (!tablet && track != null) {
-                // Anchored to the card's own left edge and scaled from there, the way the
-                // bar's row is anchored to the bar: the cover stays at the leading edge and
-                // the words grow to the right, instead of the row being cropped on both
-                // sides around its middle.
-                val miniLeft = card.left
-                val miniTop = card.centerY - cardFrom.height / 2f
-                Box(
-                    Modifier
-                        .offset { IntOffset(miniLeft.roundToInt(), miniTop.roundToInt()) }
-                        .size(
-                            with(density) { cardFrom.width.toDp() },
-                            with(density) { cardFrom.height.toDp() }
-                        )
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin(0f, 0.5f)
-                            scaleX = miniRowScale
-                            scaleY = miniRowScale
-                            alpha = WaterFlow.miniLayerAlpha(flow)
+                val miniParts = remember(cardFrom, d) { MorphSpec.miniParts(cardFrom, d) }
+                val fullParts = remember(widthPx, heightPx, d, statusTopPx, coverPx, navBottomPx) {
+                    MorphSpec.fullParts(widthPx, heightPx, d, statusTopPx, coverPx, navBottomPx)
+                }
+                val fullCover = fullParts[MorphPart.COVER] ?: coverRect
+                // The cover travels first and grows late - the reference's own rule for a
+                // cover that is a card inside the page rather than the page itself - so its
+                // move and its size are two curves, not one.
+                val flightCover = MorphSpec.coverRect(
+                    MorphSpec.coverRect(
+                        miniParts[MorphPart.COVER] ?: coverFrom,
+                        fullCover,
+                        flow,
+                        growLate = true
+                    ),
+                    headerRect,
+                    header.value
+                )
+                val coverRadius = MorphSpec.coverRadiusDp(
+                    flow,
+                    header.value,
+                    10f,
+                    MagazineSpec.COVER_RADIUS_DP,
+                    growLate = true
+                )
+                val playing = state.playing
+                val pauseScale by animateFloatAsState(
+                    targetValue = MorphSpec.pauseScale(playing),
+                    animationSpec = tween(400, easing = FastOutSlowInEasing),
+                    label = "pauseScale"
+                )
+                FlyingCover(
+                    track = track,
+                    coverRect = flightCover,
+                    fullCover = fullCover,
+                    heightPx = heightPx,
+                    radiusDp = coverRadius,
+                    reflectionAlpha = MorphSpec.reflectionFade(flow, header.value),
+                    pauseScale = pauseScale,
+                    sideFade = MorphSpec.sideFade(flow) * (1f - header.value),
+                    layerAlpha = if (flow > 0.001f) 1f else WaterFlow.fullLayerAlpha(flow),
+                    density = d
+                )
+
+                // The words: the bar's title and artist fly up into the player's own row.
+                if (flow < 0.5f) {
+                    val from = miniParts[MorphPart.TEXT]
+                    val to = fullParts[MorphPart.TEXT]
+                    if (from != null && to != null) {
+                        val textRect = MorphSpec.partRect(MorphPart.TEXT, miniParts, fullParts, flow)!!
+                        val scale = lerpF(0.58f, 1f, MorphSpec.coverTravel(flow))
+                        Column(
+                            Modifier
+                                .offset { IntOffset(textRect.left.roundToInt(), textRect.top.roundToInt()) }
+                                .width(with(density) { textRect.width.toDp() })
+                                .graphicsLayer {
+                                    alpha = MorphSpec.partAlpha(flow)
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                        ) {
+                            Text(
+                                track.title,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontSize = 25.sp, lineHeight = 30.sp),
+                                color = Velo.PlayerInk,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                track.artist,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
+                                color = Velo.PlayerInk.copy(alpha = 0.72f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                        .padding(start = 10.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)
-                ) {
-                    MiniPlayerRow(
-                        state = state,
-                        track = track,
-                        onPlayPause = { PlaybackManager.playPause(context) },
-                        onNext = { PlaybackManager.next() },
-                        cover = { Spacer(Modifier.size(44.dp)) }
-                    )
+                    }
+                }
+
+                // The three keys: they grow from the bar's own keys into the page's, and are
+                // gone by the time the page's own keys have arrived.
+                if (flow < 0.5f) {
+                    listOf(
+                        MorphPart.PREVIOUS to VeloIcons.Previous,
+                        MorphPart.PLAY to if (playing) VeloIcons.Pause else VeloIcons.Play,
+                        MorphPart.NEXT to VeloIcons.Next
+                    ).forEach { (part, icon) ->
+                        val rect = MorphSpec.partRect(part, miniParts, fullParts, flow) ?: return@forEach
+                        Box(
+                            Modifier
+                                .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
+                                .size(with(density) { rect.width.toDp() })
+                                .graphicsLayer {
+                                    alpha = MorphSpec.partAlpha(flow)
+                                    scaleX = if (part == MorphPart.PLAY) MorphSpec.partGrow(flow) else 1f
+                                    scaleY = scaleX
+                                }
+                                .clip(CircleShape)
+                                .background(Velo.PlayerChip),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                icon,
+                                null,
+                                tint = Velo.PlayerInk,
+                                modifier = Modifier.size(with(density) { (rect.width * 0.4f).toDp() })
+                            )
+                        }
+                    }
                 }
             }
 
@@ -491,6 +579,28 @@ fun PlayerOverlay(
                         }
                     }
                 )
+                // The tablet keeps its own single pane of song facts; the phone's four
+                // sections are the phone's, and both read the same song.
+                PlayerMode.Explore -> PlayerMorePane(
+                    state = state,
+                    track = track,
+                    favorite = track != null && library.isFavorite(track.id),
+                    onBack = { mode = PlayerMode.Cover },
+                    onRepeat = { PlaybackManager.cycleRepeat() },
+                    onShuffle = { PlaybackManager.toggleShuffle() },
+                    onRecommendations = { mode = PlayerMode.Recommended },
+                    onQueue = { mode = PlayerMode.Queue },
+                    onTrackMore = { t -> onTrackMore(t) },
+                    onAddToPlaylist = onAddToPlaylist,
+                    onDownload = onDownload,
+                    onVideo = {
+                        val t = track
+                        if (t != null && !t.isLocal && QueuePlan.isPlayable(t)) {
+                            onOpenVideo()
+                            PlaybackManager.setVideoMode(context, true)
+                        }
+                    }
+                )
                 PlayerMode.Recommended -> RecommendedPane(
                     track = track,
                     onBack = { mode = PlayerMode.More },
@@ -501,111 +611,59 @@ fun PlayerOverlay(
                 )
             }
         } else {
-            AnimatedContent(
-                targetState = mode,
-                transitionSpec = {
-                    fadeIn(tween(280, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(200))
-                },
-                label = "playerMode"
-            ) { current ->
-                when (current) {
-                    PlayerMode.Cover -> CoverPane(
-                        dragModifier = dragModifier,
-                        state = state,
-                        track = track,
-                        favorite = track != null && library.isFavorite(track.id),
-                        position = position,
-                        duration = duration,
-                        onSeek = { PlaybackManager.seekToPosition(it) },
-                        onOpenLyrics = { mode = PlayerMode.Lyrics },
-                        onOpenQueue = { mode = PlayerMode.Queue },
-                        onOpenMore = { track?.let(onMoreSheet) },
-                        onToggleFavorite = onToggleFavorite,
-                        onOpenArtist = onOpenArtist
-                    )
-
-                    PlayerMode.Lyrics -> {
-                        val settings = remember { SettingsStore.get(context) }
-                        LyricsPane(
-                            state = state,
-                            track = track,
-                            lyrics = lyrics,
-                            loading = lyricsLoading,
-                            positionMs = effective,
-                            autoOffsetMs = autoOffset,
-                            userOffsetMs = userOffset,
-                            syncOpen = syncOpen,
-                            sources = lyricsState.trackId?.let { LyricsRepository.sources(it) }.orEmpty(),
-                            lockedSource = lyricsState.lockedSource,
-                            onChooseSource = { LyricsSync.choose(it) },
-                            onChooseAuto = { LyricsSync.chooseAuto() },
-                            defaultTranslate = settings.autoTranslateLyrics,
-                            onTranslateChanged = { settings.autoTranslateLyrics = it },
-                            onSyncOpen = { syncOpen = !syncOpen },
-                            onOpenCover = { mode = PlayerMode.Cover },
-                            onOpenQueue = { mode = PlayerMode.Queue },
-                            onOffset = { delta ->
-                                track?.let { LibraryStore.get(context).setLyricOffset(it.id, userOffset + delta) }
-                            },
-                            onResetOffset = {
-                                track?.let { LibraryStore.get(context).setLyricOffset(it.id, 0L) }
-                            },
-                            onSeekLine = { lineStart ->
-                                PlaybackManager.seekToPosition((lineStart - autoOffset - userOffset).coerceAtLeast(0))
-                            },
-                            onRetry = { LyricsSync.reload() },
-                            position = position,
-                            duration = duration,
-                            onSeek = { PlaybackManager.seekToPosition(it) }
-                        )
-                    }
-
-                    PlayerMode.Queue -> QueuePane(
-                        state = state,
-                        track = track,
-                        favorite = track != null && library.isFavorite(track.id),
-                        onToggleFavorite = onToggleFavorite,
-                        onOpenVideo = onOpenVideo,
-                        position = position,
-                        duration = duration,
-                        onSeek = { PlaybackManager.seekToPosition(it) },
-                        onOpenCover = { mode = PlayerMode.Cover },
-                        onOpenLyrics = { mode = PlayerMode.Lyrics },
-                        onOpenArtist = onOpenArtist,
-                        onTrackMore = onTrackMore
-                    )
-
-                    PlayerMode.More -> PlayerMorePane(
-                        state = state,
-                        track = track,
-                        favorite = track != null && library.isFavorite(track.id),
-                        onBack = { mode = PlayerMode.Cover },
-                        onRepeat = { PlaybackManager.cycleRepeat() },
-                        onShuffle = { PlaybackManager.toggleShuffle() },
-                        onRecommendations = { mode = PlayerMode.Recommended },
-                        onQueue = { mode = PlayerMode.Queue },
-                        onTrackMore = { t -> onTrackMore(t) },
-                        onAddToPlaylist = onAddToPlaylist,
-                        onDownload = onDownload,
-                        onVideo = {
-                            val t = track
-                            if (t != null && !t.isLocal && QueuePlan.isPlayable(t)) {
-                                onOpenVideo()
-                                PlaybackManager.setVideoMode(context, true)
-                            }
-                        }
-                    )
-
-                    PlayerMode.Recommended -> RecommendedPane(
-                        track = track,
-                        onBack = { mode = PlayerMode.More },
-                        onPlay = { list, index ->
-                            PlaybackManager.play(context, list, index, "${track?.title.orEmpty()} 추천", radio = true)
-                            mode = PlayerMode.Cover
-                        }
-                    )
-                }
+            // The four views, one swipe apart: the player, the words, the queue and
+            // everything about the song. The cover flies into the page's header as it opens.
+            val phoneView = when (mode) {
+                PlayerMode.Lyrics -> PhoneView.Lyrics
+                PlayerMode.Queue -> PhoneView.Queue
+                PlayerMode.Explore, PlayerMode.More, PlayerMode.Recommended -> PhoneView.Explore
+                else -> PhoneView.Player
             }
+            val callbacks = remember(track?.id, mode) {
+                PhoneCallbacks(
+                    onView = { mode = it },
+                    onClose = onClose,
+                    onToggleFavorite = onToggleFavorite,
+                    onOpenArtist = onOpenArtist,
+                    onMoreSheet = onMoreSheet,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onDownload = onDownload,
+                    onOpenVideo = onOpenVideo,
+                    onChooseSource = { LyricsSync.choose(it) },
+                    onChooseAuto = { LyricsSync.chooseAuto() },
+                    onTranslateChanged = { },
+                    onOffset = { delta ->
+                        track?.let { LibraryStore.get(context).setLyricOffset(it.id, userOffset + delta) }
+                    },
+                    onResetOffset = {
+                        track?.let { LibraryStore.get(context).setLyricOffset(it.id, 0L) }
+                    },
+                    onRetry = { LyricsSync.reload() },
+                    onSeek = { PlaybackManager.seekToPosition(it) },
+                    onSeekLine = { start ->
+                        PlaybackManager.seekToPosition((start - autoOffset - userOffset).coerceAtLeast(0))
+                    }
+                )
+            }
+            PhonePlayer(
+                view = phoneView,
+                header = header.value,
+                callbacks = callbacks,
+                state = state,
+                track = track,
+                favorite = track != null && library.isFavorite(track.id),
+                lyrics = lyrics,
+                lyricsLoading = lyricsLoading,
+                sources = lyricsState.trackId?.let { LyricsRepository.sources(it) }.orEmpty(),
+                lockedSource = lyricsState.lockedSource,
+                position = position,
+                effective = effective,
+                duration = duration,
+                autoOffset = autoOffset,
+                userOffset = userOffset,
+                dragModifier = dragModifier,
+                geometry = phoneGeometry
+            )
         }
             // the player's own page, revealed by the card growing underneath it
             }
@@ -1647,7 +1705,7 @@ private fun LyricsPane(
  * transport, which is a sibling of this box, not its parent.
  */
 @Composable
-private fun LyricsPaneBody(
+internal fun LyricsPaneBody(
     track: Track?,
     lyrics: Lyrics?,
     loading: Boolean,
@@ -1694,7 +1752,13 @@ private fun LyricsPaneBody(
     Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().weight(1f)) {
             when {
-                lyrics == null && loading -> LoadingBox(Modifier.height(140.dp))
+                lyrics == null && loading -> Column(
+                    Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    LyricDots()
+                }
 
                 lyrics == null || lyrics.isEmpty -> Column(
                     Modifier.fillMaxSize(),
@@ -1761,13 +1825,28 @@ private fun LyricsPaneBody(
                     }
                 }
 
-                else -> SyncedLyrics(
-                    lyrics = lyrics,
-                    positionMs = positionMs,
-                    translations = if (translateOn) translations else emptyMap(),
-                    playing = playing,
-                    onSeek = onSeekLine
-                )
+                else -> Box(Modifier.fillMaxSize()) {
+                    SyncedLyrics(
+                        lyrics = lyrics,
+                        positionMs = positionMs,
+                        translations = if (translateOn) translations else emptyMap(),
+                        playing = playing,
+                        onSeek = onSeekLine
+                    )
+                    // The track's opening, before its first line: the instruments are
+                    // playing, the words are not here yet.
+                    val firstStart = lyrics.lines.firstOrNull()?.startMs ?: 0L
+                    if (positionMs < firstStart - 700L) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.Center)
+                                .offset(y = 56.dp)
+                        ) {
+                            LyricDots(Modifier.fillMaxWidth())
+                        }
+                    }
+                }
             }
 
             LyricWarningToast(
@@ -2003,6 +2082,22 @@ private fun SyncedLyrics(
                     animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
                     label = "lyricScale"
                 )
+                // The wave: when the song moves to another line, every row below it rises
+                // into place a little later than the one above - 55ms a row, the reference's
+                // own stagger - so the words follow the music like water settling.
+                val wave = remember { Animatable(1f) }
+                // 55ms a row, in the pace the listener chose for every move.
+                val staggerPace = LocalFlowSpeed.current.coerceAtLeast(0.5f)
+                LaunchedEffect(active) {
+                    if (index > active && active >= 0) {
+                        wave.snapTo(0f)
+                        delay((((index - active).coerceAtMost(9) * 55L) / staggerPace).toLong())
+                        wave.animateTo(1f, spring(dampingRatio = 1f, stiffness = 160f))
+                    } else {
+                        wave.snapTo(1f)
+                    }
+                }
+                val waveY = (1f - wave.value) * 18f
                 Box(
                     Modifier
                         .onGloballyPositioned { coordinates ->
@@ -2035,7 +2130,7 @@ private fun SyncedLyrics(
                         } else null,
                         scale = scale,
                         blurRadius = depth,
-                        offsetY = lift
+                        offsetY = lift + waveY
                     )
                 }
             }
@@ -2865,6 +2960,1172 @@ private fun RecommendedPane(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// ===========================================================================
+// 1.9.0 — the phone player's four views, and the cover's own flight
+// ===========================================================================
+
+/** The four screens of the phone player. */
+private enum class PhoneView { Player, Lyrics, Queue, Explore }
+
+/** What the four-view pager needs to draw a page, gathered so the call stays readable. */
+private class PhoneCallbacks(
+    val onView: (PlayerMode) -> Unit,
+    val onClose: () -> Unit,
+    val onToggleFavorite: (Track) -> Unit,
+    val onOpenArtist: (String) -> Unit,
+    val onMoreSheet: (Track) -> Unit,
+    val onAddToPlaylist: (Track) -> Unit,
+    val onDownload: (Track) -> Unit,
+    val onOpenVideo: () -> Unit,
+    val onChooseSource: (String) -> Unit,
+    val onChooseAuto: () -> Unit,
+    val onTranslateChanged: (Boolean) -> Unit,
+    val onOffset: (Long) -> Unit,
+    val onResetOffset: () -> Unit,
+    val onRetry: () -> Unit,
+    val onSeek: (Long) -> Unit,
+    val onSeekLine: (Long) -> Unit
+)
+
+/** Where the phone player's cover sits at rest, and where it lands in a page's header. */
+private class PhoneGeometry(
+    val coverSide: Dp,
+    val fullCover: WfRect,
+    val headerCover: WfRect
+)
+
+@Composable
+private fun rememberPhoneGeometry(widthPx: Float, heightPx: Float, statusTopPx: Float, density: Float): PhoneGeometry {
+    val widthDp = widthPx / density
+    val heightDp = heightPx / density
+    val side = MagazineSpec.coverSize(widthDp, heightDp)
+    val sidePx = side * density
+    val full = WfRect.of((widthPx - sidePx) / 2f, statusTopPx + 36f * density, sidePx, sidePx)
+    val header = MorphSpec.lyricsArtRect(widthPx, statusTopPx, density)
+    return remember(widthPx, heightPx, statusTopPx, density) {
+        PhoneGeometry(side.dp, full, header)
+    }
+}
+
+/**
+ * The cover, flying between the player's square and a page header's thumbnail, with the
+ * mirror under it and the pause's own settle.
+ *
+ * The reference's mirror is tucked 2px under the cover and runs to where the screen ends at
+ * full size; its fade comes in over the last part of an open and leaves quickly as the page
+ * header takes the cover over.
+ */
+@Composable
+private fun FlyingCover(
+    track: Track?,
+    coverRect: WfRect,
+    fullCover: WfRect,
+    heightPx: Float,
+    radiusDp: Float,
+    reflectionAlpha: Float,
+    pauseScale: Float,
+    sideFade: Float,
+    layerAlpha: Float,
+    density: Float
+) {
+    val rect = coverRect
+    if (rect.isEmpty) return
+    val reflection = MorphSpec.reflectionRect(rect, fullCover, heightPx, pauseScale)
+    val corner = RoundedCornerShape(radiusDp.dp)
+
+    // The mirror: the same picture, turned over, under the cover's bottom edge.
+    if (reflectionAlpha > 0.004f && reflection.height > 2f) {
+        Box(
+            Modifier
+                .offset { IntOffset(reflection.left.roundToInt(), reflection.top.roundToInt()) }
+                .size(
+                    (reflection.width / density).dp,
+                    (reflection.height / density).dp
+                )
+                .graphicsLayer {
+                    this.alpha = reflectionAlpha * 0.34f * layerAlpha
+                    clip = true
+                }
+        ) {
+            ArtImage(
+                track?.thumbnail,
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleY = -pauseScale
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                    },
+                corner = 0.dp,
+                iconSize = 0.dp
+            )
+            // The mirror fades into the page: it is a memory of the cover, not a second one.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.55f to Velo.Bg.copy(alpha = 0.55f),
+                            1f to Velo.Bg.copy(alpha = 0.96f)
+                        )
+                    )
+            )
+        }
+    }
+
+    Box(
+        Modifier
+            .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
+            .size((rect.width / density).dp, (rect.height / density).dp)
+            .graphicsLayer {
+                this.alpha = layerAlpha
+                scaleX = pauseScale
+                scaleY = pauseScale
+                // The sides dissolve while the cover is in the air between the bar and the
+                // page, and are whole at both ends.
+                compositingStrategy = if (sideFade > 0.004f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+            }
+            .drawWithContent {
+                drawContent()
+                if (sideFade > 0.004f) {
+                    val band = size.width * MorphSpec.SIDE_FADE_FRACTION * sideFade
+                    val brush = Brush.horizontalGradient(
+                        0f to Color.Transparent,
+                        1f to Color.Black,
+                        startX = 0f,
+                        endX = band
+                    )
+                    drawRect(brush = brush, size = androidx.compose.ui.geometry.Size(band, size.height), blendMode = BlendMode.DstIn)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Black,
+                            1f to Color.Transparent,
+                            startX = size.width - band,
+                            endX = size.width
+                        ),
+                        size = androidx.compose.ui.geometry.Size(band, size.height),
+                        topLeft = Offset(size.width - band, 0f),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+            }
+            .clip(corner)
+    ) {
+        ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = radiusDp.dp, iconSize = 40.dp)
+    }
+}
+
+/** The next song, in the reference's pill at the player's foot. */
+@Composable
+private fun NextSongPill(
+    next: Track?,
+    onOpenQueue: () -> Unit,
+    onPullUp: () -> Unit
+) {
+    val context = LocalContext.current
+    var pull by remember { mutableFloatStateOf(0f) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Velo.PlayerChip.copy(alpha = 0.55f))
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
+            .pointerInput(next?.id) {
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        if (pull < -24f) onPullUp()
+                        pull = 0f
+                    },
+                    onDragCancel = { pull = 0f }
+                ) { change, dy ->
+                    change.consume()
+                    pull += dy
+                }
+            }
+            .clickable(onClick = onOpenQueue)
+            .padding(start = 10.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ArtImage(next?.thumbnail, Modifier.size(44.dp), corner = 10.dp, iconSize = 16.dp)
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "다음 곡",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = Velo.PlayerInk.copy(alpha = 0.5f)
+            )
+            Text(
+                next?.let { "${it.title} - ${it.artist}" } ?: "다음 곡이 없습니다",
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                color = Velo.PlayerInk.copy(alpha = 0.92f),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(VeloIcons.ChevronUp, null, tint = Velo.PlayerInk.copy(alpha = 0.55f), modifier = Modifier.size(18.dp))
+    }
+}
+
+/** The small quality badge the reference prints beside the title ("OPUS", "AAC"). */
+@Composable
+private fun QualityBadge(trackId: String?) {
+    var label by remember(trackId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(trackId) {
+        label = trackId?.let { runCatching { StreamResolver.codecLabel(it) }.getOrNull() }
+    }
+    val text = label ?: return
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.38f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.4.sp),
+            color = Velo.PlayerInk.copy(alpha = 0.8f)
+        )
+    }
+}
+
+/** Three dots while the words are on their way, and through the track's opening. */
+@Composable
+private fun LyricDots(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "lyricDots")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
+        label = "dotsPhase"
+    )
+    Row(modifier, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        repeat(3) { i ->
+            val wave = sin((phase * 2f * PI.toFloat()) - i * 0.9f)
+            val a = 0.30f + 0.55f * ((wave + 1f) / 2f)
+            Box(
+                Modifier
+                    .padding(horizontal = 4.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(Velo.PlayerInk.copy(alpha = a))
+            )
+        }
+    }
+}
+
+/**
+ * The phone's player: the cover page, the words, the queue and everything about the song,
+ * each a page that grows out of the cover, on the reference's four-view rhythm.
+ */
+@Composable
+private fun PhonePlayer(
+    view: PhoneView,
+    header: Float,
+    callbacks: PhoneCallbacks,
+    state: PlayerState,
+    track: Track?,
+    favorite: Boolean,
+    lyrics: Lyrics?,
+    lyricsLoading: Boolean,
+    sources: List<LyricsRepository.SourceOffer>,
+    lockedSource: String?,
+    position: Long,
+    effective: Long,
+    duration: Long,
+    autoOffset: Long,
+    userOffset: Long,
+    dragModifier: Modifier,
+    geometry: PhoneGeometry
+) {
+    val density = LocalDensity.current
+    val d = density.density
+    val context = LocalContext.current
+    val library by LibraryStore.get(context).state.collectAsStateWithLifecycle()
+    val settings = remember { SettingsStore.get(context) }
+    var translateOn by remember(track?.id) { mutableStateOf(settings.autoTranslateLyrics) }
+    var syncOpen by remember { mutableStateOf(false) }
+    val next = state.queue.getOrNull(state.index + 1)
+    val hp = header.coerceIn(0f, 1f)
+
+    // A sideways swipe walks the four views; a downward pull from a page's header puts it
+    // back into the player. Both are the reference's own gestures.
+    val scope = rememberCoroutineScope()
+    var hDrag by remember { mutableFloatStateOf(0f) }
+    val order = listOf(PhoneView.Player, PhoneView.Lyrics, PhoneView.Queue, PhoneView.Explore)
+    val modeOf = mapOf(
+        PhoneView.Player to PlayerMode.Cover,
+        PhoneView.Lyrics to PlayerMode.Lyrics,
+        PhoneView.Queue to PlayerMode.Queue,
+        PhoneView.Explore to PlayerMode.Explore
+    )
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp)
+            .pointerInput(view, hp) {
+                detectHorizontalDragGestures(
+                    onDragStart = { hDrag = 0f },
+                    onDragEnd = {
+                        val at = order.indexOf(view)
+                        when {
+                            hDrag < -70f && at < order.lastIndex -> callbacks.onView(modeOf[order[at + 1]]!!)
+                            hDrag > 70f && at > 0 -> callbacks.onView(modeOf[order[at - 1]]!!)
+                        }
+                        hDrag = 0f
+                    },
+                    onDragCancel = { hDrag = 0f }
+                ) { change, dx ->
+                    change.consume()
+                    hDrag += dx
+                }
+            }
+    ) {
+        PlayerHandle(dragModifier)
+        Spacer(Modifier.height(10.dp))
+
+        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+            // ---- the player's own page ------------------------------------------
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = (1f - hp).coerceIn(0f, 1f) }
+            ) {
+                // The cover itself is the flying layer above this column; its room is here.
+                Spacer(Modifier.size(geometry.coverSide))
+                Spacer(Modifier.height(22.dp))
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                track?.title ?: "재생할 곡을 골라 주세요",
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontSize = 25.sp,
+                                    lineHeight = 31.sp,
+                                    letterSpacing = (-0.5).sp
+                                ),
+                                color = Velo.PlayerInk,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (track != null) {
+                                Spacer(Modifier.width(8.dp))
+                                QualityBadge(track.id)
+                            }
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        val artist = track?.artist.orEmpty()
+                        Text(
+                            artist.ifBlank { "VeloMusic" },
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
+                            color = Velo.PlayerInk.copy(alpha = if (artist.isNotBlank()) 0.78f else 0.56f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(enabled = artist.isNotBlank()) { callbacks.onOpenArtist(artist) }
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    LikeButton(favorite) { track?.let(callbacks.onToggleFavorite) }
+                    Spacer(Modifier.width(8.dp))
+                    RoundGlassButton(
+                        icon = VeloIcons.More,
+                        label = "탐색",
+                        onClick = { callbacks.onView(PlayerMode.Explore) },
+                        fill = Velo.PlayerChip
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    RoundGlassButton(
+                        icon = VeloIcons.ChevronDown,
+                        label = "닫기",
+                        onClick = callbacks.onClose,
+                        fill = Velo.PlayerChip
+                    )
+                }
+            }
+
+            // ---- the page that grew out of the cover ----------------------------
+            if (hp > 0.001f) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = hp
+                            translationY = (1f - hp) * 26f * d
+                        }
+                ) {
+                    // The header: the flying cover is beside this row, so its room is kept
+                    // empty and the words sit next to it.
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(60.dp)
+                            // The header's cover is drawn by the flying layer at the
+                            // reference's own place, 28dp under the status bar; this row
+                            // sits on it so the words share the cover's centre line.
+                            .offset(y = (-8).dp)
+                            .pointerInput(view) {
+                                var down = 0f
+                                detectVerticalDragGestures(
+                                    onDragStart = { down = 0f },
+                                    onVerticalDrag = { change, dy -> change.consume(); down += dy },
+                                    onDragEnd = { if (down > 56f) callbacks.onView(PlayerMode.Cover) }
+                                )
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Spacer(Modifier.width(60.dp + 18.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                track?.title ?: "",
+                                style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 24.sp),
+                                color = Velo.PlayerInk,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    track?.artist.orEmpty(),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                                    color = Velo.PlayerInk.copy(alpha = 0.62f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (view == PhoneView.Lyrics) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        lyrics?.source.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        color = Velo.PlayerInk.copy(alpha = 0.4f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        RoundGlassButton(
+                            if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline,
+                            "좋아요",
+                            { track?.let(callbacks.onToggleFavorite) },
+                            size = 38.dp,
+                            iconSize = 18.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        RoundGlassButton(
+                            VeloIcons.ChevronDown,
+                            "커버",
+                            { callbacks.onView(PlayerMode.Cover) },
+                            size = 38.dp,
+                            iconSize = 18.dp
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        when (view) {
+                            PhoneView.Lyrics -> LyricsView(
+                                track = track,
+                                lyrics = lyrics,
+                                loading = lyricsLoading,
+                                positionMs = effective,
+                                playing = state.playing,
+                                autoOffsetMs = autoOffset,
+                                userOffsetMs = userOffset,
+                                translateOn = translateOn,
+                                onTranslate = {
+                                    translateOn = it
+                                    settings.autoTranslateLyrics = it
+                                    callbacks.onTranslateChanged(it)
+                                },
+                                syncOpen = syncOpen,
+                                onSyncOpen = { syncOpen = !syncOpen },
+                                sources = sources,
+                                lockedSource = lockedSource,
+                                onChooseSource = callbacks.onChooseSource,
+                                onChooseAuto = callbacks.onChooseAuto,
+                                onSeekLine = callbacks.onSeekLine,
+                                onRetry = callbacks.onRetry,
+                                onOffset = callbacks.onOffset,
+                                onResetOffset = callbacks.onResetOffset
+                            )
+                            PhoneView.Queue -> QueueView(
+                                state = state,
+                                track = track,
+                                lyrics = lyrics,
+                                effective = effective,
+                                autoOffset = autoOffset,
+                                userOffset = userOffset,
+                                onTrackMore = callbacks.onMoreSheet,
+                                onSeekLine = callbacks.onSeekLine,
+                                library = library
+                            )
+                            PhoneView.Explore -> ExploreView(
+                                state = state,
+                                track = track,
+                                favorite = favorite,
+                                library = library,
+                                onTrackMore = callbacks.onMoreSheet,
+                                onAddToPlaylist = callbacks.onAddToPlaylist,
+                                onDownload = callbacks.onDownload,
+                                onOpenVideo = callbacks.onOpenVideo,
+                                onOpenArtist = callbacks.onOpenArtist,
+                                onToggleFavorite = callbacks.onToggleFavorite,
+                                onPlay = { list, index -> PlaybackManager.play(context, list, index, "${track?.title.orEmpty()} 추천", radio = true) }
+                            )
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- the block that never moves: seek, the three keys, the next song -----
+        Spacer(Modifier.height(6.dp))
+        PlayerSeek(position, duration, callbacks.onSeek)
+        Spacer(Modifier.height(14.dp))
+        PlayerTransport(state, track)
+        Spacer(Modifier.height(12.dp))
+        NextSongPill(
+            next = next,
+            onOpenQueue = { callbacks.onView(PlayerMode.Queue) },
+            onPullUp = { callbacks.onView(PlayerMode.Lyrics) }
+        )
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+/** The words, with the source strip, the sync panel and the dots while they load. */
+@Composable
+private fun LyricsView(
+    track: Track?,
+    lyrics: Lyrics?,
+    loading: Boolean,
+    positionMs: Long,
+    playing: Boolean,
+    autoOffsetMs: Long,
+    userOffsetMs: Long,
+    translateOn: Boolean,
+    onTranslate: (Boolean) -> Unit,
+    syncOpen: Boolean,
+    onSyncOpen: () -> Unit,
+    sources: List<LyricsRepository.SourceOffer>,
+    lockedSource: String?,
+    onChooseSource: (String) -> Unit,
+    onChooseAuto: () -> Unit,
+    onSeekLine: (Long) -> Unit,
+    onRetry: () -> Unit,
+    onOffset: (Long) -> Unit,
+    onResetOffset: () -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        if (syncOpen) {
+            LyricsInfoPanel(
+                lyrics = lyrics,
+                loading = loading,
+                translateOn = translateOn,
+                onTranslate = onTranslate,
+                autoOffsetMs = autoOffsetMs,
+                userOffsetMs = userOffsetMs,
+                sources = sources,
+                lockedSource = lockedSource,
+                onChooseSource = onChooseSource,
+                onChooseAuto = onChooseAuto,
+                onOffset = onOffset,
+                onReset = onResetOffset,
+                onRetry = onRetry
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+            LyricsPaneBody(
+                track = track,
+                lyrics = lyrics,
+                loading = loading,
+                positionMs = positionMs,
+                playing = playing,
+                autoOffsetMs = autoOffsetMs,
+                userOffsetMs = userOffsetMs,
+                translateOn = translateOn,
+                onSeekLine = onSeekLine,
+                onRetry = onRetry,
+                onOffset = onOffset,
+                onResetOffset = onResetOffset
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (translateOn) "번역 켜짐" else "번역",
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                color = Velo.PlayerInk.copy(alpha = if (translateOn) 0.9f else 0.55f),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (translateOn) Velo.PlayerInk.copy(alpha = 0.12f) else Color.Transparent)
+                    .clickable { onTranslate(!translateOn) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+            Spacer(Modifier.weight(1f))
+            RoundGlassButton(
+                VeloIcons.Info,
+                "가사 정보",
+                onSyncOpen,
+                fill = if (syncOpen) Velo.PlayerInk.copy(alpha = 0.18f) else Velo.PlayerChip,
+                size = 34.dp,
+                iconSize = 16.dp
+            )
+        }
+    }
+}
+
+/** The queue: what is playing, what comes after, and one line of the song under it. */
+@Composable
+private fun QueueView(
+    state: PlayerState,
+    track: Track?,
+    lyrics: Lyrics?,
+    effective: Long,
+    autoOffset: Long,
+    userOffset: Long,
+    onTrackMore: (Track) -> Unit,
+    onSeekLine: (Long) -> Unit,
+    library: com.velomusic.app.data.LibraryState
+) {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxSize()) {
+        Text(
+            "현재 재생 중",
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+            color = Velo.PlayerInk,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Velo.PlayerInk.copy(alpha = 0.08f))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Velo.PlayerInk.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center
+            ) {
+                PlayingBars(color = Velo.PlayerInk, animate = state.playing)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track?.title.orEmpty(),
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                    color = Velo.PlayerInk,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    track?.artist.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                    color = Velo.PlayerInk.copy(alpha = 0.55f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "계속 재생",
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                    color = Velo.PlayerInk,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (state.queueTitle.isNotBlank()) "${state.queueTitle}의 재생 대기열" else "다음 재생 대기열",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = Velo.PlayerInk.copy(alpha = 0.45f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            QueueTool(VeloIcons.Shuffle, "셔플", state.shuffle) { PlaybackManager.toggleShuffle() }
+            Spacer(Modifier.width(6.dp))
+            QueueTool(
+                if (state.repeatMode == Player.REPEAT_MODE_ONE) VeloIcons.RepeatOne else VeloIcons.Repeat,
+                "반복",
+                state.repeatMode != Player.REPEAT_MODE_OFF
+            ) { PlaybackManager.cycleRepeat() }
+            Spacer(Modifier.width(6.dp))
+            // The queue refills itself when it runs out (see the player's own endless
+            // refill), so this key is on, and pressing it says what that means.
+            QueueTool(VeloIcons.Wave, "무한재생", true) {
+                PlaybackManager.setNotice("대기열이 끝나면 추천 곡으로 계속 이어집니다")
+            }
+        }
+
+        val upcoming = (1..60).mapNotNull { offset ->
+            state.queue.getOrNull(state.index + offset)?.let { state.index + offset to it }
+        }
+        val rowHeightPx = with(LocalDensity.current) { 58.dp.toPx() }
+        var dragFrom by remember { mutableIntStateOf(-1) }
+        var dragTo by remember { mutableIntStateOf(-1) }
+        var dragOffset by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        LazyColumn(
+            Modifier.weight(1f).padding(top = 6.dp),
+            contentPadding = PaddingValues(bottom = 8.dp)
+        ) {
+            items(upcoming.size, key = { upcoming[it].first }) { index ->
+                val (rowIndex, item) = upcoming[index]
+                val dragging = rowIndex == dragFrom
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            translationY = if (dragging) dragOffset else 0f
+                            alpha = if (dragging) 0.9f else 1f
+                        }
+                        .background(if (dragging) Velo.PlayerInk.copy(alpha = 0.07f) else Color.Transparent)
+                        .pointerInput(rowIndex) {
+                            detectTapGestures(
+                                onTap = { PlaybackManager.seekTo(rowIndex) },
+                                onLongPress = { onTrackMore(item) }
+                            )
+                        }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ArtImage(item.thumbnail, Modifier.size(44.dp), corner = 11.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            item.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                            color = Velo.PlayerInk.copy(alpha = if (item.needsMatch) 0.66f else 0.94f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            if (item.needsMatch) "음원 찾는 중" else item.artist,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                            color = Velo.PlayerInk.copy(alpha = 0.52f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .pointerInput(rowIndex, state.queue.size) {
+                                detectDragGestures(
+                                    onDragStart = { dragFrom = rowIndex; dragTo = rowIndex; dragOffset = 0f },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragOffset += amount.y
+                                        val shift = (dragOffset / rowHeightPx).roundToInt()
+                                        dragTo = (dragFrom + shift).coerceIn(0, state.queue.lastIndex)
+                                    },
+                                    onDragEnd = {
+                                        if (dragFrom >= 0 && dragTo >= 0 && dragTo != dragFrom) {
+                                            PlaybackManager.moveQueueItem(dragFrom, dragTo)
+                                        }
+                                        dragFrom = -1; dragTo = -1; dragOffset = 0f
+                                    },
+                                    onDragCancel = { dragFrom = -1; dragTo = -1; dragOffset = 0f }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(VeloIcons.Menu, "순서 바꾸기", tint = Velo.PlayerInk.copy(alpha = 0.5f), modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+            if (upcoming.isEmpty()) {
+                item {
+                    Text(
+                        "이 곡 뒤에 대기 중인 곡이 없습니다",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Velo.PlayerInk.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(top = 16.dp)
+                    )
+                }
+            }
+        }
+
+        // The one line of the song that is playing now, at the foot of the queue.
+        val activeAt = effective + autoOffset + userOffset
+        val lineIndex = lyrics?.takeIf { it.synced }?.let { Lrc.activeIndex(it.lines, activeAt) } ?: -1
+        val line = lyrics?.lines?.getOrNull(lineIndex)?.text
+        val lineStart = lyrics?.lines?.getOrNull(lineIndex)?.startMs ?: 0L
+        if (!line.isNullOrBlank()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Velo.PlayerInk.copy(alpha = 0.07f))
+                    .clickable { onSeekLine(lineStart) }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PlayingBars(color = Velo.PlayerInk.copy(alpha = 0.8f), animate = state.playing)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    line,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                    color = Velo.PlayerInk.copy(alpha = 0.92f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The song's own page: what it is, who made it, what comes after it and where else it lives.
+ * Four sections in one swipeable page, the reference's "explore" tab.
+ */
+@Composable
+private fun ExploreView(
+    state: PlayerState,
+    track: Track?,
+    favorite: Boolean,
+    library: com.velomusic.app.data.LibraryState,
+    onTrackMore: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
+    onDownload: (Track) -> Unit,
+    onOpenVideo: () -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onPlay: (List<Track>, Int) -> Unit
+) {
+    var section by remember(track?.id) { mutableIntStateOf(0) }
+    val titles = listOf("노래 정보", "아티스트", "추천", "커버·영상")
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Velo.PlayerChip.copy(alpha = 0.5f))
+                .padding(3.dp)
+        ) {
+            titles.forEachIndexed { i, label ->
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (i == section) Velo.PlayerInk.copy(alpha = 0.14f) else Color.Transparent)
+                        .clickable { section = i }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                        color = Velo.PlayerInk.copy(alpha = if (i == section) 0.95f else 0.55f),
+                        fontWeight = if (i == section) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            when (section) {
+                0 -> SongInfoSection(track, state, favorite, library, onTrackMore, onAddToPlaylist, onDownload, onToggleFavorite, onOpenVideo)
+                1 -> ArtistSection(track, library, onOpenArtist, onPlay, onTrackMore)
+                2 -> RecommendationsSection(track, library, onPlay, onTrackMore)
+                else -> CoversSection(track, onOpenVideo, onTrackMore)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+            color = Velo.PlayerInk.copy(alpha = 0.45f),
+            modifier = Modifier.width(74.dp)
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+            color = Velo.PlayerInk.copy(alpha = 0.9f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun SectionAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 11.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = Velo.PlayerInk.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp), color = Velo.PlayerInk.copy(alpha = 0.9f))
+    }
+}
+
+@Composable
+private fun SongInfoSection(
+    track: Track?,
+    state: PlayerState,
+    favorite: Boolean,
+    library: com.velomusic.app.data.LibraryState,
+    onTrackMore: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
+    onDownload: (Track) -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onOpenVideo: () -> Unit
+) {
+    var codec by remember(track?.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(track?.id) { codec = track?.id?.let { runCatching { StreamResolver.codecLabel(it) }.getOrNull() } }
+    val plays = remember(track?.id, library.playEvents) {
+        library.playEvents.count { it.trackId == track?.id }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxWidth().magazineCard(radius = 18.dp)) {
+            InfoLine("제목", track?.title.orEmpty())
+            InfoLine("아티스트", track?.artist.orEmpty())
+            InfoLine("앨범", track?.album.orEmpty().ifBlank { "앨범 정보 없음" })
+            InfoLine("길이", formatTime(state.durationMs.takeIf { it > 0 } ?: (track?.durationSec ?: 0L) * 1000))
+            InfoLine("음질", codec ?: "확인 중")
+            InfoLine("재생 횟수", "${plays}회")
+            InfoLine("재생목록", if (state.queueTitle.isNotBlank()) state.queueTitle else "이 곡으로 시작한 대기열")
+        }
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth().magazineCard(radius = 18.dp)) {
+            SectionAction(if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline, if (favorite) "좋아요에서 빼기" else "좋아요") {
+                track?.let(onToggleFavorite)
+            }
+            RowDivider()
+            SectionAction(VeloIcons.Plus, "재생목록에 추가") { track?.let(onAddToPlaylist) }
+            RowDivider()
+            SectionAction(VeloIcons.Download, "오프라인 저장") { track?.let(onDownload) }
+            if (track != null && !track.isLocal && QueuePlan.isPlayable(track)) {
+                RowDivider()
+                SectionAction(VeloIcons.Video, "영상으로 보기") { onOpenVideo() }
+            }
+            RowDivider()
+            SectionAction(VeloIcons.More, "곡 더보기") { track?.let(onTrackMore) }
+        }
+    }
+}
+
+@Composable
+private fun ArtistSection(
+    track: Track?,
+    library: com.velomusic.app.data.LibraryState,
+    onOpenArtist: (String) -> Unit,
+    onPlay: (List<Track>, Int) -> Unit,
+    onTrackMore: (Track) -> Unit
+) {
+    val name = track?.artist.orEmpty()
+    val artistTracks = remember(name, library) {
+        (library.recent + library.favorites).filter { it.artist == name }.distinctBy { it.id }.take(8)
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ArtImage(track?.thumbnail, Modifier.size(64.dp), corner = 32.dp, iconSize = 20.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    name.ifBlank { "알 수 없음" },
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                    color = Velo.PlayerInk,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "${artistTracks.size}곡을 들었습니다",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                    color = Velo.PlayerInk.copy(alpha = 0.55f)
+                )
+            }
+            if (name.isNotBlank()) {
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Velo.PlayerInk.copy(alpha = 0.12f))
+                        .clickable { onOpenArtist(name) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text("페이지", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp), color = Velo.PlayerInk)
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("이 아티스트의 곡", style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp), color = Velo.PlayerInk, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        if (artistTracks.isEmpty()) {
+            Text(
+                "이 기기에서 들은 곡이 아직 없습니다",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Velo.PlayerInk.copy(alpha = 0.5f)
+            )
+        }
+        artistTracks.forEachIndexed { index, t ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onPlay(artistTracks, index) }
+                    .padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArtImage(t.thumbnail, Modifier.size(40.dp), corner = 10.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(t.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp), color = Velo.PlayerInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t.album.orEmpty(), style = MaterialTheme.typography.labelSmall, color = Velo.PlayerInk.copy(alpha = 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(VeloIcons.More, "더보기", tint = Velo.PlayerInk.copy(alpha = 0.4f), modifier = Modifier.size(16.dp).clickable { onTrackMore(t) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendationsSection(
+    track: Track?,
+    library: com.velomusic.app.data.LibraryState,
+    onPlay: (List<Track>, Int) -> Unit,
+    onTrackMore: (Track) -> Unit
+) {
+    val seed = track ?: return
+    var rows by remember(seed.id) { mutableStateOf<List<Track>>(emptyList()) }
+    var loading by remember(seed.id) { mutableStateOf(true) }
+    LaunchedEffect(seed.id) {
+        loading = true
+        rows = runCatching { Radio.related(seed, limit = 14) }.getOrDefault(emptyList())
+        loading = false
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Text(
+            "이 곡으로 이어지는 노래",
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+            color = Velo.PlayerInk,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(8.dp))
+        if (loading) {
+            Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { LyricDots() }
+        }
+        rows.forEachIndexed { index, t ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onPlay(rows, index) }
+                    .padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArtImage(t.thumbnail, Modifier.size(42.dp), corner = 10.dp)
+                Spacer(Modifier.width(11.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(t.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp), color = Velo.PlayerInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t.artist, style = MaterialTheme.typography.labelSmall, color = Velo.PlayerInk.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(VeloIcons.More, "더보기", tint = Velo.PlayerInk.copy(alpha = 0.4f), modifier = Modifier.size(16.dp).clickable { onTrackMore(t) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoversSection(
+    track: Track?,
+    onOpenVideo: () -> Unit,
+    onTrackMore: (Track) -> Unit
+) {
+    val seed = track ?: return
+    var rows by remember(seed.id) { mutableStateOf<List<Track>>(emptyList()) }
+    var loading by remember(seed.id) { mutableStateOf(true) }
+    LaunchedEffect(seed.id) {
+        loading = true
+        rows = runCatching { YouTubeSource.related(seed.id, limit = 12) }.getOrDefault(emptyList())
+        loading = false
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        if (!seed.isLocal && QueuePlan.isPlayable(seed)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Velo.PlayerInk.copy(alpha = 0.06f))
+                    .clickable(onClick = onOpenVideo)
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(VeloIcons.Video, null, tint = Velo.PlayerInk, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("이 곡의 뮤직비디오 보기", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp), color = Velo.PlayerInk)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        Text(
+            "커버 · 라이브 · 영상",
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+            color = Velo.PlayerInk,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(6.dp))
+        if (loading) {
+            Box(Modifier.fillMaxWidth().height(90.dp), contentAlignment = Alignment.Center) { LyricDots() }
+        }
+        rows.forEach { t ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onTrackMore(t) }
+                    .padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArtImage(t.thumbnail, Modifier.size(46.dp), corner = 10.dp)
+                Spacer(Modifier.width(11.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(t.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp), color = Velo.PlayerInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t.artist, style = MaterialTheme.typography.labelSmall, color = Velo.PlayerInk.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
