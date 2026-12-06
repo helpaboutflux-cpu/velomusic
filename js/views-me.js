@@ -87,7 +87,7 @@
 
       <section class="sec">
         <div class="sec-head"><h2 class="h2">앱 정보</h2></div>
-        <div class="kv"><span>버전</span><b>VeloMusic Web 1.0.0</b></div>
+        <div class="kv"><span>버전</span><b>VeloMusic Web 1.1.4</b></div>
         <div class="kv"><span>재생 엔진</span><b>유튜브 IFrame · 직접 스트림</b></div>
         <div class="kv"><span>계정</span><b>LK ID (soft-hub)</b></div>
         <div class="kv"><span>안드로이드 앱</span><b>v1.6.3과 같은 기록 형식</b></div>
@@ -271,7 +271,7 @@
       </section>
 
       <section class="sec"><div class="sec-head"><h2 class="h2">앱 정보</h2></div>
-        <div class="kv"><span>버전</span><b>1.0.0 (web)</b></div>
+        <div class="kv"><span>버전</span><b>1.1.4 (web)</b></div>
         <div class="kv"><span>음원</span><b>iTunes 검색 · 유튜브 재생</b></div>
         <div class="kv"><span>가사</span><b>LRCLIB · lyrics.ovh · NetEase</b></div>
         <div class="kv"><span>저작권</span><b>개인용</b></div>
