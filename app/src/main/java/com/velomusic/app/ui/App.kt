@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -62,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -370,10 +372,19 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
-    // The story is its own full screen: no mini player, no tab bar, and its background runs
-    // under the status bar and the navigation bar.
-    val momentOpen = detail is Route.Moment
+    // The story is its own screen. While it is open the whole shell - the rail, the content
+    // column, the mini player, the tab bar, the blur band and every overlay - is out of the
+    // composition, so no device, inset or leftover state can ever draw a bar over it.
+    if (detail is Route.Moment) {
+        MomentScreen(vm = vm, onBack = { detail = null })
+        return
+    }
 
+    // The shell is put away, not thrown away: what its screens hold in `rememberSaveable` -
+    // a list's scroll position, a search field, a tab's page - is handed back when the story
+    // closes, so the listener returns to the page they left.
+    val shellState = rememberSaveableStateHolder()
+    shellState.SaveableStateProvider("shell") {
     BoxWithConstraints(Modifier.fillMaxSize().background(Velo.Bg)) {
         val windowWidthDp = maxWidth.value
         val tablet = MagazineSpec.isTablet(windowWidthDp)
@@ -385,27 +396,34 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // of each other". Only the scrolling content is marked as the source; every glass
         // bar is its sibling, drawn after it.
         Box(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxSize()) {
-        if (tablet) {
-            // The rail is measured once by this BoxWithConstraints and drawn at exactly that
-            // width. A BoxWithConstraints of its own used to sit inside the Row and take the
-            // whole leftover width, which pushed the content column to 0dp: the tablet showed
-            // the sidebar and an empty canvas.
-            TabletRail(
-                current = tab,
-                settingsOpen = detail is Route.Settings,
-                widthDp = MagazineSpec.railWidth(windowWidthDp),
-                onSelect = { t ->
-                    tab = t
-                    detail = null
-                },
-                onSettings = { detail = Route.Settings }
-            )
-        }
+        // The shell's one row: the rail on a large screen, the body column beside it. Every
+        // floating piece - the banners, the player bar, the tab bar - belongs inside that
+        // column, never beside it: a row measures its plain children before the weighted one,
+        // so a plain `fillMaxWidth` child would take the whole remaining width and leave the
+        // page 0dp wide (the rail painted, the right side white - the DeX screenshot of
+        // 1.7.1). [ShellColumns] holds that shape and is tested on its own.
+        ShellColumns(
+            tablet = tablet,
+            rail = {
+                // The rail is measured once by this BoxWithConstraints and drawn at exactly
+                // that width. A BoxWithConstraints of its own used to sit inside the row and
+                // take the whole leftover width, which pushed the content column to 0dp: the
+                // tablet showed the sidebar and an empty canvas.
+                TabletRail(
+                    current = tab,
+                    settingsOpen = detail is Route.Settings,
+                    widthDp = MagazineSpec.railWidth(windowWidthDp),
+                    onSelect = { t ->
+                        tab = t
+                        detail = null
+                    },
+                    onSettings = { detail = Route.Settings }
+                )
+            }
+        ) {
         // fill = true on both weights matters on DeX: when the window widens mid-session
         // Compose re-measures this column, and a weight without fill could hand the body
         // 0dp for a frame - the rail painted, the right side white.
-        Column(Modifier.weight(1f, fill = true).fillMaxHeight()) {
         Box(
             Modifier
                 .weight(1f, fill = true)
@@ -470,9 +488,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         onBack = { detail = null },
                         onOpenRecap = { detail = Route.Moment }
                     )
-                    // Drawn as a full-screen overlay below, not inside this page column:
-                    // here it would sit above the mini player and the tab bar and be cut off
-                    // by them.
+                    // Moment never reaches this screen: it is its own branch at the top of
+                    // the shell (see the early return above), so the pager, the mini player
+                    // and the tab bar are not even composed while the story is open. This
+                    // branch stays as the one thing that would open here if that changed -
+                    // an empty page, never a story under the tab bar.
                     route is Route.Moment -> Box(Modifier.fillMaxSize())
                     route is Route.SavedList -> SavedListScreen(
                         vm = vm,
@@ -651,9 +671,13 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 }
             }
         }
-        }
-
-        if (tablet && !momentOpen) {
+        // On a large screen the player bar sits under the page, inside this same column. It
+        // used to be a plain child of the shell's row, next to the weighted column: a row
+        // measures its plain children first, so with `fillMaxWidth` the bar took the whole
+        // remaining width, the column was left 0dp wide and DeX showed the rail and a white
+        // page (the 1.7.1 screenshot). Nothing beside the rail may be measured before the
+        // body.
+        if (tablet) {
             Column(Modifier.fillMaxWidth()) {
                 CompositionLocalProvider(LocalHazeState provides hazeState) {
                     ExportBanner(
@@ -680,6 +704,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             }
         }
         }
+
         }
 
         // The blur that gathers under the status bar as a list scrolls.
@@ -688,7 +713,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             strength = if (detail == null && !playerOpen && !videoOpen && shorts == null) TopBlur.value else 0f
         )
 
-        if (!tablet && !playerOpen && !videoOpen && shorts == null && !momentOpen) {
+        if (!tablet && !playerOpen && !videoOpen && shorts == null) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -780,11 +805,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             )
         }
 
-        // Moment: the whole screen, over the status bar and the navigation bar, so the card,
-        // its share key and the "위로 스와이프해 다음 보기" line are never covered.
-        if (momentOpen) {
-            MomentScreen(vm = vm, onBack = { detail = null })
-        }
+        // Moment is not drawn here any more: it is its own screen at the top of the shell, and
+        // while it is open none of this - the pager, the mini player, the tab bar, the sheets -
+        // is composed at all.
 
         commentsTrack?.let { track ->
             CommentsSheet(track = track, onDismiss = { commentsTrack = null })
@@ -825,6 +848,29 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 onDismiss = { createPlaylistOpen = false }
             )
         }
+    }
+    }
+}
+
+/**
+ * The shell's one horizontal arrangement: the rail on a large screen, the body column beside
+ * it.
+ *
+ * Everything the shell floats - the banners, the player bar, the bottom tab bar - is a child
+ * of [body], never a sibling here. A row measures its plain children before its weighted one,
+ * so a plain `fillMaxWidth` sibling takes the whole remaining width and leaves the body 0dp:
+ * on DeX that was the rail and a blank white page (the 1.7.1 screenshot), and the player bar
+ * was the one that took it. V172Test holds the body's width beside a rail and a player bar.
+ */
+@Composable
+internal fun ShellColumns(
+    tablet: Boolean,
+    rail: @Composable () -> Unit,
+    body: @Composable ColumnScope.() -> Unit
+) {
+    Row(Modifier.fillMaxSize()) {
+        if (tablet) rail()
+        Column(Modifier.weight(1f, fill = true).fillMaxHeight(), content = body)
     }
 }
 

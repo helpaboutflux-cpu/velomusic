@@ -42,10 +42,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,7 +74,11 @@ import com.velomusic.app.data.Monthly
 import com.velomusic.app.data.Track
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.ui.theme.Velo
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import java.util.Calendar
 
 private const val MOMENT_PAGE_MS = 7_000L
@@ -132,13 +136,15 @@ fun MomentScreen(vm: MainViewModel, onBack: () -> Unit) {
         return
     }
 
-    val pages = remember(stats, library) { momentPages(stats, library) }
+    // The story is fixed the moment it opens. Its pages were rebuilt from the library before,
+    // and every play the story itself wrote to that library rebuilt them again under the
+    // listener - a new list, a new pager, a clock restarted on another page.
+    val pages = remember { momentPages(stats, library) }
     val pager = rememberPagerState(pageCount = { pages.size })
     val progress = remember { Animatable(0f) }
-    // True while the story moves itself to the next page. The pager reports a scroll in
-    // progress for that too, and it must not be mistaken for the listener's own drag - the
-    // timer would then be cancelled in the middle of its own advance.
-    var autoScrolling by remember { mutableStateOf(false) }
+    // The page whose segment is filling. A drag, a fling and the story's own move all end on
+    // one whole page, so the segments always name the page that is on screen.
+    val activePage = remember { mutableIntStateOf(0) }
 
     suspend fun playPage(track: Track?) {
         val row = track ?: return
@@ -155,32 +161,75 @@ fun MomentScreen(vm: MainViewModel, onBack: () -> Unit) {
         onDispose { MomentAudio.finish(context) }
     }
 
-    // The page's own seven seconds, and the move to the next page.
-    //
-    // This used to be keyed on currentPage, which the pager flips at the half-way point of
-    // its own animation: the effect was cancelled and restarted in the middle of every
-    // advance, animateScrollToPage was cancelled with it, and the story came to rest with
-    // two pages half on screen. It is keyed on the page the pager has settled on, and on a
-    // drag by the listener (which stops the timer and resumes it when the finger is lifted).
-    // The story's own scroll is not a key, so nothing cancels it while it runs.
-    val settled = pager.settledPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-    val dragging = pager.isScrollInProgress && !autoScrolling
-    LaunchedEffect(settled, dragging, pages.size) {
-        if (dragging) return@LaunchedEffect
-        playPage(pages.getOrNull(settled)?.track)
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween(MOMENT_PAGE_MS.toInt(), easing = LinearEasing))
-        if (settled < pages.lastIndex) {
-            autoScrolling = true
-            try {
-                pager.animateScrollToPage(
-                    page = settled + 1,
-                    animationSpec = tween(520, easing = FastOutSlowInEasing)
-                )
-            } finally {
-                autoScrolling = false
+    // The page's own seven seconds, and the move to the next page, as a clock that is started
+    // once and never restarted: see [MomentClock] for the rules (a whole page at a time, a
+    // touch pauses, the last page ends the story). The clock used to be keyed on the page the
+    // pager reported, and the pager reports the new page at the half-way point of its own
+    // move: the effect was cancelled there, `animateScrollToPage` was cancelled with it, and
+    // the story came to rest with two pages half on screen.
+    val stage = remember(pager, pages) {
+        object : MomentStage {
+            override val pageCount: Int get() = pages.size
+
+            override val page: Int get() = pager.currentPage
+
+            override suspend fun rest() {
+                snapshotFlow { pager.isScrollInProgress }.first { !it }
+                // A scroll that was cut short - a cancelled fling, a finger lifted in the
+                // middle - can leave the pager between two pages with nothing left to finish
+                // the move. Put it on the page it is nearest to before the clock starts.
+                if (pager.currentPageOffsetFraction != 0f) {
+                    pager.scrollToPage(pager.currentPage)
+                }
+            }
+
+            override suspend fun beginPage(page: Int) {
+                activePage.intValue = page
+                playPage(pages[page].track)
+                progress.snapTo(0f)
+            }
+
+            override suspend fun countPage(): Boolean = coroutineScope {
+                // Seven seconds of segment, or the moment a finger touches the pager.
+                val timer = async {
+                    progress.animateTo(1f, tween(MOMENT_PAGE_MS.toInt(), easing = LinearEasing))
+                    true
+                }
+                val touch = async {
+                    snapshotFlow { pager.isScrollInProgress }.first { it }
+                    false
+                }
+                val finished = select<Boolean> {
+                    timer.onAwait { it }
+                    touch.onAwait { it }
+                }
+                timer.cancel()
+                touch.cancel()
+                finished
+            }
+
+            override suspend fun fillPage() {
+                progress.snapTo(1f)
+            }
+
+            override suspend fun advanceTo(page: Int) {
+                // The move runs in the screen's own scope, not inside the clock: nothing that
+                // changes in the clock can cancel it, and this call only waits for it to land.
+                scope.launch {
+                    pager.animateScrollToPage(
+                        page = page,
+                        animationSpec = tween(520, easing = FastOutSlowInEasing)
+                    )
+                }.join()
+            }
+
+            override suspend fun awaitOtherPage(page: Int) {
+                snapshotFlow { pager.currentPage }.first { it != page }
             }
         }
+    }
+    LaunchedEffect(stage) {
+        if (pages.isNotEmpty()) MomentClock(stage).run()
     }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0A0E1E))) {
@@ -194,7 +243,13 @@ fun MomentScreen(vm: MainViewModel, onBack: () -> Unit) {
                 monthLabel = monthLabel(now),
                 index = index,
                 total = pages.size,
-                progressProvider = { if (index == settled) progress.value else if (index < settled) 1f else 0f },
+                progressProvider = {
+                    when {
+                        index == activePage.intValue -> progress.value
+                        index < activePage.intValue -> 1f
+                        else -> 0f
+                    }
+                },
                 onClose = onBack,
                 onPlay = { track -> scope.launch { playPage(track) } },
                 isLast = index == pages.lastIndex

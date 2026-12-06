@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -371,15 +372,18 @@ fun CollectionScreen(
                     Spacer(Modifier.height(if (local != null) 14.dp else 52.dp))
 
                     if (local != null) {
-                        // The playlist is the page: its own cover (the chosen picture, or
-                        // the four songs' covers in one collage) fills the top edge to edge,
-                        // then melts - blurred, then the colours pulled out of it - into the
-                        // list below. There is no small square cover card: the cover is the
-                        // header.
+                        // The playlist is the page: the colour its own covers make, blurred,
+                        // runs behind the header - and the cover sits in the middle of it as one
+                        // rounded square with a shallow shadow. Drawn edge to edge it read as a
+                        // wallpaper rather than a cover ("커버 이미지를 양쪽에 붙이지 말고
+                        // 정사각형으로, 그림자를 얕게").
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            val heroH = (maxWidth.value * 1.06f).coerceIn(300f, 460f).dp
+                            // A square that never touches the sides: 180-208dp, and a little
+                            // smaller on a narrow phone.
+                            val cover = (maxWidth.value * 0.54f).coerceIn(180f, 208f).dp
+                            val heroH = cover + 150.dp
                             Box(Modifier.fillMaxWidth().height(heroH)) {
-                                // The blurred copy: what the sharp cover turns into below.
+                                // The blurred copy: the colour field the square floats on.
                                 PlaylistCover(
                                     playlist = local,
                                     modifier = Modifier
@@ -396,18 +400,26 @@ fun CollectionScreen(
                                     corner = 0.dp,
                                     iconSize = 40.dp
                                 )
-                                // The sharp cover: the top of the page, exactly as it is.
+                                // The cover itself: square, centred, and lifted off the blur by
+                                // a shadow shallow enough to stay a shadow.
                                 Box(
                                     Modifier
-                                        .fillMaxWidth()
-                                        .height(heroH * 0.56f)
                                         .align(Alignment.TopCenter)
+                                        .padding(top = 8.dp)
+                                        .size(cover)
+                                        .shadow(
+                                            elevation = 14.dp,
+                                            shape = RoundedCornerShape(20.dp),
+                                            clip = false,
+                                            ambientColor = Color.Black.copy(alpha = 0.14f),
+                                            spotColor = Color.Black.copy(alpha = 0.20f)
+                                        )
                                 ) {
                                     PlaylistCover(
                                         playlist = local,
                                         modifier = Modifier.fillMaxSize(),
-                                        corner = 0.dp,
-                                        iconSize = 40.dp
+                                        corner = 20.dp,
+                                        iconSize = 34.dp
                                     )
                                 }
                                 // Sharp -> blurred -> the page's colour field, with no seam:
