@@ -929,7 +929,7 @@
             wantWords ? run(() => kugouOffer(alts.slice(0, 2), dur)) : null,
           ]);
         }).catch(() => {});
-      }, 4000);
+      }, 1200);
 
       setTimeout(settle, 12000);
     });

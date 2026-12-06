@@ -260,6 +260,7 @@
   }
 
   function paintLyricData(el, t, data) {
+    if (LY.data !== data) LY.tr = null;
     LY.data = data;
     renderLyrics(el);
     renderTools(el, t);
