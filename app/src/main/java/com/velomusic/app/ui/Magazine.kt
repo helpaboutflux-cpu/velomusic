@@ -273,6 +273,7 @@ fun CuratedCard(
         Modifier
             .width(width)
             .height(height)
+            .containerOrigin(morphKeyOf(card), MagazineSpec.CARD_RADIUS_DP.dp)
             .pressScale(onClick = onOpen, scale = 0.985f)
             .clip(RoundedCornerShape(MagazineSpec.CARD_RADIUS_DP.dp))
             .background(Velo.Surface2)
@@ -419,6 +420,7 @@ fun PlaylistGridCard(
 ) {
     Row(
         modifier
+            .containerOrigin(morphKeyOf(playlist), MagazineSpec.TILE_RADIUS_DP.dp)
             .height(64.dp)
             // The card gives under the finger and springs back past its size, with a sheen
             // of light across the glass: the press of the reference library.

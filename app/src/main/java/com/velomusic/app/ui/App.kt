@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -89,6 +90,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.velomusic.app.MainViewModel
+import com.velomusic.app.moment.MomentScreen
 import com.velomusic.app.SearchMode
 import com.velomusic.app.AppIntents
 import com.velomusic.app.data.LibraryStore
@@ -163,6 +165,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(Tab.Music) }
     var detail by remember { mutableStateOf<Route?>(null) }
+    // The card a playlist or an album grows out of, and how far it has grown.
+    val navMorph = rememberNavMorph()
+    val flowPace = LocalFlowSpeed.current
     var playerOpen by remember { mutableStateOf(false) }
     // The tablet's player bar has a queue key of its own; opening the player from it must
     // land on the queue list, and every other way in must not.
@@ -264,6 +269,23 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
+    // A playlist or an album page goes back into the card it grew out of: the page stays
+    // composed through its own exit and shrinks on the reference's 560ms cubic-bezier while
+    // the home is already drawing underneath the moving window.
+    val closeDetail: () -> Unit = { detail = null }
+
+    LaunchedEffect(detail) {
+        val key = detail?.let { morphKeyOf(it) }
+        if (key != null) {
+            if (navMorph.key != key) {
+                navMorph.begin(key)
+                navMorph.open(flowPace)
+            }
+        } else if (!navMorph.closing) {
+            navMorph.key = null
+        }
+    }
+
     BackHandler(enabled = videoOpen || playerOpen || detail != null || shorts != null) {
         when {
             shorts != null -> shorts = null
@@ -272,7 +294,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 videoOpen = false
             }
             playerOpen -> playerOpen = false
-            else -> detail = null        }
+            else -> closeDetail()
+        }
     }
 
     /** Resolves the other catalogue rows of a queue in the background after it starts. */
@@ -489,22 +512,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     // card's shelf stays where it is and the page grows out of the card's
                     // place, from 90% with the card's own spring, instead of sliding in from
                     // the side. Other pages keep the horizontal move that says "back".
-                    val morph = targetState is Route.LocalPlaylist ||
-                        targetState is Route.MusicBrowse ||
-                        targetState is Route.YtPlaylist ||
-                        targetState is Route.Playlists
+                    val morph = (targetState as? Route)?.let { morphKeyOf(it) } != null
+                    val leavingMorph = (initialState as? Route)?.let { morphKeyOf(it) } != null
                     if (targetState != null) {
                         if (morph) {
-                            (scaleIn(
-                                initialScale = 0.90f,
-                                animationSpec = spring(dampingRatio = 0.84f, stiffness = 330f),
-                                transformOrigin = TransformOrigin(0.5f, 0.18f)
-                            ) + fadeIn(tween(190)))
+                            // The card's page is revealed by its own growing window; the
+                            // home it grew out of stays drawn under it until it has landed.
+                            fadeIn(tween(1))
                                 .togetherWith(
-                                    androidx.compose.animation.scaleOut(
-                                        targetScale = 1.02f,
-                                        animationSpec = tween(240, easing = FastOutSlowInEasing)
-                                    ) + fadeOut(tween(170))
+                                    fadeOut(tween(220, delayMillis = 540))
                                 )
                         } else {
                             (slideInHorizontally(
@@ -512,6 +528,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             ) { width -> width } + fadeIn(tween(240)))
                                 .togetherWith(fadeOut(tween(170)))
                         }
+                    } else if (leavingMorph) {
+                        // Closing a card's page: the home fades in from its first frame and
+                        // the page shrinks over it, so the window always has something real
+                        // under it - the shelf the card was pressed on.
+                        fadeIn(tween(160))
+                            .togetherWith(
+                                fadeOut(tween(ContainerCloseMillis + 40))
+                            )
                     } else {
                         fadeIn(tween(240))
                             .togetherWith(
@@ -594,7 +618,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     )
                     route is Route.Playlists -> PlaylistsScreen(
                         vm = vm,
-                        onBack = { detail = null },
+                        onBack = closeDetail,
                         onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
                         onCreatePlaylist = { createPlaylistOpen = true }
                     )
@@ -609,19 +633,30 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         onPlay = { list, index -> playTracks(list, index, "TOP 100 차트", source = ListenSource.Top100) },
                         onTrackMore = { actionTrack = it }
                     )
-                    route != null -> CollectionScreen(
-                        route = route,
-                        vm = vm,
-                        onBack = { detail = null },
-                        onPlay = { list, index -> playTracks(list, index, "재생", source = ListenSource.Playlist) },
-                        onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
-                        onTrackMore = {
-                            actionContext = if (route is Route.LocalPlaylist) {
-                                SheetContext.Playlist(route.id)
-                            } else SheetContext.Shelf
-                            actionTrack = it
+                    route != null -> {
+                        val morphKey = morphKeyOf(route)
+                        val page: @Composable () -> Unit = {
+                            CollectionScreen(
+                                route = route,
+                                vm = vm,
+                                onBack = closeDetail,
+                                onPlay = { list, index -> playTracks(list, index, "재생", source = ListenSource.Playlist) },
+                                onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
+                                onTrackMore = {
+                                    actionContext = if (route is Route.LocalPlaylist) {
+                                        SheetContext.Playlist(route.id)
+                                    } else SheetContext.Shelf
+                                    actionTrack = it
+                                }
+                            )
                         }
-                    )
+                        if (morphKey != null) {
+                            MorphPage(
+                                morph = navMorph,
+                                leaving = this.transition.targetState == EnterExitState.PostExit
+                            ) { page() }
+                        } else page()
+                    }
                     else -> AnimatedContent(
                         modifier = Modifier.fillMaxSize(),
                         targetState = tab,

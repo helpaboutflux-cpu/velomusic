@@ -12,3 +12,7 @@ signing/
 signing.properties
 *.jks
 *.keystore
+
+# build scratch and captured logs stay out of the repository
+build-logs/
+?/
