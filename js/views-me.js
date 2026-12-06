@@ -295,11 +295,12 @@
     const cardHtml = (c, i) => {
       let cover;
       if (c.kind === 'artist') {
-        // the artist card leads with a round portrait, drawn from the artist's own
-        // artwork at full size (a 100px source in a 280px circle is what made it look
-        // soft before)
-        cover = `<div class="st-cover round${c.photo ? '' : ' plain'}" id="st-cover-artist">${c.photo
-          ? `<img src="${U.attr(API.hiRes(c.photo))}" alt="" onerror="__imgFallback(this)">`
+        // the artist card leads with a round portrait: the artist's own artwork at full
+        // size when it arrives, the month's cover until then (a 100px source in a 280px
+        // circle is what made it look soft before)
+        const art = c.photo || c.cover;
+        cover = `<div class="st-cover round${art ? '' : ' plain'}" id="st-cover-artist">${art
+          ? `<img src="${U.attr(API.hiRes(art))}" alt="" onerror="__imgFallback(this)">`
           : `<span class="st-ini">${U.esc(c.initial || 'V')}</span>`}</div>`;
       } else if (c.cover) {
         cover = `<div class="st-cover"><img src="${U.attr(API.hiRes(c.cover))}" alt="" onerror="__imgFallback(this)"></div>`;
@@ -344,7 +345,10 @@
     // the artist portrait arrives after the story is on screen; swap it in when it does
     const artistCard = cards.find((c) => c.kind === 'artist');
     if (artistCard && artistCard.title) {
-      API.artistImage(artistCard.title, null, { size: 1000 }).then((url) => {
+      const monthCovers = m.tracks.slice(0, 8)
+        .map((t) => ({ artist: t.artist, title: t.title, thumbnail: t.thumb }))
+        .filter((t) => t.thumbnail);
+      API.artistImage(artistCard.title, monthCovers, { size: 1000 }).then((url) => {
         if (!url) return;
         artistCard.photo = url;
         artistCard.cover = url;

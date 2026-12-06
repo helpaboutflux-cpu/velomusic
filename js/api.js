@@ -538,11 +538,13 @@
     const cache = readArt();
     if (cache[key]) return API.hiRes(cache[key], size);
     const norm = (s) => String(s || '').toLowerCase().replace(/[^0-9a-z가-힣]+/g, '');
+    const given = Array.isArray(tracks) && tracks.length > 0;
     let list = Array.isArray(tracks) ? tracks : [];
     if (!list.length) { try { list = await API.itunes.search(key, { limit: 20 }); } catch { list = []; } }
     const own = list.filter((t) => t && t.thumbnail);
     const exact = own.find((t) => { const a = norm(t.artist), n = norm(key); return a && n && (a.includes(n) || n.includes(a)); });
-    const url = ((exact || own[0]) || {}).thumbnail || null;
+    // a caller's own list never lends another artist's cover to this portrait
+    const url = ((exact || (given ? null : own[0])) || {}).thumbnail || null;
     if (url) { cache[key] = url; try { localStorage.setItem(ART_KEY, JSON.stringify(cache)); } catch {} }
     return url ? API.hiRes(url, size) : null;
   };

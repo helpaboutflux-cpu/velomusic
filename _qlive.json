@@ -18,14 +18,15 @@
    "ahead": 23,
    "current": "꿈꾸던 어른이 되었나요?",
    "dupes": 0,
-   "junk": 0,
+   "junk": [],
    "tail": [
-    "Drowning / WOODZ",
-    "REDRED / CORTIS (코르티스)",
-    "BAD / ATEEZ(에이티즈)",
-    "만찬가 / 태연 (TAEYEON)"
+    "만찬가 / 태연 (TAEYEON)",
+    "삐그덕 (Feat. 아이유) / Crush",
+    "어떻게 이별까지 사랑하겠어, 널 사랑하는 거지 / AKMU (악뮤)",
+    "It′s Me / 아일릿(ILLIT)"
    ],
-   "busy": false
+   "busy": false,
+   "long": []
   },
   "panel": {
    "head": "대기열 24곡 · 다음 23곡",
@@ -38,9 +39,9 @@
     "index": 2
    },
    "after": {
-    "queue": 25,
+    "queue": 26,
     "index": 2,
-    "ahead": 22
+    "ahead": 23
    },
    "kept": [
     "퇴사할게여 (Narr. 기안84)",
