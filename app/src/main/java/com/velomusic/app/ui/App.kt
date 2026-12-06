@@ -58,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -113,6 +114,8 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 
 /** The page a browse card opens: an artist, a real YouTube playlist, or a catalogue page. */
 private fun cardRoute(card: com.velomusic.app.data.BrowseCard): Route = when {
@@ -391,21 +394,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     // closes, so the listener returns to the page they left.
     val shellState = rememberSaveableStateHolder()
     shellState.SaveableStateProvider("shell") {
-    // The opening move: the page is already here, and it unfolds under the mark once per
-    // launch (see [rememberIntro]).
+    // The opening move: the page is already here, and the mark above it flows into the
+    // home's own header (see [IntroCurtain]). The shell itself is never scaled or faded - a
+    // transform here would put the header's measured corner and the flying mark in two
+    // different coordinate spaces, and the logo would land next to the mark instead of on it.
     val intro = rememberIntro()
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(Velo.Bg)
-            .graphicsLayer {
-                val p = intro.value
-                val grow = 0.965f + 0.035f * p
-                scaleX = grow
-                scaleY = grow
-                alpha = 0.35f + 0.65f * p
-                transformOrigin = TransformOrigin(0.5f, 0.36f)
-            }
     ) {
         val windowWidthDp = maxWidth.value
         val tablet = MagazineSpec.isTablet(windowWidthDp)
@@ -756,7 +753,16 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             strength = if (detail == null && !playerOpen && !videoOpen && shorts == null) TopBlur.value else 0f
         )
 
-        if (!tablet && !playerOpen && !videoOpen && shorts == null) {
+        // The home's floating row stays while the player is on its way up or down: the
+        // sheet grows out of the mini player and the tab bar has to still be under it, the
+        // way the reference shows the page through the move. It is only put away once the
+        // sheet has fully landed, where it could not be seen through the page anyway.
+        // `derivedStateOf` keeps that a yes/no question: the row is composed and dropped
+        // twice per move, not once per animation frame.
+        val floatingRowNeeded by remember(playerOpen, videoOpen, shorts) {
+            derivedStateOf { !videoOpen && shorts == null && (!playerOpen || playerExpand.value < 0.999f) }
+        }
+        if (!tablet && floatingRowNeeded) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -896,7 +902,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
 
         // The curtain is drawn last so it is over every sheet and bar of the first frame;
         // by the time it is gone the home is loaded behind it.
-        IntroCurtain(progress = intro.value)
+        IntroCurtain(intro = intro)
     }
     }
 }
@@ -1746,12 +1752,25 @@ private fun TabletNowPlayingBar(
             Modifier
                 .fillMaxWidth()
                 .height(86.dp)
+                .onGloballyPositioned { coordinates ->
+                    val bounds = coordinates.boundsInRoot()
+                    FlowBounds.miniCard = WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                }
                 .magazineCard(radius = 26.dp, fill = Velo.GlassStrong)
                 .clickable(onClick = onOpen)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ArtImage(track.thumbnail, Modifier.size(58.dp), corner = 14.dp)
+            ArtImage(
+                track.thumbnail,
+                Modifier
+                    .size(58.dp)
+                    .onGloballyPositioned { coordinates ->
+                        val bounds = coordinates.boundsInRoot()
+                        FlowBounds.miniCover = WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                    },
+                corner = 14.dp
+            )
             Spacer(Modifier.width(13.dp))
             Column(Modifier.width(if (wide) 150.dp else 110.dp)) {
                 Text(

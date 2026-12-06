@@ -199,7 +199,7 @@ fun MusicHomeScreen(
             }
 
             item {
-                MagazineTitle(title = "Home") {
+                MagazineTitle(title = "Home", leading = { BrandMark() }) {
                     HeaderCircleButton(VeloIcons.Search, "검색", onSearch)
                     Spacer(Modifier.width(9.dp))
                     HeaderCircleButton(

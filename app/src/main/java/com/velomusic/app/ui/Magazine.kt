@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,11 +76,17 @@ fun Modifier.magazineCard(
         .border(0.8.dp, line, shape)
 }
 
-/** The very large, tight screen title of the reference: Home, 검색, 보관함, 유튜브, 설정. */
+/**
+ * The very large, tight screen title of the reference: Home, 검색, 보관함, 유튜브, 설정.
+ *
+ * [leading] takes a small mark before the title (the home's brand mark, which the opening's
+ * logo lands on).
+ */
 @Composable
 fun MagazineTitle(
     title: String,
     modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -94,6 +102,10 @@ fun MagazineTitle(
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (leading != null) {
+                leading()
+                Spacer(Modifier.width(12.dp))
+            }
             Text(
                 title,
                 style = MaterialTheme.typography.headlineLarge.copy(
@@ -110,6 +122,25 @@ fun MagazineTitle(
             actions()
         }
     }
+}
+
+/**
+ * The home's brand mark, at the top-left corner of the page.
+ *
+ * It is the corner the launch's logo flies into: the mark measures itself here with
+ * `onGloballyPositioned` and leaves its rectangle in [FlowBounds], so the opening lands on
+ * this exact spot and this exact size instead of on an estimate.
+ */
+@Composable
+fun BrandMark(size: Dp = 38.dp, modifier: Modifier = Modifier) {
+    VeloMark(
+        modifier = modifier
+            .size(size)
+            .onGloballyPositioned { coordinates ->
+                val bounds = coordinates.boundsInRoot()
+                FlowBounds.headerLogo = WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+            }
+    )
 }
 
 /** The round white header key (search, settings) of the reference. */

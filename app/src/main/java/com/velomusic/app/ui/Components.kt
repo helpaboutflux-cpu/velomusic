@@ -49,8 +49,11 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -697,6 +700,11 @@ fun CodecBadge(text: String, modifier: Modifier = Modifier) {
 /**
  * The floating mini player. Same glass as the navigation capsule below it, with the
  * playhead on its own thin line.
+ *
+ * The bar reports its own card and cover rectangles to [FlowBounds] on every layout pass:
+ * the player's opening and closing are a lerp between those measured rectangles and the full
+ * screen, so the move starts at this card wherever it happens to sit (a phone, a DeX window,
+ * a tablet with a rail), never at a hard-coded guess.
  */
 @Composable
 fun MiniPlayer(
@@ -714,10 +722,18 @@ fun MiniPlayer(
     val position = rememberPlaybackPosition(state.playing, track.id, smooth = false)
     val duration = state.durationMs.takeIf { it > 0 } ?: track.durationSec * 1000
     val scope = rememberCoroutineScope()
+    // While the player is growing out of this bar (or shrinking back into it), the sheet
+    // draws this same row inside its moving card. The bar keeps its glass and hides its own
+    // words for those frames, so the two copies can never be seen sliding apart.
+    val takenOver = (expandProgress?.value ?: 0f) > 0.02f
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coordinates ->
+                val bounds = coordinates.boundsInRoot()
+                FlowBounds.miniCard = WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+            }
             .glass(
                 shape = VeloShapes.Bar,
                 fill = Velo.Glass,
@@ -727,10 +743,14 @@ fun MiniPlayer(
             )
             .padding(start = 10.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        MiniPlayerRow(
+            state = state,
+            track = track,
+            onPlayPause = onPlayPause,
+            onNext = onNext,
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer { alpha = if (takenOver) 0f else 1f }
                 .pointerInput(expandProgress, track.id) {
                     if (expandProgress == null) return@pointerInput
                     var dragging = false
@@ -753,37 +773,69 @@ fun MiniPlayer(
                         scope.launch { expandProgress.snapTo(next) }
                     }
                 }
-                .pressScale(onClick = onOpen, scale = 0.985f)
-        ) {
-            ArtImage(track.thumbnail, Modifier.size(44.dp), corner = 10.dp)
-            Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    track.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontSize = 14.5.sp,
-                    color = Velo.Text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    listOfNotNull(track.artist.takeIf { it.isNotBlank() }, track.album).joinToString(" — "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 11.5.sp,
-                    color = Velo.Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                .pressScale(onClick = onOpen, scale = 0.985f),
+            cover = {
+                ArtImage(
+                    track.thumbnail,
+                    Modifier
+                        .size(44.dp)
+                        .onGloballyPositioned { coordinates ->
+                            val bounds = coordinates.boundsInRoot()
+                            FlowBounds.miniCover =
+                                WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                        },
+                    corner = 10.dp
                 )
             }
-            IconAction(
-                if (state.playing) VeloIcons.Pause else VeloIcons.Play,
-                if (state.playing) "일시정지" else "재생",
-                onPlayPause,
-                size = 24.dp,
-                tint = Velo.Text
+        )
+    }
+}
+
+/**
+ * The mini player's one row: cover, title, artist, keys.
+ *
+ * It is a function of its own because the player's sheet draws the same row inside its moving
+ * card during the hand-over - with the cover slot left empty, since the flying cover is drawn
+ * by the sheet itself and must not be drawn twice.
+ */
+@Composable
+fun MiniPlayerRow(
+    state: PlayerState,
+    track: Track,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+    cover: @Composable () -> Unit = { ArtImage(track.thumbnail, Modifier.size(44.dp), corner = 10.dp) }
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        cover()
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                track.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontSize = 14.5.sp,
+                color = Velo.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            IconAction(VeloIcons.Next, "다음 곡", onNext, size = 22.dp, tint = Velo.Text)
+            Text(
+                listOfNotNull(track.artist.takeIf { it.isNotBlank() }, track.album).joinToString(" — "),
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 11.5.sp,
+                color = Velo.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+        IconAction(
+            if (state.playing) VeloIcons.Pause else VeloIcons.Play,
+            if (state.playing) "일시정지" else "재생",
+            onPlayPause,
+            size = 24.dp,
+            tint = Velo.Text
+        )
+        IconAction(VeloIcons.Next, "다음 곡", onNext, size = 22.dp, tint = Velo.Text)
     }
 }
 

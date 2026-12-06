@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -128,6 +129,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 
 private enum class PlayerMode { Cover, Lyrics, Queue, More, Recommended }
 
@@ -231,22 +241,13 @@ fun PlayerOverlay(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {}
-            // The morph out of (and back into) the mini player: the whole page shrinks from
-            // the bottom edge, where the mini player sits, so at the end of a collapse it is
-            // a rounded bar in that spot and the home behind it is already there.
-            .graphicsLayer {
-                val compact = 1f - animated.value
-                translationY = compact * size.height * 0.58f
-                val shrink = 1f - compact * 0.10f
-                scaleX = shrink
-                scaleY = shrink
-                transformOrigin = TransformOrigin(0.5f, 1f)
-                alpha = (0.35f + 0.65f * animated.value).coerceIn(0f, 1f)
-            }
-            .clip(RoundedCornerShape((34f * (1f - animated.value)).coerceAtLeast(0f).dp))
     ) {
         val tablet = MagazineSpec.isPlayerSplit(maxWidth.value)
-        val hPx = with(LocalDensity.current) { maxHeight.toPx() }
+        val density = LocalDensity.current
+        val d = density.density
+        val widthPx = with(density) { maxWidth.toPx() }
+        val heightPx = with(density) { maxHeight.toPx() }
+        val hPx = heightPx
         val scope = rememberCoroutineScope()
         val dragState = rememberDraggableState { delta ->
             val next = (animated.value - delta / hPx).coerceIn(0f, 1f)
@@ -264,10 +265,142 @@ fun PlayerOverlay(
             }
         )
 
-        // The album itself is the canvas: the cover, enlarged and heavily blurred, fills
-        // the player, and the palette wash on top keeps the words readable. The previous
-        // song's colours are gone the moment the track changes.
-        AlbumBackdrop(track, palette)
+        // ---- The water flow card ----------------------------------------------------
+        // The sheet is one card whose rectangle is a lerp between the two real rectangles:
+        // the mini player's bar (measured in root pixels by [MiniPlayer] moments before this
+        // opened) and the whole screen. Its corner radius melts from the bar's 24dp to the
+        // page's square corner, the blurred artwork fills it, and the small cover slides up
+        // into the full player's square while its words hand over. Closing is the same path
+        // backwards, which is why the home shows through as it shrinks.
+        val flow = animated.value
+        val screen = WfRect(0f, 0f, widthPx, heightPx)
+        val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+        val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+        val coverPx = MagazineSpec.coverSize(maxWidth.value, maxHeight.value) * d
+        // The full player's square cover: 24dp side padding, centered, under the handle
+        // (26dp) and its 10dp gap, after the status bar - the same numbers CoverPane lays out.
+        val fullCover = WfRect.of(
+            left = (widthPx - coverPx) / 2f,
+            top = statusTopPx + 36f * d,
+            width = coverPx,
+            height = coverPx
+        )
+        val cardFrom = FlowBounds.miniCard
+            ?: WaterFlow.fallbackCard(widthPx, heightPx, d, navBottomPx)
+        val coverFrom = FlowBounds.miniCover ?: WaterFlow.fallbackCover(cardFrom, d)
+        val card = WaterFlow.lerpRect(cardFrom, screen, flow)
+        val coverRect = WaterFlow.lerpRect(coverFrom, fullCover, WaterFlow.coverProgress(flow))
+        val miniRowScale = WaterFlow.miniRowScale(card, cardFrom)
+        val radiusPx = WaterFlow.containerRadiusDp(flow) * d
+
+        // One full-screen layout with a moving window on it.
+        //
+        // The card is a clip, not a box that changes size every frame: the player's own tree
+        // is measured once, at the size it will live at, and each frame costs a rounded path
+        // and a few offsets. A container whose `size` grew would re-measure the whole player
+        // sixty times a second on the way up and down.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawWithContent {
+                    val rounded = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                left = card.left,
+                                top = card.top,
+                                right = card.right,
+                                bottom = card.bottom,
+                                cornerRadius = CornerRadius(radiusPx, radiusPx)
+                            )
+                        )
+                    }
+                    clipPath(rounded) { this@drawWithContent.drawContent() }
+                }
+        ) {
+            // The bar's own glass, for the first moments of the move: the card the finger
+            // touched is still a glass bar until the artwork has taken over.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Velo.Glass.copy(alpha = WaterFlow.glassAlpha(flow)))
+            )
+
+            // The album itself is the canvas: the cover, enlarged and heavily blurred, fills
+            // the card, and the palette wash on top keeps the words readable. The previous
+            // song's colours are gone the moment the track changes.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = WaterFlow.backdropAlpha(flow) }
+            ) {
+                AlbumBackdrop(track, palette)
+            }
+
+            // The flying cover: exactly the mini player's small tile at the start, exactly
+            // the player's square at the end, sliding and growing between the two.
+            if (!tablet && flow < WaterFlow.LANDED) {
+                Box(
+                    Modifier
+                        .offset {
+                            IntOffset(coverRect.left.roundToInt(), coverRect.top.roundToInt())
+                        }
+                        .size(with(density) { coverRect.width.toDp() })
+                        .clip(RoundedCornerShape(WaterFlow.coverRadiusDp(WaterFlow.coverProgress(flow)).dp))
+                ) {
+                    ArtImage(
+                        track?.thumbnail,
+                        Modifier.fillMaxSize(),
+                        corner = WaterFlow.coverRadiusDp(WaterFlow.coverProgress(flow)).dp
+                    )
+                }
+            }
+
+            // The mini player's own row, riding the card and growing with it, then handing
+            // over to the player's title and keys. Centered in the card, clipped by it, so
+            // the letters never spill out of the shape the card is at that frame.
+            if (!tablet && track != null) {
+                // Anchored to the card's own left edge and scaled from there, the way the
+                // bar's row is anchored to the bar: the cover stays at the leading edge and
+                // the words grow to the right, instead of the row being cropped on both
+                // sides around its middle.
+                val miniLeft = card.left
+                val miniTop = card.centerY - cardFrom.height / 2f
+                Box(
+                    Modifier
+                        .offset { IntOffset(miniLeft.roundToInt(), miniTop.roundToInt()) }
+                        .size(
+                            with(density) { cardFrom.width.toDp() },
+                            with(density) { cardFrom.height.toDp() }
+                        )
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            scaleX = miniRowScale
+                            scaleY = miniRowScale
+                            alpha = WaterFlow.miniLayerAlpha(flow)
+                        }
+                        .padding(start = 10.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)
+                ) {
+                    MiniPlayerRow(
+                        state = state,
+                        track = track,
+                        onPlayPause = { PlaybackManager.playPause(context) },
+                        onNext = { PlaybackManager.next() },
+                        cover = { Spacer(Modifier.size(44.dp)) }
+                    )
+                }
+            }
+
+            // The player's own page, laid out at the full size and pinned to the screen it
+            // belongs to, so every control lands on its final pixel: the card only reveals
+            // it, growing underneath it, until at rest the two rectangles are the screen.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = WaterFlow.fullLayerAlpha(flow)
+                        translationY = WaterFlow.fullLayerRise(flow, heightPx)
+                    }
+            ) {
 
         if (tablet) {
             when (mode) {
@@ -448,6 +581,9 @@ fun PlayerOverlay(
                         }
                     )
                 }
+            }
+        }
+            // the player's own page, revealed by the card growing underneath it
             }
         }
     }
@@ -636,7 +772,9 @@ private fun CoverPane(
     onOpenQueue: () -> Unit,
     onOpenMore: () -> Unit,
     onToggleFavorite: (Track) -> Unit,
-    onOpenArtist: (String) -> Unit = {}
+    onOpenArtist: (String) -> Unit = {},
+    /** 0 while the mini player's cover is the one on screen, 1 once the sheet has landed. */
+    coverAlpha: Float = 1f
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cover = MagazineSpec.coverSize(maxWidth.value, maxHeight.value).dp
@@ -649,7 +787,13 @@ private fun CoverPane(
         ) {
             PlayerHandle(dragModifier)
             Spacer(Modifier.height(10.dp))
-            PlayerCoverArt(track, cover, dragModifier, Modifier.align(Alignment.CenterHorizontally))
+            PlayerCoverArt(
+                track,
+                cover,
+                dragModifier,
+                Modifier.align(Alignment.CenterHorizontally),
+                opacity = coverAlpha
+            )
             Spacer(Modifier.height(22.dp))
             PlayerTitleRow(track, favorite, onOpenMore, onToggleFavorite, onOpenArtist)
             Spacer(Modifier.height(18.dp))
@@ -681,12 +825,18 @@ private fun CoverPane(
 
 /** The square cover: flat, with the hairline edge the rest of the app uses. */
 @Composable
-private fun PlayerCoverArt(track: Track?, size: Dp, dragModifier: Modifier = Modifier, outer: Modifier = Modifier) {
+private fun PlayerCoverArt(
+    track: Track?,
+    size: Dp,
+    dragModifier: Modifier = Modifier,
+    outer: Modifier = Modifier,
+    opacity: Float = 1f
+) {
     val shape = RoundedCornerShape(MagazineSpec.COVER_RADIUS_DP.dp)
     Box(
         outer
             .size(size)
-
+            .graphicsLayer { alpha = opacity }
             .clip(shape)
             .then(dragModifier)
     ) {
