@@ -23,7 +23,7 @@
 
   function artistCells(list) {
     return `<div class="artist-strip">${list.map((a, i) => `<button class="artist-cell" data-act="artist" data-name="${U.attr(a.name)}">
-      ${UI.art(a.thumb, { cls: 'round', style: 'filter:grayscale(1);width:100%;aspect-ratio:1' })}
+      ${UI.art(a.thumb, { cls: 'round', style: 'width:100%;aspect-ratio:1' })}
       <span class="an">${U.esc(a.name)}</span>${a.subtitle ? `<span class="as">${U.esc(a.subtitle)}</span>` : ''}
     </button>`).join('')}</div>`;
   }
@@ -48,7 +48,7 @@
       try {
         const raw = await API.piped.searchRaw(name, 'channels');
         const ch = raw && raw.items && raw.items.find((x) => x.type === 'channel');
-        if (ch && ch.thumbnail) { art.classList.remove('fallback'); art.innerHTML = `<img src="${U.attr(ch.thumbnail)}" alt="" style="filter:grayscale(1)">`; }
+        if (ch && ch.thumbnail) { art.classList.remove('fallback'); art.innerHTML = `<img src="${U.attr(ch.thumbnail)}" alt="">`; }
       } catch {}
     }
   }

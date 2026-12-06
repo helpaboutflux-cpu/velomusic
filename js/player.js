@@ -155,6 +155,8 @@
       flushListen(false, false);
       P.playing = false; emit(); updateMediaSession();
     } else if (data === 0) {
+      // an ad finishing also reports ENDED before the real video starts
+      if (AD.active) return;
       flushListen(true, false);
       P.playing = false; P.position = P.duration;
       emit();
@@ -189,6 +191,61 @@
 
   const safe = (fn) => { try { const v = fn(); return Number(v) || 0; } catch { return 0; } };
   function isPlayableId(id) { return !!id && /^[A-Za-z0-9_-]{11}$/.test(id) && !String(id).startsWith('itunes') && !String(id).startsWith('chart'); }
+
+  // ---------- YouTube ads ----------
+  // A pre/mid-roll ad runs inside the same iframe as a clip of its own: the
+  // player reports the ad's length as getDuration(), the ad's clock as
+  // getCurrentTime(), and (usually) a foreign or empty video id in
+  // getVideoData(). While that runs we mute, hold our own progress still and
+  // tell the UI the track is still being prepared.
+  const AD = { active: false, since: 0, hits: 0, maxMs: 180000 };
+  P.adActive = () => AD.active;
+  P.adSince = () => AD.since;
+
+  function adSignal(pl, cur) {
+    if (!pl || !cur) return false;
+    let state = 0;
+    try { state = pl.getPlayerState(); } catch { return false; }
+    if (state !== 1 && state !== 3) return false;
+    let vd = null, d = 0;
+    try { vd = pl.getVideoData ? pl.getVideoData() : null; } catch {}
+    try { d = Number(pl.getDuration()) || 0; } catch {}
+    const want = cur.videoId || (isPlayableId(cur.id) ? cur.id : '');
+    const got = vd && vd.video_id;
+    // 1) the iframe runs a different video than the one we asked for
+    if (want && got && got !== want) return true;
+    // 2) the id goes blank while something is playing (ads do this)
+    if (state === 1 && vd && vd.video_id === '' && want) return true;
+    // 3) a short clip where we expect a long track
+    const expected = Number(cur.duration) || 0;
+    if (d > 0 && expected > 90 && d < 75 && d + 25 < expected) return true;
+    return false;
+  }
+
+  function beginAd(pl) {
+    AD.active = true; AD.since = Date.now(); AD.hits = 0;
+    P.ad = true;
+    // the tick already read the ad's length as the duration — put the track's back
+    const cur = currentTrack();
+    if (cur && cur.duration) P.duration = cur.duration;
+    try { pl.mute(); } catch {}
+    P.playing = true; P.buffering = true;
+    emit();
+  }
+
+  function endAd(pl, why) {
+    if (!AD.active) return;
+    AD.active = false; P.ad = false; AD.hits = 0;
+    const target = pl || (P.mode === 'video' && P.ytVideo ? P.ytVideo : P.ytAudio);
+    try { if (target) target.setVolume(P.volume); } catch {}
+    try { if (target) (P.muted || P.volume === 0 ? target.mute() : target.unMute()); } catch {}
+    P.buffering = false;
+    P.lastTick = performance.now();
+    emit();
+  }
+  // a tap on play/mute must never leave the player stuck on an ad's mute
+  P.releaseAd = () => { if (AD.active) endAd(null, 'user'); };
+  P.resetAd = () => { AD.active = false; AD.hits = 0; P.ad = false; };
 
   P.current = () => currentTrack();
   function currentTrack() { return P.queue[P.index] || null; }
@@ -272,6 +329,7 @@
     P.duration = cur.duration || 0; P.position = 0;
     P.mode = 'audio'; P.directUrl = null;
     P._authChecked = false;
+    P.resetAd();
     saveQueue();
     if (!P.ytAudio) await P.init();
 
@@ -325,8 +383,10 @@
 
   function playYouTube(id, startAt) {
     if (!P.ytAudio) return;
+    P.resetAd();
     try {
       P.ytAudio.loadVideoById({ videoId: id, startSeconds: startAt || 0 });
+      try { P.ytAudio.setVolume(P.volume); P.muted || P.volume === 0 ? P.ytAudio.mute() : P.ytAudio.unMute(); } catch {}
       P.mode = 'audio'; P.directUrl = null;
       P.playing = true; P.buffering = true;
       try { P.ytAudio.playVideo(); } catch {}
@@ -441,11 +501,14 @@
     try { P.ytAudio && P.ytAudio.setVolume(P.volume); } catch {}
     try { P.ytVideo && P.ytVideo.setVolume(P.volume); } catch {}
     if (P.audioEl) P.audioEl.volume = P.volume / 100;
+    // an ad keeps its own mute until it ends
+    if (AD.active) { try { P.ytAudio && P.ytAudio.mute(); } catch {} try { P.ytVideo && P.ytVideo.mute(); } catch {} }
     if (window.Settings) window.Settings.set({ volume: P.volume });
     emit();
   };
 
   P.toggleMute = () => {
+    if (AD.active) endAd(null, 'user');
     P.muted = !P.muted;
     try { P.ytAudio && (P.muted ? P.ytAudio.mute() : P.ytAudio.unMute()); } catch {}
     try { P.ytVideo && (P.muted ? P.ytVideo.mute() : P.ytVideo.unMute()); } catch {}
@@ -542,20 +605,36 @@
         } catch {}
       }
       const t = safe(() => pl.getCurrentTime()), d = safe(() => pl.getDuration());
+      // An ad shares the iframe but has its own clock and length: keep our
+      // progress, duration and listening time off it, and stay muted until the
+      // real video starts.
+      const adNow = adSignal(pl, cur);
+      if (AD.active) {
+        let running = false;
+        try { const s = pl.getPlayerState(); running = s === 1 || s === 3; } catch {}
+        if (Date.now() - AD.since > AD.maxMs) endAd(pl, 'guard');
+        else if (running && !adNow) endAd(pl, 'done');
+      } else if (adNow) {
+        AD.hits += 1;
+        if (AD.hits >= 2) beginAd(pl);
+      } else { AD.hits = 0; }
+
       // No stall timeout here: a pre-roll ad keeps the clock at 0 for a while and
       // is not a failure. Network walls surface through the player's error events.
       P._stall = 0;
-      P._lastPos = t;
-      if (d) P.duration = d;
-      if (P.playing) {
-        const now = performance.now();
-        if (P.lastTick) P.playedMs += Math.min(now - P.lastTick, 1500);
-        P.lastTick = now;
-        P.position = t;
-        if (P.currentEvent && P.playedMs - (P.currentEvent.listenedMs || 0) > 5000) {
-          window.Store.updateEvent(P.currentEvent, { listenedMs: Math.round(P.playedMs) }, true);
-        }
-      } else { P.lastTick = 0; }
+      if (!AD.active) {
+        P._lastPos = t;
+        if (d) P.duration = d;
+        if (P.playing) {
+          const now = performance.now();
+          if (P.lastTick) P.playedMs += Math.min(now - P.lastTick, 1500);
+          P.lastTick = now;
+          P.position = t;
+          if (P.currentEvent && P.playedMs - (P.currentEvent.listenedMs || 0) > 5000) {
+            window.Store.updateEvent(P.currentEvent, { listenedMs: Math.round(P.playedMs) }, true);
+          }
+        } else { P.lastTick = 0; }
+      } else { P.lastTick = performance.now(); }
       emit();
       updateMediaSession();
     }

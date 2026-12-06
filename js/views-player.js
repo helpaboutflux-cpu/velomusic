@@ -36,6 +36,7 @@
           <button class="brandline" data-act="close-player" style="color:#fff;background:none">VeloMusic <small>WEB</small></button>
           <div class="ptabs">
             <button class="${panel === 'lyrics' ? 'on' : ''}" data-act="player-tab" data-tab="lyrics">${window.Icon('lyrics', 16)}가사</button>
+            <button class="${panel === 'queue' ? 'on' : ''}" data-act="player-tab" data-tab="queue">${window.Icon('queue', 16)}대기열</button>
             <button class="${panel === 'related' ? 'on' : ''}" data-act="player-tab" data-tab="related">${window.Icon('music', 16)}관련 음악</button>
           </div>
           <div style="display:flex;gap:4px">
@@ -54,6 +55,7 @@
               <div class="track"><div class="fill" id="pfill"></div><div class="knob" id="pknob"></div></div>
             </div>
             <div style="display:flex;justify-content:space-between;font-size:11.5px;color:rgba(255,255,255,.55);font-variant-numeric:tabular-nums;margin-top:4px"><span id="pcur">0:00</span><span id="pdur">${U.time(Player.duration || t.duration || 0)}</span></div>
+            <div class="pstatus" id="pstatus" hidden><span class="dot"></span><span id="pstatus-t"></span></div>
             <div class="pcontrols">
               <button class="sm ${Player.shuffle ? 'on' : ''}" data-act="shuffle" aria-label="셔플">${window.Icon('shuffle')}</button>
               <button data-act="prev" aria-label="이전 곡">${window.Icon('prev')}</button>
@@ -87,11 +89,16 @@
     renderPanel(el, t, panel);
     if (params && params.tab === 'lyrics' && window.innerWidth < 1024) setTimeout(() => el.querySelector('.pright')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
 
+    el._curId = t.id;
     if (unsub) unsub();
     unsub = Player.on(() => {
       if (!el.isConnected) { if (unsub) { unsub(); unsub = null; } return; }
+      const nowT = Player.current();
+      // a track picked from the queue/related rows: repaint the whole player
+      if (nowT && el._curId && el._curId !== nowT.id) { App.render(); return; }
       updateProgress(el);
       if (panel === 'lyrics') tickLyrics(el);
+      if (panel === 'queue') refreshQueuePanel(el);
     });
   };
 
@@ -115,12 +122,21 @@
   function updateProgress(el) {
     const t = Player.current(); if (!t) return;
     const d = Player.duration || t.duration || 0;
+    const ad = !!(Player.adActive && Player.adActive());
     if (!el._seekDragging || !el._seekDragging()) {
-      const r = d ? U.clamp(Player.position / d, 0, 1) : 0;
+      const r = ad ? 0 : (d ? U.clamp(Player.position / d, 0, 1) : 0);
       const fill = el.querySelector('#pfill'), knob = el.querySelector('#pknob');
       if (fill) fill.style.width = (r * 100) + '%';
       if (knob) knob.style.left = (r * 100) + '%';
-      const cur = el.querySelector('#pcur'); if (cur) cur.textContent = U.time(Player.position);
+      const cur = el.querySelector('#pcur'); if (cur) cur.textContent = U.time(ad ? 0 : Player.position);
+    }
+    const seek = el.querySelector('#pseek'); if (seek) seek.classList.toggle('ad', ad);
+    const status = el.querySelector('#pstatus');
+    if (status) {
+      const label = status.querySelector('#pstatus-t');
+      const txt = ad ? '광고 재생 중 · 곡 준비 중…' : (Player.buffering && !Player.position ? '곡 준비 중…' : '');
+      if (label) label.textContent = txt;
+      status.hidden = !txt;
     }
     const dur = el.querySelector('#pdur'); if (dur) dur.textContent = U.time(d);
     const pp = el.querySelector('[data-act="toggle"]'); if (pp) pp.innerHTML = window.Icon(Player.playing ? 'pause' : 'play', 26);
@@ -133,13 +149,23 @@
   async function renderPanel(el, t, which) {
     panel = which;
     el.querySelectorAll('[data-act="player-tab"]').forEach((b) => b.classList.toggle('on', b.dataset.tab === which));
+    if (which === 'queue') {
+      const box = el.querySelector('#lyrics'); const tools = el.querySelector('#lyr-tools');
+      if (tools) tools.innerHTML = '';
+      if (box) box.classList.add('related-list');
+      paintQueuePanel(el);
+      return;
+    }
     if (which === 'related') {
       const box = el.querySelector('#lyrics'); const tools = el.querySelector('#lyr-tools');
       if (tools) tools.innerHTML = '';
       if (box) box.innerHTML = `<div class="lyr-empty">비슷한 곡을 찾는 중</div>`;
-      const list = await API.related(t);
+      const list = await API.related(t, { limit: 24 });
       if (!box || !box.isConnected) return;
-      box.innerHTML = list.length ? list.map((x) => `<div class="row" data-act="play-related" data-id="${U.attr(x.id)}" style="color:#fff;background:none">${UI.art(x.thumbnail)}<div class="rmain"><div class="rtitle" style="color:#fff">${U.esc(x.title)}</div><div class="rsub" style="color:rgba(255,255,255,.55)">${U.esc(x.artist)}</div></div></div>`).join('') : `<div class="lyr-empty">비슷한 곡을 찾지 못했습니다</div>`;
+      box.classList.add('related-list');
+      box.innerHTML = list.length
+        ? `<div class="rel-head">이 곡과 함께 들을 만한 ${list.length}곡</div>` + list.map((x) => `<button class="row rel-row" data-act="play-related" data-id="${U.attr(x.id)}">${UI.art(x.thumbnail)}<div class="rmain"><div class="rtitle">${U.esc(x.title)}</div><div class="rsub">${U.esc(x.artist)}</div></div><span class="rtime">${x.duration ? U.time(x.duration) : ''}</span></button>`).join('')
+        : `<div class="lyr-empty">비슷한 곡을 찾지 못했습니다</div>`;
       el._related = list;
       return;
     }
@@ -149,6 +175,38 @@
   }
   Views.setPanel = (el, which) => { const t = Player.current(); if (t) renderPanel(el, t, which); };
   Views.renderPanel = renderPanel;
+
+  // queue panel inside the full player: tap any row to jump to it
+  function paintQueuePanel(el) {
+    const box = el.querySelector('#lyrics'); if (!box) return;
+    const q = Player.queue || [];
+    if (!q.length) { box.innerHTML = `<div class="lyr-empty">대기열이 비어 있습니다</div>`; return; }
+    const upNext = Math.max(0, q.length - Player.index - 1);
+    box.innerHTML = `<div class="rel-head">대기열 ${q.length}곡 · 다음 ${upNext}곡</div>` + q.map((t, i) => `
+      <button class="row rel-row qp-row ${i === Player.index ? 'on' : ''}" data-act="play-queue" data-i="${i}">
+        ${UI.art(t.thumbnail)}
+        <div class="rmain"><div class="rtitle">${i === Player.index ? `<span class="qnow">${window.Icon(Player.playing ? 'pause' : 'play', 12)}</span>` : `<span class="qidx">${i + 1}</span>`}${U.esc(t.title)}</div><div class="rsub">${U.esc(t.artist || '')}</div></div>
+        <span class="rtime">${t.duration ? U.time(t.duration) : ''}</span>
+      </button>`).join('');
+  }
+  function refreshQueuePanel(el) {
+    if (panel !== 'queue') return;
+    const box = el.querySelector('#lyrics'); if (!box) return;
+    const rows = box.querySelectorAll('.qp-row');
+    if (rows.length !== (Player.queue || []).length) { paintQueuePanel(el); return; }
+    rows.forEach((r, i) => {
+      r.classList.toggle('on', i === Player.index);
+      const title = r.querySelector('.rtitle');
+      const t = Player.queue[i];
+      if (!title || !t) return;
+      const mark = i === Player.index ? `<span class="qnow">${window.Icon(Player.playing ? 'pause' : 'play', 12)}</span>` : `<span class="qidx">${i + 1}</span>`;
+      const want = `${mark}<span class="qtx">${U.esc(t.title)}</span>`;
+      if (title.dataset.sig !== want) { title.dataset.sig = want; title.innerHTML = want; }
+    });
+    const head = box.querySelector('.rel-head');
+    if (head) head.textContent = `대기열 ${Player.queue.length}곡 · 다음 ${Math.max(0, Player.queue.length - Player.index - 1)}곡`;
+  }
+  Views.paintQueuePanel = paintQueuePanel;
 
   function renderTools(el, t) {
     const box = el.querySelector('#lyr-tools'); if (!box) return;
@@ -223,7 +281,7 @@
     const lines = LY.data.lines;
     try {
       const out = await API.translateLines(lines, 'ko');
-      if (!out) return;
+      if (!out) { U.toast('번역을 불러오지 못했습니다 · 잠시 뒤 다시 시도해 주세요'); return; }
       LY.tr = out;
       el.querySelectorAll('.lyr-line').forEach((node, i) => {
         if (!out[i] || !out[i].trim()) return;
@@ -249,7 +307,7 @@
       nodes.forEach((n, i) => n.classList.toggle('on', i === idx));
       if (idx >= 0 && nodes[idx]) scrollToLine(box, nodes[idx]);
     }
-    if (idx >= 0 && lines[idx].words) {
+    if (idx >= 0 && lines[idx].words && LY.mode !== 'line') {
       const node = nodes[idx];
       const next = lines[idx + 1] && lines[idx + 1].t != null ? lines[idx + 1].t : pos + 4;
       const ws = node.querySelectorAll('.w');
@@ -260,12 +318,18 @@
         wEl.style.setProperty('--p', (p * 100) + '%');
         wEl.classList.toggle('done', p >= 1);
       });
-    } else if (idx >= 0 && LY.mode !== 'line') {
+    } else if (idx >= 0) {
       const node = nodes[idx];
       const start = lines[idx].t != null ? lines[idx].t : pos;
       const end = lines[idx + 1] && lines[idx + 1].t != null ? lines[idx + 1].t : start + 4;
       const p = U.clamp((pos - start) / Math.max(0.4, end - start), 0, 1);
-      node.querySelectorAll('.w').forEach((wEl) => { wEl.style.setProperty('--p', (p * 100) + '%'); wEl.classList.toggle('done', p >= 0.985); });
+      const lineMode = LY.mode === 'line';
+      node.querySelectorAll('.w').forEach((wEl) => {
+        // line mode: the whole line lights at once
+        const on = lineMode ? true : p >= 0.985;
+        wEl.style.setProperty('--p', (lineMode ? 100 : p * 100) + '%');
+        wEl.classList.toggle('done', on);
+      });
     }
   }
 
@@ -350,7 +414,7 @@
     const followed = window.Store.isFollowing(name);
     el.innerHTML = `<div class="page">
       <div style="display:flex;align-items:flex-end;gap:20px;margin-top:6px">
-        ${UI.art(null, { cls: 'round', style: 'width:104px;height:104px;border-radius:50%;filter:grayscale(1)' })}
+        <div class="art round artist-photo" id="artist-photo" style="width:104px;height:104px;border-radius:50%">${window.Icon('music', 34)}</div>
         <div style="min-width:0"><h1 class="h1">${U.esc(name)}</h1><div class="sub mt8">아티스트</div></div>
       </div>
       <div style="display:flex;gap:8px;margin-top:18px"><button class="btn sm ${followed ? 'ghost' : ''}" data-act="follow-artist" data-name="${U.attr(name)}">${followed ? '팔로잉' : '팔로우'}</button>
@@ -365,6 +429,13 @@
       const mine = songs.filter((s) => s.artist.toLowerCase().includes(key) || name.toLowerCase().includes(s.artist.toLowerCase().split(' ')[0]));
       const list = mine.length ? mine : songs;
       el._list = list;
+      // real profile image: official art first, the artist's own cover art as fallback
+      const photo = el.querySelector('#artist-photo');
+      API.artistImage(name, list).then((url) => {
+        if (!url || !photo || !photo.isConnected) return;
+        photo.classList.remove('fallback');
+        photo.innerHTML = `<img src="${U.attr(url)}" alt="" loading="lazy" decoding="async">`;
+      }).catch(() => {});
       if (box) box.innerHTML = list.length ? Views.tableRows(list) : UI.empty('music', '곡을 찾지 못했습니다', '다른 이름으로 검색해 보세요.');
     } catch (e) {
       const box = el.querySelector('#asongs'); if (box) box.innerHTML = UI.empty('music', '곡을 불러오지 못했습니다', U.netErr(e));

@@ -40,7 +40,7 @@
       return `<span class="thumb">${imgs.map((t) => `<img src="${U.attr(t.thumbnail)}" alt="">`).join('')}</span>`;
     };
     rail.innerHTML = `
-      <a class="brand" href="#/home"><b>V.</b><span>VeloMusic</span></a>
+      <a class="brand" href="#/home"><img class="brand-icon" src="assets/app-icon.svg" alt="" width="36" height="36"><span>VeloMusic</span></a>
       <nav>${TABS.map(([k, l, ic]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${window.Icon(ic)}${l}</a>`).join('')}</nav>
       <div class="rail-sec">내 플레이리스트</div>
       <div class="rail-list">
@@ -62,7 +62,7 @@
     const box = document.getElementById('mini');
     const t = Player.current();
     if (!t) { box.hidden = true; box.innerHTML = ''; miniSig = ''; return; }
-    const sig = [t.id, Player.playing ? 1 : 0, t.title, Player.mode, window.Store.isLiked(t.id) ? 1 : 0].join('|');
+    const sig = [t.id, Player.playing ? 1 : 0, t.title, Player.mode, window.Store.isLiked(t.id) ? 1 : 0, Player.ad ? 1 : 0].join('|');
     if (sig !== miniSig) {
       miniSig = sig;
       box.hidden = false;
@@ -71,7 +71,7 @@
         <button data-act="open-player" aria-label="플레이어 열기" style="display:contents">
           ${t.thumbnail ? `<img class="mcover" src="${U.attr(t.thumbnail)}" alt="">` : `<span class="mcover art fallback">${window.Icon('music')}</span>`}
         </button>
-        <button class="mmain" data-act="open-player"><span class="mtitle">${U.esc(t.title)}</span><span class="martist">${U.esc(t.artist || 'VeloMusic')}</span></button>
+        <button class="mmain" data-act="open-player"><span class="mtitle">${U.esc(t.title)}</span><span class="martist">${Player.ad ? '광고 재생 중 · 곡 준비 중…' : U.esc(t.artist || 'VeloMusic')}</span></button>
         <button class="mbtn" data-act="like-current" aria-label="좋아요" style="color:${liked ? 'var(--ink)' : 'var(--muted)'}">${window.Icon(liked ? 'heartFill' : 'heart', 20)}</button>
         <div class="mdesk">
           <div class="mcontrols">
@@ -164,6 +164,7 @@
   App.render = async () => {
     App.route = parseHash();
     const view = document.getElementById('view');
+    if (view && view._momentStop) { try { view._momentStop(); } catch {} view._momentStop = null; }
     const fn = VIEWS()[App.route.name] || VIEWS().home;
     document.documentElement.setAttribute('data-route', App.route.name);
     document.body.classList.toggle('in-player', App.route.name === 'player' || App.route.name === 'lyrics');
@@ -264,6 +265,7 @@
         else document.exitFullscreen && document.exitFullscreen();
         return;
       }
+      case 'close-moment': { const v = document.getElementById('view'); if (v && v._momentStop) { v._momentStop(); v._momentStop = null; } if (history.length > 1) history.back(); else App.go('#/me'); return; }
       case 'open-queue': App.go('#/queue'); return;
       case 'close-queue': { if (history.length > 1) history.back(); else App.go('#/home'); return; }
       case 'shuffle-mini': Player.shuffle = !Player.shuffle; U.toast(Player.shuffle ? '셔플을 켰습니다' : '셔플을 껐습니다'); renderMini(); return;
@@ -427,7 +429,7 @@
         if (list.length) Player.play(list[0], { queue: list.slice(0, 30), index: 0, source: 'recap' }); else U.toast('이번 달 기록이 없습니다');
         return;
       }
-      case 'recap-copy': { const s = window.Store.stats(); const txt = `VeloMusic Recap · ${new Date().getMonth() + 1}월\n${Math.round(s.totalMs / 60000)}분 · ${s.count}회 재생 · ${s.distinct}곡\n가장 많이 들은 아티스트 ${s.topArtists[0] ? s.topArtists[0][0] : '—'}`; U.copy(txt).then((ok) => U.toast(ok ? '복사했습니다' : '복사하지 못했습니다')); return; }
+      case 'recap-copy': { const s = window.Store.stats(); const txt = `VeloMusic Moment · ${new Date().getMonth() + 1}월\n${Math.round(s.totalMs / 60000)}분 · ${s.count}회 재생 · ${s.distinct}곡\n가장 많이 들은 아티스트 ${s.topArtists[0] ? s.topArtists[0][0] : '—'}`; U.copy(txt).then((ok) => U.toast(ok ? '복사했습니다' : '복사하지 못했습니다')); return; }
       case 'moment-copy': {
         const m = view._moment; if (!m) return;
         const txt = `VeloMusic Moment · ${new Date().getMonth() + 1}월 ${new Date().getDate()}일\n${m.tracks.slice(0, 5).map((t, i) => `${i + 1}. ${t.title} — ${t.artist}`).join('\n')}`;
@@ -484,6 +486,10 @@
 
     await App.render();
     window.Sync.init().catch((e) => console.warn('sync init', e));
+
+    // The account row can arrive after the first paint; redraw once the merge
+    // actually changed something (likes, playlists, followed artists).
+    window.addEventListener('velo:library-merged', U.debounce(() => { App.renderShell(); App.render(); }, 120));
 
     // service worker (offline shell)
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

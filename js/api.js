@@ -161,6 +161,30 @@
     return words.length > 1 ? words : null;
   };
 
+  // NetEase YRC: "[lineStart,dur](wordStart,dur,0)단어(…)" — real word timestamps
+  API.parseYrc = (text) => {
+    const out = [];
+    String(text || '').split(/\r?\n/).forEach((raw) => {
+      const line = raw.trim();
+      const head = /^\[(\d+),(\d+)\](.*)$/.exec(line);
+      if (!head) return;
+      const start = Number(head[1]) / 1000;
+      const body = head[3];
+      const words = [];
+      const re = /\((\d+),(\d+),\d+\)([^()]*)/g;
+      let m;
+      while ((m = re.exec(body))) {
+        const t = Number(m[1]) / 1000;
+        const w = m[3];
+        if (w) words.push({ t, w });
+      }
+      const text = (words.length ? words.map((x) => x.w).join('') : body).trim();
+      if (!text) return;
+      out.push({ t: start, text, words: words.length > 1 ? words : null });
+    });
+    return out.sort((a, b) => a.t - b.t);
+  };
+
   API.lyrics = {
     async lrclibSearch(q, limit) {
       const data = await j('https://lrclib.net/api/search?' + U.qs({ q, limit: limit || 8 }), null, 12000);
@@ -187,6 +211,23 @@
       const info = out && out.data && out.data.info && out.data.info[0];
       if (!info) return null;
       return null; // krc needs binary decode; handled as unavailable rather than shown wrong
+    },
+    // Word-by-word lyrics: the Worker resolves the NetEase song id, then its own
+    // allow-listed relay fetches the same lyric endpoint with yv=-1, which carries
+    // the yrc block (word timestamps) when the song has one.
+    async neteaseWord(q) {
+      try {
+        const base = await API.proxyJson(API.proxyBase + '/lyrics/netease?' + U.qs({ q }));
+        const id = base && base.data && base.data.id;
+        if (!id) return null;
+        const target = `https://music.163.com/api/song/lyric?id=${id}&lv=-1&kv=-1&tv=-1&yv=-1`;
+        const d = await API.proxyJson(API.proxyBase + '/proxy?' + U.qs({ url: target }));
+        const yrc = d && d.yrc && d.yrc.lyric;
+        if (!yrc) return null;
+        const lines = API.parseYrc(yrc);
+        if (!lines.some((l) => l.words)) return null;
+        return { lines, source: 'NetEase', words: true };
+      } catch { return null; }
     },
   };
 
@@ -262,6 +303,12 @@
       if (neShape) found = neShape;
       else if (!found && ovhShape) found = ovhShape;
     }
+    // 3) real word timestamps (NetEase yrc) so the sweep follows the singer
+    const wantWords = !(window.Settings && window.Settings.get().wordLyrics === false);
+    if (wantWords && (!found || !found.lines.some((l) => l.words))) {
+      const w = await cap(API.lyrics.neteaseWord(`${title} ${artist}`.trim()).catch(() => null), 6500, null);
+      if (w && w.lines && w.lines.some((l) => l.words)) found = { source: w.source, synced: true, lines: w.lines, wordSynced: true };
+    }
     lyricCache.set(key, found);
     return found;
   };
@@ -276,40 +323,96 @@
 
   // ================= translate =================
   const trCache = new Map();
+  const splitToLines = (joined, n) => {
+    const parts = String(joined || '').split(/\n+/).map((x) => x.trim()).filter(Boolean);
+    if (n === 1) return [(parts.join(' ') || String(joined || '')).trim()];
+    if (parts.length === n) return parts;
+    return null;
+  };
+
+  const gtxOne = async (text, tl, useProxy) => {
+    const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + tl + '&dt=t&q=' + encodeURIComponent(text);
+    let data = null;
+    if (useProxy) data = await API.proxy(url, 'json');
+    else data = await U.withTimeout(j(url, null, 9000), 9500, '번역');
+    if (Array.isArray(data) && Array.isArray(data[0])) return data[0].map((p) => p[0] || '').join('');
+    return null;
+  };
+
+  const guessLang = (s) => {
+    const t = String(s || '');
+    if (/[가-힣]/.test(t)) return 'ko';
+    if (/[\u3040-\u30ff]/.test(t)) return 'ja';
+    if (/[\u0400-\u04ff]/.test(t)) return 'ru';
+    if (/[\u4e00-\u9fff]/.test(t)) return 'zh-CN';
+    return 'en';
+  };
+
+  async function translateBlock(texts, tl) {
+    const joined = texts.join('\n');
+    const src = guessLang(joined);
+    if (src === tl) return texts.map(() => '');
+    const n = texts.length;
+
+    const google = async () => {
+      try {
+        const r = await gtxOne(joined, tl, false);
+        const parts = r ? splitToLines(r, n) : null;
+        return parts && parts.some(Boolean) ? parts : null;
+      } catch { return null; }
+    };
+    const myMemory = async () => {
+      try {
+        const q = joined.slice(0, 460);
+        const r = await j(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=${encodeURIComponent(src)}|${tl}`, null, 8000);
+        const tr = (r && r.responseData && r.responseData.translatedText) || '';
+        if (tr && !/INVALID SOURCE LANGUAGE|MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(tr)) {
+          return splitToLines(tr, n) || (n === 1 ? [tr.trim()] : null);
+        }
+      } catch {}
+      return null;
+    };
+    // both answer about as fast; take whichever comes back usable first
+    const [g, m] = await Promise.all([google(), myMemory()]);
+    if (g) return g;
+    if (m) return m;
+    // last resort: Google through a CORS relay
+    try {
+      const r = await gtxOne(joined, tl, true);
+      const parts = r ? splitToLines(r, n) : null;
+      if (parts && parts.some(Boolean)) return parts;
+    } catch {}
+    return null;
+  }
+
   API.translateLines = async (lines, target) => {
     const tl = target || 'ko';
-    const texts = lines.map((l) => l.text || '');
+    const texts = lines.map((l) => String(l.text || '').trim());
     const key = tl + '|' + texts.join('\n');
     if (trCache.has(key)) return trCache.get(key);
-    let out = null;
-    // Google's public gtx endpoint (works from most browsers; may rate-limit)
-    try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${tl}&dt=t&q=` + encodeURIComponent(texts.join('\n'));
-      const data = await U.withTimeout(j(url, null, 9000), 9500, '번역');
-      if (Array.isArray(data) && Array.isArray(data[0])) {
-        const joined = data[0].map((p) => p[0] || '').join('');
-        const parts = joined.split('\n');
-        if (parts.length === texts.length) { out = parts; }
-        else if (parts.length > 1 && texts.length > 1) { out = texts.map((_, i) => parts[i] || ''); }
-        else out = texts.map(() => joined);
-      }
-    } catch { }
-    if (!out) {
-      // MyMemory free API: chunked, no key
-      try {
-        out = [];
-        for (let i = 0; i < texts.length; i += 6) {
-          const chunk = texts.slice(i, i + 6);
-          const q = chunk.join('\n').slice(0, 480);
-          const data = await j(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=auto|${tl}`, null, 9000);
-          const tr = (data.responseData && data.responseData.translatedText) || '';
-          const parts = tr.split('\n');
-          chunk.forEach((_, k) => out.push(parts[k] || (parts.length === 1 ? (k === 0 ? parts[0] : '') : '')));
+    const out = new Array(texts.length).fill('');
+    const idxs = texts.map((t, i) => (t ? i : -1)).filter((i) => i >= 0);
+    const blocks = [];
+    for (let s = 0; s < idxs.length; s += 4) blocks.push(idxs.slice(s, s + 4));
+
+    let b = 0;
+    const run = async () => {
+      while (b < blocks.length) {
+        const chunk = blocks[b++];
+        let parts = await translateBlock(chunk.map((i) => texts[i]), tl);
+        if (!parts) {
+          parts = new Array(chunk.length).fill('');
+          for (let k = 0; k < chunk.length; k++) {
+            const one = await translateBlock([texts[chunk[k]]], tl);
+            parts[k] = (one && one[0]) || '';
+          }
         }
-        if (out.every((x) => !x)) out = null;
-      } catch { out = null; }
-    }
-    if (out) trCache.set(key, out);
+        chunk.forEach((i, k) => { out[i] = parts[k] || ''; });
+      }
+    };
+    await Promise.all([run(), run(), run(), run()]);
+    if (!out.some(Boolean)) return null;
+    trCache.set(key, out);
     return out;
   };
 
@@ -350,17 +453,70 @@
 
 
   // Related tracks for continuous listening (catalogue based — no YouTube key needed).
-  API.related = async (track) => {
+  // Same artist first, then the same genre, then the song's YouTube mixes, then the
+  // chart — enough rows to fill the player's related panel (20+).
+  const REL_JUNK = /(inst\.?(\s|$)|instrumental|\bmr\b|off\s*vocal|karaoke|노래방|반주|무반주|\d+\s*시간|플레이리스트|playlist)/i;
+  const relTitle = (t) => String(t.title || '').toLowerCase()
+    .replace(/\((?:[^)]*)\)|\[[^\]]*\]/g, ' ')
+    .replace(/\b(feat\.?|ft\.?)\b.*$/, ' ')
+    .replace(/[^0-9a-z가-힣]+/g, '');
+  const relArtist = (t) => String(t.artist || '').toLowerCase()
+    .replace(/\s*-\s*topic$/, '').replace(/\bvevo\b/g, '').replace(/[^0-9a-z가-힣]+/g, '');
+
+  API.related = async (track, opts) => {
     if (!track) return [];
-    try {
-      const artist = (track.artist || '').split(/,|&|feat\./i)[0].trim();
-      const list = artist ? await API.itunes.search(artist, { limit: 12 }) : [];
-      const liked = new Set(window.Store.state.favorites.map((f) => f.id));
-      const out = list.filter((t) => t.id !== track.id && !liked.has(t.id)).slice(0, 6);
-      if (out.length) return out;
-      const chart = await API.itunes.chart(20);
-      return chart.filter((t) => t.id !== track.id).slice(0, 6);
-    } catch { return []; }
+    const limit = Math.max(6, Math.min(30, (opts && opts.limit) || 24));
+    const artist = String(track.artist || '').split(/,|&|feat\./i)[0].replace(/\s*-\s*topic$/i, '').trim();
+    const seenTitle = new Set([relTitle(track)]);
+    const seenKey = new Set();
+    const out = [];
+    const add = (t, cap) => {
+      if (!t || !t.title || out.length >= (cap == null ? limit : Math.min(limit, cap))) return;
+      if (REL_JUNK.test(t.title)) return;
+      const ti = relTitle(t);
+      if (!ti || seenTitle.has(ti)) return;
+      const key = ti + '|' + relArtist(t);
+      if (seenKey.has(key) || t.id === track.id) return;
+      seenKey.add(key); seenTitle.add(ti); out.push(t);
+    };
+
+    // pull every source once, then fill by quota so the panel mixes artists
+    const sameP = artist ? API.itunes.search(artist, { limit: 30 }).catch(() => []) : Promise.resolve([]);
+    const same = await sameP;
+    const genre = track.genre || (same[0] && same[0].genre) || '';
+    const [genreList, ytList] = await Promise.all([
+      genre && !/^(music|음악)$/i.test(genre) ? API.itunes.search(genre, { limit: 25 }).catch(() => []) : Promise.resolve([]),
+      (artist ? API.piped.search(`${artist} 플레이리스트 추천`, 'videos', 15) : Promise.resolve([])).catch(() => []),
+    ]);
+
+    same.forEach((t) => add(t, 10));                       // the artist's own songs first
+    genreList.forEach((t) => add(t, 18));                  // same genre, other artists
+    (ytList || []).forEach((t) => add(t, 24));
+    if (out.length < Math.min(15, limit)) {
+      try { (await API.krChart()).forEach((t) => add(t, limit)); } catch {}
+      if (out.length < limit) { try { (await API.itunes.chart(40)).forEach((t) => add(t, limit)); } catch {} }
+    }
+    return out.slice(0, limit);
+  };
+
+  // Artist portrait: no public artist-image API is readable from the browser (Deezer
+  // blocks CORS, the Worker only returns videos), so the artist's own cover art is
+  // the picture. Cached per name in localStorage.
+  const ART_KEY = 'velomusic.artistimg.v1';
+  const readArt = () => { try { return JSON.parse(localStorage.getItem(ART_KEY) || '{}'); } catch { return {}; } };
+  API.artistImage = async (name, tracks) => {
+    const key = String(name || '').trim();
+    if (!key) return null;
+    const cache = readArt();
+    if (cache[key]) return cache[key];
+    const norm = (s) => String(s || '').toLowerCase().replace(/[^0-9a-z가-힣]+/g, '');
+    let list = Array.isArray(tracks) ? tracks : [];
+    if (!list.length) { try { list = await API.itunes.search(key, { limit: 20 }); } catch { list = []; } }
+    const own = list.filter((t) => t && t.thumbnail);
+    const exact = own.find((t) => { const a = norm(t.artist), n = norm(key); return a && n && (a.includes(n) || n.includes(a)); });
+    const url = ((exact || own[0]) || {}).thumbnail || null;
+    if (url) { cache[key] = url; try { localStorage.setItem(ART_KEY, JSON.stringify(cache)); } catch {} }
+    return url;
   };
 
 
@@ -531,7 +687,11 @@
           thumbnail: x.thumbnail, duration: x.duration || 0, kind: 'VIDEO', album: null, match: null,
           views: x.views, uploaded: x.published || null,
         }));
-        if (list.length) return list.slice(0, limit || 30);
+        if (list.length) {
+          const out = list.slice(0, limit || 30);
+          API.localize(out, 8).catch(() => {});
+          return out;
+        }
       } catch {}
       try {
         const d = await Piped.get('/search?q=' + encodeURIComponent(q) + '&filter=' + (filter || 'videos'));
@@ -636,6 +796,54 @@
   };
 
   // YouTube search used by the 유튜브 tab and the search page.
+  // ---------- Korean metadata ----------
+  // YouTube/InnerTube answers in English on this network. When a row has no Hangul,
+  // ask the Korean iTunes storefront for the same title+artist and keep the Korean
+  // name it gives back (the same pair the app matches by). Cached per video.
+  const KO_KEY = 'velomusic.ko.v1';
+  let koCache = (() => { try { return JSON.parse(localStorage.getItem(KO_KEY) || '{}'); } catch { return {}; } })();
+  const saveKo = U.debounce(() => { try { localStorage.setItem(KO_KEY, JSON.stringify(koCache)); } catch {} }, 800);
+  const hasHangul = (s) => /[가-힣]/.test(String(s || ''));
+  const koId = (t) => String(t.videoId || t.id || '') + '|' + String(t.title || '');
+
+  API.localize = async (tracks, max) => {
+    if (!Array.isArray(tracks) || !tracks.length) return tracks;
+    const n = Math.min(tracks.length, max || 8);
+    const todo = [];
+    for (let i = 0; i < n; i++) {
+      const t = tracks[i];
+      if (!t || !t.title) continue;
+      if (hasHangul(t.title) && hasHangul(t.artist)) continue;
+      const k = koId(t);
+      const hit = koCache[k];
+      if (hit === false) continue;
+      if (hit) { if (hit.title) t.title = hit.title; if (hit.artist) t.artist = hit.artist; continue; }
+      todo.push(t);
+    }
+    if (!todo.length) return tracks;
+    let i = 0;
+    const run = async () => {
+      while (i < todo.length) {
+        const t = todo[i++];
+        const q = [t.title, t.artist].filter(Boolean).join(' ');
+        try {
+          const hits = await cap(API.itunes.search(q, { limit: 4, country: 'KR', lang: 'ko_kr' }).catch(() => []), 5000, []);
+          const pick = (hits || []).slice(0, 2).find((x) => hasHangul(x.title) || hasHangul(x.artist));
+          if (pick && Math.abs((pick.duration || 0) - (t.duration || 0)) <= 8) {
+            const patch = {};
+            if (hasHangul(pick.title)) patch.title = pick.title;
+            if (hasHangul(pick.artist) && !hasHangul(t.artist)) patch.artist = pick.artist;
+            koCache[koId(t)] = Object.keys(patch).length ? patch : false;
+            Object.assign(t, patch);
+          } else koCache[koId(t)] = false;
+        } catch { koCache[koId(t)] = false; }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, todo.length) }, run));
+    saveKo();
+    return tracks;
+  };
+
   API.ytSearch = async (q, filter) => API.piped.search(q, filter || 'videos', 30);
 
   // Is the Worker able to relay a full audio stream for this video right now?

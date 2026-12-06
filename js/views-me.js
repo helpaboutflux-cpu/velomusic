@@ -50,7 +50,7 @@
       ${accountCard()}
 
       <section class="sec">
-        <div class="sec-head"><h2 class="h2">${monthName(now)} 기록<small>이번 달에 실제로 남은 기록</small></h2><button class="linkbtn" data-act="go" data-to="#/recap">Recap ${window.Icon('chevron')}</button></div>
+        <div class="sec-head"><h2 class="h2">${monthName(now)} 기록<small>이번 달에 실제로 남은 기록</small></h2><button class="linkbtn" data-act="go" data-to="#/moment">Moment ${window.Icon('chevron')}</button></div>
         <div class="stat-grid">
           <div class="stat"><b>${U.num(Math.round(monthMs / 60000))}<small style="font-size:12px;font-weight:700">분</small></b><span>누적 시간</span></div>
           <div class="stat"><b>${U.num(monthEvents.length)}</b><span>재생</span></div>
@@ -67,7 +67,7 @@
       </section>` : ''}
 
       <section class="sec">
-        <div class="sec-head"><h2 class="h2">Moment</h2><button class="linkbtn" data-act="go" data-to="#/moment">오늘의 순간 ${window.Icon('chevron')}</button></div>
+        <div class="sec-head"><h2 class="h2">Moment</h2><button class="linkbtn" data-act="go" data-to="#/moment">이번 달의 순간 ${window.Icon('chevron')}</button></div>
         <button class="moment" data-act="go" data-to="#/moment" style="width:100%;text-align:left;display:block;min-height:150px">
           <div class="mwash" style="background:${(st.recent[0] && st.recent[0].thumbnail) ? `url('${U.attr(st.recent[0].thumbnail)}') center/cover` : U.wash('moment')}"></div>
           <div class="eyebrow">오늘의 기록</div>
@@ -181,60 +181,234 @@
   };
 
   function sourceLabel(k) {
-    return ({ home: '홈', search: '검색', top100: 'TOP 100', queue: '대기열', youtube: '유튜브', playlist: '재생목록', library: '보관함', radio: '자동 추천', recap: 'Recap', other: '기타' })[k] || '기타';
+    return ({ home: '홈', search: '검색', top100: 'TOP 100', queue: '대기열', youtube: '유튜브', playlist: '재생목록', library: '보관함', radio: '자동 추천', recap: 'Moment', other: '기타' })[k] || '기타';
   }
 
-  Views.recap = async function (el) {
+  // ============ Moment: this month as a story ============
+  function monthEvents(now) {
+    return window.Store.state.playEvents.filter((e) => inMonth(e.startedAt, now));
+  }
+
+  function buildMoment(now) {
     const st = window.Store.state;
-    const now = new Date();
-    const events = st.playEvents.filter((e) => inMonth(e.startedAt, now));
-    const stats = window.Store.stats();
-    const ms = events.reduce((s, e) => s + (e.listenedMs || 0), 0);
-    const tracks = new Set(events.map((e) => e.trackId || e.title)).size;
-    const likes = Object.entries(st.likedTimes || {}).filter(([, at]) => inMonth(at, now)).length;
-    const topArtist = stats.topArtists[0];
-    const topTrack = stats.topTracks[0];
-    el.innerHTML = `<div class="page"><button class="linkbtn" data-act="back">${window.Icon('arrowLeft')}나</button>
-      <h1 class="h1 mt12">Recap</h1>
-      <div class="moment mt20" style="padding:26px">
-        <div class="mwash" style="background:${topTrack && topTrack.thumb ? `url('${U.attr(topTrack.thumb)}') center/cover` : U.wash('recap')}"></div>
-        <div class="eyebrow">${monthName(now)}</div>
-        <h2 class="h2 mt8" style="font-size:26px">${events.length ? `${U.num(Math.round(ms / 60000))}분, ${tracks}곡` : '이번 달은 아직 조용합니다'}</h2>
-        <div class="sub mt8">${events.length ? `가장 많이 들은 아티스트 ${U.esc(topArtist ? topArtist[0] : '—')}` : '한 곡만 들어도 여기에 남습니다'}</div>
-        <div class="list">
-          ${topArtist ? `<div class="mi">${window.Icon('user', 16)} ${U.esc(topArtist[0])} · ${U.num(Math.round(topArtist[1] / 60000))}분</div>` : ''}
-          ${topTrack ? `<div class="mi">${window.Icon('music', 16)} ${U.esc(topTrack.title)} · ${topTrack.count}회</div>` : ''}
-          <div class="mi">${window.Icon('heart', 16)} 좋아요 ${likes}곡</div>
-          <div class="mi">${window.Icon('clock', 16)} 연속 ${stats.streak}일</div>
-        </div>
-      </div>
-      <div style="display:flex;gap:8px;margin-top:16px">
-        <button class="btn ghost sm" data-act="recap-play">이번 달 다시 듣기</button>
-        <button class="btn ghost sm" data-act="recap-copy">텍스트 복사</button>
-      </div>
-    </div>`;
-  };
+    const evs = monthEvents(now);
+    const trackMs = {}, artistMs = {}, genreMs = {}, hours = new Array(24).fill(0);
+    let total = 0;
+    evs.forEach((e) => {
+      const ms = e.listenedMs || 0;
+      total += ms;
+      if (ms <= 0) return;
+      const k = e.trackId || e.title;
+      if (!trackMs[k]) trackMs[k] = { id: e.trackId, title: e.title, artist: e.artist, thumb: e.thumbnail, ms: 0, count: 0 };
+      trackMs[k].ms += ms; trackMs[k].count += 1;
+      if (e.artist) artistMs[e.artist] = (artistMs[e.artist] || 0) + ms;
+      const g = window.Store.genreOf(e.title, e.artist, e.album);
+      genreMs[g] = (genreMs[g] || 0) + ms;
+      const h = new Date(e.startedAt).getHours();
+      if (h >= 0 && h < 24) hours[h] += ms;
+    });
+    const tracks = Object.values(trackMs).sort((a, b) => b.ms - a.ms);
+    const artists = Object.entries(artistMs).sort((a, b) => b[1] - a[1]);
+    const genres = Object.entries(genreMs).sort((a, b) => b[1] - a[1]);
+    const first = evs.slice().sort((a, b) => new Date(a.startedAt || 0) - new Date(b.startedAt || 0))[0] || null;
+    const peak = hours.indexOf(Math.max(...hours));
+    return { evs, total, count: evs.length, tracks, artists, genres, hours, peak: hours.some((v) => v > 0) ? peak : -1, first };
+  }
+
+  const min = (ms) => Math.max(0, Math.round((ms || 0) / 60000));
+
+  function momentCards(now, m) {
+    const month = now.getMonth() + 1;
+    const top = m.tracks[0] || null;
+    const topArtist = m.artists[0] ? { name: m.artists[0][0], ms: m.artists[0][1] } : null;
+    const covers = m.evs.filter((e) => e.thumbnail).map((e) => e.thumbnail);
+    const cards = [];
+    cards.push({
+      kind: 'total', label: '이달의 총 감상 시간',
+      title: m.evs.length ? `${Math.floor(m.total / 3600000)}시간 ${Math.round((m.total % 3600000) / 60000)}분` : '이번 달은 아직 조용합니다',
+      sub: m.evs.length ? `${U.num(m.count)}회 재생 · ${U.num(new Set(m.evs.map((e) => e.trackId || e.title)).size)}곡` : '한 곡만 들어도 여기에 남습니다',
+      cover: (top && top.thumb) || covers[0] || null,
+    });
+    if (top) cards.push({
+      kind: 'track', label: '이달의 가장 많이 들은 순간',
+      title: top.title, sub: top.artist, meta: `${U.num(top.count)}회 재생 · ${min(top.ms)}분`,
+      cover: top.thumb, track: { title: top.title, artist: top.artist },
+    });
+    if (topArtist) cards.push({
+      kind: 'artist', label: '이달의 최애 아티스트',
+      title: topArtist.name, sub: `이번 달 ${U.num(min(topArtist.ms))}분 함께`,
+      meta: `${m.artists.filter(([n]) => n === topArtist.name).length ? '1위' : ''}`,
+      cover: (top && top.artist === topArtist.name && top.thumb) || covers[0] || null,
+      track: { title: (top && top.title) || '', artist: topArtist.name },
+    });
+    if (m.first) cards.push({
+      kind: 'first', label: '이달의 첫 만남',
+      title: m.first.title, sub: m.first.artist,
+      meta: `${month}월 ${new Date(m.first.startedAt).getDate()}일`,
+      cover: m.first.thumbnail, track: { title: m.first.title, artist: m.first.artist },
+      small: '이 곡으로 이번 달이 시작됐습니다',
+    });
+    if (m.genres.length) cards.push({
+      kind: 'genre', label: '이달의 취향',
+      title: m.genres[0][0], sub: '가장 오래 머문 장르',
+      bars: m.genres.slice(0, 4).map(([g, ms]) => ({ name: g, v: ms / (m.genres[0][1] || 1) })),
+      cover: covers[1] || covers[0] || null,
+    });
+    if (m.peak >= 0) {
+      const hh = m.peak;
+      cards.push({
+        kind: 'time', label: '이달에 가장 많이 들은 시간',
+        title: `${hh < 12 ? '오전' : '오후'} ${hh % 12 === 0 ? 12 : hh % 12}시`,
+        sub: m.hours[hh] ? `그 시간에 ${U.num(min(m.hours[hh]))}분` : '',
+        hours: m.hours, cover: covers[2] || covers[0] || null,
+      });
+    }
+    cards.push({
+      kind: 'summary', label: `${month}월의 요약`,
+      title: 'Moment',
+      rows: [
+        ['총 감상 시간', `${Math.floor(m.total / 3600000)}시간 ${Math.round((m.total % 3600000) / 60000)}분`],
+        ['재생', `${U.num(m.count)}회`],
+        ['가장 많이 들은 곡', top ? top.title : '—'],
+        ['최애 아티스트', topArtist ? topArtist.name : '—'],
+        ['좋아요', `${Object.entries(window.Store.state.likedTimes || {}).filter(([, at]) => inMonth(at, now)).length}곡`],
+      ],
+      cover: covers[0] || null,
+    });
+    return cards;
+  }
 
   Views.moment = async function (el) {
-    const st = window.Store.state;
-    const today = new Date().toDateString();
-    const evs = st.playEvents.filter((e) => new Date(e.startedAt).toDateString() === today);
-    const tracks = [];
-    const seen = new Set();
-    evs.forEach((e) => { if (!seen.has(e.title)) { seen.add(e.title); tracks.push(e); } });
-    const ms = evs.reduce((s, e) => s + (e.listenedMs || 0), 0);
-    el.innerHTML = `<div class="page"><button class="linkbtn" data-act="back">${window.Icon('arrowLeft')}나</button>
-      <h1 class="h1 mt12">Moment</h1><div class="sub mt8">오늘 하루의 기록</div>
-      <div class="moment mt20" style="padding:26px">
-        <div class="mwash" style="background:${tracks[0] && tracks[0].thumbnail ? `url('${U.attr(tracks[0].thumbnail)}') center/cover` : U.wash('moment')}"></div>
-        <div class="eyebrow">${new Date().getMonth() + 1}월 ${new Date().getDate()}일 · ${U.greeting()}</div>
-        <h2 class="h2 mt8" style="font-size:26px">${evs.length ? `${tracks.length}곡, ${U.num(Math.round(ms / 60000))}분` : '아직 오늘의 소리가 없습니다'}</h2>
-        <div class="list">${tracks.slice(0, 6).map((e) => `<div class="mi">${UI.art(e.thumbnail, { style: 'width:34px;height:34px' })}<div style="min-width:0"><b style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${U.esc(e.title)}</b><span class="tiny">${U.esc(e.artist)}</span></div></div>`).join('')}</div>
+    const now = new Date();
+    const m = buildMoment(now);
+    if (!m.evs.length) {
+      el.innerHTML = `<div class="page"><button class="linkbtn" data-act="back">${window.Icon('arrowLeft')}나</button>
+        <h1 class="h1 mt12">Moment</h1><div class="sub mt8">이번 달 기록</div>
+        <div class="empty mt28"><div class="eicon">${window.Icon('clock')}</div><b>이번 달은 아직 조용합니다</b><p>한 곡만 들어도 이곳에 이번 달의 순간이 쌓입니다.</p>
+        <button class="btn sm mt12" data-act="go" data-to="#/search">음악 찾기</button></div></div>`;
+      return;
+    }
+    const cards = momentCards(now, m);
+    const monthTitle = `${now.getFullYear()}년 ${now.getMonth() + 1}월`;
+
+    const cardHtml = (c, i) => {
+      const cover = c.cover ? `<div class="st-cover"><img src="${U.attr(c.cover)}" alt=""></div>` : `<div class="st-cover plain">${window.Icon('music', 54)}</div>`;
+      let body = '';
+      if (c.kind === 'genre') {
+        body = `<div class="st-bars">${c.bars.map((b) => `<div class="st-bar"><span>${U.esc(b.name)}</span><i><b style="width:${Math.max(6, Math.round(b.v * 100))}%"></b></i></div>`).join('')}</div>`;
+      } else if (c.kind === 'time') {
+        const max = Math.max(...c.hours, 1);
+        body = `<div class="st-hours">${c.hours.map((v, h) => `<i style="height:${Math.max(4, Math.round(v / max * 100))}%" class="${h === m.peak ? 'on' : ''}"></i>`).join('')}</div>`;
+      } else if (c.kind === 'summary') {
+        body = `<div class="st-rows">${c.rows.map(([k, v]) => `<div class="kv"><span>${U.esc(k)}</span><b>${U.esc(v)}</b></div>`).join('')}</div>
+          <div class="st-actions"><button class="st-btn" data-act="moment-share">${window.Icon('external', 17)}공유하기</button><button class="st-btn ghost" data-act="moment-copy">${window.Icon('share', 17)}텍스트 복사</button></div>`;
+      }
+      return `<section class="st-card ${i === 0 ? 'on' : ''}" data-i="${i}">
+        <div class="st-pill">${window.Icon('sparkles', 15)}${U.esc(c.label)}</div>
+        ${cover}
+        <h1 class="st-title">${U.esc(c.title)}</h1>
+        ${c.sub ? `<div class="st-sub">${U.esc(c.sub)}</div>` : ''}
+        ${c.meta ? `<div class="st-meta">${U.esc(c.meta)}</div>` : ''}
+        ${body}
+      </section>`;
+    };
+
+    el.innerHTML = `<div class="story" id="story">
+      <div class="st-bg" id="st-bg" style="${cards[0].cover ? `background-image:url('${U.attr(cards[0].cover)}')` : ''}"></div>
+      <div class="st-veil"></div>
+      <div class="st-shell">
+        <div class="st-top">
+          <div class="st-progress">${cards.map((_, i) => `<i class="${i === 0 ? 'on' : ''}"><b></b></i>`).join('')}</div>
+          <div class="st-head"><span>${monthTitle} · Moment</span><button class="icon-btn" data-act="close-moment" aria-label="닫기">${window.Icon('close', 22)}</button></div>
+        </div>
+        <div class="st-stage" id="st-stage">${cards.map(cardHtml).join('')}</div>
+        <div class="st-foot"><button class="linkbtn" data-act="close-moment" style="color:rgba(255,255,255,.7)">${window.Icon('chevronDown', 16)} 닫기</button><span>위로 스와이프하여 다음 보기</span></div>
       </div>
-      ${evs.length ? `<div style="display:flex;gap:8px;margin-top:16px"><button class="btn sm" data-act="moment-share">공유하기</button><button class="btn ghost sm" data-act="moment-copy">텍스트 복사</button></div>` : ''}
     </div>`;
-    el._moment = { evs, tracks, ms };
+
+    wireMoment(el, cards);
   };
+
+  function wireMoment(el, cards) {
+    const stage = el.querySelector('#st-stage');
+    const bg = el.querySelector('#st-bg');
+    const bars = Array.from(el.querySelectorAll('.st-progress i'));
+    const nodes = Array.from(el.querySelectorAll('.st-card'));
+    const audio = new Audio();
+    audio.loop = true; audio.volume = 0.5; audio.preload = 'auto';
+    let idx = -1, timer = null, touchY = 0, dead = false;
+    const previewCache = {};
+
+    async function previewFor(card) {
+      if (!card || !card.track || !card.track.title) return null;
+      const key = card.track.title + '|' + card.track.artist;
+      if (key in previewCache) return previewCache[key];
+      previewCache[key] = null;
+      try {
+        const hit = await API.itunes.search(`${card.track.title} ${card.track.artist}`.trim(), { limit: 3 });
+        const best = (hit || []).find((t) => t.preview && t.title) || null;
+        previewCache[key] = best ? best.preview : null;
+      } catch {}
+      return previewCache[key];
+    }
+
+    function music(card) {
+      previewFor(card).then((src) => {
+        if (dead) return;
+        if (!src) return;               // keep the previous bed playing
+        if (audio.src === src && !audio.paused) return;
+        audio.src = src;
+        audio.play().catch(() => {});
+      });
+    }
+
+    function show(i) {
+      if (dead) return;
+      const n = cards.length;
+      const next = (i + n) % n;
+      if (next === idx) return;
+      idx = next;
+      nodes.forEach((n2, k) => n2.classList.toggle('on', k === idx));
+      bars.forEach((b, k) => { b.classList.toggle('on', k === idx); b.classList.toggle('done', k < idx); b.querySelector('b').style.animationDuration = ''; });
+      const c = cards[idx];
+      if (c.cover) bg.style.backgroundImage = `url('${U.attr(c.cover)}')`;
+      const cur = bars[idx].querySelector('b');
+      cur.style.transition = 'none'; cur.style.width = '0';
+      // restart the bar animation
+      requestAnimationFrame(() => { cur.style.transition = ''; cur.style.width = ''; });
+      bars[idx].classList.add('on');
+      music(c);
+      clearTimeout(timer);
+      timer = setTimeout(() => show(idx + 1), 7000);
+    }
+
+    function step(d) { show(idx + d); }
+    el._momentStop = () => { dead = true; clearTimeout(timer); try { audio.pause(); } catch {} };
+    function close() { el._momentStop(); if (location.hash.startsWith('#/moment')) (history.length > 1 ? history.back() : App.go('#/me')); }
+
+    const onKey = (e) => {
+      if (dead || !el.isConnected) return;
+      if (e.code === 'ArrowRight') step(1);
+      if (e.code === 'ArrowLeft') step(-1);
+      if (e.code === 'Escape') close();
+    };
+    window.addEventListener('keydown', onKey);
+    stage.addEventListener('click', (e) => {
+      if (e.target.closest('[data-act]')) return;
+      const box = stage.getBoundingClientRect();
+      const x = e.clientX - box.left;
+      step(x < box.width * 0.3 ? -1 : 1);
+    });
+    stage.addEventListener('touchstart', (e) => { touchY = e.touches[0].clientY; }, { passive: true });
+    stage.addEventListener('touchend', (e) => {
+      const dy = touchY - e.changedTouches[0].clientY;
+      if (Math.abs(dy) < 40) return;
+      step(dy > 0 ? 1 : -1);
+    }, { passive: true });
+    el.addEventListener('velo:close-moment', close);
+    setTimeout(() => el.querySelector('[data-act="close-moment"]'), 0);
+    show(0);
+  }
 
   Views.settings = async function (el) {
     const s = window.Settings.get();
@@ -286,3 +460,4 @@
   }
   Views.toggleRow = toggleRow;
 })();
+  Views.recap = window.Views.moment;

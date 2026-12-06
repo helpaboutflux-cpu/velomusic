@@ -188,13 +188,21 @@
     }, 4000);
   };
 
+  // anything a merge can bring back — likes, playlists, follows, history
+  const librarySig = () => JSON.stringify([
+    window.Store.state.favorites.map((f) => f.id).sort(),
+    window.Store.state.playlists.map((p) => p.id + ':' + p.tracks.length).sort(),
+    (window.Store.state.followedArtists || []).map((a) => String(a).toLowerCase()).sort(),
+    (window.Store.state.playEvents || []).length,
+  ]);
+
   Sync.syncNow = async () => {
     if (!Sync.session || Sync.syncing) return;
     Sync.syncing = true; Sync.error = null; emit();
     lastAttempt = Date.now();
     try {
       const remote = await Sync.fetchState();
-      const localBefore = JSON.stringify(window.Store.state.favorites.map((f) => f.id));
+      const before = librarySig();
       window.Store.applyRemote(remote);
       const payload = window.Store.toPayload('Web');
       const ok = await Sync.putState(payload);
@@ -203,7 +211,7 @@
       Sync.remoteEvents = (payload.events || []).length;
       Sync.message = `기록 ${Sync.remoteEvents}건이 계정과 맞춰졌습니다`;
       if (Sync.session) { Sync.session.lastSync = Sync.lastAt; saveSession(Sync.session); }
-      if (localBefore !== JSON.stringify(window.Store.state.favorites.map((f) => f.id))) window.dispatchEvent(new CustomEvent('velo:library-merged'));
+      if (before !== librarySig()) window.dispatchEvent(new CustomEvent('velo:library-merged'));
       emit();
       return true;
     } catch (e) {
