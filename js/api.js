@@ -213,7 +213,7 @@
     try { s = s.normalize('NFKC'); } catch {}
     s = s.replace(/\[[^\]]*\]/g, ' ');
     s = s.replace(/\([^)]*(?:official|\bmv\b|m\/v|가사|lyrics?|4k|live|audio)[^)]*\)/gi, ' ');
-    s = s.replace(/\b(?:official\s*(?:mv|m\/v|music video|video|audio|performance|live|lyric(?:s)? video)|m\/v|mv|lyric(?:s)? video|lyrics?|audio|가사|직캠|교차편집)\b/gi, ' ');
+    s = s.replace(/\b(?:official\s*(?:mv|m\/v|music video|video|audio|performance|live|lyric(?:s)? video)|m\/v|mv|music video|뮤직비디오|lyric(?:s)? video|lyrics?|audio|가사|직캠|교차편집)\b/gi, ' ');
     s = s.replace(/\b(?:4k|8k|uhd|hd|1080p|2160p)\b/gi, ' ');
     (names || []).forEach((n) => {
       const esc = String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
