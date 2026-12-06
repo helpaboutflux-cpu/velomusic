@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.MainViewModel
+import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.Playlist
 import com.velomusic.app.ui.theme.Velo
 
@@ -56,7 +58,10 @@ fun PlaylistsScreen(
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val playlists = library.playlists
+    // The day's mix is generated, not made: it gets its own row above the lists the
+    // listener made, and is neither selected nor deleted in bulk.
+    val mixes = library.playlists.filter { DailyMix.isMix(it.id) }.sortedByDescending { it.id }
+    val playlists = library.playlists.filter { !DailyMix.isMix(it.id) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Velo.Bg)) {
         val pad = MagazineSpec.pad(maxWidth.value)
@@ -92,6 +97,44 @@ fun PlaylistsScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+
+            if (mixes.isNotEmpty()) {
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = pad.dp, end = pad.dp, top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "오늘의 믹스",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Velo.Muted,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "내 취향으로 매일 한 장",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Velo.Muted2
+                        )
+                    }
+                }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = pad.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(mixes.take(10), key = { mix -> "mix-" + mix.id }) { mix ->
+                            PlaylistGridCard(
+                                playlist = mix,
+                                modifier = Modifier.width(238.dp),
+                                onClick = { onOpenPlaylist(mix.id) }
+                            )
+                        }
+                    }
+                }
+                item { Spacer(Modifier.height(10.dp)) }
             }
 
             item {

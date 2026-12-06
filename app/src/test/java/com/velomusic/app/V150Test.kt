@@ -245,13 +245,15 @@ class V150Test {
     // ---- queue policy ---------------------------------------------------
 
     @Test
-    fun radioRefillsEarlyAndAListOnlyAtItsEnd() {
-        assertTrue(QueuePolicy.shouldRefill(radioMode = true, listMode = false, index = 7, size = 10))
-        assertFalse(QueuePolicy.shouldRefill(radioMode = true, listMode = false, index = 2, size = 10))
-        // A chart keeps its own order; the recommendation only joins at the last song.
-        assertFalse(QueuePolicy.shouldRefill(radioMode = false, listMode = true, index = 5, size = 10))
-        assertTrue(QueuePolicy.shouldRefill(radioMode = false, listMode = true, index = 9, size = 10))
-        assertFalse(QueuePolicy.shouldRefill(radioMode = false, listMode = false, index = 9, size = 10))
+    fun everyQueueIsToppedUpThreeSongsBeforeItsEnd() {
+        // A radio, a playlist, a chart and a lone song are topped up the same way now:
+        // what plays next has to exist before the last row is reached.
+        assertTrue(QueuePolicy.shouldRefill(index = 7, size = 10))
+        assertFalse(QueuePolicy.shouldRefill(index = 2, size = 10))
+        assertFalse(QueuePolicy.shouldRefill(index = 5, size = 10))
+        assertTrue(QueuePolicy.shouldRefill(index = 9, size = 10))
+        assertTrue("a single song has nothing behind it", QueuePolicy.shouldRefill(index = 0, size = 1))
+        assertFalse(QueuePolicy.shouldRefill(index = 0, size = 0))
     }
 
     @Test

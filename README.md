@@ -4,7 +4,7 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 1.4.1 (versionCode 11)
+- 버전: 1.7.1 (versionCode 19)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
 

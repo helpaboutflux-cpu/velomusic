@@ -21,6 +21,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.ListenSource
 import com.velomusic.app.data.Track
+import com.velomusic.app.data.TrackKind
+import com.velomusic.app.net.ITunes
 import com.velomusic.app.net.InnerTube
 import com.velomusic.app.net.Radio
 import kotlinx.coroutines.Job
@@ -1025,37 +1027,94 @@ object PlaybackManager {
         }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
     }
 
-    /**
-     * Keeps a radio queue from ever running dry.
-     *
-     * A few songs before the end of a single-song queue, more recommendations are fetched
-     * in the background and appended. The rule is [QueuePolicy.shouldRefill]; the songs
-     * already queued and the last played ones are excluded, so the queue grows without
-     * repeats and the music continues without a gap.
-     */
     /** Whether the songs after this one may lean on the listener's own history. */
     private fun autoPlayTaste(): Boolean {
         val ctx = appContext ?: return true
         return runCatching { com.velomusic.app.data.SettingsStore.get(ctx).autoPlayTaste.value }.getOrDefault(true)
     }
 
-    private fun maybeRefill() {
+    /**
+     * Keeps any queue from ever running dry.
+     *
+     * Three songs before the end - in a radio, a playlist, a chart, the day's mix, the
+     * library's own lists, a video queue alike - more songs are fetched in the background
+     * and appended. The list's own order is not touched: the rows go behind it. The pools
+     * are asked in order (the song's radio, the rows around it, the device's own music,
+     * the chart) and the last one may repeat what was already heard, so a queue always has
+     * a next song even when every network answer comes back empty or everything the device
+     * knows is already in it.
+     */
+    private fun maybeRefill(force: Boolean = false) {
         val st = _state.value
-        if (st.videoMode) return
-        if (!QueuePolicy.shouldRefill(radioMode, listMode, st.index, st.queue.size)) return
+        if (st.current == null || st.queue.isEmpty()) return
+        if (!force && !QueuePolicy.shouldRefill(st.index, st.queue.size)) return
         if (refillJob?.isActive == true) return
         val ctx = appContext ?: return
         refillJob = scope.launch {
-            val recent = runCatching {
-                LibraryStore.get(ctx).state.value.recent.take(20).mapTo(HashSet()) { it.id }
-            }.getOrDefault(emptySet())
-            val more = runCatching { Radio.extend(st.current, _state.value.queue, recent, 10, taste = autoPlayTaste()) }
-                .getOrDefault(emptyList())
-            if (more.isNotEmpty()) {
-                appendQueue(more)
-                prefetchAround(_state.value.queue, _state.value.index)
-            }
+            val more = runCatching { refillNow(st) }.getOrDefault(emptyList())
+            if (more.isEmpty()) return@launch
+            appendQueue(more)
+            val now = _state.value
+            prefetchAround(now.queue, now.index)
         }
+    }
+
+    /** The rows one refill adds, from the pools of [EndlessQueue]. */
+    private suspend fun refillNow(st: PlayerState): List<Track> {
+        val ctx = appContext ?: return emptyList()
+        val seed = st.current ?: return emptyList()
+        val video = st.videoMode
+        val recent = runCatching {
+            LibraryStore.get(ctx).state.value.recent.take(30).mapTo(HashSet()) { it.id }
+        }.getOrDefault(emptySet())
+        val queued = st.queue.mapTo(HashSet()) { it.id }
+        val taste = autoPlayTaste()
+
+        // 1. The song's own radio: YouTube Music's related songs (or, for a video, YouTube's
+        //    related videos), then the same artist. This is the answer that belongs here.
+        val radio = runCatching {
+            if (video) Radio.relatedVideos(seed, EndlessQueue.REFILL_SIZE)
+            else Radio.extend(seed, st.queue, recent, EndlessQueue.REFILL_SIZE, taste = taste)
+        }.getOrDefault(emptyList())
+
+        // 2. The rows around it: a seed with nothing of its own (a very new or very small
+        //    release) still sits next to songs the listener chose to hear.
+        val neighbours = runCatching {
+            st.queue.asSequence()
+                .filter { it.id != seed.id && QueuePlan.isPlayable(it) && !it.isLocal }
+                .toList()
+                .takeLast(2)
+                .mapNotNull { row ->
+                    if (video) Radio.relatedVideos(row, 4).firstOrNull()
+                    else Radio.related(row, 6, taste = taste).firstOrNull()
+                }
+        }.getOrDefault(emptyList())
+
+        // 3. The device's own music, which plays with no network at all.
+        val library = LibraryStore.get(ctx).state.value.let { lib ->
+            (lib.favorites + lib.recent)
+                .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
+                .distinctBy { it.id }
+        }
+
+        // 4. The chart, matched to a stream: the last real answer before repeats.
+        val chart = runCatching {
+            ITunes.topSongs(20).mapNotNull { song -> runCatching { ITunes.match(song) }.getOrNull() }
+                .filter { it.id.isNotBlank() && !it.needsMatch }
+        }.getOrDefault(emptyList())
+
+        return EndlessQueue.pick(
+            pools = EndlessQueue.pools(
+                radio = radio,
+                neighbourRadio = neighbours,
+                library = library,
+                chart = chart,
+                lastResort = library
+            ),
+            queuedIds = queued,
+            recentIds = recent,
+            seedId = seed.id
+        )
     }
 
     // ------------------------------------------------------------------
@@ -1110,6 +1169,30 @@ object PlaybackManager {
                 player.repeatMode == Player.REPEAT_MODE_OFF
             ) {
                 _state.value = _state.value.copy(playing = false)
+                // The queue ran dry before the refill got there (a slow network, or a tap
+                // straight onto its last row). Ask once more and carry on from the row that
+                // was appended, so reaching the bottom of a list never ends the music.
+                scope.launch {
+                    val before = _state.value.queue.size
+                    runCatching {
+                        val more = refillNow(_state.value)
+                        if (more.isNotEmpty()) {
+                            appendQueue(more)
+                        }
+                    }
+                    val now = _state.value
+                    if (now.queue.size > before) {
+                        withController { c ->
+                            guarded("다음 곡으로 이어가지 못했습니다") {
+                                if (c.currentMediaItemIndex < c.mediaItemCount - 1) {
+                                    c.seekToNextMediaItem()
+                                    c.play()
+                                }
+                            }
+                        }
+                        prefetchAround(now.queue, now.index)
+                    }
+                }
             }
         }
 

@@ -70,6 +70,7 @@ import coil.compose.AsyncImage
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.UiState
 import com.velomusic.app.data.Collection
+import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.Playlist
 import com.velomusic.app.data.Track
 import com.velomusic.app.net.InnerTube
@@ -100,7 +101,9 @@ fun CollectionScreen(
     vm: MainViewModel,
     onBack: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
-    onTrackMore: (Track) -> Unit
+    onTrackMore: (Track) -> Unit,
+    /** Opens another playlist of this app: a kept mix opens the playlist it became. */
+    onOpenPlaylist: (String) -> Unit = {}
 ) {
     val library by vm.library.state.collectAsStateWithLifecycle()
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
@@ -217,6 +220,10 @@ fun CollectionScreen(
     }
     val alreadySaved = local != null || (curated && curatedId.isNotBlank() &&
         library.playlists.any { it.sourceId == curatedId })
+    // The day's own mix is a playlist like any other, but it is rewritten every day and
+    // dropped after two weeks, so it can be kept as a playlist of the listener's own.
+    val mix = local?.takeIf { DailyMix.isMix(it.id) }
+    val savedMix = mix?.let { library.playlists.firstOrNull { p -> p.sourceId == it.id } }
 
     val bleed = statusBarBleed()
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -438,7 +445,7 @@ fun CollectionScreen(
                                         .padding(start = 22.dp, end = 22.dp, bottom = 10.dp)
                                 ) {
                                     Text(
-                                        "PLAYLIST",
+                                        if (mix != null) "TODAY'S MIX" else "PLAYLIST",
                                         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.4.sp),
                                         fontSize = 10.sp,
                                         color = ink.copy(alpha = 0.62f)
@@ -594,6 +601,46 @@ fun CollectionScreen(
                             ) {
                                 Icon(VeloIcons.Search, "검색", tint = ink, modifier = Modifier.size(19.dp))
                             }
+                        }
+                    }
+
+                    if (mix != null) {
+                        // Keeping the day's mix: its rows become a normal playlist of the
+                        // listener's ("오늘의 믹스 (12월 6일)"), which tomorrow's mix does not
+                        // replace and the two-week prune does not touch. The same mix is
+                        // only kept once; a second press opens the playlist it was kept as.
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            Modifier
+                                .padding(horizontal = 20.dp)
+                                .clip(CircleShape)
+                                .background(if (savedMix != null) Velo.Teal.copy(alpha = 0.16f) else Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.86f))
+                                .border(0.8.dp, if (savedMix != null) Velo.Teal.copy(alpha = 0.5f) else Velo.Line, CircleShape)
+                                .clickable(enabled = savedMix != null || allTracks.isNotEmpty()) {
+                                    if (savedMix != null) {
+                                        onOpenPlaylist(savedMix.id)
+                                        return@clickable
+                                    }
+                                    val kept = vm.library.saveMixAsPlaylist(mix) ?: return@clickable
+                                    addedNotice = "'${kept.name}'으로 보관함에 저장됨 · ${kept.tracks.size}곡"
+                                }
+                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                if (savedMix != null) VeloIcons.Check else VeloIcons.Plus,
+                                contentDescription = null,
+                                tint = if (savedMix != null) Velo.Teal else ink,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (savedMix != null) "보관함에 저장됨 · ${savedMix.name}" else "보관함에 저장",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (savedMix != null) Velo.Teal else ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 

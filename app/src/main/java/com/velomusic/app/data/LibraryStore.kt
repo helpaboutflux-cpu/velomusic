@@ -405,6 +405,34 @@ class LibraryStore private constructor(private val context: Context) {
         }
     }
 
+    /** The playlist a kept mix became, or null when that mix was never kept. */
+    fun savedMix(mixId: String): Playlist? =
+        state.value.playlists.firstOrNull { it.sourceId == mixId }
+
+    /**
+     * Keeps the day's mix as a playlist of the listener's own.
+     *
+     * The generated mix is rewritten every day and the ones older than two weeks are
+     * pruned, so the day's songs would otherwise be gone. This copies the rows into a
+     * normal playlist (`pl_` id, no expiry) named after its day, remembers the mix it came
+     * from so the same mix is never kept twice, and the LK account picks the playlist up on
+     * the next sync like any other. Returns the playlist, or null when the mix is empty.
+     */
+    fun saveMixAsPlaylist(mix: Playlist): Playlist? {
+        if (!DailyMix.isMix(mix.id) || mix.tracks.isEmpty()) return null
+        savedMix(mix.id)?.let { return it }
+        val playlist = Playlist(
+            id = "pl_" + UUID.randomUUID().toString().take(8),
+            name = DailyMix.savedName(DailyMix.keyOfId(mix.id)),
+            tracks = mix.tracks.distinctBy { it.id },
+            createdAt = System.currentTimeMillis(),
+            updatedAt = System.currentTimeMillis(),
+            sourceId = mix.id
+        )
+        mutate { it.copy(playlists = it.playlists + playlist) }
+        return playlist
+    }
+
     fun addToPlaylist(playlistId: String, track: Track) {
         mutate { st ->
             st.copy(playlists = st.playlists.map { p ->

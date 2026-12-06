@@ -635,6 +635,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 artist = korean.artist,
                 album = korean.album ?: track.album,
                 thumbnail = track.thumbnail ?: korean.thumbnail,
+                // A chart row carries no length; the Korean record knows it, and the length
+                // is what finds the same recording under its other (English) name.
+                durationSec = if (track.durationSec > 0) track.durationSec else korean.durationSec,
                 match = listOf(korean.title, korean.artist).filter { it.isNotBlank() }.joinToString(" "),
                 // The name the row came in under is kept as the second search phrase.
                 alias = track.alias ?: listOf(track.title, track.artist)

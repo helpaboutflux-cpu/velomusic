@@ -1,8 +1,7 @@
 package com.velomusic.app.net
 
 import com.velomusic.app.data.Track
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +48,23 @@ object LyricsRepository {
         // replaces it a moment later.
         val key = track.id + "@" + (mediaDurationMs / 1000) + if (captions.isEmpty()) "" else "+c"
         cache[key]?.let { return@withContext it }
+        val want = when {
+            mediaDurationMs > 0 -> mediaDurationMs
+            track.durationSec > 0 -> track.durationSec * 1000
+            else -> 0L
+        }
+        // The second pass only carries the video's own captions, and the words are already
+        // known by then: the captions lend their timing to the file in hand instead of every
+        // database being asked a second time.
+        if (captions.isNotEmpty()) {
+            val base = lastGood[track.id] ?: cached(track.id)
+            if (base != null) {
+                val merged = resolve(want, base, captionLyrics(track, captions)) ?: base
+                cache[key] = merged
+                lastGood[track.id] = merged
+                return@withContext merged
+            }
+        }
         val result = fetch(track, captions, mediaDurationMs, key)
         if (result != null) {
             cache[key] = result
@@ -200,14 +216,17 @@ object LyricsRepository {
     fun cached(trackId: String): Lyrics? = cache.entries.firstOrNull { it.key.startsWith(trackId) }?.value
 
     /**
-     * Asked at once, waited on separately. A lyric lookup used to be one chain: LRCLIB, then
-     * Netease, then the video's captions, then the lyrics page - each one waiting for the
-     * one before it. When any single service was slow or unreachable from the listener's
-     * network (Netease answers in milliseconds here but can hang on a carrier route), none
-     * of the lyrics ever appeared, for any song, because the whole chain was stuck behind
-     * it. Now both databases are asked in parallel and neither can hold up the answer: the
-     * first one that has the words is shown, the other gets a short grace period to offer
-     * better timing, and a late answer is still written into the cache for the retry.
+     * Every provider is asked at the same moment and the first words to arrive are the
+     * words on screen.
+     *
+     * A lyric lookup used to be a chain of waits: the file database first, then the other
+     * databases, then a timed file, then the plain ones, and only after all of them had
+     * given up were the song's other names (a Korean release's English original) looked up.
+     * On a new song that added up to twenty seconds before anything was returned, so the
+     * words appeared a few retries later, when one of the caches had filled in the
+     * background. Now the race decides: the first real answer is shown at once, the slow
+     * providers keep going and write their answer into the cache and the source panel, and
+     * the player's own re-pick swaps in a better timed file a moment later.
      */
     private suspend fun fetch(
         track: Track,
@@ -220,40 +239,32 @@ object LyricsRepository {
             track.durationSec > 0 -> track.durationSec * 1000
             else -> 0L
         }
+        val answers = Channel<Lyrics>(Channel.UNLIMITED)
 
-        val lrclibSlot = CompletableDeferred<Lyrics?>()
-        val neteaseSlot = CompletableDeferred<Lyrics?>()
-        val kugouSlot = CompletableDeferred<Lyrics?>()
-        val ovhSlot = CompletableDeferred<Lyrics?>()
-        val appleSlot = CompletableDeferred<AppleLyrics.AppleAnswer?>()
-        sideScope.launch {
-            val result = runCatching { lrclib(track, want) }.getOrNull()
-            if (result != null) remember(key, track.id, result) else note(track.id, "LRCLIB", null)
-            lrclibSlot.complete(result)
+        fun ask(name: String, block: suspend () -> Lyrics?) {
+            sideScope.launch {
+                val result = runCatching { block() }.getOrNull()?.takeIf { it.lines.isNotEmpty() }
+                if (result != null) {
+                    remember(key, track.id, result)
+                    answers.trySend(result)
+                } else {
+                    note(track.id, name, null)
+                }
+            }
         }
-        sideScope.launch {
-            val result = runCatching { Netease.lyrics(track) }.getOrNull()
-            if (result != null) remember(key, track.id, result) else note(track.id, "Netease", null)
-            neteaseSlot.complete(result)
-        }
-        // The two extra providers run at the same time as the first two. Kugou is asked
-        // for a timed LRC first; lyrics.ovh is the plain fallback for Western songs.
-        sideScope.launch {
-            val result = runCatching { LyricsSources.kugou(track) }.getOrNull()
-            if (result != null) remember(key, track.id, result) else note(track.id, "Kugou", null)
-            kugouSlot.complete(result)
-        }
-        sideScope.launch {
-            val result = runCatching { LyricsSources.ovh(track) }.getOrNull()
-            if (result != null) remember(key, track.id, result) else note(track.id, "lyrics.ovh", null)
-            ovhSlot.complete(result)
-        }
-        // Apple Music's syllable-level TTML, when the public service has it cached.
+        ask("LRCLIB") { lrclib(track, want) }
+        ask("Netease") { Netease.lyrics(track) }
+        ask("Kugou") { LyricsSources.kugou(track) }
+        ask("lyrics.ovh") { LyricsSources.ovh(track) }
+        // Apple Music's syllable-level TTML, when the public service has it cached. Its
+        // answer also says whether a key would be needed, for the source panel.
         sideScope.launch {
             val answer = runCatching { AppleLyrics.fetch(track) }.getOrNull()
                 ?: AppleLyrics.AppleAnswer(null)
-            if (answer.lyrics != null) {
-                remember(key, track.id, answer.lyrics)
+            val lyrics = answer.lyrics
+            if (lyrics != null && lyrics.lines.isNotEmpty()) {
+                remember(key, track.id, lyrics)
+                answers.trySend(lyrics)
             } else {
                 note(
                     track.id,
@@ -262,69 +273,84 @@ object LyricsRepository {
                     if (answer.needsKey) NO_KEY_STATE else null
                 )
             }
-            appleSlot.complete(answer)
         }
 
-        val fromFile = withTimeoutOrNull(FIRST_SOURCE_WAIT_MS) { lrclibSlot.await() }
-        val fromNetease = withTimeoutOrNull(
-            if (fromFile == null) SECOND_SOURCE_WAIT_MS else GRACE_WAIT_MS
-        ) { neteaseSlot.await() }
-        val fromKugou = withTimeoutOrNull(
-            if (fromFile == null && fromNetease == null) EXTRA_SOURCE_WAIT_MS else GRACE_WAIT_MS
-        ) { kugouSlot.await() }
-        val fromCaptions = captionLyrics(track, captions)
-
-        // Word timing is what the sweep needs, so a syllable-level file (Apple Music,
-        // Netease yrc, Kugou) is given a short moment to arrive before a line file is
-        // settled on. Nothing is delayed when a word-timed answer is already in hand.
-        val timed = listOfNotNull(fromFile, fromNetease, fromKugou).any { it.hasWordTiming }
-        val fromApple = if (timed) null else {
-            withTimeoutOrNull(APPLE_WAIT_MS) { appleSlot.await() }?.lyrics
-        }
-
-        // Line-timed files from several databases: the one written for the same length of
-        // recording is the one whose timing can be trusted. The captions of this exact
-        // video then correct its constant shift and lend their word times.
-        val files = listOfNotNull(fromFile, fromNetease, fromKugou, fromApple)
-        val bestFile = fileName(files, want)
-        resolve(want, bestFile, fromCaptions)?.let { offer(track.id, it); return it }
-        fromCaptions?.let { offer(track.id, it) }
-
-        // Nothing timed: any real words are still worth showing. The plain sources are
-        // asked together and the first that has them answers.
-        val plain = withTimeoutOrNull(PLAIN_WAIT_MS) { ovhSlot.await() }
-        if (plain != null && plain.lines.isNotEmpty()) {
-            offer(track.id, plain)
-            return plain
-        }
-
-        // Last resort: the song may be in the databases only under another title (the
-        // English one for a Korean release). The alternate names are looked up once, and
-        // only when nothing at all was found, so the normal path is not slowed down.
-        val alternates = runCatching { withTimeoutOrNull(6_000) { ITunes.alternateTitles(track) } }
-            .getOrNull().orEmpty()
-        for ((title, artist) in alternates) {
-            val alternate = track.copy(
-                id = track.id + "#alt:" + title.take(24),
-                title = title,
-                artist = artist.ifBlank { track.artist },
-                match = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
-            )
-            val found = coroutineScope {
-                val a = async { runCatching { lrclib(alternate, want) }.getOrNull() }
-                val b = async { runCatching { Netease.lyrics(alternate) }.getOrNull() }
-                val c = async { runCatching { LyricsSources.kugou(alternate) }.getOrNull() }
-                betterTimed(want, betterTimed(want, a.await(), b.await()), c.await())
+        // A Korean release is often in the databases under its English name only (아일릿
+        // "체포하겠어" is `ILLIT - NOT CUTE ANYMORE`). Those names are asked at the same
+        // moment as everything else - and each name is looked up in the three databases at
+        // once - instead of after every other answer had already failed.
+        if (asksAlternates(track)) {
+            sideScope.launch {
+                val names = runCatching { ITunes.alternateTitles(track, want) }.getOrNull().orEmpty()
+                for ((title, artist) in names) {
+                    val alternate = track.copy(
+                        id = track.id + "#alt:" + title.take(24),
+                        title = title,
+                        artist = artist.ifBlank { track.artist },
+                        match = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+                    )
+                    val found = firstAnswer(
+                        listOf(
+                            { lrclib(alternate, want) },
+                            { Netease.lyrics(alternate) },
+                            { LyricsSources.kugou(alternate) }
+                        )
+                    )
+                    if (found != null) {
+                        remember(key, track.id, found)
+                        answers.trySend(found)
+                        return@launch
+                    }
+                }
             }
-            if (found != null) { offer(track.id, found); return found }
-            withTimeoutOrNull(2_500) { runCatching { musicPlain(alternate) }.getOrNull() }
-                ?.let { offer(track.id, it); return it }
         }
 
+        val first = withTimeoutOrNull(FIRST_ANSWER_WAIT_MS) { answers.receive() }
+        if (first != null) {
+            val shown = resolve(want, first, captionLyrics(track, captions)) ?: first
+            offer(track.id, shown)
+            return shown
+        }
+
+        // Nothing from any database within the wait: the video's own captions are still
+        // words, and a database answer that lands during the grace is still taken.
+        val fromCaptions = captionLyrics(track, captions)
+        fromCaptions?.let { offer(track.id, it) }
+        withTimeoutOrNull(CAPTION_GRACE_MS) { answers.receive() }?.let { late ->
+            val shown = resolve(want, late, fromCaptions) ?: late
+            offer(track.id, shown)
+            return shown
+        }
+
+        // Nothing timed: any real words are still worth showing, so the video's lyrics page
+        // is the last question.
         withTimeoutOrNull(PLAIN_WAIT_MS) { runCatching { musicPlain(track) }.getOrNull() }
             ?.let { offer(track.id, it); return it }
-        return null
+        return fromCaptions
     }
+
+    /**
+     * The first of several lookups that has words. The others are left to finish in the
+     * background, so a caller never waits for the slowest of them. Internal for the tests.
+     */
+    internal suspend fun firstAnswer(
+        asks: List<suspend () -> Lyrics?>,
+        timeoutMs: Long = ALTERNATE_WAIT_MS
+    ): Lyrics? {
+        val answer = CompletableDeferred<Lyrics>()
+        asks.forEach { ask ->
+            sideScope.launch {
+                val found = runCatching { ask() }.getOrNull()
+                    ?.takeIf { it.lines.isNotEmpty() } ?: return@launch
+                answer.complete(found)
+            }
+        }
+        return withTimeoutOrNull(timeoutMs) { answer.await() }
+    }
+
+    /** A Korean title or artist: the databases may know the song only under its English name. */
+    fun asksAlternates(track: Track): Boolean =
+        hangul.containsMatchIn(track.title) || hangul.containsMatchIn(track.artist)
 
     /** A source that answered after the screen gave up still fills the cache for the retry. */
     private fun remember(key: String, trackId: String, lyrics: Lyrics) {
@@ -333,48 +359,16 @@ object LyricsRepository {
         offer(trackId, lyrics)
     }
 
-    private const val FIRST_SOURCE_WAIT_MS = 4_500L
-    private const val SECOND_SOURCE_WAIT_MS = 4_000L
-    private const val GRACE_WAIT_MS = 1_500L
-    private const val PLAIN_WAIT_MS = 4_000L
-    private const val EXTRA_SOURCE_WAIT_MS = 3_500L
-    private const val APPLE_WAIT_MS = 2_200L
-
-    /**
-     * The file to lay under the captions: word timing beats line timing, and among files
-     * of the same quality the one written for a recording of the same length wins.
-     */
-    private fun fileName(files: List<Lyrics>, want: Long): Lyrics? {
-        val usable = preferHangul(files.filter { it.lines.isNotEmpty() })
-        if (usable.isEmpty()) return null
-        val top = usable.maxOf { rank(it) }
-        val same = usable.filter { rank(it) == top }
-        if (want <= 0) return same.maxByOrNull { it.lines.size }
-        return same.minByOrNull { file ->
-            if (file.sourceDurationMs > 0) abs(file.sourceDurationMs - want) else Long.MAX_VALUE / 2
-        }
-    }
+    /** How long the screen waits for any database before falling back to captions. */
+    private const val FIRST_ANSWER_WAIT_MS = 5_000L
+    /** How long a database answer that is already in the cache is waited for. */
+    private const val CAPTION_GRACE_MS = 1_200L
+    /** The first words of one alternate title (three databases asked at once). */
+    private const val ALTERNATE_WAIT_MS = 4_000L
+    private const val PLAIN_WAIT_MS = 2_500L
 
     /** Database lookups outlive the screen that asked for them; they only fill the cache. */
     private val sideScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    /**
-     * Of two timed files, the one closer to the video that is playing. A null answer means
-     * "no file". Any file with words is kept, even a plain one with a couple of lines:
-     * showing a short lyric is better than showing nothing.
-     */
-    private fun betterTimed(want: Long, a: Lyrics?, b: Lyrics?): Lyrics? {
-        val first = a?.takeIf { it.lines.isNotEmpty() }
-        val second = b?.takeIf { it.lines.isNotEmpty() }
-        if (first == null) return second
-        if (second == null) return first
-        if (!first.synced) return if (second.synced) second else first
-        if (!second.synced) return first
-        if (want <= 0) return first
-        val driftA = if (first.sourceDurationMs > 0) abs(first.sourceDurationMs - want) else Long.MAX_VALUE / 2
-        val driftB = if (second.sourceDurationMs > 0) abs(second.sourceDurationMs - want) else Long.MAX_VALUE / 2
-        return if (driftB < driftA) second else first
-    }
 
     /**
      * Picks between the lyric file and the video's own captions, correcting the file when

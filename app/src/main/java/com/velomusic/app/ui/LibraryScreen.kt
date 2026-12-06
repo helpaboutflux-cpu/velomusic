@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.UiState
+import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.Playlist
 import com.velomusic.app.data.PlaylistCard
 import com.velomusic.app.data.Track
@@ -112,8 +113,10 @@ fun LibraryScreen(
     val recentMusic = recentAll.filter { it.kind == TrackKind.MUSIC }
     val recentVideos = recentAll.filter { it.kind != TrackKind.MUSIC }
     val downloads = library.downloads.filter { matches(it.track) }
+    // The day's own mix is a generated playlist: it lives at the top of the home screen and
+    // in its own row of the playlist screen, not among the lists the listener made.
     val playlists = library.playlists.filter {
-        q.isEmpty() || it.name.contains(q, true) || it.tracks.any { t -> matches(t) }
+        !DailyMix.isMix(it.id) && (q.isEmpty() || it.name.contains(q, true) || it.tracks.any { t -> matches(t) })
     }
     // 나중에 볼 동영상 is one playlist of the account that the library keeps in step with;
     // it is always listed first on the YouTube shelf.

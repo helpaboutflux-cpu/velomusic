@@ -4,7 +4,6 @@ import com.velomusic.app.data.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /**
@@ -23,7 +22,13 @@ object Netease {
 
     data class Hit(val id: Long, val title: String, val artist: String, val durationMs: Long)
 
-    private val cache = ConcurrentHashMap<String, Lyrics?>()
+    /**
+     * Per song, including "this song has no lyrics here": a map that must hold a null
+     * answer is a synchronized HashMap - a ConcurrentHashMap refuses a null value with a
+     * NullPointerException, which is what this cache used to throw for every song Netease
+     * did not know.
+     */
+    private val cache = java.util.Collections.synchronizedMap(HashMap<String, Lyrics?>())
 
     suspend fun lyrics(track: Track): Lyrics? = withContext(Dispatchers.IO) {
         val key = track.id + "|" + track.title

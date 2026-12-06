@@ -5,6 +5,8 @@ import com.velomusic.app.data.BrowseCard
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,7 +24,14 @@ import kotlin.math.abs
 object ITunes {
 
     private val cache = ConcurrentHashMap<String, List<Track>>()
-    private val matched = ConcurrentHashMap<String, Track?>()
+    /**
+     * The answer of [match] per title/artist. A map cannot hold a null value, so a song
+     * with no playable version is remembered as [NO_MATCH] instead: writing the null
+     * answer straight into this map used to throw a NullPointerException from the
+     * background row resolve of a started playlist, which closed the app.
+     */
+    private val matched = ConcurrentHashMap<String, Track>()
+    private val NO_MATCH = Track(id = "itunes:nomatch", title = "", artist = "")
 
     /** iTunes serves the cover at whatever square size the url asks for. */
     fun artwork(url100: String?, size: Int = 600): String? {
@@ -462,43 +471,105 @@ object ITunes {
      * the English one has a synced file. The US storefront spells the same recording with
      * its English title, so its answer is used as a second set of lyric queries.
      */
-    suspend fun alternateTitles(track: Track): List<Pair<String, String>> = withContext(Dispatchers.IO) {
-        val out = LinkedHashSet<Pair<String, String>>()
-        // A catalogue row already knows its numeric Apple id: the US lookup of that exact
-        // record returns the English title of the same recording.
-        val numeric = track.id.removePrefix("itunes:").takeIf { it.all { c -> c.isDigit() } }
-        if (numeric != null) {
-            runCatching {
-                Http.get("https://itunes.apple.com/lookup?id=$numeric&country=us&lang=ko_kr").use { resp ->
-                    if (resp.isSuccessful) parse(resp.body?.string().orEmpty()) else emptyList()
+    /** The other names of [track] that were already looked up, so a retry pays nothing. */
+    private val alternateCache = ConcurrentHashMap<String, List<Pair<String, String>>>()
+
+    suspend fun alternateTitles(track: Track, durationMs: Long = 0L): List<Pair<String, String>> =
+        withContext(Dispatchers.IO) {
+            val seconds = (if (track.durationSec > 0) track.durationSec * 1000 else durationMs) / 1000
+            val key = track.id + "|" + track.title + "|" + track.artist + "|" + seconds
+            alternateCache[key]?.let { return@withContext it }
+            val numeric = track.id.removePrefix("itunes:").takeIf { it.all { c -> c.isDigit() } }
+            val term = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
+            // Four questions, none of them depending on another, all asked at the same time.
+            // This lookup sits in front of the lyrics of a new song, so a second spent here
+            // is a second without words on screen.
+            val answers = coroutineScope {
+                // 1. The record's own Apple id, read from the US storefront: its spelling of
+                //    the same recording is the English original.
+                val byId = numeric?.let { id -> async { storeLookup(listOf(id)) } }
+                // 2. A US search with the same words; the store reads a Korean artist name.
+                val byName = async { if (term.isBlank()) emptyList() else storeSearch(term, "us") }
+                // 3. The artist's own shelf, sorted by length. "체포하겠어" (2:12) is
+                //    `NOT CUTE ANYMORE` (2:12) by the same artist, and a title in another
+                //    language cannot be matched by words - the length can.
+                val byArtist = async {
+                    if (track.artist.isBlank()) emptyList() else sameLength(
+                        seconds,
+                        storeSearch(track.artist, "us", limit = 50, attribute = "artistTerm")
+                    )
                 }
-            }.getOrDefault(emptyList()).forEach { song ->
-                addAlternate(out, track, song)
+                // 4. When the row does not carry an Apple id: the Korean store names the
+                //    record, and the US storefront then spells that id in English.
+                val byKoreanId = async {
+                    if (numeric != null) emptyList() else {
+                        storeSearch(term, "kr").mapNotNull { numericId(it) }.take(2).let { ids ->
+                            if (ids.isEmpty()) emptyList() else storeLookup(ids)
+                        }
+                    }
+                }
+                byArtist.await() + byId?.await().orEmpty() + byKoreanId.await() + byName.await()
+            }
+            return@withContext alternateNames(track, answers).also { names ->
+                if (names.isNotEmpty()) alternateCache[key] = names
             }
         }
-        if (out.size >= 4) return@withContext out.toList()
-        // Otherwise the US store is searched with the same words; the row whose length and
-        // artist match is the same song under its English title.
-        val term = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
-        runCatching {
-            Http.get(
-                "https://itunes.apple.com/search?term=" + URLEncoder.encode(term, "UTF-8") +
-                    "&country=us&media=music&entity=song&limit=12&lang=ko_kr"
-            ).use { resp -> if (resp.isSuccessful) parse(resp.body?.string().orEmpty()) else emptyList() }
-        }.getOrDefault(emptyList()).forEach { song ->
-            addAlternate(out, track, song)
+
+    /**
+     * Of an artist's rows, the ones that are the same recording as [seconds]: a title in
+     * another language cannot be matched by its words, its length can. A row with no length
+     * is left in. Pure, so the rule can be tested.
+     */
+    fun sameLength(seconds: Long, rows: List<Track>): List<Track> {
+        if (seconds <= 0) return emptyList()
+        return rows.filter { it.durationSec <= 0 || abs(it.durationSec - seconds) <= 3 }
+    }
+
+    /** The rows the store answers for these Apple ids (the US storefront's spelling). */
+    private fun storeLookup(ids: List<String>): List<Track> = runCatching {
+        Http.get("https://itunes.apple.com/lookup?id=" + ids.joinToString(",") + "&country=us&lang=ko_kr")
+            .use { resp -> if (resp.isSuccessful) parse(resp.body?.string().orEmpty()) else emptyList() }
+    }.getOrDefault(emptyList())
+
+    private fun storeSearch(
+        term: String,
+        country: String,
+        limit: Int = 12,
+        attribute: String? = null
+    ): List<Track> = runCatching {
+        val url = buildString {
+            append("https://itunes.apple.com/search?term=")
+            append(URLEncoder.encode(term, "UTF-8"))
+            append("&country=").append(country)
+            append("&media=music&entity=song&limit=").append(limit)
+            if (attribute != null) append("&attribute=").append(attribute)
+            append("&lang=ko_kr")
         }
-        out.toList().take(4)
+        Http.get(url).use { resp ->
+            if (resp.isSuccessful) parse(resp.body?.string().orEmpty()) else emptyList()
+        }
+    }.getOrDefault(emptyList())
+
+    /**
+     * The other names of [track] among the US store's rows for it. Pure, so the choice can
+     * be tested without the network.
+     */
+    fun alternateNames(original: Track, storeRows: List<Track>): List<Pair<String, String>> {
+        val out = LinkedHashSet<Pair<String, String>>()
+        storeRows.forEach { song -> addAlternate(out, original, song) }
+        return out.toList().take(4)
     }
 
     private fun addAlternate(out: MutableSet<Pair<String, String>>, original: Track, song: Track) {
         if (song.title.isBlank()) return
         if (song.title.equals(original.title, true)) return
-        if (song.artist.equals(original.artist, true).not() && song.artist.isBlank()) return
-        // Only a row that is plausibly the same recording: same artist, and a length that
-        // is not a different edit of the song.
-        val sameArtist = normalize(song.artist).contains(normalize(original.artist)) ||
-            normalize(original.artist).contains(normalize(song.artist))
+        // Only a row that is plausibly the same recording: the artist spelled in either
+        // language ("아일릿(ILLIT)" against "ILLIT"), and a length that is not a different
+        // edit of the song. A blank artist would otherwise pass the contains check.
+        val mine = normalize(original.artist)
+        val theirs = normalize(song.artist)
+        val sameArtist = mine.isNotEmpty() && theirs.isNotEmpty() &&
+            (theirs.contains(mine) || mine.contains(theirs))
         if (!sameArtist) return
         if (original.durationSec > 0 && song.durationSec > 0 &&
             abs(original.durationSec - song.durationSec) > 40
@@ -606,38 +677,50 @@ object ITunes {
         )
     }
 
-    /** Finds the playable version of a catalogue song. Cached per title/artist. */
-    suspend fun match(song: Track): Track? = withContext(Dispatchers.IO) {
+    /**
+     * Finds the playable version of a catalogue song. Cached per title/artist.
+     *
+     * A song with no playable upload is an answer too and is remembered as [NO_MATCH], so
+     * the search is not repeated for it. [find] is the phrase lookup, so a test can drive
+     * the search without the network.
+     */
+    suspend fun match(
+        song: Track,
+        find: suspend (String) -> List<Track> = { phrase -> searchPhrase(phrase) }
+    ): Track? = withContext(Dispatchers.IO) {
         if (!song.needsMatch) return@withContext song
         val key = (song.match ?: (song.title + " " + song.artist)).lowercase()
-        if (matched.containsKey(key)) return@withContext matched[key]
+        matched[key]?.let { return@withContext if (it === NO_MATCH) null else it }
         // The row is shown in Korean but the recording may only be uploaded under its
         // original name: every phrase the row knows is searched, and the best candidate of
         // all the answers wins. One request is still the common case.
-        val phrases = matchPhrases(song)
-        val candidates = ArrayList<Track>()
-        var found: Track? = null
-        for (phrase in phrases) {
-            // The web search answers in one request, without starting NewPipeExtractor; the
-            // extractor is only asked when that came back empty. This is the difference
-            // between a tap that plays and a spinner on the first song of a session.
-            val fast = runCatching { InnerTube.webSearch(phrase, limit = 12) }.getOrDefault(emptyList())
-            val rows = if (fast.isNotEmpty()) {
-                fast
-            } else {
-                runCatching { YouTubeSource.videoCandidates(phrase, limit = 12) }.getOrDefault(emptyList())
+        var answered = true
+        val found = runCatching {
+            val candidates = ArrayList<Track>()
+            var best: Track? = null
+            for (phrase in matchPhrases(song)) {
+                candidates += find(phrase)
+                best = pick(song, candidates)
+                // A confident answer ends the search: no second request for the same song. A
+                // remix or an acoustic version is not confident even when it scores well - the
+                // other phrases are asked for the plain recording before settling on it.
+                if (best != null && matchScore(song, best) >= 46 &&
+                    !OfficialAudio.isRework(best.title, best.artist, song.title)
+                ) break
             }
-            candidates += rows
-            found = pick(song, candidates)
-            // A confident answer ends the search: no second request for the same song. A
-            // remix or an acoustic version is not confident even when it scores well - the
-            // other phrases are asked for the plain recording before settling on it.
-            val confident = found != null && matchScore(song, found) >= 46 &&
-                !OfficialAudio.isRework(found.title, found.artist, song.title)
-            if (confident) break
-        }
-        matched[key] = found
+            best
+        }.onFailure { answered = false }.getOrNull()
+        // A lookup that failed is not an answer: only a search that ran to the end is kept,
+        // so a network hiccup does not leave the song permanently unplayable.
+        if (answered) matched[key] = found ?: NO_MATCH
         found
+    }
+
+    /** One phrase asked of YouTube: the web search first, the extractor only when empty. */
+    private suspend fun searchPhrase(phrase: String): List<Track> {
+        val fast = runCatching { InnerTube.webSearch(phrase, limit = 12) }.getOrDefault(emptyList())
+        if (fast.isNotEmpty()) return fast
+        return runCatching { YouTubeSource.videoCandidates(phrase, limit = 12) }.getOrDefault(emptyList())
     }
 
     /**
@@ -663,5 +746,6 @@ object ITunes {
         matched.clear()
         cache.clear()
         charts.clear()
+        alternateCache.clear()
     }
 }

@@ -51,10 +51,26 @@ object DailyMix {
 
     /** "12월 6일의 선곡" - the playlist's own name. */
     fun name(key: String): String {
+        val (month, day) = dayOf(key)
+        return "${month}월 ${day}일의 선곡"
+    }
+
+    /**
+     * The name the day's mix gets when the listener keeps it: "오늘의 믹스 (12월 6일)".
+     * Unlike [name] it says what it is, because it sits in the library among the playlists
+     * the listener made themselves.
+     */
+    fun savedName(key: String): String {
+        val (month, day) = dayOf(key)
+        return "오늘의 믹스 (${month}월 ${day}일)"
+    }
+
+    /** "2026-12-06" -> ("12", "6"). */
+    private fun dayOf(key: String): Pair<String, String> {
         val parts = key.split('-')
         val month = parts.getOrNull(1)?.trimStart('0')?.ifBlank { "0" } ?: "0"
         val day = parts.getOrNull(2)?.trimStart('0')?.ifBlank { "0" } ?: "0"
-        return "${month}월 ${day}일의 선곡"
+        return month to day
     }
 
     fun recipe(tracks: Int, artists: Int): String =

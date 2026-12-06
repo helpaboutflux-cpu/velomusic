@@ -256,8 +256,13 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         if (rows.isEmpty()) return
         scope.launch {
             rows.forEach { row ->
-                val resolved = vm.resolveForPlayback(row)
-                if (!resolved.needsMatch) PlaybackManager.replaceTrack(row.id, resolved)
+                // One row that cannot be matched, or a lookup that throws, is not allowed to
+                // close the app: the queue keeps that row unresolved and plays on.
+                val resolved = runCatching { vm.resolveForPlayback(row) }.getOrNull()
+                    ?: return@forEach
+                if (!resolved.needsMatch) {
+                    runCatching { PlaybackManager.replaceTrack(row.id, resolved) }
+                }
             }
         }
     }
@@ -513,6 +518,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         vm = vm,
                         onBack = { detail = null },
                         onPlay = { list, index -> playTracks(list, index, "재생", source = ListenSource.Playlist) },
+                        onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
                         onTrackMore = {
                             actionContext = if (route is Route.LocalPlaylist) {
                                 SheetContext.Playlist(route.id)

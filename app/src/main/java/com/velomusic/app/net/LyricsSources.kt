@@ -28,7 +28,13 @@ object LyricsSources {
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
             "Chrome/131.0.0.0 Mobile Safari/537.36"
 
-    private val cache = ConcurrentHashMap<String, Lyrics?>()
+    /**
+     * A provider's answer per song, including "this provider has no words for it". The map
+     * has to hold a null answer, which a ConcurrentHashMap refuses with a
+     * NullPointerException, so it is a synchronized HashMap: the store used to throw on
+     * every miss and the miss was never cached, which is why a retry asked again.
+     */
+    private val cache = java.util.Collections.synchronizedMap(HashMap<String, Lyrics?>())
 
     data class KugouHit(
         val id: String,

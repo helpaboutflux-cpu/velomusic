@@ -30,19 +30,15 @@ object QueuePolicy {
     /**
      * True when the queue should be extended.
      *
-     * A radio queue is topped up early (three songs left) so a skip never finds an empty
-     * queue. A chart or a playlist keeps its own order to the end and only gets
-     * recommendations when the last row is playing, so the music continues instead of
-     * stopping at the bottom of the list.
+     * Every queue is topped up three songs before its end - the chart and the playlist
+     * included. The list's own order is kept: the rows are only appended behind it, so the
+     * next song is still the row under the one that is playing; the recommendations simply
+     * carry on after the last row instead of the music stopping there. A single song with
+     * nothing behind it is filled at once.
      */
-    fun shouldRefill(radioMode: Boolean, listMode: Boolean, index: Int, size: Int): Boolean {
+    fun shouldRefill(index: Int, size: Int, threshold: Int = REFILL_THRESHOLD): Boolean {
         if (size <= 0) return false
-        val left = remaining(index, size)
-        return when {
-            radioMode -> left <= REFILL_THRESHOLD
-            listMode -> left <= 1
-            else -> false
-        }
+        return remaining(index.coerceAtLeast(0), size) <= threshold
     }
 
     /** The list with one row moved, used by the queue's drag handle. */
