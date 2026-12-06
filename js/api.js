@@ -3,6 +3,11 @@
   const U = window.U;
   const API = {};
 
+  // VeloMusic proxy Worker (Cloudflare, free plan). Chart, YouTube search/matching,
+  // full-audio relay and lyric CORS live there because the browser cannot reach them.
+  API.proxyBase = 'https://velomusic-proxy.helpaboutflux.workers.dev';
+  API.audioUrl = (id, itag) => `${API.proxyBase}/yt/audio?id=${encodeURIComponent(id)}${itag ? '&itag=' + itag : ''}`;
+
   const j = async (url, opts, ms) => {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), ms || 12000);
@@ -87,19 +92,36 @@
     if (!t) return t;
     if (t.preview && t.duration && t.album) return t;
     const m = /^(?:chart-|itunes:?)(\d+)$/.exec(String(t.id || ''));
-    if (!m) return t;
-    try {
-      const d = await j('https://itunes.apple.com/lookup?id=' + m[1] + '&entity=song');
-      const r = (d.results || [])[0];
-      if (r) {
-        t.preview = t.preview || r.previewUrl || null;
-        t.duration = t.duration || Math.round((r.trackTimeMillis || 0) / 1000);
-        t.album = t.album || r.collectionName || null;
-        t.thumbnail = t.thumbnail || big(r.artworkUrl100);
-        t.title = t.title || r.trackName || '';
-        t.artist = t.artist || r.artistName || '';
-      }
-    } catch {}
+    if (m) {
+      try {
+        const d = await j('https://itunes.apple.com/lookup?id=' + m[1] + '&entity=song');
+        const r = (d.results || [])[0];
+        if (r) {
+          t.preview = t.preview || r.previewUrl || null;
+          t.duration = t.duration || Math.round((r.trackTimeMillis || 0) / 1000);
+          t.album = t.album || r.collectionName || null;
+          t.thumbnail = t.thumbnail || big(r.artworkUrl100);
+          t.title = t.title || r.trackName || '';
+          t.artist = t.artist || r.artistName || '';
+        }
+      } catch {}
+    }
+    // Chart tracks (Melon/Genie ids) carry no preview: ask the catalogue so a
+    // blocked YouTube still falls back to a 30s preview instead of silence.
+    if (!t.preview && t.title) {
+      try {
+        const list = await API.itunes.search(`${t.title} ${t.artist || ''}`.trim(), { limit: 5 });
+        const want = String(t.title).toLowerCase();
+        const hit = list.find((x) => x.title && x.title.toLowerCase().includes(want.slice(0, 8))) || list[0];
+        if (hit) {
+          t.preview = hit.preview || null;
+          if (!t.duration) t.duration = hit.duration || 0;
+          if (!t.album) t.album = hit.album || null;
+          if (!t.thumbnail) t.thumbnail = hit.thumbnail || null;
+          t.itunesId = hit.itunesId || null;
+        }
+      } catch {}
+    }
     return t;
   };
 
@@ -153,14 +175,9 @@
       return data && data.lyrics ? data.lyrics : null;
     },
     async netease(q, track) {
-      if (API._proxyDead && Date.now() - API._proxyDead < 30 * 60e3) return null;
-      const out = await API.proxy('https://music.163.com/api/search/get/web?' + U.qs({ s: q, type: 1, limit: 3 }), 'json');
-      if (!out) return null;
-      const song = ((out.result || {}).songs || [])[0];
-      if (!song) return null;
-      const lyr = await API.proxy('https://music.163.com/api/song/lyric?id=' + song.id + '&lv=-1&kv=-1&tv=-1', 'json');
-      if (!out) API._proxyDead = Date.now();
-      const raw = lyr && lyr.lrc && lyr.lrc.lyric;
+      const out = await API.proxyJson(API.proxyBase + '/lyrics/netease?' + U.qs({ q }));
+      const song = out && out.data;
+      const raw = song && song.lrc;
       if (!raw) return null;
       const lines = API.parseLrc(raw);
       return lines.length ? { lines, source: 'NetEase' } : null;
@@ -191,6 +208,9 @@
       } catch { }
     }
     return null;
+  };
+  API.proxyJson = async (url, ms) => {
+    try { return await j(url, null, ms || 12000); } catch { return null; }
   };
 
   /** Pick the best lyric set for a track. Fast synced sources first, then a short race for the rest. */
@@ -345,70 +365,70 @@
 
 
 
-  // ---------- Korean TOP 100 (Melon chart, through the CORS-readable reader) ----------
-  const KR_KEY = 'velomusic.krchart.v1';
+  // ---------- Korean TOP 100 (Melon chart, through the VeloMusic proxy Worker) ----------
+  const KR_KEY = 'velomusic.krchart.v2';
   const hashId = (str) => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0; return h.toString(36); };
 
   API.krChart = async (force) => {
     try {
       const cached = JSON.parse(localStorage.getItem(KR_KEY) || 'null');
-      if (!force && cached && cached.list && cached.list.length && Date.now() - cached.at < 3 * 3600e3) {
+      if (!force && cached && cached.list && cached.list.length && Date.now() - cached.at < 2 * 3600e3) {
         API.chartSource = cached.source || 'melon';
+        API.chartLabelText = cached.label || null;
         return cached.list;
       }
     } catch {}
+
     let list = [];
-    // 1) iTunes Korean RSS (empty in many storefronts now, but try first: fastest)
+    // 1) Worker → Melon (Genie / Apple KR behind it). Korean chart first, honestly labelled.
     try {
-      const d = await j('https://itunes.apple.com/kr/rss/topsongs/limit=100/json', null, 12000);
-      const entries = (d.feed && d.feed.entry) || [];
-      if (entries.length) {
-        list = entries.map((e, i) => {
-          const name = (e['im:name'] || {}).label || '';
-          const artist = (e['im:artist'] || {}).label || '';
-          const imgs = e['im:image'] || [];
-          const img = imgs.length ? imgs[imgs.length - 1].label : null;
-          return { id: 'itunes:' + (((e.id || {}).attributes || {})['im:id'] || i), title: name, artist, album: null, thumbnail: big(img), duration: 0, kind: 'MUSIC', match: `${name} ${artist}`.trim(), rank: i + 1 };
-        }).filter((t) => t.title);
-        API.chartSource = 'kr';
+      const d = await j(API.proxyBase + '/chart/kr?limit=100', null, 25000);
+      if (d && Array.isArray(d.list) && d.list.length) {
+        list = d.list.map((x) => ({
+          id: 'chart-' + (String(x.id || '').replace(/^[a-z-]+:/, '') || hashId(x.title + '|' + x.artist)),
+          title: x.title, artist: x.artist, album: x.album || null,
+          thumbnail: x.thumbnail || null, duration: 0, kind: 'MUSIC',
+          match: `${x.title} ${x.artist}`.trim(), rank: x.rank,
+          chartId: x.id || null,
+        })).filter((t) => t.title);
+        API.chartSource = d.source || 'melon';
+        API.chartLabelText = d.label || null;
       }
     } catch {}
-    // 2) Melon realtime chart — Korean TOP 100 with artwork
+    // 2) iTunes Korean RSS straight from the browser (empty in many storefronts now)
     if (!list.length) {
       try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 30000);
-        const r = await fetch('https://r.jina.ai/https://www.melon.com/chart/index.htm', { signal: ctrl.signal, referrerPolicy: 'no-referrer' });
-        clearTimeout(timer);
-        if (r.ok) {
-          const text = await r.text();
-          list = API.parseMelon(text);
-          if (list.length) API.chartSource = 'melon';
-        }
-      } catch (e) { /* fall through */ }
-    }
-    // 3) Other Apple storefronts (honestly labelled)
-    if (!list.length) {
-      for (const c of ['jp', 'us']) {
-        try {
-          const d2 = await j(`https://itunes.apple.com/${c}/rss/topsongs/limit=100/json`, null, 12000);
-          const entries = (d2.feed && d2.feed.entry) || [];
-          if (!entries.length) continue;
+        const d = await j('https://itunes.apple.com/kr/rss/topsongs/limit=100/json', null, 12000);
+        const entries = (d.feed && d.feed.entry) || [];
+        if (entries.length) {
           list = entries.map((e, i) => {
             const name = (e['im:name'] || {}).label || '';
             const artist = (e['im:artist'] || {}).label || '';
             const imgs = e['im:image'] || [];
-            return { id: 'itunes:' + (((e.id || {}).attributes || {})['im:id'] || i), title: name, artist, album: null, thumbnail: big(imgs.length ? imgs[imgs.length - 1].label : null), duration: 0, kind: 'MUSIC', match: `${name} ${artist}`.trim(), rank: i + 1 };
+            const img = imgs.length ? imgs[imgs.length - 1].label : null;
+            return { id: 'chart-' + (((e.id || {}).attributes || {})['im:id'] || i), title: name, artist, album: null, thumbnail: big(img), duration: 0, kind: 'MUSIC', match: `${name} ${artist}`.trim(), rank: i + 1 };
           }).filter((t) => t.title);
-          API.chartSource = c;
-          break;
-        } catch {}
-      }
+          API.chartSource = 'kr';
+          API.chartLabelText = 'Apple Music 한국 차트';
+        }
+      } catch {}
     }
-    if (list.length) { try { localStorage.setItem(KR_KEY, JSON.stringify({ at: Date.now(), source: API.chartSource || 'melon', list: list.slice(0, 100) })); } catch {} }
+    if (list.length) {
+      try { localStorage.setItem(KR_KEY, JSON.stringify({ at: Date.now(), source: API.chartSource || 'melon', label: API.chartLabelText || null, list: list.slice(0, 100) })); } catch {}
+    }
     return list;
   };
 
+  API.chartLabel = () => {
+    const s = API.chartSource;
+    if (s === 'melon') return '멜론 실시간 차트';
+    if (s === 'genie') return '지니 차트';
+    if (s === 'apple-kr' || s === 'kr') return 'Apple Music 한국 차트';
+    if (s === 'jp') return 'Apple Music 일본 차트';
+    if (s === 'us') return 'Apple Music 미국 차트';
+    return API.chartLabelText || '한국 TOP 100';
+  };
+  // Melon rows, kept for pages cached before the Worker existed.
   API.parseMelon = (text) => {
     const out = [];
     String(text || '').split(/\r?\n/).forEach((line) => {
@@ -421,26 +441,10 @@
       const m = /^(.*?)\s*\[([^\]]+)\]/.exec(cell);
       const title = (m ? m[1] : cell).trim();
       const artist = (m ? m[2] : '').split(',').map((x) => x.trim()).filter(Boolean).join(', ');
-      const albumCell = parts[6] || '';
-      const am = /^\[([^\]]+)\]/.exec(albumCell.trim());
       if (!title || !artist) return;
-      out.push({
-        id: 'melon:' + hashId(title + '|' + artist),
-        title, artist, album: am ? am[1] : null,
-        thumbnail: img ? img[1] : null, duration: 0, kind: 'MUSIC',
-        match: `${title} ${artist}`, rank,
-      });
+      out.push({ id: 'chart-' + hashId(title + '|' + artist), title, artist, album: null, thumbnail: img ? img[1] : null, duration: 0, kind: 'MUSIC', match: `${title} ${artist}`, rank });
     });
     return out.sort((a, b) => a.rank - b.rank);
-  };
-
-  API.chartLabel = () => {
-    const s = API.chartSource;
-    if (s === 'melon') return '멜론 실시간 차트';
-    if (s === 'kr') return 'Apple Music 한국 차트';
-    if (s === 'jp') return 'Apple Music 일본 차트';
-    if (s === 'us') return 'Apple Music 미국 차트';
-    return '한국 TOP 100';
   };
 
   // ================= Piped (YouTube metadata + optional audio streams) =================
@@ -519,6 +523,16 @@
   API.piped = {
     ensure: Piped.ensure,
     async search(q, filter, limit) {
+      // Worker first (InnerTube from Cloudflare); Piped instances as a long shot.
+      try {
+        const d = await j(API.proxyBase + '/yt/search?' + U.qs({ q, limit: limit || 30 }), null, 15000);
+        const list = ((d && d.items) || []).map((x) => ({
+          id: x.videoId || x.id, videoId: x.videoId || x.id, title: x.title, artist: x.artist,
+          thumbnail: x.thumbnail, duration: x.duration || 0, kind: 'VIDEO', album: null, match: null,
+          views: x.views, uploaded: x.published || null,
+        }));
+        if (list.length) return list.slice(0, limit || 30);
+      } catch {}
       try {
         const d = await Piped.get('/search?q=' + encodeURIComponent(q) + '&filter=' + (filter || 'videos'));
         const items = (d.items || []);
@@ -591,6 +605,20 @@
     if (!track) return null;
     const key = `${track.title}|${track.artist}|${track.duration || ''}`;
     if (matchCache.has(key)) return matchCache.get(key);
+    // 1) Worker: one request, server-side scoring, art tracks preferred.
+    try {
+      const d = await j(API.proxyBase + '/yt/match?' + U.qs({
+        title: track.title || '', artist: track.artist || '', duration: track.duration || 0,
+      }), null, 12000);
+      if (d && d.match) {
+        const m = d.match;
+        const out = { id: m.videoId || m.id, videoId: m.videoId || m.id, title: m.title, artist: m.artist, thumbnail: m.thumbnail, duration: m.duration || 0, kind: 'VIDEO', album: null, match: null };
+        matchCache.set(key, out);
+        return out;
+      }
+      if (d && d.ok) { matchCache.set(key, null); return null; }
+    } catch {}
+    // 2) Piped instances, then client-side scoring (legacy path).
     const queries = [`${track.title} ${track.artist}`, `${track.title} ${track.artist} official`, track.alias ? `${track.alias} ${track.artist}` : null, `${track.title}`].filter(Boolean);
     const filters = ['music_songs', 'videos'];
     let best = null, bestScore = -1;
@@ -609,6 +637,24 @@
 
   // YouTube search used by the 유튜브 tab and the search page.
   API.ytSearch = async (q, filter) => API.piped.search(q, filter || 'videos', 30);
+
+  // Is the Worker able to relay a full audio stream for this video right now?
+  // YouTube gates playback by network, so ask once and remember the answer briefly.
+  const streamVerdict = { at: 0, ok: false, id: null };
+  API.canStreamDirect = async (videoId) => {
+    if (!videoId || !API.proxyBase) return false;
+    if (Date.now() - streamVerdict.at < 20 * 60e3 && (streamVerdict.ok === false || streamVerdict.id === videoId)) return streamVerdict.ok;
+    try {
+      const d = await j(API.proxyBase + '/yt/stream?id=' + encodeURIComponent(videoId), null, 9000);
+      streamVerdict.at = Date.now();
+      streamVerdict.ok = !!(d && d.ok && (d.formats || []).length);
+      streamVerdict.id = videoId;
+      return streamVerdict.ok;
+    } catch {
+      streamVerdict.at = Date.now(); streamVerdict.ok = false; streamVerdict.id = videoId;
+      return false;
+    }
+  };
 
   window.API = API;
 })();

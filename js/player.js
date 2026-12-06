@@ -52,7 +52,7 @@
   })();
 
   function makePlayer(host, opts) {
-    return new window.YT.Player(host, {
+    const p = new window.YT.Player(host, {
       width: '100%', height: '100%',
       playerVars: Object.assign({
         autoplay: 0, controls: 0, disablekb: 1, fs: 0, modestbranding: 1, rel: 0, playsinline: 1,
@@ -64,6 +64,62 @@
         onError: (e) => onError(e.target, e.data),
       },
     });
+    // Without this the cross-origin player frame has no autoplay permission, so
+    // a tap outside it (our own play button) cannot start sound on mobile.
+    try {
+      const f = p.getIframe && p.getIframe();
+      if (f) f.setAttribute('allow', 'autoplay; encrypted-media; fullscreen; picture-in-picture');
+    } catch {}
+    return p;
+  }
+
+  // ---------- audio unlock (mobile autoplay policy) ----------
+  let silenceUrl = null;
+  function silentUrl() {
+    if (silenceUrl) return silenceUrl;
+    try {
+      const rate = 8000, n = rate;
+      const buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+      const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+      w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+      v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate, true);
+      v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+      for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+      silenceUrl = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+    } catch { silenceUrl = null; }
+    return silenceUrl;
+  }
+  function ensureAudioEl() {
+    if (P.audioEl) return P.audioEl;
+    const a = document.createElement('audio');
+    a.id = 'velo-audio';
+    a.preload = 'auto';
+    a.setAttribute('playsinline', '');
+    a.addEventListener('timeupdate', () => { if (P.mode === 'direct') { P.position = a.currentTime; emit(); } });
+    a.addEventListener('ended', () => { flushListen(true, false); P.playing = false; P.next(true); });
+    a.addEventListener('error', () => {
+      if (P.mode !== 'direct') return;
+      const cur = currentTrack();
+      const id = cur && (cur.videoId || (isPlayableId(cur.id) ? cur.id : null));
+      P.mode = 'audio'; P.playing = false; emit();
+      if (id && P.ytAudio) { U.toast('직접 스트림 대신 유튜브로 재생합니다'); playYouTube(id, P.position || 0); }
+      else if (cur && cur.preview) playDirect(cur.preview, 0, true);
+    });
+    document.body.appendChild(a);
+    P.audioEl = a;
+    return a;
+  }
+  function unlockAudio() {
+    try {
+      const a = ensureAudioEl();
+      if (a.dataset.unlocked === '1' && !a.paused) return;
+      a.dataset.unlocked = '1';
+      const u = silentUrl();
+      if (!u) return;
+      a.loop = true; a.volume = 0; a.src = u;
+      const pr = a.play();
+      if (pr && pr.catch) pr.catch(() => {});
+    } catch {}
   }
 
   P.init = async () => {
@@ -81,7 +137,7 @@
       P.playing = true; P.buffering = false;
       if (!P.currentEvent || P.currentEvent.trackId !== currentTrack()?.id) startListen();
       P.lastTick = performance.now();
-      if (isAudio && P.mode === 'audio') P.position = safe(player.getCurrentTime);
+      if (isAudio && P.mode === 'audio') P.position = safe(() => player.getCurrentTime());
       emit(); updateMediaSession();
       // A search-based playback tells us the real video id — remember it on the track.
       const track = currentTrack();
@@ -137,28 +193,19 @@
   P.current = () => currentTrack();
   function currentTrack() { return P.queue[P.index] || null; }
 
-  // ---------- direct stream (optional; the Iframe path is the guaranteed one) ----------
+  // ---------- direct stream (Worker relay); YouTube's IFrame is the guaranteed one ----------
   P.playDirect = playDirect;
   function playDirect(url, startAt, fromFallback) {
-    if (!P.audioEl) {
-      const a = document.createElement('audio');
-      a.id = 'velo-audio';
-      a.preload = 'auto';
-      a.crossOrigin = 'anonymous';
-      a.addEventListener('timeupdate', () => { if (P.mode === 'direct') { P.position = a.currentTime; emit(); } });
-      a.addEventListener('ended', () => { flushListen(true, false); P.playing = false; P.next(true); });
-      a.addEventListener('error', () => { if (P.mode === 'direct') { P.mode = 'audio'; U.toast('직접 스트림을 열지 못해 유튜브로 재생합니다'); restart(); } });
-      document.body.appendChild(a);
-      P.audioEl = a;
-    }
+    const a = ensureAudioEl();
     P.directUrl = url;
     P.mode = 'direct';
     if (P.ytAudio) { try { P.ytAudio.pauseVideo(); } catch {} }
-    P.audioEl.src = url;
-    P.audioEl.volume = P.volume / 100;
+    a.loop = false;
+    a.volume = P.volume / 100;
+    a.src = url;
     const at = Number(startAt) || 0;
-    if (at > 0) { P.audioEl.addEventListener('loadedmetadata', () => { try { P.audioEl.currentTime = at; } catch {} }, { once: true }); }
-    P.audioEl.play().then(() => {
+    if (at > 0) { a.addEventListener('loadedmetadata', () => { try { a.currentTime = at; } catch {} }, { once: true }); }
+    a.play().then(() => {
       P.playing = true; P.error = null; P.buffering = false;
       if (!P.currentEvent) startListen();
       emit(); updateMediaSession();
@@ -208,6 +255,7 @@
   P.play = async (track, opts) => {
     const o = opts || {};
     if (!track) return;
+    unlockAudio();
     P.error = null; P._searchFallbackDone = false; P.buffering = true;
     if (o.queue && o.queue.length) {
       P.queue = o.queue.slice();
@@ -261,41 +309,35 @@
     P.playing = false; P.buffering = false; emit();
   }
 
-  let streamHealth = true, streamChecked = 0;
-  const streamCache = new Map();
-  async function tryStream(id) {
-    if (!streamHealth && Date.now() - streamChecked < 10 * 60e3) return null;
-    if (streamCache.has(id)) return streamCache.get(id);
-    try {
-      const r = await U.withTimeout(API.piped.streams(id), 2600, '스트림');
-      const url = r && r.audio && r.audio[0] && r.audio[0].url;
-      streamHealth = true; streamChecked = Date.now();
-      streamCache.set(id, url || null);
-      return url || null;
-    } catch (e) {
-      streamHealth = false; streamChecked = Date.now();
-      return null;
-    }
-  }
 
   async function playById(id, startAt) {
     const cur = currentTrack();
     if (!cur) return;
-    // 1) direct audio stream (full track, keeps playing in background)
+    // 1) Worker relay: full-length audio in an <audio> element when YouTube
+    //    lets the Worker fetch the stream (it gates some networks).
     if (window.Settings.get().directStream !== false) {
-      const url = await tryStream(id);
-      if (url) { playDirect(url, startAt, false); return; }
+      const ok = await API.canStreamDirect(id).catch(() => false);
+      if (ok) { playDirect(API.audioUrl(id), startAt, false); return; }
     }
-    // 2) YouTube IFrame — plays on any normal home network
+    // 2) YouTube IFrame — full-length playback on a normal home network.
+    playYouTube(id, startAt);
+  }
+
+  function playYouTube(id, startAt) {
+    if (!P.ytAudio) return;
     try {
       P.ytAudio.loadVideoById({ videoId: id, startSeconds: startAt || 0 });
       P.mode = 'audio'; P.directUrl = null;
       P.playing = true; P.buffering = true;
+      try { P.ytAudio.playVideo(); } catch {}
+      if (P.audioEl && !P.audioEl.paused) { try { P.audioEl.pause(); P.audioEl.loop = true; } catch {} }
       emit();
     } catch (e) {
-      if (cur.preview) playDirect(cur.preview, 0, true);
+      const cur = currentTrack();
+      if (cur && cur.preview) playDirect(cur.preview, 0, true);
     }
   }
+  P.playYouTube = playYouTube;
 
   P.playSearch = (query) => {
     const cur = currentTrack();
@@ -308,7 +350,7 @@
 
 
   P.playFallbackPreview = (track) => {
-    if (track && track.preview) playDirect(track.preview, true);
+    if (track && track.preview) playDirect(track.preview, 0, true);
     else { P.error = '재생할 수 없는 곡입니다'; P.playing = false; emit(); }
   };
 
@@ -499,11 +541,11 @@
           if (vd && vd.errorCode === 'auth') { P._authChecked = true; fallbackPreview('유튜브가 이 네트워크에서 재생을 확인하지 못했습니다'); return; }
         } catch {}
       }
-      if (P.buffering && P.playing) {
-        P._stall = (P._stall || 0) + 1;
-        if (P._stall > 36) { P._stall = 0; P._authChecked = true; fallbackPreview('유튜브 응답이 없습니다'); return; }
-      } else { P._stall = 0; }
-      const t = safe(pl.getCurrentTime), d = safe(pl.getDuration);
+      const t = safe(() => pl.getCurrentTime()), d = safe(() => pl.getDuration());
+      // No stall timeout here: a pre-roll ad keeps the clock at 0 for a while and
+      // is not a failure. Network walls surface through the player's error events.
+      P._stall = 0;
+      P._lastPos = t;
       if (d) P.duration = d;
       if (P.playing) {
         const now = performance.now();

@@ -4,7 +4,7 @@
 
   // ---------- settings ----------
   const SK = 'velomusic.settings.v1';
-  const DEFAULTS = { theme: 'light', autoplay: true, previewFallback: true, translate: false, wordLyrics: true, volume: 78 };
+  const DEFAULTS = { theme: 'light', autoplay: true, previewFallback: true, translate: false, wordLyrics: true, directStream: false, volume: 78 };
   const Settings = {
     data: { ...DEFAULTS },
     get() { return this.data; },

@@ -250,6 +250,7 @@
         <div class="rows">
           ${toggleRow('자동 재생', '대기열이 끝나면 지금 곡과 비슷한 곡을 이어서 틉니다', 'autoplay', s.autoplay)}
           ${toggleRow('미리듣기 폴백', '유튜브에서 재생할 수 없을 때 30초 미리듣기로 재생합니다', 'previewFallback', s.previewFallback)}
+          ${toggleRow('직접 스트림(실험)', '유튜브 대신 워커가 받은 전체 음원을 그대로 재생합니다. 유튜브가 데이터센터 접속을 막는 동안에는 자동으로 유튜브 재생으로 돌아갑니다', 'directStream', s.directStream)}
           ${toggleRow('가사 번역', '가사를 한국어로 함께 보여 줍니다', 'translate', s.translate)}
           ${toggleRow('단어별 가사', '줄 안에서 단어가 시간에 맞춰 채워집니다', 'wordLyrics', s.wordLyrics)}
           <div class="kv"><span>가사 싱크 보정</span><b><button class="pill" data-act="lyric-offset-reset">곡별 보정 초기화</button></b></div>
