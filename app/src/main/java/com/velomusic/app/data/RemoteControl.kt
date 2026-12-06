@@ -336,19 +336,18 @@ object RemoteControl {
                     thumbnail = track.thumbnail,
                     playing = st.playing,
                     positionMs = st.positionMs,
-                    // What the other device's card can draw: the song playing, then the
-                    // rows that come after it, in the order they will play.
-                    queueTracks = (listOf(track) + st.queue.filter { it.id != track.id }).take(MAX_QUEUE_ROWS)
-                        .map {
-                            RemoteQueueEntry(
-                                id = it.id,
-                                title = it.title,
-                                artist = it.artist,
-                                thumbnail = it.thumbnail,
-                                durationSec = it.durationSec
-                            )
-                        },
-                    queueIndex = 0,
+                    // The device's own queue, in its own order, so a row tapped on the other
+                    // phone is the row that device would play (jump carries the index).
+                    queueTracks = st.queue.take(MAX_QUEUE_ROWS).map {
+                        RemoteQueueEntry(
+                            id = it.id,
+                            title = it.title,
+                            artist = it.artist,
+                            thumbnail = it.thumbnail,
+                            durationSec = it.durationSec
+                        )
+                    },
+                    queueIndex = st.index,
                     queueTitle = st.queueTitle,
                     queueSize = st.queue.size,
                     updatedAt = System.currentTimeMillis()
