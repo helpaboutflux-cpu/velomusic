@@ -7,3 +7,4 @@ runtest.sh
 serve.py
 _qfill*
 _srv.log
+_qlive.json
