@@ -20,7 +20,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -55,51 +55,92 @@ fun rememberIntro(): Animatable<Float, AnimationVector1D> {
     val anim = remember { Animatable(if (IntroState.played) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (IntroState.played) return@LaunchedEffect
-        // A beat of the mark alone, before anything moves.
-        delay(180)
-        // The flight is the same water-flow spring every frame computes; the tween only
-        // hands it the clock.
-        anim.animateTo(1f, tween(640))
+        // A beat of the mark alone, then the flight. Both are the reference recording's own
+        // clock: the mark rests for five of its frames (~150ms) and then crosses to the
+        // header in 277ms on the curve the video draws, not on a spring.
+        delay(WaterFlow.OPENING_HOLD_MS.toLong())
+        anim.animateTo(1f, tween(WaterFlow.OPENING_FLIGHT_MS, easing = FlowLogoEase))
         IntroState.played = true
     }
     return anim
 }
 
 /**
- * The VeloMusic mark: a rounded square holding the app's own "V".
+ * The VeloMusic mark: the app's real icon, drawn.
  *
- * It is drawn instead of loaded so it can be any size the flight needs - the same drawing is
- * 160dp in the middle of the opening and 38dp in the header, with no second asset and no
- * quality loss in between.
+ * It is the launcher icon itself - the cream plate and the three equalizer bars, the middle
+ * one in the app's purple - so the mark in the middle of the opening, the mark that lands in
+ * the home header and the icon on the launcher are one and the same. Drawing it instead of
+ * loading a bitmap is what lets it be any size the flight needs (160dp in the middle of the
+ * opening, 38dp in the header) with no second asset and no quality loss in between.
  */
+object VeloLogo {
+
+    /** The icon's paper. */
+    val PAPER = Color(0xFFFDFCF9)
+
+    /** The two outer bars. */
+    val INK = Color(0xFF22252C)
+
+    /** The middle bar: the one colour the icon has. */
+    val ACCENT = Color(0xFF8465EC)
+
+    /** One equalizer bar, as a share of the mark's square. */
+    class Bar(
+        val left: Float,
+        val top: Float,
+        val width: Float,
+        val height: Float,
+        val color: Color
+    )
+
+    /**
+     * The three bars of the launcher icon, measured off the rendered icon
+     * (`velomusic-icon-simple-3-white-minimal.png`, 1254px) and divided by its side. Their
+     * caps are round, which is why each bar's corner is half its own width.
+     *
+     * The middle bar hangs lower than the other two and the right one is the tallest - the
+     * staggered "V" of the icon, not three equal columns.
+     */
+    val BARS = listOf(
+        Bar(0.2887f, 0.3285f, 0.1002f, 0.3166f, INK),
+        Bar(0.4482f, 0.4697f, 0.0988f, 0.2783f, ACCENT),
+        Bar(0.6108f, 0.2512f, 0.1005f, 0.3939f, INK)
+    )
+}
+
 @Composable
-fun VeloMark(
-    modifier: Modifier = Modifier,
-    corner: Float = 0.30f,
-    blockColor: Color = Velo.Text,
-    markColor: Color = Velo.Bg
-) {
+fun VeloMark(modifier: Modifier = Modifier, corner: Float = 0.30f) {
     Canvas(modifier) {
         val side = size.minDimension
+        val ox = (size.width - side) / 2f
+        val oy = (size.height - side) / 2f
         val radius = side * corner
         drawRoundRect(
-            color = blockColor,
+            color = VeloLogo.PAPER,
+            topLeft = Offset(ox, oy),
             size = Size(side, side),
             cornerRadius = CornerRadius(radius, radius)
         )
-        // The V of the app icon, in the icon's own 32-unit grid.
-        val u = side / 32f
-        val path = Path().apply {
-            moveTo(8.6f * u, 9.6f * u)
-            lineTo(13.1f * u, 9.6f * u)
-            lineTo(16.0f * u, 19.4f * u)
-            lineTo(18.9f * u, 9.6f * u)
-            lineTo(23.4f * u, 9.6f * u)
-            lineTo(17.9f * u, 23.2f * u)
-            lineTo(14.1f * u, 23.2f * u)
-            close()
+        // A hairline along the plate. The icon's paper is the same paper as a light page, so
+        // without it the mark would lose its edge the moment it lands in the header; on a
+        // dark page it disappears, the way the real icon sits on a dark wallpaper.
+        drawRoundRect(
+            color = Color(0x14000000),
+            topLeft = Offset(ox, oy),
+            size = Size(side, side),
+            cornerRadius = CornerRadius(radius, radius),
+            style = Stroke(width = (side * 0.008f).coerceAtLeast(1f))
+        )
+        VeloLogo.BARS.forEach { bar ->
+            val barWidth = bar.width * side
+            drawRoundRect(
+                color = bar.color,
+                topLeft = Offset(ox + bar.left * side, oy + bar.top * side),
+                size = Size(barWidth, bar.height * side),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
         }
-        drawPath(path, markColor)
     }
 }
 

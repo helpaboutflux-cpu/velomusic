@@ -21,7 +21,7 @@ class UpdateCheckTest {
 
     @Test
     fun currentVersionIsTheBuiltOne() {
-        assertEquals("1.7.4", UpdateChecker.currentVersion())
+        assertEquals("1.7.5", UpdateChecker.currentVersion())
     }
 
     @Test

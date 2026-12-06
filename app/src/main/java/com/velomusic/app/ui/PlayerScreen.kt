@@ -196,11 +196,29 @@ fun PlayerOverlay(
 
     val animated = expand ?: remember { Animatable(0f) }
     LaunchedEffect(open) {
-        animated.animateTo(
-            targetValue = if (open) 1f else 0f,
-            animationSpec = if (open) spring(dampingRatio = 0.82f, stiffness = 360f)
-            else spring(dampingRatio = 0.9f, stiffness = 480f)
-        )
+        // The reference recording's own clock. Opening runs the measured curve over 395ms -
+        // a soft start, a quick middle and a long settling tail - and closing runs its own
+        // curve over 227ms, leaving at once and easing the whole way into the card. A drag
+        // that already carried the card part of the way up only pays for what is left.
+        if (open) {
+            val left = (1f - animated.value).coerceIn(0f, 1f)
+            animated.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = (WaterFlow.OPEN_MS * left).toInt().coerceAtLeast(80),
+                    easing = FlowOpenEase
+                )
+            )
+        } else {
+            val left = animated.value.coerceIn(0f, 1f)
+            animated.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = (WaterFlow.CLOSE_MS * left).toInt().coerceAtLeast(80),
+                    easing = FlowCloseEase
+                )
+            )
+        }
     }
     if (!open && animated.value <= 0.003f) return
 
@@ -260,7 +278,16 @@ fun PlayerOverlay(
                 if (animated.value < 0.72f) {
                     onClose()
                 } else {
-                    scope.launch { animated.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f)) }
+                    val left = (1f - animated.value).coerceIn(0f, 1f)
+                    scope.launch {
+                        animated.animateTo(
+                            1f,
+                            tween(
+                                (WaterFlow.OPEN_MS * left).toInt().coerceAtLeast(80),
+                                easing = FlowOpenEase
+                            )
+                        )
+                    }
                 }
             }
         )

@@ -156,58 +156,42 @@ class V174Test {
     }
 
     // ------------------------------------------------------------------
-    // The opening's spring
+    // The opening's curve
     // ------------------------------------------------------------------
 
     @Test
-    fun theSpringStartsAtRestAndLandsOnOne() {
-        assertEquals(0f, WaterFlow.spring(0f), 0.0001f)
-        assertEquals(1f, WaterFlow.spring(1f), 0.0001f)
-        assertEquals(0f, WaterFlow.spring(-3f), 0.0001f)
-        assertEquals(1f, WaterFlow.spring(4f), 0.0001f)
+    fun theFlightStartsAtRestAndLandsOnOne() {
+        assertEquals(0f, WaterFlow.flightProgress(0f), 0.0001f)
+        assertEquals(1f, WaterFlow.flightProgress(1f), 0.0001f)
+        assertEquals(0f, WaterFlow.flightProgress(-2f), 0.0001f)
+        assertEquals(1f, WaterFlow.flightProgress(3f), 0.0001f)
     }
 
     @Test
-    fun theSpringRunsPastTheCornerAndSettles() {
-        var peak = 0f
-        var t = 0.05f
-        while (t < 1f) {
-            peak = maxOf(peak, WaterFlow.spring(t))
-            t += 0.01f
+    fun theFlightOnlyEverMovesForward() {
+        var previous = 0f
+        var x = 0f
+        while (x <= 1f) {
+            val value = WaterFlow.flightProgress(x)
+            assertTrue("value $value at $x", value >= previous - 1e-5f)
+            assertTrue("value $value at $x", value <= 1.0005f)
+            previous = value
+            x += 0.005f
         }
-        // The overshoot is the whole point: a slide without it reads as a tween.
-        assertTrue("peak was $peak", peak > 1.01f)
-        assertTrue("peak was $peak", peak < 1.12f)
-        // And it is a settle, not a bounce: the last stretch creeps to 1 from above.
-        assertTrue(WaterFlow.spring(0.99f) > 0.99f)
     }
 
     @Test
     fun theMarkHoldsFirstAndThenFlows() {
-        // Still in the middle while the app finishes its first frame.
+        // The beat of stillness is the delay before the flight starts, so the flight's own
+        // clock begins already moving - but gently: the reference covers 7% in its first
+        // frame, so a tenth of the way into the move the mark is barely under way.
         assertEquals(0f, WaterFlow.flightProgress(0f), 0.0001f)
-        assertEquals(0f, WaterFlow.flightProgress(WaterFlow.OPENING_HOLD / 2f), 0.0001f)
-        // Moving from then on, and landed at the end.
-        assertTrue(WaterFlow.flightProgress(0.35f) > 0f)
-        assertEquals(1f, WaterFlow.flightProgress(1f), 0.0001f)
-        // It never runs backwards on its way out - the little dip at the end is the settle
-        // over the corner, so the climb is what is checked, not the last few percent.
-        var previous = 0f
-        var t = WaterFlow.OPENING_HOLD
-        while (t <= 0.55f) {
-            val value = WaterFlow.flightProgress(t)
-            assertTrue("value $value at $t", value >= previous - 1e-4f)
-            previous = value
-            t += 0.01f
-        }
-        // Past the corner it comes back down to exactly one, never below it.
-        t = 0.55f
-        while (t <= 1f) {
-            val value = WaterFlow.flightProgress(t)
-            assertTrue("value $value at $t", value >= 0.99f)
-            assertTrue("value $value at $t", value <= 1.12f)
-            t += 0.01f
-        }
+        assertTrue(WaterFlow.flightProgress(0.1f) > 0f)
+        assertTrue(WaterFlow.flightProgress(0.1f) < 0.12f)
+        // Halfway through the clock the mark has most of the way to go behind it, and the
+        // last third of the time is the settle.
+        assertTrue(WaterFlow.flightProgress(0.5f) > 0.7f)
+        assertTrue(WaterFlow.flightProgress(0.8f) > 0.94f)
     }
 
     @Test

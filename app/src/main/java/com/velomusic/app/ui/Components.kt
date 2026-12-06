@@ -760,11 +760,21 @@ fun MiniPlayer(
                             dragging = false
                             // A quarter of the way up is enough: the rest is the spring.
                             if (expandProgress.value > 0.22f) onOpen()
-                            else scope.launch { expandProgress.animateTo(0f, VeloSpring) }
+                            else scope.launch {
+                                expandProgress.animateTo(
+                                    0f,
+                                    tween(WaterFlow.CLOSE_MS, easing = FlowCloseEase)
+                                )
+                            }
                         },
                         onDragCancel = {
                             dragging = false
-                            scope.launch { expandProgress.animateTo(0f, VeloSpring) }
+                            scope.launch {
+                                expandProgress.animateTo(
+                                    0f,
+                                    tween(WaterFlow.CLOSE_MS, easing = FlowCloseEase)
+                                )
+                            }
                         }
                     ) { change, dy ->
                         change.consume()

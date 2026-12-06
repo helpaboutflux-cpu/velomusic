@@ -1,8 +1,5 @@
 package com.velomusic.app.ui
 
-import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.sin
 
 /**
  * A rectangle in root pixels.
@@ -57,8 +54,84 @@ object WaterFlow {
     const val COVER_RADIUS_DP = 10f
     const val PLAYER_COVER_RADIUS_DP = 26f
 
-    /** How long the big mark holds before it starts to move, as a share of the opening. */
-    const val OPENING_HOLD = 0.20f
+    // ------------------------------------------------------------------------------------
+    // The reference's clock
+    // ------------------------------------------------------------------------------------
+    //
+    // Every number below was measured off the listener's own reference recording
+    // (`3701-e7c107be7b4d4612989dc357195e7260.mp4`: 590x1280, 29.97fps, one frame every
+    // 33.33ms, 529 frames) rather than guessed:
+    //
+    //  - the opening: the mark rests in the middle for five frames (11-15, ~150ms), then
+    //    crosses to the header over frames 15-24 (277ms). Its distance travelled frame by
+    //    frame was 0, 7, 21, 53, 74, 86, 91, 97, 99, 100% - a soft start, a fast middle and
+    //    a long, easing settle with **no overshoot at all**.
+    //  - the expand: the cover grew from the bar's tile to the player's square over frames
+    //    156-167 (395ms), at 0, 8, 37, 55, 71, 82, 87, 92, 95, 97, 100%.
+    //  - the close: the same square shrank back into the bar over frames 229-236 (227ms),
+    //    at 0, 13, 39, 61, 79, 89, 97, 100% - it leaves at once and spends its whole tail
+    //    easing into the card.
+    //
+    // A cubic bezier was fitted to each sample set (least squares over the per-frame
+    // values, the duration free). This is what makes the move read the way the listener
+    // asked for: not "quicker" or "slower", but the same *shape* as the reference. The
+    // springs this replaced reached 70% of the distance in 128ms and then crawled - fast at
+    // the eye and slow to finish, which is what read as a snap.
+
+    /** How long the big mark holds still in the middle before it starts to move. */
+    const val OPENING_HOLD_MS = 150
+
+    /** The mark's own flight, from the middle of the screen to the header's rectangle. */
+    const val OPENING_FLIGHT_MS = 280
+
+    /** The player growing out of the mini card. */
+    const val OPEN_MS = 400
+
+    /** The player shrinking back into the mini card. */
+    const val CLOSE_MS = 240
+
+    /**
+     * A CSS-style cubic bezier: the easing curve of a move, `x` running 0..1 on the clock
+     * and the result 0..1 on the distance.
+     *
+     * x is solved by Newton's method on the bezier's own x(t), then y(t) is read off, which
+     * is how a browser's `cubic-bezier()` behaves - so the curves fitted to the reference
+     * video are the curves this app runs, to the pixel.
+     */
+    fun cubicBezier(x1: Float, y1: Float, x2: Float, y2: Float, x: Float): Float {
+        val px = clamp01(x)
+        if (px <= 0f) return 0f
+        if (px >= 1f) return 1f
+        var t = px
+        var i = 0
+        while (i < 8) {
+            val mt = 1f - t
+            val xt = 3f * mt * mt * t * x1 + 3f * mt * t * t * x2 + t * t * t
+            val dx = 3f * mt * mt * x1 + 6f * mt * t * (x2 - x1) + 3f * t * t * (1f - x2)
+            if (dx < 1e-5f) break
+            val next = (t - (xt - px) / dx).coerceIn(0f, 1f)
+            if (kotlin.math.abs(next - t) < 1e-6f) {
+                t = next
+                break
+            }
+            t = next
+            i++
+        }
+        val mt = 1f - t
+        return 3f * mt * mt * t * y1 + 3f * mt * t * t * y2 + t * t * t
+    }
+
+    /** `cubic-bezier(0.518, 0.231, 0.105, 0.828)` - the opening's flight, 277ms. */
+    fun flightProgress(progress: Float): Float =
+        cubicBezier(0.518f, 0.231f, 0.105f, 0.828f, progress)
+
+    /** `cubic-bezier(0.208, 0, 0.043, 0.997)` - the player opening, 395ms. */
+    fun openProgress(progress: Float): Float =
+        cubicBezier(0.208f, 0f, 0.043f, 0.997f, progress)
+
+    /** `cubic-bezier(0.209, 0.003, 0.348, 0.876)` - the player closing, 227ms. */
+    fun closeProgress(progress: Float): Float =
+        cubicBezier(0.209f, 0.003f, 0.348f, 0.876f, progress)
 
     fun clamp01(value: Float): Float = when {
         value.isNaN() -> 0f
@@ -82,33 +155,6 @@ object WaterFlow {
         if (edge1 <= edge0) return if (x < edge0) 0f else 1f
         val t = clamp01((x - edge0) / (edge1 - edge0))
         return t * t * (3f - 2f * t)
-    }
-
-    /**
-     * A damped spring from 0 to 1, normalised so it lands on exactly 1 at the end.
-     *
-     * It is a real second-order response (not a polynomial ease), which is why the mark runs
-     * slightly past its corner - about 6% of the way - and then settles. A spring that never
-     * overshoots reads as a slide; the overshoot is what makes it read as water.
-     */
-    fun spring(x: Float): Float {
-        if (x <= 0f) return 0f
-        if (x >= 1f) return 1f
-        val damping = 6.2f
-        val omega = 7.0f
-        val raw = 1f - exp(-damping * x) * (cos(omega * x) + (damping / omega) * sin(omega * x))
-        val end = 1f - exp(-damping) * (cos(omega) + (damping / omega) * sin(omega))
-        return if (end <= 0f) 1f else (raw / end).coerceIn(0f, 1.12f)
-    }
-
-    /**
-     * The opening's own clock: the mark holds still at the centre for [OPENING_HOLD] of the
-     * launch, then flows to the header with the spring above.
-     */
-    fun flightProgress(progress: Float): Float {
-        val p = clamp01(progress)
-        if (p <= OPENING_HOLD) return 0f
-        return spring((p - OPENING_HOLD) / (1f - OPENING_HOLD))
     }
 
     /** The curtain behind the mark: it is gone by the time the mark has nearly landed. */
