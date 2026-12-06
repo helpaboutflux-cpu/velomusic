@@ -187,7 +187,8 @@
         ${UI.art(t.thumbnail)}
         <div class="rmain"><div class="rtitle">${i === Player.index ? `<span class="qnow">${window.Icon(Player.playing ? 'pause' : 'play', 12)}</span>` : `<span class="qidx">${i + 1}</span>`}${U.esc(t.title)}</div><div class="rsub">${U.esc(t.artist || '')}</div></div>
         <span class="rtime">${t.duration ? U.time(t.duration) : ''}</span>
-      </button>`).join('');
+      </button>`).join('')
+      + `<div class="lyr-empty tiny qp-fill" style="display:${Player.filling && Player.filling() ? '' : 'none'}">이 곡과 어울리는 추천을 뒤에 채우는 중…</div>`;
   }
   function refreshQueuePanel(el) {
     if (panel !== 'queue') return;
@@ -205,6 +206,8 @@
     });
     const head = box.querySelector('.rel-head');
     if (head) head.textContent = `대기열 ${Player.queue.length}곡 · 다음 ${Math.max(0, Player.queue.length - Player.index - 1)}곡`;
+    const note = box.querySelector('.qp-fill');
+    if (note) note.style.display = Player.filling && Player.filling() ? '' : 'none';
   }
   Views.paintQueuePanel = paintQueuePanel;
 
@@ -395,8 +398,9 @@
   // ============ queue ============
   Views.queue = async function (el) {
     const q = Player.queue;
+    const autoplay = !window.Settings || window.Settings.get().autoplay !== false;
     el.innerHTML = `<div class="page">
-      <div class="lib-top"><div><h1 class="h1">대기열</h1><div class="sub mt8">${q.length}곡 · 손잡이를 끌어 순서를 바꿉니다</div></div>
+      <div class="lib-top"><div><h1 class="h1">대기열</h1><div class="sub mt8">${q.length}곡 · 손잡이를 끌어 순서를 바꿉니다${autoplay ? ' · 추천 곡이 자동으로 이어집니다' : ''}</div></div>
         <div style="display:flex;gap:8px"><button class="btn ghost sm" data-act="clear-queue" ${q.length ? '' : 'disabled'}>비우기</button><button class="btn sm" data-act="close-queue">닫기</button></div></div>
       <div class="qsheet mt12" id="qlist">
         ${q.length ? q.map((t, i) => `<div class="qrow ${i === Player.index ? 'now' : ''}" data-i="${i}" draggable="true">

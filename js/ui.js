@@ -15,6 +15,14 @@
     const box = img.parentNode; if (!box) return;
     box.classList.add('fallback'); box.innerHTML = window.Icon('music');
   };
+  // A 1000px frame is not stored for every video: step down instead of showing a
+  // broken box, and only then fall back to the note icon.
+  window.__imgFallback = (img) => {
+    const cur = img.getAttribute('src') || '';
+    if (/maxresdefault/.test(cur)) { img.src = cur.replace('maxresdefault', 'hqdefault'); return; }
+    if (/hqdefault/.test(cur)) { img.src = cur.replace('hqdefault', 'mqdefault'); return; }
+    window.__artFail(img);
+  };
   UI.art = (src, opts) => {
     const o = opts || {};
     const cls = 'art' + (o.cls ? ' ' + o.cls : '');

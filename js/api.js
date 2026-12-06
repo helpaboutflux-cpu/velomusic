@@ -20,6 +20,27 @@
 
   const big = (u) => (u || '').replace(/\/\d+x\d+(bb)?\.(jpg|png)/, '/600x600bb.$2').replace('/100x100bb', '/600x600bb');
 
+  // iTunes hands out 60/100px artwork for a song, but the same image exists at the
+  // same path in any size: asking for the big one is free and keeps a 340px Moment
+  // card (2x on a phone) from being a blur. YouTube thumbnails get their largest
+  // frame too, with an onerror step-down in the views.
+  API.hiRes = (url, size) => {
+    if (!url) return url;
+    const px = size || 1000;
+    let out = String(url);
+    out = out.replace(/\/\d+x\d+([a-z]{0,2})?(?:-\d+)?\.(jpe?g|png|webp)(\?.*)?$/i, `/${px}x${px}bb.$2$3`);
+    if (/i\.ytimg\.com/.test(out)) out = out.replace(/\/(mqdefault|hqdefault|sddefault|hq720|default)\.jpg/i, '/maxresdefault.jpg');
+    return out;
+  };
+  // background-image cannot fall back, so only upgrade the storefront's own artwork
+  API.hiResSoft = (url, size) => {
+    if (!url) return url;
+    const px = size || 1000;
+    const out = String(url);
+    if (!/mzstatic\.com|\/\d+x\d+([a-z]{0,2})?(?:-\d+)?\.(jpe?g|png|webp)(\?.*)?$/i.test(out)) return out;
+    return out.replace(/\/\d+x\d+([a-z]{0,2})?(?:-\d+)?\.(jpe?g|png|webp)(\?.*)?$/i, `/${px}x${px}bb.$2$3`);
+  };
+
   // ================= iTunes =================
   API.itunes = {
     async search(term, opts) {
@@ -486,15 +507,19 @@
     const genre = track.genre || (same[0] && same[0].genre) || '';
     const [genreList, ytList] = await Promise.all([
       genre && !/^(music|음악)$/i.test(genre) ? API.itunes.search(genre, { limit: 25 }).catch(() => []) : Promise.resolve([]),
-      (artist ? API.piped.search(`${artist} 플레이리스트 추천`, 'videos', 15) : Promise.resolve([])).catch(() => []),
+      // a queue refill has to land in a couple of seconds; the YouTube shelf is a
+      // bonus next to the artist/genre rows, never a reason to wait on a timeout
+      (artist ? cap(API.piped.search(`${artist} 플레이리스트 추천`, 'videos', 15), 6000, []) : Promise.resolve([])).catch(() => []),
     ]);
 
     same.forEach((t) => add(t, 10));                       // the artist's own songs first
     genreList.forEach((t) => add(t, 18));                  // same genre, other artists
     (ytList || []).forEach((t) => add(t, 24));
     if (out.length < Math.min(15, limit)) {
-      try { (await API.krChart()).forEach((t) => add(t, limit)); } catch {}
-      if (out.length < limit) { try { (await API.itunes.chart(40)).forEach((t) => add(t, limit)); } catch {} }
+      // still short: the chart is the last shelf, but a stalled chart call must not
+      // hold a queue refill hostage
+      try { (await cap(API.krChart(), 6000, [])).forEach((t) => add(t, limit)); } catch {}
+      if (out.length < limit) { try { (await cap(API.itunes.chart(40), 6000, [])).forEach((t) => add(t, limit)); } catch {} }
     }
     return out.slice(0, limit);
   };
@@ -504,11 +529,12 @@
   // the picture. Cached per name in localStorage.
   const ART_KEY = 'velomusic.artistimg.v1';
   const readArt = () => { try { return JSON.parse(localStorage.getItem(ART_KEY) || '{}'); } catch { return {}; } };
-  API.artistImage = async (name, tracks) => {
+  API.artistImage = async (name, tracks, opts) => {
     const key = String(name || '').trim();
     if (!key) return null;
+    const size = (opts && opts.size) || 1000;
     const cache = readArt();
-    if (cache[key]) return cache[key];
+    if (cache[key]) return API.hiRes(cache[key], size);
     const norm = (s) => String(s || '').toLowerCase().replace(/[^0-9a-z가-힣]+/g, '');
     let list = Array.isArray(tracks) ? tracks : [];
     if (!list.length) { try { list = await API.itunes.search(key, { limit: 20 }); } catch { list = []; } }
@@ -516,7 +542,7 @@
     const exact = own.find((t) => { const a = norm(t.artist), n = norm(key); return a && n && (a.includes(n) || n.includes(a)); });
     const url = ((exact || own[0]) || {}).thumbnail || null;
     if (url) { cache[key] = url; try { localStorage.setItem(ART_KEY, JSON.stringify(cache)); } catch {} }
-    return url;
+    return url ? API.hiRes(url, size) : null;
   };
 
 
@@ -804,10 +830,32 @@
   let koCache = (() => { try { return JSON.parse(localStorage.getItem(KO_KEY) || '{}'); } catch { return {}; } })();
   const saveKo = U.debounce(() => { try { localStorage.setItem(KO_KEY, JSON.stringify(koCache)); } catch {} }, 800);
   const hasHangul = (s) => /[가-힣]/.test(String(s || ''));
+  const koNorm = (s) => String(s || '').toLowerCase()
+    .replace(/\((?:[^)]*)\)|\[[^\]]*\]/g, ' ').replace(/\b(feat\.?|ft\.?)\b.*$/, ' ')
+    .replace(/[^0-9a-z가-힣]+/g, '');
+  // The Korean storefront row has to be the same recording. With a length on both
+  // sides that is enough (the Korean release often carries a translated title); with
+  // no length at all (a saved chart row) the first relevant hit for "title artist"
+  // is taken, which is how a row gets its Korean name back.
+  const koArtist = (s) => String(s || '').toLowerCase().replace(/\s*-\s*topic$/, '').replace(/[^0-9a-z가-힣]+/g, '');
+  const artistLikely = (a, b) => { const x = koArtist(a), y = koArtist(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
+  const sameSong = (pick, t, rank) => {
+    const a = koNorm(pick && pick.title), b = koNorm(t && t.title);
+    if (!a || !b) return false;
+    const titleOk = a === b || (b.length >= 4 && a.includes(b)) || (a.length >= 4 && b.includes(a));
+    const pd = Number(pick.duration) || 0, td = Number(t.duration) || 0;
+    if (pd && td) {
+      const gap = Math.abs(pd - td);
+      if (gap > 8) return false;
+      return titleOk || gap <= 3 || artistLikely(pick.artist, t.artist);
+    }
+    return titleOk || rank === 0;
+  };
   const koId = (t) => String(t.videoId || t.id || '') + '|' + String(t.title || '');
 
-  API.localize = async (tracks, max) => {
+  API.localize = async (tracks, max, opts) => {
     if (!Array.isArray(tracks) || !tracks.length) return tracks;
+    const o = opts || {};
     const n = Math.min(tracks.length, max || 8);
     const todo = [];
     for (let i = 0; i < n; i++) {
@@ -827,16 +875,18 @@
         const t = todo[i++];
         const q = [t.title, t.artist].filter(Boolean).join(' ');
         try {
-          const hits = await cap(API.itunes.search(q, { limit: 4, country: 'KR', lang: 'ko_kr' }).catch(() => []), 5000, []);
-          const pick = (hits || []).slice(0, 2).find((x) => hasHangul(x.title) || hasHangul(x.artist));
-          if (pick && Math.abs((pick.duration || 0) - (t.duration || 0)) <= 8) {
+          const hits = await cap(API.itunes.search(q, { limit: 5, country: 'KR', lang: 'ko_kr' }).catch(() => []), 5000, []);
+          const pick = (hits || []).slice(0, 3).find((x, rank) => (hasHangul(x.title) || hasHangul(x.artist)) && sameSong(x, t, rank));
+          if (pick) {
             const patch = {};
             if (hasHangul(pick.title)) patch.title = pick.title;
             if (hasHangul(pick.artist) && !hasHangul(t.artist)) patch.artist = pick.artist;
+            if (!t.duration && pick.duration && t.durationMs == null) patch.duration = pick.duration;
             koCache[koId(t)] = Object.keys(patch).length ? patch : false;
             Object.assign(t, patch);
           } else koCache[koId(t)] = false;
-        } catch { koCache[koId(t)] = false; }
+          if (o.onResult) { try { o.onResult(t, koCache[koId(t)]); } catch {} }
+        } catch { /* a dropped request is not an answer: leave it uncached and try later */ }
       }
     };
     await Promise.all(Array.from({ length: Math.min(4, todo.length) }, run));

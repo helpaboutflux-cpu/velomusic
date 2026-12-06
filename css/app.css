@@ -640,6 +640,10 @@ html[data-theme="dark"] .pl-wash::after{background:linear-gradient(180deg,rgba(1
 .st-cover{width:min(72vw,340px);aspect-ratio:1;border-radius:26px;overflow:hidden;background:rgba(255,255,255,.07);box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.08) inset;animation:stcover .6s var(--ease)}
 .st-cover img{width:100%;height:100%;object-fit:cover}
 .st-cover.plain{display:grid;place-items:center;color:rgba(255,255,255,.5)}
+/* the artist card's portrait: round, drawn from the largest artwork the storefront has */
+.st-cover.round{width:min(60vw,290px);border-radius:50%;box-shadow:0 26px 70px rgba(0,0,0,.58),0 0 0 1px rgba(255,255,255,.16) inset}
+.st-cover.round img{border-radius:50%}
+.st-ini{font-size:76px;font-weight:800;letter-spacing:-2px;color:rgba(255,255,255,.85);text-transform:uppercase}
 @keyframes stcover{from{transform:scale(.94);opacity:.6}to{transform:none;opacity:1}}
 .st-title{font-size:clamp(30px,7.4vw,44px);font-weight:830;letter-spacing:-.045em;line-height:1.06;margin:6px 0 0;max-width:100%;overflow-wrap:anywhere;animation:stup .55s .05s var(--ease) both}
 .st-sub{font-size:15px;color:rgba(255,255,255,.72);letter-spacing:-.01em;animation:stup .55s .1s var(--ease) both}

@@ -223,6 +223,76 @@
 
   S.setLyricOffset = (id, ms) => { S.mutate((st) => { st.lyricOffsets[id] = Math.round(ms); }); };
 
+  // ---------- Korean names for rows that were saved in English ----------
+  // A row stored before the Korean lookup existed — a chart row, a like synced from
+  // the phone, an old history line — keeps the English title it came with. Walk the
+  // library a few rows at a time, ask the Korean storefront, and swap the name in
+  // place. Slow on purpose: it runs in the background and never blocks a screen.
+  const needsKo = (t) => t && t.title && !/[가-힣]/.test(String(t.title) + ' ' + String(t.artist || '').replace(/\s*-\s*topic$/i, ''));
+  const koCopies = (id) => {
+    const out = [];
+    if (!id) return out;
+    S.state.favorites.forEach((t) => { if (t.id === id) out.push(t); });
+    S.state.recent.forEach((t) => { if (t.id === id) out.push(t); });
+    S.state.playlists.forEach((p) => (p.tracks || []).forEach((t) => { if (t.id === id) out.push(t); }));
+    (S.state.playEvents || []).forEach((e) => { if (e.trackId === id) out.push(e); });
+    return out;
+  };
+  S.koCandidates = () => {
+    const seen = new Set(), out = [];
+    const take = (t) => {
+      if (!t || !t.id || seen.has(t.id)) return;
+      seen.add(t.id);
+      if (!needsKo(t)) return;
+      out.push(t);
+    };
+    S.state.favorites.forEach(take);
+    S.state.playlists.forEach((p) => (p.tracks || []).forEach(take));
+    S.state.recent.forEach(take);
+    // history lines are their own copies: queue one per song that is not already looked up
+    (S.state.playEvents || []).forEach((e) => {
+      const id = e.trackId;
+      if (!id || seen.has(id) || !needsKo(e)) return;
+      seen.add(id);
+      out.push(e);
+    });
+    return out;
+  };
+
+  S.backfillKorean = (opts) => {
+    const o = opts || {};
+    if (S._koRun) return S._koRun;
+    const pool = S.koCandidates();
+    if (!pool.length) return Promise.resolve(0);
+    const limit = Math.min(pool.length, o.limit == null ? 80 : o.limit);
+    const batch = 4;
+    let changed = 0, done = 0;
+    S._koRun = (async () => {
+      for (let i = 0; i < limit; i += batch) {
+        const chunk = pool.slice(i, i + batch);
+        if (!chunk.length) break;
+        const snap = chunk.map((t) => t.title + '\u0001' + t.artist);
+        try { await API.localize(chunk, chunk.length, {}); } catch {}
+        chunk.forEach((t, k) => {
+          done++;
+          if (snap[k] === t.title + '\u0001' + t.artist) return;
+          changed++;
+          // the same song can sit in a playlist, in recent and in the history
+          koCopies(t.id).forEach((c) => { if (c !== t) { c.title = t.title; c.artist = t.artist; } });
+        });
+        if (changed && o.onProgress) { try { o.onProgress(changed, done); } catch {} }
+        if (i + batch < limit) await U.wait(o.gap == null ? 800 : o.gap);
+      }
+      if (changed) {
+        S.persist();
+        S.emit();
+        if (window.Sync && window.Sync.session) window.Sync.schedule();
+      }
+      return changed;
+    })().finally(() => { S._koRun = null; });
+    return S._koRun;
+  };
+
   S.wipe = (all) => {
     S.mutate((st) => {
       st.playEvents = [];

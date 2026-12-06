@@ -87,7 +87,7 @@
 
       <section class="sec">
         <div class="sec-head"><h2 class="h2">앱 정보</h2></div>
-        <div class="kv"><span>버전</span><b>VeloMusic Web 1.1.4</b></div>
+        <div class="kv"><span>버전</span><b>VeloMusic Web 1.1.7</b></div>
         <div class="kv"><span>재생 엔진</span><b>유튜브 IFrame · 직접 스트림</b></div>
         <div class="kv"><span>계정</span><b>LK ID (soft-hub)</b></div>
         <div class="kv"><span>안드로이드 앱</span><b>v1.6.3과 같은 기록 형식</b></div>
@@ -239,6 +239,7 @@
       title: topArtist.name, sub: `이번 달 ${U.num(min(topArtist.ms))}분 함께`,
       meta: `${m.artists.filter(([n]) => n === topArtist.name).length ? '1위' : ''}`,
       cover: (top && top.artist === topArtist.name && top.thumb) || covers[0] || null,
+      photo: null, initial: String(topArtist.name || '?').trim().charAt(0) || 'V',
       track: { title: (top && top.title) || '', artist: topArtist.name },
     });
     if (m.first) cards.push({
@@ -292,7 +293,19 @@
     const monthTitle = `${now.getFullYear()}년 ${now.getMonth() + 1}월`;
 
     const cardHtml = (c, i) => {
-      const cover = c.cover ? `<div class="st-cover"><img src="${U.attr(c.cover)}" alt=""></div>` : `<div class="st-cover plain">${window.Icon('music', 54)}</div>`;
+      let cover;
+      if (c.kind === 'artist') {
+        // the artist card leads with a round portrait, drawn from the artist's own
+        // artwork at full size (a 100px source in a 280px circle is what made it look
+        // soft before)
+        cover = `<div class="st-cover round${c.photo ? '' : ' plain'}" id="st-cover-artist">${c.photo
+          ? `<img src="${U.attr(API.hiRes(c.photo))}" alt="" onerror="__imgFallback(this)">`
+          : `<span class="st-ini">${U.esc(c.initial || 'V')}</span>`}</div>`;
+      } else if (c.cover) {
+        cover = `<div class="st-cover"><img src="${U.attr(API.hiRes(c.cover))}" alt="" onerror="__imgFallback(this)"></div>`;
+      } else {
+        cover = `<div class="st-cover plain">${window.Icon('music', 54)}</div>`;
+      }
       let body = '';
       if (c.kind === 'genre') {
         body = `<div class="st-bars">${c.bars.map((b) => `<div class="st-bar"><span>${U.esc(b.name)}</span><i><b style="width:${Math.max(6, Math.round(b.v * 100))}%"></b></i></div>`).join('')}</div>`;
@@ -314,7 +327,7 @@
     };
 
     el.innerHTML = `<div class="story" id="story">
-      <div class="st-bg" id="st-bg" style="${cards[0].cover ? `background-image:url('${U.attr(cards[0].cover)}')` : ''}"></div>
+      <div class="st-bg" id="st-bg" style="${cards[0].cover ? `background-image:url('${U.attr(API.hiResSoft(cards[0].cover))}')` : ''}"></div>
       <div class="st-veil"></div>
       <div class="st-shell">
         <div class="st-top">
@@ -327,6 +340,20 @@
     </div>`;
 
     wireMoment(el, cards);
+
+    // the artist portrait arrives after the story is on screen; swap it in when it does
+    const artistCard = cards.find((c) => c.kind === 'artist');
+    if (artistCard && artistCard.title) {
+      API.artistImage(artistCard.title, null, { size: 1000 }).then((url) => {
+        if (!url) return;
+        artistCard.photo = url;
+        artistCard.cover = url;
+        const node = el.querySelector('#st-cover-artist');
+        if (!node || !node.isConnected) return;
+        node.classList.remove('plain');
+        node.innerHTML = `<img src="${U.attr(url)}" alt="" onerror="__imgFallback(this)">`;
+      }).catch(() => {});
+    }
   };
 
   function wireMoment(el, cards) {
@@ -371,7 +398,7 @@
       nodes.forEach((n2, k) => n2.classList.toggle('on', k === idx));
       bars.forEach((b, k) => { b.classList.toggle('on', k === idx); b.classList.toggle('done', k < idx); b.querySelector('b').style.animationDuration = ''; });
       const c = cards[idx];
-      if (c.cover) bg.style.backgroundImage = `url('${U.attr(c.cover)}')`;
+      if (c.cover) bg.style.backgroundImage = `url('${U.attr(API.hiResSoft(c.cover))}')`;
       const cur = bars[idx].querySelector('b');
       cur.style.transition = 'none'; cur.style.width = '0';
       // restart the bar animation
@@ -422,7 +449,7 @@
 
       <section class="sec" id="play"><div class="sec-head"><h2 class="h2">재생</h2></div>
         <div class="rows">
-          ${toggleRow('자동 재생', '대기열이 끝나면 지금 곡과 비슷한 곡을 이어서 틉니다', 'autoplay', s.autoplay)}
+          ${toggleRow('자동 재생', '단골을 눌러도 추천 곡이 대기열을 채우고, 재생목록·믹스가 끝나면 이어서 틉니다', 'autoplay', s.autoplay)}
           ${toggleRow('미리듣기 폴백', '유튜브에서 재생할 수 없을 때 30초 미리듣기로 재생합니다', 'previewFallback', s.previewFallback)}
           ${toggleRow('직접 스트림(실험)', '유튜브 대신 워커가 받은 전체 음원을 그대로 재생합니다. 유튜브가 데이터센터 접속을 막는 동안에는 자동으로 유튜브 재생으로 돌아갑니다', 'directStream', s.directStream)}
           ${toggleRow('가사 번역', '가사를 한국어로 함께 보여 줍니다', 'translate', s.translate)}
@@ -445,7 +472,7 @@
       </section>
 
       <section class="sec"><div class="sec-head"><h2 class="h2">앱 정보</h2></div>
-        <div class="kv"><span>버전</span><b>1.1.4 (web)</b></div>
+        <div class="kv"><span>버전</span><b>1.1.7 (web)</b></div>
         <div class="kv"><span>음원</span><b>iTunes 검색 · 유튜브 재생</b></div>
         <div class="kv"><span>가사</span><b>LRCLIB · lyrics.ovh · NetEase</b></div>
         <div class="kv"><span>저작권</span><b>개인용</b></div>

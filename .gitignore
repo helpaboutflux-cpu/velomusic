@@ -2,3 +2,8 @@ node_modules/
 *.log
 test_*.py
 shots.py
+dbg_*.py
+runtest.sh
+serve.py
+_qfill*
+_srv.log

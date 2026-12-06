@@ -27,6 +27,7 @@
     audioEl: null,
     mode: 'audio', // audio | video
     directUrl: null,
+    _fillTick: 0,
     _searchFallbackDone: false,
   };
 
@@ -273,11 +274,15 @@
   }
 
   // ---------- queue ----------
+  // The saved copy is the window around the current song, so a queue that keeps
+  // growing (a radio that never ends) still reopens where the listener left it.
   function saveQueue() {
     try {
+      const base = Math.max(0, P.index - 5);
+      const win = P.queue.slice(base, base + 120);
       localStorage.setItem(LS_Q, JSON.stringify({
-        queue: P.queue.slice(0, 120).map((t) => ({ ...t })),
-        index: P.index, repeat: P.repeat, shuffle: P.shuffle, position: P.position,
+        queue: win.map((t) => ({ ...t })),
+        start: base, index: P.index - base, repeat: P.repeat, shuffle: P.shuffle, position: P.position,
       }));
     } catch {}
   }
@@ -286,7 +291,8 @@
       const raw = localStorage.getItem(LS_Q); if (!raw) return;
       const o = JSON.parse(raw);
       if (o.queue && o.queue.length) {
-        P.queue = o.queue; P.index = Math.min(o.index || 0, o.queue.length - 1);
+        P.queue = o.queue;
+        P.index = U.clamp((o.start || 0) + (o.index || 0), 0, o.queue.length - 1);
         P.repeat = o.repeat || 'off'; P.shuffle = !!o.shuffle;
         P.duration = (P.queue[P.index] && P.queue[P.index].duration) || 0;
         P.position = 0;
@@ -307,6 +313,96 @@
     if (next) P.queue.splice(P.index + 1, 0, ...tracks);
     else P.queue.push(...tracks);
     saveQueue(); emit();
+  };
+
+  // ---------- the queue keeps itself full ----------
+  // "대기열을 추천 음악으로 채워" — a song picked from a list is a station, not a
+  // single play: the rows behind it are filled with the songs API.related finds for
+  // it (same artist → genre → mixes → chart), and a playlist/mix that is about to run
+  // out has related rows appended behind its last song so playback never stops at a
+  // list's edge. Backing tracks and hour-long compilations are dropped, and nothing
+  // already in the queue is added twice.
+  const FILL = { busy: null };
+  const FILL_JUNK = /(inst\.?(\s|$)|instrumental|\bmr\b|off\s*vocal|karaoke|노래방|반주|무반주|\d+\s*시간|\d+\s*hour|playlist|플레이리스트|모음|full album|sped up|nightcore)/i;
+  const fillKey = (t) => String(t.title || '').toLowerCase()
+    .replace(/\((?:[^)]*)\)|\[[^\]]*\]/g, ' ').replace(/\b(feat\.?|ft\.?)\b.*$/, ' ')
+    .replace(/[^0-9a-z가-힣]+/g, '')
+    + '|' + String(t.artist || '').toLowerCase().replace(/\s*-\s*topic$/, '').replace(/\bvevo\b/g, '').replace(/[^0-9a-z가-힣]+/g, '');
+  const aheadCount = () => Math.max(0, P.queue.length - P.index - 1);
+  const fillOn = () => !window.Settings || window.Settings.get().autoplay !== false;
+  P.filling = () => !!FILL.busy;
+
+  // keep a long radio from growing without bound: drop rows the listener already passed
+  function trimQueue() {
+    const MAXQ = 220;
+    if (P.queue.length <= MAXQ) return;
+    const drop = Math.min(Math.max(0, P.index - 20), P.queue.length - MAXQ);
+    if (drop <= 0) return;
+    P.queue.splice(0, drop);
+    P.index -= drop;
+  }
+
+  async function fillOnce(seed) {
+    const take = (list) => {
+      const keys = new Set(P.queue.map(fillKey));
+      const ids = new Set(P.queue.map((t) => t.id));
+      const fresh = [];
+      (list || []).forEach((t) => {
+        if (!t || !t.title || !t.id) return;
+        if (FILL_JUNK.test(t.title)) return;
+        const k = fillKey(t);
+        if (!k || keys.has(k) || ids.has(t.id)) return;
+        keys.add(k); ids.add(t.id); fresh.push(t);
+      });
+      return fresh;
+    };
+    let fresh = take(await API.related(seed, { limit: 26 }).catch(() => []));
+    // the same artist's shelf can run dry; the song playing now, then the chart,
+    // always have something left so the queue never ends at a wall
+    if (!fresh.length) {
+      const cur = currentTrack();
+      if (cur && (!seed || fillKey(cur) !== fillKey(seed))) fresh = take(await API.related(cur, { limit: 26 }).catch(() => []));
+    }
+    if (!fresh.length) {
+      let chart = [];
+      try { chart = await API.krChart(); } catch {}
+      if (!chart || !chart.length) { try { chart = await API.itunes.chart(40); } catch {} }
+      fresh = take(chart).slice(0, 10);
+    }
+    if (!fresh.length) return 0;
+    P.queue.push(...fresh);
+    trimQueue(); saveQueue(); emit();
+    return fresh.length;
+  }
+
+  P.autofill = (opts) => {
+    const o = opts || {};
+    const goal = o.goal == null ? 18 : o.goal;          // rows to keep behind this song
+    const floor = o.floor == null ? 5 : o.floor;        // top up once this few remain
+    if (!P.queue.length || !fillOn()) return Promise.resolve(0);
+    if (!o.force && aheadCount() > floor) return Promise.resolve(0);
+    if (aheadCount() >= goal) return Promise.resolve(0);
+    // A fill is already running: run once more after it rather than handing back
+    // its promise, so a caller waiting on us knows the queue has been topped up.
+    if (FILL.busy) {
+      if (o._chain) return FILL.busy;
+      return FILL.busy.then(() => P.autofill(Object.assign({}, o, { _chain: true })));
+    }
+    FILL.busy = (async () => {
+      let added = 0;
+      const rounds = o.rounds == null ? 3 : o.rounds;
+      let seed = o.seed || P.queue[P.queue.length - 1] || currentTrack();
+      for (let r = 0; r < rounds && aheadCount() < goal; r++) {
+        const n = await fillOnce(seed);
+        added += n;
+        if (!n) break;                       // this seed has nothing new left to offer
+        seed = P.queue[P.queue.length - 1];  // continue from the newest row
+        if (aheadCount() >= goal) break;
+        await U.wait(150);
+      }
+      return added;
+    })().catch(() => 0).finally(() => { FILL.busy = null; });
+    return FILL.busy;
   };
 
   P.play = async (track, opts) => {
@@ -340,6 +436,9 @@
 
     emit();
     updateMediaSession();
+    // A single song starts a station; a playlist only needs rows once its end gets
+    // close (checked again on every track change).
+    P.autofill(P.queue.length <= 1 ? { force: true, goal: 18, floor: 5 } : {});
     await resolveAndPlay(cur, o.start || 0);
   };
 
@@ -440,11 +539,11 @@
     if (P.index < P.queue.length - 1) { P.playIndex(P.index + 1); return; }
     if (P.repeat === 'all') { P.playIndex(0); return; }
     if (auto) {
-      // continue with something related instead of stopping dead
+      // The last row ended: top the queue up from the song that just finished and
+      // keep going rather than stopping dead.
       if (window.Settings.get().autoplay !== false) {
-        const cur = currentTrack();
-        API.related(cur).then((list) => {
-          if (list && list.length) { P.queue.push(...list.slice(0, 8)); saveQueue(); P.playIndex(P.index + 1); }
+        P.autofill({ force: true, goal: 10 }).then(() => {
+          if (P.index < P.queue.length - 1) P.playIndex(P.index + 1);
           else { P.playing = false; emit(); }
         });
       } else { P.playing = false; emit(); }
@@ -638,6 +737,9 @@
       emit();
       updateMediaSession();
     }
+    // every ~10s of playback: if the rows behind have dwindled (a skip, a removal),
+    // top them up before they run out
+    if (P.playing && ++P._fillTick % 40 === 0) P.autofill({});
   }, 250);
 
   // ---------- media session ----------

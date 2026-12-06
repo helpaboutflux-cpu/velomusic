@@ -487,6 +487,17 @@
     await App.render();
     window.Sync.init().catch((e) => console.warn('sync init', e));
 
+    // Rows saved before the Korean lookup existed get their Korean names back here:
+    // a few at a time, in the background, redrawing only screens that show names.
+    const koRefresh = U.debounce(() => {
+      if (['library', 'liked', 'recent', 'playlists', 'playlist', 'home', 'me', 'stats'].includes(App.route.name)) {
+        App.renderShell(); App.render();
+      }
+    }, 2000);
+    const startKo = () => { if (window.Store.backfillKorean) window.Store.backfillKorean({ onProgress: () => koRefresh() }).catch(() => {}); };
+    setTimeout(startKo, 4000);
+    window.addEventListener('velo:library-merged', () => setTimeout(startKo, 2500));
+
     // The account row can arrive after the first paint; redraw once the merge
     // actually changed something (likes, playlists, followed artists).
     window.addEventListener('velo:library-merged', U.debounce(() => { App.renderShell(); App.render(); }, 120));
