@@ -156,6 +156,9 @@ fun MusicHomeScreen(
         )
     }
     val currentId = player.current?.id
+    // The account's other devices, read once per home frame: the card at the top only
+    // exists while another device is really playing.
+    val connect by com.velomusic.app.data.RemoteControl.state.collectAsStateWithLifecycle()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     TrackTopBlur(listState)
 
@@ -181,6 +184,20 @@ fun MusicHomeScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = MagazineListInset)
         ) {
+            // Velo Connect sits above everything: the account's other device, its song and
+            // its keys, only while it is actually playing something. The switch that hides
+            // it lives in the settings beside the one that turns the feature off.
+            if (settings.connectHomeCard && connect.enabled && connect.active) {
+                item(key = "velo-connect") {
+                    Box(Modifier.padding(start = pad.dp, end = pad.dp, top = 10.dp, bottom = 2.dp)) {
+                        VeloConnectCard(
+                            remote = connect,
+                            onOpenSettings = onOpenSettings
+                        )
+                    }
+                }
+            }
+
             item {
                 MagazineTitle(title = "Home") {
                     HeaderCircleButton(VeloIcons.Search, "검색", onSearch)

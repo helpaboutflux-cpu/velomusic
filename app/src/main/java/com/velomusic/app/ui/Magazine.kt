@@ -389,14 +389,17 @@ fun PlaylistGridCard(
     Row(
         modifier
             .height(64.dp)
+            // The card gives under the finger and springs back past its size, with a sheen
+            // of light across the glass: the press of the reference library.
+            .glassPress(
+                onClick = onClick,
+                onLongClick = onLongPress,
+                cornerDp = MagazineSpec.TILE_RADIUS_DP
+            )
             .magazineCard(radius = MagazineSpec.TILE_RADIUS_DP.dp)
             .then(
                 if (selected) Modifier.border(1.4.dp, Velo.Accent, RoundedCornerShape(MagazineSpec.TILE_RADIUS_DP.dp))
                 else Modifier
-            )
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongPress
             )
             .padding(start = 9.dp, end = 9.dp),
         verticalAlignment = Alignment.CenterVertically

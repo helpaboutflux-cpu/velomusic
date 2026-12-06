@@ -42,7 +42,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -172,6 +174,20 @@ fun CollectionScreen(
     }
 
     val local = (route as? Route.LocalPlaylist)?.let { r -> library.playlists.firstOrNull { it.id == r.id } }
+
+    // The songs that fit this playlist, kept by the view model for the page's lifetime.
+    // The little spinner on the section's header is only shown while the first answer is
+    // on its way; a list that came back empty says so and offers a refresh.
+    val suggestionMap by vm.playlistSuggestions.collectAsStateWithLifecycle()
+    val requestedSuggestions = remember { mutableStateMapOf<String, Boolean>() }
+    fun suggestionsFor(id: String): List<Track> = suggestionMap[id].orEmpty()
+    fun suggestLoadingFor(id: String): Boolean = suggestionMap[id].isNullOrEmpty() && requestedSuggestions[id] == true
+    LaunchedEffect(local?.id, local?.tracks?.size) {
+        val playlist = local ?: return@LaunchedEffect
+        if (playlist.tracks.isEmpty()) return@LaunchedEffect
+        requestedSuggestions[playlist.id] = true
+        vm.loadPlaylistSuggestions(playlist.id, playlist.tracks)
+    }
     val fallbackTitle = when (route) {
         is Route.MusicBrowse -> route.title
         is Route.YtChannel -> route.name
@@ -816,6 +832,78 @@ fun CollectionScreen(
             }
 
             item { Spacer(Modifier.height(8.dp)) }
+
+            // ---- 어울리는 곡: the bottom of a playlist, and one tap to add ----
+            // Only a playlist of this app can grow, and only when it has songs to speak of
+            // its mood. The row is built in the background and kept per playlist, so coming
+            // back to the page does not fetch it again.
+            if (local != null && allTracks.isNotEmpty() && !selecting) {
+                val suggestions = suggestionsFor(local.id)
+                item(key = "suggestions-" + local.id) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.height(18.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "이 플레이리스트에 어울리는 곡",
+                                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 17.sp),
+                                    color = ink
+                                )
+                                Text(
+                                    "${local.name}의 아티스트와 분위기를 따라 골랐습니다 · +로 바로 추가",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ink.copy(alpha = 0.55f),
+                                    maxLines = 2
+                                )
+                            }
+                            if (suggestLoadingFor(local.id)) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    color = Velo.Accent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                IconAction(
+                                    VeloIcons.Refresh,
+                                    "다른 곡 보기",
+                                    { vm.loadPlaylistSuggestions(local.id, allTracks, force = true) },
+                                    size = 17.dp,
+                                    tint = ink.copy(alpha = 0.6f)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        if (suggestions.isEmpty()) {
+                            Text(
+                                if (suggestLoadingFor(local.id)) "어울리는 곡을 찾고 있습니다…"
+                                else "어울리는 곡을 찾지 못했습니다. 새로고침을 눌러 다시 찾아보세요.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ink.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                            )
+                        } else {
+                            suggestions.forEach { row ->
+                                SuggestedRow(
+                                    track = row,
+                                    ink = ink,
+                                    onAdd = {
+                                        vm.library.addToPlaylist(local.id, row)
+                                        vm.forgetSuggestion(local.id, row)
+                                        addedNotice = "\"${row.title}\"을 ${local.name}에 추가했습니다"
+                                    },
+                                    onPlay = { onPlay(listOf(row), 0) }
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1179,5 +1267,68 @@ private fun durationText(seconds: Long): String {
         h > 0 -> "${h}시간 ${m}분"
         m > 0 -> "${m}분"
         else -> "${seconds}초"
+    }
+}
+
+/**
+ * One suggestion under a playlist: the song, its artist, and the one button that puts it on
+ * the playlist. The row itself plays the song when tapped, so a suggestion can be judged
+ * before it is kept; the + is the only thing that writes.
+ */
+@Composable
+private fun SuggestedRow(
+    track: Track,
+    ink: androidx.compose.ui.graphics.Color,
+    onAdd: () -> Unit,
+    onPlay: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.66f else 0.72f))
+            .border(0.8.dp, Velo.Line.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+            .padding(start = 8.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .pressScale(onClick = onPlay, scale = 0.99f)
+                .padding(end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ArtImage(track.thumbnail, Modifier.size(44.dp), corner = 10.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                    color = ink,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    listOfNotNull(track.artist.takeIf { it.isNotBlank() }, track.album).joinToString(" · "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ink.copy(alpha = 0.55f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Velo.Text)
+                .clickable(onClick = onAdd),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(VeloIcons.Plus, "이 재생목록에 추가", tint = Velo.Bg, modifier = Modifier.size(17.dp))
+        }
     }
 }

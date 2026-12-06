@@ -62,7 +62,17 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                 SettingGroup(
-                    title = "음악 검색 방식",
+                    title = "개인화",
+                    hint = "앱 전체는 라이트로 두고 재생 화면만 어둡게 볼 수 있습니다"
+                ) {
+                    PersonalizationSection()
+                }
+            }
+        }
+
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
+                SettingGroup(title = "음악 검색 방식",
                     hint = "한국 IP에서 VPN 없이 바로 동작하는 방식만 넣었습니다"
                 ) {
                     MusicSearchSection()
@@ -74,6 +84,17 @@ fun SettingsScreen(
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                 SettingGroup(title = "고급 오디오 & 이퀄라이저") {
                     EqualizerPanel()
+                }
+            }
+        }
+
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
+                SettingGroup(
+                    title = "실험실",
+                    hint = "이 기기의 안드로이드 오디오 처리와 바로 연결됩니다"
+                ) {
+                    LabSection()
                 }
             }
         }

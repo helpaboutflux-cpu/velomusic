@@ -113,6 +113,31 @@ object PlaybackManager {
     /** The ExoPlayer instance owned by the service, for the in-app video surface. */
     fun servicePlayer(): Player? = player
 
+    /** The session the equaliser and the 실험실 effects sit on; 0 while there is no player. */
+    fun audioSessionId(): Int = runCatching { exo?.audioSessionId ?: 0 }.getOrDefault(0)
+
+    /**
+     * 실험실 > 공간 음향: tells the player whether its stereo may be placed around the
+     * head by the system spatialiser. The system switch itself is [SpatialLab]'s; this is
+     * the half that says the content allows it.
+     */
+    fun applySpatialAudio(on: Boolean) {
+        val instance = exo ?: return
+        mainHandler.post {
+            runCatching {
+                val behavior = if (on && android.os.Build.VERSION.SDK_INT >= 32) 1 else 0
+                instance.setAudioAttributes(
+                    androidx.media3.common.AudioAttributes.Builder()
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .setUsage(C.USAGE_MEDIA)
+                        .setSpatializationBehavior(behavior)
+                        .build(),
+                    true
+                )
+            }
+        }
+    }
+
     /** Called from the service; lets us react without a controller in the same process. */
     fun attach(context: Context, exo: Player, session: MediaSession) {
         appContext = context.applicationContext
@@ -121,6 +146,9 @@ object PlaybackManager {
         _servicePlayer.value = exo
         exo.addListener(serviceListener)
         runCatching { (exo as? ExoPlayer)?.let { AudioEffects.attach(context.applicationContext, it.audioSessionId) } }
+        // The 실험실 surround effect follows the same session, and the panel's picture of
+        // what this phone can do is read once the player exists.
+        runCatching { (exo as? ExoPlayer)?.let { com.velomusic.app.audio.SpatialLab.attach(context.applicationContext, it.audioSessionId) } }
         startWatchdog()
         startListenTicker()
         val c = controller
@@ -1153,8 +1181,11 @@ object PlaybackManager {
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             // A fresh session (the player recreates it after a gap) needs the equaliser
             // moved onto it, otherwise the panel keeps its values and the sound ignores
-            // them.
-            appContext?.let { ctx -> runCatching { AudioEffects.attach(ctx, audioSessionId) } }
+            // them. The 실험실 surround effect rides the same session.
+            appContext?.let { ctx ->
+                runCatching { AudioEffects.attach(ctx, audioSessionId) }
+                runCatching { com.velomusic.app.audio.SpatialLab.attach(ctx, audioSessionId) }
+            }
         }
     }
 

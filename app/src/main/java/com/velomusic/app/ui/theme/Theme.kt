@@ -5,6 +5,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +15,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.velomusic.app.ui.MagazineColors
+import com.velomusic.app.ui.LocalPlayerPalette
+import com.velomusic.app.ui.PlayerPalette
 
 /**
  * The app's palette.
@@ -257,9 +260,15 @@ val VeloTypography = Typography(
 @Composable
 fun VeloTheme(dark: Boolean, content: @Composable () -> Unit) {
     Velo.apply(dark)
-    MaterialTheme(
-        colorScheme = if (dark) darkColors else lightColors,
-        typography = VeloTypography,
-        content = content
-    )
+    // The player reads its own copy of these colours, so it can be dark while the app is
+    // light (설정 > 개인화 > 플레이어만 다크모드).
+    CompositionLocalProvider(
+        LocalPlayerPalette provides if (dark) PlayerPalette.dark else PlayerPalette.light
+    ) {
+        MaterialTheme(
+            colorScheme = if (dark) darkColors else lightColors,
+            typography = VeloTypography,
+            content = content
+        )
+    }
 }

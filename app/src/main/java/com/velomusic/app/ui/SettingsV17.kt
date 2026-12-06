@@ -1,7 +1,6 @@
 package com.velomusic.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,8 +33,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.data.BlockStore
-import com.velomusic.app.data.LkAuth
-import com.velomusic.app.data.RemoteControl
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.ui.theme.Velo
 
@@ -151,110 +148,17 @@ fun CanvasMotionSection(modifier: Modifier = Modifier) {
 }
 
 /**
- * Playback control from another of the account's devices.
+ * Velo Connect, in the settings screen's own place.
  *
- * The card names the device that was heard from last - its song, and the keys that act on
- * it. A press is a row in the LK account that the other device reads, so this phone never
- * needs to reach that device's screen; the same works from the tablet back to the phone.
+ * The switches and the card live in [VeloConnectSection]; this keeps the settings page's
+ * section list unchanged while the panel itself grew (rename, home toggle, queue).
  */
 @Composable
 fun RemotePlaybackSection(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val settings = remember { SettingsStore.get(context) }
-    var enabled by remember { mutableStateOf(settings.remoteControlEnabled) }
-    val remote by RemoteControl.state.collectAsStateWithLifecycle()
-    val signedIn = LkAuth.isSignedIn
-
-    Column(modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("기기 간 원격 재생", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
-                Text(
-                    when {
-                        !enabled -> "꺼져 있습니다. 켜면 이 계정의 폰·태블릿이 서로의 재생 상태를 봅니다."
-                        !signedIn -> "LK 계정으로 로그인하면 폰과 태블릿이 서로의 재생을 제어합니다."
-                        remote.active -> "지금 다른 기기에서 재생 중인 곡의 상태와 키를 보여 줍니다."
-                        else -> "다른 기기에서 재생을 시작하면 여기에 그 곡과 키가 나타납니다."
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Velo.Muted2,
-                    maxLines = 3
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            ToggleDot(on = enabled) {
-                enabled = !enabled
-                RemoteControl.setEnabled(context, enabled)
-            }
-        }
-
-        val peer = remote.peer
-        if (enabled && peer != null && peer.hasTrack) {
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Velo.Surface2)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ArtImage(peer.thumbnail, Modifier.size(46.dp), corner = 11.dp, iconSize = 18.dp)
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        peer.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontSize = 13.5.sp,
-                        color = Velo.Text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        listOfNotNull(
-                            peer.deviceName,
-                            peer.artist.takeIf { it.isNotBlank() },
-                            if (peer.playing) "재생 중" else "일시정지"
-                        ).joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Velo.Muted2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                RemoteKey(VeloIcons.Previous, "이전") { RemoteControl.send("previous") }
-                RemoteKey(
-                    if (peer.playing) VeloIcons.Pause else VeloIcons.Play,
-                    if (peer.playing) "일시정지" else "재생"
-                ) { RemoteControl.send("toggle") }
-                RemoteKey(VeloIcons.Next, "다음") { RemoteControl.send("next") }
-            }
-            if (remote.error != null) {
-                Text(
-                    remote.error.orEmpty(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Velo.Danger,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-            }
-        }
-    }
+    VeloConnectSection(modifier)
 }
 
-@Composable
-private fun RemoteKey(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .border(0.8.dp, Velo.Line, CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = label, tint = Velo.Text, modifier = Modifier.size(16.dp))
-    }
-}
-
+/** A switch that slides, drawn here so the settings rows share one look. */
 @Composable
 private fun ToggleDot(on: Boolean, onToggle: () -> Unit) {
     Box(

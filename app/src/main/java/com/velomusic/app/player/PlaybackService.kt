@@ -8,7 +8,10 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -27,6 +30,26 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+
+/**
+ * The one audio chain this app plays through.
+ *
+ * The sink carries the 실험실 mono processor for the whole session; the switch only changes
+ * the processor's flag, so mono can be turned on and off in the middle of a song without
+ * touching the queue or the session id.
+ */
+@UnstableApi
+private class VeloRenderersFactory(context: android.content.Context) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(
+        context: android.content.Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean
+    ): AudioSink = DefaultAudioSink.Builder(context)
+        .setAudioProcessors(arrayOf(com.velomusic.app.audio.SpatialLab.monoProcessor))
+        .setEnableFloatOutput(enableFloatOutput)
+        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+        .build()
+}
 
 /**
  * Foreground media session: keeps audio playing with the screen off, drives the lock
@@ -65,10 +88,18 @@ class PlaybackService : MediaSessionService() {
             // are joined here; every other item is prepared exactly as before.
             .setMediaSourceFactory(VeloMediaSourceFactory(this))
             .setLoadControl(loadControl)
+            // 실험실 > 모노 오디오 lives in this one processor for the whole session: the
+            // switch flips its flag, not the player, so turning mono on never interrupts
+            // the song. It has to be in the renderer's sink, which is where the PCM of every
+            // song in this session passes.
+            .setRenderersFactory(VeloRenderersFactory(this))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .setUsage(C.USAGE_MEDIA)
+                    .setSpatializationBehavior(
+                        if (com.velomusic.app.data.SettingsStore.get(this).spatialAudio.value) 1 else 0
+                    )
                     .build(),
                 true
             )

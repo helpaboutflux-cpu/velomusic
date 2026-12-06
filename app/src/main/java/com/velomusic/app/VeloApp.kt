@@ -29,6 +29,10 @@ class VeloApp : Application() {
         // The saved equaliser is known before the first player exists, so a session that
         // opens seconds later already has the listener's curve.
         runCatching { AudioEffects.restore(SettingsStore.get(this)) }
+        // 실험실 switches (spatial, mono, surround) are read before the player exists too,
+        // so a session that opens later starts already in the shape the listener chose.
+        runCatching { com.velomusic.app.audio.SpatialLab.restore(SettingsStore.get(this)) }
+        runCatching { com.velomusic.app.audio.SpatialLab.probe(this) }
         runCatching { Translate.init(this) }
         // A session left over from a previous launch has to be readable before the first
         // request, otherwise the home feed loads as an anonymous visitor once.

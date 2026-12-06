@@ -20,6 +20,7 @@ import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.Track
 import com.velomusic.app.net.ITunes
 import com.velomusic.app.net.LyricHit
+import com.velomusic.app.net.PlaylistSuggester
 import com.velomusic.app.net.LyricsSearch
 import com.velomusic.app.net.InnerTube
 import com.velomusic.app.net.YouTubeAuth
@@ -834,15 +835,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (artistJob?.isActive == true && !force) return
         artistJob = viewModelScope.launch {
             _artist.value = UiState.Loading
+            // What this device already holds for the artist, first and without a network:
+            // a page opened for someone in the library is never a name with an empty list,
+            // even when the catalogue is slow or answers nothing for this spelling.
+            val local = runCatching {
+                com.velomusic.app.data.ArtistCatalog.fromLibrary(library.state.value, key)
+            }.getOrDefault(emptyList())
+            if (local.isNotEmpty()) {
+                _artist.value = UiState.Ready(ArtistPage(name = key, songs = local))
+            }
             val songs = async {
-                runCatching { withTimeout(9_000) { ITunes.artistSongs(key, 24) } }.getOrDefault(emptyList())
+                runCatching { withTimeout(14_000) { ITunes.artistSongs(key, 30) } }.getOrDefault(emptyList())
             }
             val albums = async {
-                runCatching { withTimeout(9_000) { ITunes.artistAlbums(key, 12) } }.getOrDefault(emptyList())
+                runCatching { withTimeout(14_000) { ITunes.artistAlbums(key, 12) } }.getOrDefault(emptyList())
             }
             val videos = async {
                 runCatching {
-                    withTimeout(8_000) {
+                    withTimeout(10_000) {
                         YouTubeSource.search(key, YouTubeSource.Filter.ALL).videos.take(12)
                     }
                 }.getOrDefault(emptyList())
@@ -855,24 +865,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     withTimeout(7_000) {
                         val channels = YouTubeSource.search(key, YouTubeSource.Filter.CHANNELS).channels
-                        val norm = key.lowercase().replace(" ", "")
+                        val norm = com.velomusic.app.net.ArtistNames.normalize(key)
                         channels.firstOrNull { c ->
-                            val n = c.name.lowercase().replace(" ", "")
-                            n == norm || n.contains(norm) || norm.contains(n)
+                            com.velomusic.app.net.ArtistNames.matches(key, c.name) ||
+                                com.velomusic.app.net.ArtistNames.normalize(c.name).contains(norm)
                         } ?: channels.maxByOrNull { it.subscribers }
                     }
                 }.getOrNull()
             }
             val channelHit = channel.await()
+            val youtube = videos.await()
+            // The video search is a second catalogue for a song list: an artist whose
+            // tracks the store does not carry still has uploads to play.
+            // Every spelling the catalogue and the channel taught this session: 아일릿 and
+            // ILLIT are one artist for the merge, not two pages.
+            channelHit?.name?.let { name ->
+                if (com.velomusic.app.net.ArtistNames.normalize(name) != com.velomusic.app.net.ArtistNames.normalize(key)) {
+                    com.velomusic.app.net.ArtistNames.learn(key, listOf(name))
+                }
+            }
+            val merged = com.velomusic.app.data.ArtistCatalog.merge(
+                library = local,
+                catalogue = songs.await(),
+                youtube = youtube,
+                artist = key,
+                limit = 40,
+                alsoKnownAs = com.velomusic.app.net.ArtistNames.aliasesOf(key)
+            )
             val page = ArtistPage(
                 name = key,
-                avatar = channelHit?.thumbnail ?: songs.await().firstOrNull()?.thumbnail,
+                avatar = channelHit?.thumbnail ?: merged.firstOrNull()?.thumbnail,
                 banner = channelHit?.thumbnail,
                 channelUrl = channelHit?.url,
                 subscribers = channelHit?.subscribers ?: -1L,
-                songs = songs.await(),
+                songs = merged,
                 albums = albums.await(),
-                videos = videos.await()
+                videos = youtube
             )
             artistCache[key] = page
             _artist.value = UiState.Ready(page)
@@ -880,6 +908,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openArtist(name: String) = loadArtist(name)
+
+    // ------------------------------------------------------------------
+    // Playlist suggestions
+    // ------------------------------------------------------------------
+
+    /**
+     * The songs that would fit a playlist, per playlist id.
+     *
+     * Kept per playlist rather than in one slot: a listener can open one playlist after
+     * another, and each page should have its own list rather than the last page's.
+     */
+    private val _playlistSuggestions = MutableStateFlow<Map<String, List<Track>>>(emptyMap())
+    val playlistSuggestions: StateFlow<Map<String, List<Track>>> = _playlistSuggestions.asStateFlow()
+    private val suggestJobs = HashMap<String, Job>()
+
+    /**
+     * Fills the bottom of a playlist page with songs that belong to it.
+     *
+     * Nothing is asked while a list already exists for this playlist unless [force] says so
+     * (a song was just added and the list should move on); the page can be reopened all day
+     * without another request per open.
+     */
+    fun loadPlaylistSuggestions(playlistId: String, seeds: List<Track>, force: Boolean = false) {
+        if (playlistId.isBlank() || seeds.isEmpty()) return
+        if (!force && _playlistSuggestions.value[playlistId].orEmpty().isNotEmpty()) return
+        if (suggestJobs[playlistId]?.isActive == true && !force) return
+        suggestJobs[playlistId] = viewModelScope.launch {
+            val rows = runCatching { PlaylistSuggester.suggest(seeds, 12) }.getOrDefault(emptyList())
+            if (rows.isNotEmpty()) {
+                _playlistSuggestions.value = _playlistSuggestions.value + (playlistId to rows)
+            }
+        }
+    }
+
+    /** After a suggestion was added, the row it came from is no longer a suggestion. */
+    fun forgetSuggestion(playlistId: String, added: Track) {
+        val rows = _playlistSuggestions.value[playlistId] ?: return
+        val left = rows.filterNot { it.id == added.id || (it.title == added.title && it.artist == added.artist) }
+        _playlistSuggestions.value = _playlistSuggestions.value + (playlistId to left)
+    }
 
     // ------------------------------------------------------------------
     // Artist news

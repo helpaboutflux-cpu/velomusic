@@ -228,6 +228,60 @@ class SettingsStore private constructor(context: Context) {
             prefs.edit().putBoolean("daily_mix", value).apply()
         }
 
+    // ---- v1.7.3 ----------------------------------------------------------
+
+    private val _playerDark = MutableStateFlow(prefs.getBoolean("player_dark", false))
+
+    /**
+     * The player alone in dark, even while the rest of the app is light.
+     *
+     * Off by default: the light player is the design's home. On means the playing screen -
+     * the cover, the lyrics and the queue, and the drag between them and the mini player -
+     * uses the dark palette, so a listener can live in the light magazine pages and still
+     * read the words against a dark stage at night.
+     */
+    val playerDark: StateFlow<Boolean> = _playerDark.asStateFlow()
+
+    fun setPlayerDark(on: Boolean) {
+        prefs.edit().putBoolean("player_dark", on).apply()
+        _playerDark.value = on
+    }
+
+    /** The Velo Connect card at the top of the home screen. */
+    var connectHomeCard: Boolean
+        get() = prefs.getBoolean("connect_home", true)
+        set(value) {
+            prefs.edit().putBoolean("connect_home", value).apply()
+        }
+
+    private val _spatial = MutableStateFlow(prefs.getBoolean("lab_spatial", false))
+    private val _mono = MutableStateFlow(prefs.getBoolean("lab_mono", false))
+    private val _surround = MutableStateFlow(prefs.getBoolean("lab_surround", false))
+
+    /** 실험실: the Android spatialiser, asked to place the sound around the head. */
+    val spatialAudio: StateFlow<Boolean> = _spatial.asStateFlow()
+
+    /** 실험실: one channel of sound in both ears. */
+    val monoAudio: StateFlow<Boolean> = _mono.asStateFlow()
+
+    /** 실험실: stereo widened into a hall (the Dolby Atmos / surround switch). */
+    val surroundAudio: StateFlow<Boolean> = _surround.asStateFlow()
+
+    fun setSpatialAudio(on: Boolean) {
+        prefs.edit().putBoolean("lab_spatial", on).apply()
+        _spatial.value = on
+    }
+
+    fun setMonoAudio(on: Boolean) {
+        prefs.edit().putBoolean("lab_mono", on).apply()
+        _mono.value = on
+    }
+
+    fun setSurroundAudio(on: Boolean) {
+        prefs.edit().putBoolean("lab_surround", on).apply()
+        _surround.value = on
+    }
+
     companion object {
         @Volatile private var instance: SettingsStore? = null
 

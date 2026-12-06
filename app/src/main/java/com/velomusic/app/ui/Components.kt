@@ -34,6 +34,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.launch
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -699,11 +703,17 @@ fun MiniPlayer(
     state: PlayerState,
     onOpen: () -> Unit,
     onPlayPause: () -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    /**
+     * The full player's own progress, shared so an upward drag on the bar grows the player
+     * under the finger instead of firing an open animation after the tap.
+     */
+    expandProgress: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
 ) {
     val track = state.current ?: return
     val position = rememberPlaybackPosition(state.playing, track.id, smooth = false)
     val duration = state.durationMs.takeIf { it > 0 } ?: track.durationSec * 1000
+    val scope = rememberCoroutineScope()
 
     Box(
         modifier = Modifier
@@ -721,6 +731,28 @@ fun MiniPlayer(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
+                .pointerInput(expandProgress, track.id) {
+                    if (expandProgress == null) return@pointerInput
+                    var dragging = false
+                    detectVerticalDragGestures(
+                        onDragStart = { dragging = true },
+                        onDragEnd = {
+                            dragging = false
+                            // A quarter of the way up is enough: the rest is the spring.
+                            if (expandProgress.value > 0.22f) onOpen()
+                            else scope.launch { expandProgress.animateTo(0f, VeloSpring) }
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            scope.launch { expandProgress.animateTo(0f, VeloSpring) }
+                        }
+                    ) { change, dy ->
+                        change.consume()
+                        val step = if (size.height > 0) dy / size.height.toFloat() else 0f
+                        val next = (expandProgress.value - step).coerceIn(0f, 1f)
+                        scope.launch { expandProgress.snapTo(next) }
+                    }
+                }
                 .pressScale(onClick = onOpen, scale = 0.985f)
         ) {
             ArtImage(track.thumbnail, Modifier.size(44.dp), corner = 10.dp)

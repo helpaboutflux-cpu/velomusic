@@ -13,6 +13,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -67,6 +68,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
@@ -158,6 +161,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     var tab by remember { mutableStateOf(Tab.Music) }
     var detail by remember { mutableStateOf<Route?>(null) }
     var playerOpen by remember { mutableStateOf(false) }
+    // How far the full player has been pulled up. Shared with the mini player so a finger
+    // dragging up on the bar grows the player itself, and a collapse lands back on the bar.
+    val playerExpand = remember { androidx.compose.animation.core.Animatable(0f) }
     var videoOpen by remember { mutableStateOf(false) }
     var actionTrack by remember { mutableStateOf<Track?>(null) }
     var createPlaylistOpen by remember { mutableStateOf(false) }
@@ -385,7 +391,22 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     // closes, so the listener returns to the page they left.
     val shellState = rememberSaveableStateHolder()
     shellState.SaveableStateProvider("shell") {
-    BoxWithConstraints(Modifier.fillMaxSize().background(Velo.Bg)) {
+    // The opening move: the page is already here, and it unfolds under the mark once per
+    // launch (see [rememberIntro]).
+    val intro = rememberIntro()
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Velo.Bg)
+            .graphicsLayer {
+                val p = intro.value
+                val grow = 0.965f + 0.035f * p
+                scaleX = grow
+                scaleY = grow
+                alpha = 0.35f + 0.65f * p
+                transformOrigin = TransformOrigin(0.5f, 0.36f)
+            }
+    ) {
         val windowWidthDp = maxWidth.value
         val tablet = MagazineSpec.isTablet(windowWidthDp)
         SideEffect { NavStackInset = if (tablet) 24.dp else 196.dp }
@@ -438,11 +459,33 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 modifier = Modifier.fillMaxSize(),
                 targetState = detail,
                 transitionSpec = {
+                    // A library card opens into its page the way the reference does: the
+                    // card's shelf stays where it is and the page grows out of the card's
+                    // place, from 90% with the card's own spring, instead of sliding in from
+                    // the side. Other pages keep the horizontal move that says "back".
+                    val morph = targetState is Route.LocalPlaylist ||
+                        targetState is Route.MusicBrowse ||
+                        targetState is Route.YtPlaylist ||
+                        targetState is Route.Playlists
                     if (targetState != null) {
-                        (slideInHorizontally(
-                            animationSpec = tween(300, easing = FastOutSlowInEasing)
-                        ) { width -> width } + fadeIn(tween(240)))
-                            .togetherWith(fadeOut(tween(170)))
+                        if (morph) {
+                            (scaleIn(
+                                initialScale = 0.90f,
+                                animationSpec = spring(dampingRatio = 0.84f, stiffness = 330f),
+                                transformOrigin = TransformOrigin(0.5f, 0.18f)
+                            ) + fadeIn(tween(190)))
+                                .togetherWith(
+                                    androidx.compose.animation.scaleOut(
+                                        targetScale = 1.02f,
+                                        animationSpec = tween(240, easing = FastOutSlowInEasing)
+                                    ) + fadeOut(tween(170))
+                                )
+                        } else {
+                            (slideInHorizontally(
+                                animationSpec = tween(300, easing = FastOutSlowInEasing)
+                            ) { width -> width } + fadeIn(tween(240)))
+                                .togetherWith(fadeOut(tween(170)))
+                        }
                     } else {
                         fadeIn(tween(240))
                             .togetherWith(
@@ -733,7 +776,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             state = state,
                             onOpen = { playerOpen = true },
                             onPlayPause = { PlaybackManager.playPause(context) },
-                            onNext = { PlaybackManager.next() }
+                            onNext = { PlaybackManager.next() },
+                            expandProgress = playerExpand
                         )
                         Spacer(Modifier.height(9.dp))
                     }
@@ -772,7 +816,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             onMoreSheet = {
                 actionContext = SheetContext.Queue
                 actionTrack = it
-            }
+            },
+            expand = playerExpand
         )
 
         AnimatedVisibility(
@@ -848,6 +893,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 onDismiss = { createPlaylistOpen = false }
             )
         }
+
+        // The curtain is drawn last so it is over every sheet and bar of the first frame;
+        // by the time it is gone the home is loaded behind it.
+        IntroCurtain(progress = intro.value)
     }
     }
 }

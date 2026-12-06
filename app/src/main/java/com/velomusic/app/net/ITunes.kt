@@ -407,22 +407,132 @@ object ITunes {
     }
 
     /** The artist's popular songs, from the catalogue's artist index. */
+    /**
+     * An artist's songs for the artist page.
+     *
+     * A name alone is not enough any more. The Korean release of an act is listed under its
+     * English name (아일릿 is `ILLIT`), a library row can carry "아일릿 (ILLIT)", and an
+     * `artistTerm` search answers nothing for a spelling the store does not use - which is
+     * how an artist page could show its name and not one song. The page is now built from
+     * three answers in order, each only when the one before it came back thin:
+     *
+     *  1. the artefact's own rows for the name we were given (artistTerm);
+     *  2. the same for the catalogue's own spelling of the artist (`musicArtist` lookup),
+     *     which links 아일릿 to ILLIT without a translation table in the app;
+     *  3. a plain song search for every spelling, kept only where the row's artist really
+     *     is one of those spellings.
+     *
+     * Korean titles are fetched afterwards and their failure is contained: an unfinished
+     * translation used to empty the whole list, because it ran inside the caller's timeout.
+     */
     suspend fun artistSongs(name: String, limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
         val q = name.trim()
         if (q.length < 2) return@withContext emptyList()
-        val term = URLEncoder.encode(q, "UTF-8")
-        for (country in storefronts(krStorefrontHasMusic)) {
-            val found = runCatching {
-                Http.get(
-                    "https://itunes.apple.com/search?term=$term&country=$country&media=music" +
-                        "&entity=song&attribute=artistTerm&limit=$limit&lang=ko_kr"
-                ).use { resp ->
-                    if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
-                }
-            }.getOrDefault(emptyList())
-            if (found.isNotEmpty()) return@withContext localize(found)
+        val cacheKey = "artist:$q:$limit"
+        cache[cacheKey]?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
+
+        val queries = ArtistNames.querySet(q)
+        var found = songsByArtistTerm(queries, limit)
+
+        // The catalogue's spelling of the artist, when our own answered little.
+        val canonical = if (found.size < 3) {
+            runCatching { artistNames(q) }.getOrDefault(emptyList())
+        } else emptyList()
+        // The catalogue's spelling is learned for this session: the library, the catalogue
+        // and the channel's videos are then one artist for every comparison in the app.
+        if (canonical.isNotEmpty()) ArtistNames.learn(q, canonical)
+        if (canonical.isNotEmpty()) {
+            found = (found + songsByArtistTerm(canonical, limit))
+                .distinctBy { ArtistNames.songKey(it.title, it.artist) }
         }
-        emptyList()
+
+        if (found.size < 3) {
+            val allQueries = (queries + canonical).distinct()
+            val broad = runCatching { broadSongs(allQueries, limit) }.getOrDefault(emptyList())
+            found = (found + broad.filter { row -> allQueries.any { ArtistNames.matches(it, row.artist) } })
+                .distinctBy { ArtistNames.songKey(it.title, it.artist) }
+        }
+
+        val rows = found.take(limit)
+        if (rows.isEmpty()) return@withContext emptyList()
+        // Localising is a bonus: the English rows stand when the Korean lookup is slow.
+        val localized = runCatching { localize(rows) }.getOrDefault(rows)
+        cache[cacheKey] = localized
+        localized
+    }
+
+    /** Rows of an `artistTerm` search, over every storefront, for every spelling. */
+    private suspend fun songsByArtistTerm(queries: List<String>, limit: Int): List<Track> = withContext(Dispatchers.IO) {
+        val out = LinkedHashMap<String, Track>()
+        for (country in storefronts(krStorefrontHasMusic)) {
+            for (query in queries) {
+                val term = URLEncoder.encode(query, "UTF-8")
+                val found = runCatching {
+                    Http.get(
+                        "https://itunes.apple.com/search?term=$term&country=$country&media=music" +
+                            "&entity=song&attribute=artistTerm&limit=$limit&lang=ko_kr"
+                    ).use { resp ->
+                        if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
+                    }
+                }.getOrDefault(emptyList())
+                found.forEach { row ->
+                    if (row.id.isNotBlank() && out.size < limit * 2) {
+                        out.putIfAbsent(ArtistNames.songKey(row.title, row.artist), row)
+                    }
+                }
+                if (out.size >= limit) break
+            }
+            if (out.size >= limit) break
+        }
+        out.values.toList()
+    }
+
+    /** A plain song search for a spelling, unfiltered; the caller keeps the right rows. */
+    private suspend fun broadSongs(queries: List<String>, limit: Int): List<Track> = withContext(Dispatchers.IO) {
+        val out = LinkedHashMap<String, Track>()
+        for (country in storefronts(krStorefrontHasMusic)) {
+            for (query in queries) {
+                val term = URLEncoder.encode(query, "UTF-8")
+                val found = runCatching {
+                    Http.get(
+                        "https://itunes.apple.com/search?term=$term&country=$country&media=music" +
+                            "&entity=song&limit=$limit&lang=ko_kr"
+                    ).use { resp ->
+                        if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
+                    }
+                }.getOrDefault(emptyList())
+                found.forEach { row -> out.putIfAbsent(ArtistNames.songKey(row.title, row.artist), row) }
+            }
+            if (out.size >= limit * 2) break
+        }
+        out.values.toList()
+    }
+
+    /** The catalogue's own name for an artist, e.g. `ILLIT` for a search of 아일릿. */
+    suspend fun artistNames(term: String, limit: Int = 6): List<String> = withContext(Dispatchers.IO) {
+        val q = term.trim()
+        if (q.length < 2) return@withContext emptyList()
+        val encoded = URLEncoder.encode(q, "UTF-8")
+        val out = LinkedHashSet<String>()
+        for (country in storefronts(krStorefrontHasMusic)) {
+            runCatching {
+                Http.get(
+                    "https://itunes.apple.com/search?term=$encoded&country=$country" +
+                        "&media=music&entity=musicArtist&limit=$limit&lang=ko_kr"
+                ).use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val root = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull()
+                        ?: return@use
+                    val arr = root.optJSONArray("results") ?: return@use
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        o.optString("artistName").trim().takeIf { it.isNotEmpty() }?.let { out.add(it) }
+                    }
+                }
+            }
+            if (out.isNotEmpty()) break
+        }
+        out.toList()
     }
 
     /** The artist's albums, as the cards the artist page shows. */
@@ -430,12 +540,16 @@ object ITunes {
         val q = name.trim()
         if (q.length < 2) return@withContext emptyList()
         val term = URLEncoder.encode(q, "UTF-8")
-        val url = "https://itunes.apple.com/search?term=$term&country=KR&media=music" +
-            "&entity=album&attribute=artistTerm&limit=$limit&lang=ko_kr"
-        val body = runCatching {
-            Http.get(url).use { resp -> if (!resp.isSuccessful) "" else resp.body?.string().orEmpty() }
-        }.getOrDefault("")
-        parseAlbums(body, name)
+        for (country in storefronts(krStorefrontHasMusic)) {
+            val url = "https://itunes.apple.com/search?term=$term&country=$country&media=music" +
+                "&entity=album&attribute=artistTerm&limit=$limit&lang=ko_kr"
+            val body = runCatching {
+                Http.get(url).use { resp -> if (!resp.isSuccessful) "" else resp.body?.string().orEmpty() }
+            }.getOrDefault("")
+            val cards = parseAlbums(body, name)
+            if (cards.isNotEmpty()) return@withContext cards
+        }
+        emptyList()
     }
 
     /** `results[]` of an album search. Pure for the tests. */

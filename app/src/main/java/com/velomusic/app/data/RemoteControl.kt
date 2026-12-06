@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -31,13 +32,21 @@ data class RemoteNow(
     val playing: Boolean = false,
     val positionMs: Long = 0L,
     val queueSize: Int = 0,
+    /** The rows after the one playing, as the device that owns the sound holds them. */
+    val queueTracks: List<RemoteQueueEntry> = emptyList(),
+    /** Which row of [queueTracks] the device is on, -1 when it does not say. */
+    val queueIndex: Int = -1,
+    val queueTitle: String = "",
     /** When this snapshot was made, in the sending device's clock. */
     val updatedAt: Long = 0L
 ) {
     val hasTrack: Boolean get() = title.isNotBlank() || trackId.isNotBlank()
 
+    /** True when the sending device shared the rows themselves, not just their number. */
+    val hasQueueList: Boolean get() = queueTracks.isNotEmpty()
+
     fun toJson(): JSONObject = JSONObject().apply {
-        put("v", 1)
+        put("v", 2)
         put("deviceId", deviceId)
         put("device", deviceName)
         put("trackId", trackId)
@@ -46,7 +55,15 @@ data class RemoteNow(
         if (thumbnail != null) put("thumbnail", thumbnail)
         put("playing", playing)
         put("pos", positionMs)
-        put("queue", queueSize)
+        // The count stays where 1.7.0 wrote it, so an older build (and the LK web pages
+        // that already read this row) keeps showing a number; the rows are the addition,
+        // under names a browser can use as they are.
+        put("queue", if (queueTracks.isNotEmpty()) queueTracks.size else queueSize)
+        put("queueIndex", queueIndex)
+        if (queueTitle.isNotBlank()) put("queueTitle", queueTitle)
+        if (queueTracks.isNotEmpty()) {
+            put("queueList", JSONArray().apply { queueTracks.forEach { put(it.toJson()) } })
+        }
         put("at", updatedAt)
     }
 
@@ -60,6 +77,12 @@ data class RemoteNow(
             if (o == null) return null
             val id = o.optString("deviceId")
             if (id.isBlank()) return null
+            val rows = ArrayList<RemoteQueueEntry>()
+            o.optJSONArray("queueList")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    RemoteQueueEntry.fromJson(arr.optJSONObject(i))?.let { rows.add(it) }
+                }
+            }
             return RemoteNow(
                 deviceId = id,
                 deviceName = o.optString("device").ifBlank { "다른 기기" },
@@ -69,8 +92,47 @@ data class RemoteNow(
                 thumbnail = o.optString("thumbnail").takeIf { it.isNotBlank() },
                 playing = o.optBoolean("playing"),
                 positionMs = o.optLong("pos"),
-                queueSize = o.optInt("queue"),
+                queueSize = o.optInt("queue").takeIf { it > 0 } ?: rows.size,
+                queueTracks = rows,
+                queueIndex = o.optInt("queueIndex", -1),
+                queueTitle = o.optString("queueTitle"),
                 updatedAt = o.optLong("at")
+            )
+        }
+    }
+}
+
+/** One row of the other device's queue, in the shape the LK web pages can read. */
+data class RemoteQueueEntry(
+    val id: String,
+    val title: String,
+    val artist: String = "",
+    val thumbnail: String? = null,
+    val durationSec: Long = 0L
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("artist", artist)
+        if (thumbnail != null) put("thumbnail", thumbnail)
+        put("dur", durationSec)
+    }
+
+    /** The row as this device would play it, when it ever needs to. */
+    fun asTrack(): Track = Track(id = id, title = title, artist = artist, thumbnail = thumbnail, durationSec = durationSec)
+
+    companion object {
+        fun fromJson(o: JSONObject?): RemoteQueueEntry? {
+            if (o == null) return null
+            val title = o.optString("title")
+            val id = o.optString("id")
+            if (title.isBlank() && id.isBlank()) return null
+            return RemoteQueueEntry(
+                id = id,
+                title = title,
+                artist = o.optString("artist"),
+                thumbnail = o.optString("thumbnail").takeIf { it.isNotBlank() },
+                durationSec = o.optLong("dur")
             )
         }
     }
@@ -79,16 +141,19 @@ data class RemoteNow(
 /** A key pressed on another device, addressed to the device that owns the sound. */
 data class RemoteCommand(
     val id: String,
-    /** toggle, play, pause, next, previous. Empty means "already handled". */
+    /** toggle, play, pause, next, previous, jump. Empty means "already handled". */
     val action: String,
     val from: String,
-    val at: Long
+    val at: Long,
+    /** For "jump": the row of the device's queue to move to; -1 otherwise. */
+    val index: Int = -1
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("action", action)
         put("from", from)
         put("at", at)
+        if (index >= 0) put("index", index)
     }
 
     companion object {
@@ -96,7 +161,13 @@ data class RemoteCommand(
             if (o == null) return null
             val id = o.optString("id")
             if (id.isBlank()) return null
-            return RemoteCommand(id, o.optString("action"), o.optString("from"), o.optLong("at"))
+            return RemoteCommand(
+                id,
+                o.optString("action"),
+                o.optString("from"),
+                o.optLong("at"),
+                o.optInt("index", -1)
+            )
         }
     }
 }
@@ -212,6 +283,27 @@ object RemoteControl {
         }
     }
 
+    /** A tap on a row of the other device's queue: that device moves there and plays. */
+    fun jump(index: Int) {
+        if (index < 0) return
+        val ctx = context ?: return
+        val target = _state.value.peer ?: return
+        _state.value = _state.value.copy(sending = "jump")
+        scope.launch {
+            runCatching {
+                val cmd = RemoteCommand(
+                    id = UUID.randomUUID().toString().take(10),
+                    action = "jump",
+                    from = deviceId(ctx),
+                    at = System.currentTimeMillis(),
+                    index = index
+                )
+                LkAuth.putRow(CMD_KEY + target.deviceId, cmd.toJson())
+            }
+            _state.value = _state.value.copy(sending = null)
+        }
+    }
+
     fun refresh(context: Context) {
         this.context = context.applicationContext
         scope.launch { runCatching { tick() } }
@@ -231,6 +323,10 @@ object RemoteControl {
             val st = PlaybackManager.state.value
             val track = st.current
             if (track != null) {
+                // The rows themselves travel with the snapshot, so the other device can
+                // show the queue and not only count it. The list is cut at
+                // [MAX_QUEUE_ROWS] so a long queue does not turn every publish into a
+                // large document on the account.
                 val now = RemoteNow(
                     deviceId = mine,
                     deviceName = deviceName(),
@@ -240,6 +336,20 @@ object RemoteControl {
                     thumbnail = track.thumbnail,
                     playing = st.playing,
                     positionMs = st.positionMs,
+                    // What the other device's card can draw: the song playing, then the
+                    // rows that come after it, in the order they will play.
+                    queueTracks = (listOf(track) + st.queue.filter { it.id != track.id }).take(MAX_QUEUE_ROWS)
+                        .map {
+                            RemoteQueueEntry(
+                                id = it.id,
+                                title = it.title,
+                                artist = it.artist,
+                                thumbnail = it.thumbnail,
+                                durationSec = it.durationSec
+                            )
+                        },
+                    queueIndex = 0,
+                    queueTitle = st.queueTitle,
                     queueSize = st.queue.size,
                     updatedAt = System.currentTimeMillis()
                 )
@@ -261,7 +371,7 @@ object RemoteControl {
             val cmd = RemoteCommand.fromJson(LkAuth.fetchRow(CMD_KEY + mine))
             if (cmd != null && shouldApply(cmd, mine, System.currentTimeMillis()) && cmd.id != lastCommandId) {
                 lastCommandId = cmd.id
-                apply(ctx, cmd.action)
+                apply(ctx, cmd.action, cmd.index)
                 // Cleared so the same press never runs twice after a restart.
                 LkAuth.putRow(CMD_KEY + mine, RemoteCommand(cmd.id, "", mine, cmd.at).toJson())
             }
@@ -271,10 +381,11 @@ object RemoteControl {
         }
     }
 
-    private fun apply(ctx: Context, action: String) {
+    private fun apply(ctx: Context, action: String, index: Int = -1) {
         when (action) {
             "next" -> PlaybackManager.next()
             "previous" -> PlaybackManager.previous()
+            "jump" -> if (index >= 0) PlaybackManager.seekTo(index)
             "play" -> {
                 val c = PlaybackManager.controller()
                 if (c != null) {
@@ -299,6 +410,9 @@ object RemoteControl {
     fun freshest(peers: List<RemoteNow>, now: Long, windowMs: Long = LIVE_WINDOW_MS): RemoteNow? =
         peers.filter { it.updatedAt > 0L && now - it.updatedAt <= windowMs }
             .maxByOrNull { it.updatedAt }
+
+    /** The longest queue the account carries; long enough for a playlist, small enough to poll. */
+    const val MAX_QUEUE_ROWS = 60
 
     /** A command is carried out once, by its addressee, inside its window. */
     fun shouldApply(

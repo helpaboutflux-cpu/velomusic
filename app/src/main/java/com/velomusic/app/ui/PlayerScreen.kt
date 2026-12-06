@@ -3,6 +3,7 @@ package com.velomusic.app.ui
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -59,6 +60,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -119,7 +121,7 @@ import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.player.PlayerState
 import com.velomusic.app.player.QueuePlan
 import com.velomusic.app.player.StreamResolver
-import com.velomusic.app.ui.theme.Velo
+import com.velomusic.app.ui.theme.VeloNumberStyle
 import kotlin.math.roundToInt
 import com.velomusic.app.util.formatTime
 import kotlinx.coroutines.delay
@@ -128,6 +130,18 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 private enum class PlayerMode { Cover, Lyrics, Queue, More, Recommended }
+
+/**
+ * The player's colours.
+ *
+ * Inside this file every `Velo` is the player's own palette, not the app's: the value comes
+ * from [LocalPlayerPalette], which the theme sets to the app's colours and the player
+ * replaces with the dark ones when "플레이어만 다크모드" is on. The compiler refuses a read
+ * outside a composable, which is exactly the rule this needs - no colour is captured in a
+ * background lambda where it could not change with the setting.
+ */
+private val Velo: PlayerPalette
+    @Composable get() = LocalPlayerPalette.current
 
 /**
  * Full-screen player.
@@ -151,23 +165,34 @@ fun PlayerOverlay(
     onToggleFavorite: (Track) -> Unit,
     onOpenArtist: (String) -> Unit = {},
     /** The one sheet behind the "..." key: everything about this song lives in it. */
-    onMoreSheet: (Track) -> Unit = onTrackMore
+    onMoreSheet: (Track) -> Unit = onTrackMore,
+    /**
+     * How far the player has been pulled up, shared with the mini player so an upward drag
+     * on the bar grows this screen under the finger instead of firing an open animation
+     * after the finger has left.
+     */
+    expand: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
 ) {
     val state by PlaybackManager.state.collectAsStateWithLifecycle()
     val track = state.current
     val context = LocalContext.current
     val library by LibraryStore.get(context).state.collectAsStateWithLifecycle()
     val palette = rememberArtworkPalette(track?.thumbnail)
+    val settings = remember { SettingsStore.get(context) }
+    val onlyPlayerDark by settings.playerDark.collectAsStateWithLifecycle()
+    // Light app, dark player: the player's own palette is swapped for this subtree only, so
+    // the home behind it during a collapse drag keeps its light page.
+    val playerOwnsDark = onlyPlayerDark && !Velo.isDark
 
-    val expand = remember { Animatable(0f) }
+    val animated = expand ?: remember { Animatable(0f) }
     LaunchedEffect(open) {
-        expand.animateTo(
+        animated.animateTo(
             targetValue = if (open) 1f else 0f,
             animationSpec = if (open) spring(dampingRatio = 0.82f, stiffness = 360f)
             else spring(dampingRatio = 0.9f, stiffness = 480f)
         )
     }
-    if (!open && expand.value <= 0.003f) return
+    if (!open && animated.value <= 0.003f) return
 
     var mode by remember { mutableStateOf(PlayerMode.Cover) }
     // The lyrics pane is the one thing that survives a track change: the listener opened
@@ -176,7 +201,7 @@ fun PlayerOverlay(
     LaunchedEffect(open) { if (open) mode = PlayerMode.Cover }
     // Back leaves a sub-pane before it leaves the player: lyrics and the queue return to
     // the cover, and only the cover closes the player.
-    BackHandler(enabled = open || expand.value > 0.01f) {
+    BackHandler(enabled = open || animated.value > 0.01f) {
         if (mode != PlayerMode.Cover) mode = PlayerMode.Cover else onClose()
     }
     var syncOpen by remember(track?.id) { mutableStateOf(false) }
@@ -194,6 +219,9 @@ fun PlayerOverlay(
     val autoOffset = lyrics?.autoOffsetMs ?: 0L
     val effective = position + autoOffset + userOffset
 
+    CompositionLocalProvider(
+        LocalPlayerPalette provides if (playerOwnsDark) PlayerPalette.dark else LocalPlayerPalette.current
+    ) {
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -203,27 +231,35 @@ fun PlayerOverlay(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {}
+            // The morph out of (and back into) the mini player: the whole page shrinks from
+            // the bottom edge, where the mini player sits, so at the end of a collapse it is
+            // a rounded bar in that spot and the home behind it is already there.
             .graphicsLayer {
-                translationY = (1f - expand.value) * size.height
-                alpha = (0.4f + 0.6f * expand.value).coerceIn(0f, 1f)
+                val compact = 1f - animated.value
+                translationY = compact * size.height * 0.58f
+                val shrink = 1f - compact * 0.10f
+                scaleX = shrink
+                scaleY = shrink
+                transformOrigin = TransformOrigin(0.5f, 1f)
+                alpha = (0.35f + 0.65f * animated.value).coerceIn(0f, 1f)
             }
-            .clip(RoundedCornerShape((30f * (1f - expand.value)).coerceAtLeast(0f).dp))
+            .clip(RoundedCornerShape((34f * (1f - animated.value)).coerceAtLeast(0f).dp))
     ) {
         val tablet = MagazineSpec.isPlayerSplit(maxWidth.value)
         val hPx = with(LocalDensity.current) { maxHeight.toPx() }
         val scope = rememberCoroutineScope()
         val dragState = rememberDraggableState { delta ->
-            val next = (expand.value - delta / hPx).coerceIn(0f, 1f)
-            scope.launch { expand.snapTo(next) }
+            val next = (animated.value - delta / hPx).coerceIn(0f, 1f)
+            scope.launch { animated.snapTo(next) }
         }
         val dragModifier = Modifier.draggable(
             state = dragState,
             orientation = Orientation.Vertical,
             onDragStopped = {
-                if (expand.value < 0.72f) {
+                if (animated.value < 0.72f) {
                     onClose()
                 } else {
-                    scope.launch { expand.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f)) }
+                    scope.launch { animated.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f)) }
                 }
             }
         )
@@ -414,6 +450,7 @@ fun PlayerOverlay(
                 }
             }
         }
+    }
     }
 }
 
@@ -653,7 +690,48 @@ private fun PlayerCoverArt(track: Track?, size: Dp, dragModifier: Modifier = Mod
             .clip(shape)
             .then(dragModifier)
     ) {
-        ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = MagazineSpec.COVER_RADIUS_DP.dp, iconSize = 52.dp)
+        // A song change is a fade, not a cut: the outgoing cover stays under the new one
+        // while the new one settles from a touch large, so the square the eye is resting on
+        // never blinks. The first cover of a session simply appears.
+        val shown = remember { mutableStateOf(track?.thumbnail) }
+        val leaving = remember { mutableStateOf<String?>(null) }
+        val fade = remember { Animatable(1f) }
+        LaunchedEffect(track?.thumbnail) {
+            if (shown.value != track?.thumbnail) {
+                leaving.value = shown.value
+                shown.value = track?.thumbnail
+                fade.snapTo(0f)
+                fade.animateTo(1f, tween(560, easing = FastOutSlowInEasing))
+                leaving.value = null
+            }
+        }
+        leaving.value?.let { old ->
+            ArtImage(
+                old,
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = 1f - fade.value
+                        scaleX = 1f - 0.03f * fade.value
+                        scaleY = 1f - 0.03f * fade.value
+                    },
+                corner = MagazineSpec.COVER_RADIUS_DP.dp,
+                iconSize = 52.dp
+            )
+        }
+        ArtImage(
+            shown.value,
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = if (leaving.value == null) 1f else 0.25f + 0.75f * fade.value
+                    val grow = 0.955f + 0.045f * fade.value
+                    scaleX = grow
+                    scaleY = grow
+                },
+            corner = MagazineSpec.COVER_RADIUS_DP.dp,
+            iconSize = 52.dp
+        )
     }
 }
 
@@ -1269,7 +1347,30 @@ private fun LyricsPane(
         var translateOn by remember(track?.id) { mutableStateOf(defaultTranslate) }
         LaunchedEffect(track?.id) { translateOn = defaultTranslate }
 
-        PlayerHandle(Modifier)
+        // Immersive words: three seconds without a touch and the seek bar, the transport and
+        // the two keys under them slide away, leaving the lyrics on the artwork. Any touch
+        // brings them back, and the next three quiet seconds take them away again. The
+        // timer is a plain counter so a touch anywhere - the words, a key, the list's own
+        // scroll - is the same event.
+        var immersed by remember(track?.id) { mutableStateOf(false) }
+        var touchTick by remember { mutableIntStateOf(0) }
+        LaunchedEffect(touchTick, immersed, syncOpen) {
+            if (immersed || syncOpen) return@LaunchedEffect
+            delay(LyricsSpec.IMMERSE_AFTER_MS)
+            immersed = true
+        }
+
+        PlayerHandle(
+            Modifier.pointerInput(Unit) {
+                // A finger anywhere on the pane resets the quiet timer; the down is not
+                // consumed, so the list still scrolls and the keys still press.
+                while (true) {
+                    awaitPointerEventScope { awaitFirstDown(requireUnconsumed = false) }
+                    touchTick++
+                    immersed = false
+                }
+            }
+        )
         // The same mini header as the queue: artwork, title, artist, one key on the right.
         PlayerMiniHeader(
             track = track,
@@ -1340,13 +1441,26 @@ private fun LyricsPane(
         }
 
         Spacer(Modifier.height(6.dp))
-        PlayerSeek(position, duration, onSeek)
-        Spacer(Modifier.height(10.dp))
-        PlayerTransport(state, track)
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-            BottomKey(VeloIcons.Lyrics, "가사", Modifier.weight(1f), active = true, onClick = {})
-            BottomKey(VeloIcons.Queue, "다음 곡", Modifier.weight(1f), onClick = onOpenQueue)
+        // The bottom controls collapse into nothing while the words are alone, and the
+        // lyrics box grows into the room they leave. animateContentSize keeps the tap that
+        // restores them from making the page jump.
+        Column(Modifier.fillMaxWidth().animateContentSize(tween(340, easing = FastOutSlowInEasing))) {
+            AnimatedVisibility(
+                visible = !immersed,
+                enter = fadeIn(tween(240)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 3 },
+                exit = fadeOut(tween(320)) + slideOutVertically(tween(380, easing = FastOutSlowInEasing)) { it / 3 }
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    PlayerSeek(position, duration, onSeek)
+                    Spacer(Modifier.height(10.dp))
+                    PlayerTransport(state, track)
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                        BottomKey(VeloIcons.Lyrics, "가사", Modifier.weight(1f), active = true, onClick = {})
+                        BottomKey(VeloIcons.Queue, "다음 곡", Modifier.weight(1f), onClick = onOpenQueue)
+                    }
+                }
+            }
         }
     }
 }
@@ -1512,6 +1626,10 @@ object LyricsSpec {
     const val SCROLL_HOLD_MS = 3_000L
     /** Words light up a touch early so the beat and the ink land together. */
     const val WORD_LEAD_MS = 120L
+    /** How far a line is parked from its resting place per line between it and the active one. */
+    const val LINE_DRIFT_DP = 3.5f
+    /** No touch on the lyrics for this long leaves only the words on screen. */
+    const val IMMERSE_AFTER_MS = 3_000L
     /**
      * The width the line is laid out in, leaving the right edge free for the emphasis.
      * 0.86 × 1.15 = 0.989 of the column, so the grown line still ends inside the screen
@@ -1538,13 +1656,22 @@ private fun LyricText(
     alpha: Float,
     onClick: () -> Unit,
     annotated: AnnotatedString? = null,
-    scale: Float = 1f
+    scale: Float = 1f,
+    /** Depth of field: the further a line is from the one playing, soft the further out. */
+    blurRadius: Float = 0f,
+    /** How far the line sits from its resting place, eased by the same spring as the scale. */
+    offsetY: Float = 0f
 ) {
     val ink = Velo.PlayerInk
     val emphasis by animateFloatAsState(
         targetValue = scale,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 300f),
         label = "lyricScale"
+    )
+    val lift by animateFloatAsState(
+        targetValue = offsetY,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
+        label = "lyricLift"
     )
     // Tap target is the whole row; only the text itself is scaled, from its left edge.
     Box(
@@ -1559,9 +1686,14 @@ private fun LyricText(
                 .graphicsLayer {
                     scaleX = emphasis
                     scaleY = emphasis
+                    translationY = lift
                     transformOrigin = TransformOrigin(0f, 0.5f)
                     clip = false
                 }
+                // A line that is almost behind the eye is smeared a little; the active line
+                // and its neighbour are sharp. The blur is a layer effect, so no text is
+                // re-measured for it.
+                .then(if (blurRadius > 0.05f) Modifier.blur(blurRadius.dp) else Modifier)
         ) {
             Text(
                 annotated ?: AnnotatedString(text),
@@ -1704,6 +1836,20 @@ private fun SyncedLyrics(
                             if (heights[index] != h) heights[index] = h
                         }
                 ) {
+                    // Depth of field, the way a camera sees a page held at an angle: the
+                    // line that is playing is the point of focus, its neighbour is nearly
+                    // sharp, and the lines further out soften. Only the far ones are
+                    // blurred at all, and only a little, so the words stay readable.
+                    val depth = when {
+                        isActive -> 0f
+                        distance == 1 -> 0.5f
+                        distance == 2 -> 1.3f
+                        else -> 2.2f
+                    }
+                    // Every line is parked a few dips from its resting place, in the
+                    // direction of the active one; when the song moves on, the column
+                    // eases up and the next line floats into the middle instead of jumping.
+                    val lift = (index - active).coerceIn(-4, 4) * LyricsSpec.LINE_DRIFT_DP
                     LyricText(
                         text = line.text,
                         translation = translations[index],
@@ -1711,9 +1857,11 @@ private fun SyncedLyrics(
                         alpha = lineAlpha,
                         onClick = { onSeek(line.startMs.coerceAtLeast(0)) },
                         annotated = if (isActive && Lrc.usesWordSweep(line)) {
-                            buildSweep(line, positionMs)
+                            buildSweep(line, positionMs, Velo.PlayerInk)
                         } else null,
-                        scale = scale
+                        scale = scale,
+                        blurRadius = depth,
+                        offsetY = lift
                     )
                 }
             }
@@ -1754,9 +1902,14 @@ fun activeLineText(lyrics: Lyrics, positionMs: Long): String? {
  * with the dim ink. A token that cannot be found (a localised or merged answer) is kept
  * apart by a single space rather than being glued to its neighbour.
  */
-internal fun buildSweep(line: LyricLine, position: Long): AnnotatedString = buildAnnotatedString {
-    val base = Velo.PlayerInk.copy(alpha = 0.30f)
-    val lit = Velo.PlayerInk
+internal fun buildSweep(
+    line: LyricLine,
+    position: Long,
+    /** The line's ink; the player passes its palette's, a test the default. */
+    ink: Color = Color.Black
+): AnnotatedString = buildAnnotatedString {
+    val base = ink.copy(alpha = 0.30f)
+    val lit = ink
     // The word lights up a touch before its own start stamp so the ink lands with the
     // beat instead of trailing it.
     val at = position + LyricsSpec.WORD_LEAD_MS

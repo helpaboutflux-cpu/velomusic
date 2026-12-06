@@ -1,6 +1,7 @@
 package com.velomusic.app.data
 
 import android.content.Context
+import com.velomusic.app.player.PlaybackManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,8 +37,25 @@ data class SyncState(
  */
 object SyncMerge {
 
-    fun toPayload(state: LibraryState, taste: TasteProfile?, device: String): JSONObject = JSONObject().apply {
-        put("v", 1)
+    fun toPayload(state: LibraryState, taste: TasteProfile?, device: String): JSONObject =
+        toPayload(state, taste, device, emptyList(), "")
+
+    /**
+     * The account's document, with the queue this device is playing.
+     *
+     * The queue is written under `queue` as the same rows [RemoteControl] publishes per
+     * device (`id`, `title`, `artist`, `thumbnail`, `dur`), so a web player reading the
+     * account document finds the order without a second interpretation, and a phone
+     * signed in on the same account can show what the other one is about to play.
+     */
+    fun toPayload(
+        state: LibraryState,
+        taste: TasteProfile?,
+        device: String,
+        queue: List<Track>,
+        queueTitle: String = ""
+    ): JSONObject = JSONObject().apply {
+        put("v", 2)
         put("savedAt", System.currentTimeMillis())
         put("device", device)
         put("favorites", JSONArray().apply { state.favorites.forEach { put(it.toJson()) } })
@@ -47,6 +65,30 @@ object SyncMerge {
         put("playlists", JSONArray().apply { state.playlists.forEach { put(it.toJson()) } })
         put("events", JSONArray().apply { state.playEvents.forEach { put(it.toJson()) } })
         if (taste != null) put("taste", taste.toJson())
+        put("queue", JSONArray().apply {
+            queue.take(RemoteControl.MAX_QUEUE_ROWS).forEach { track ->
+                put(
+                    JSONObject()
+                        .put("id", track.id)
+                        .put("title", track.title)
+                        .put("artist", track.artist)
+                        .put("dur", track.durationSec)
+                        .apply { track.thumbnail?.let { put("thumbnail", it) } }
+                )
+            }
+        })
+        if (queueTitle.isNotBlank()) put("queueTitle", queueTitle)
+        put("queueAt", System.currentTimeMillis())
+    }
+
+    /** The queue rows the account's document carries back, for a device that has none. */
+    fun queueOf(payload: JSONObject?): List<RemoteQueueEntry> {
+        val arr = payload?.optJSONArray("queue") ?: return emptyList()
+        val out = ArrayList<RemoteQueueEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            RemoteQueueEntry.fromJson(arr.optJSONObject(i))?.let { out.add(it) }
+        }
+        return out
     }
 
     fun remoteEvents(payload: JSONObject?): Int =
@@ -339,7 +381,16 @@ object VeloSync {
         }
         TasteCenter.refresh(merged.playEvents)
         TasteCenter.mergeRemote(remoteTaste)
-        val payload = SyncMerge.toPayload(merged, TasteCenter.profile.value, deviceName)
+        // The queue goes along with the library: it is what the web player and any other
+        // signed-in device reads to draw what this one is playing next.
+        val playing = PlaybackManager.state.value
+        val payload = SyncMerge.toPayload(
+            merged,
+            TasteCenter.profile.value,
+            deviceName,
+            playing.queue,
+            playing.queueTitle
+        )
         LkAuth.putState(payload)
         return merged.playEvents.size
     }
