@@ -72,7 +72,7 @@ svg{display:block}
 }
 .rail::-webkit-scrollbar{display:none}
 .rail .brand{display:flex;align-items:center;gap:11px;padding:2px 12px 26px;color:var(--ink)}
-.rail .brand .brand-icon{width:36px;height:36px;border-radius:11px;flex:none;display:block;box-shadow:0 1px 2px rgba(17,17,23,.10)}
+.rail .brand .brand-icon{width:40px;height:40px;border-radius:12px;flex:none;display:block;box-shadow:0 1px 2px rgba(17,17,23,.10)}
 html[data-theme="dark"] .rail .brand .brand-icon{box-shadow:0 1px 2px rgba(0,0,0,.6)}
 .rail .brand b{font-size:30px;font-weight:900;letter-spacing:-.07em;line-height:1}
 .rail .brand span{font-size:22px;font-weight:750;letter-spacing:-.045em}

@@ -40,7 +40,7 @@
       return `<span class="thumb">${imgs.map((t) => `<img src="${U.attr(t.thumbnail)}" alt="">`).join('')}</span>`;
     };
     rail.innerHTML = `
-      <a class="brand" href="#/home"><img class="brand-icon" src="assets/app-icon.svg" alt="" width="36" height="36"><span>VeloMusic</span></a>
+      <a class="brand" href="#/home"><img class="brand-icon" src="assets/app-icon.svg" alt="" width="40" height="40"><span>VeloMusic</span></a>
       <nav>${TABS.map(([k, l, ic]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${window.Icon(ic)}${l}</a>`).join('')}</nav>
       <div class="rail-sec">내 플레이리스트</div>
       <div class="rail-list">
