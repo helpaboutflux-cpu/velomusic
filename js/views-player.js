@@ -126,16 +126,20 @@
   function setupLyricSeek(el) {
     const box = el.querySelector('#lyrics');
     if (!box) return;
-    const pick = (node) => {
+    let down = null;
+    box.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+    const pick = (node, e) => {
       const line = node && node.closest ? node.closest('.lyr-line') : null;
       if (!line || !box.contains(line)) return;
+      // A scroll that ends over a line is not a tap: only a still finger seeks.
+      if (down && e && (Math.abs(e.clientX - down.x) > 9 || Math.abs(e.clientY - down.y) > 9)) return;
       const i = Number(line.dataset.i);
       if (!Number.isFinite(i)) return;
       Views.seekToLine(el, i);
     };
-    box.addEventListener('click', (e) => pick(e.target));
+    box.addEventListener('click', (e) => pick(e.target, e));
     box.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(e.target); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(e.target, null); }
     });
   }
 
