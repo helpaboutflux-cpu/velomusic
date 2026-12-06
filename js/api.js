@@ -20,6 +20,19 @@
 
   const big = (u) => (u || '').replace(/\/\d+x\d+(bb)?\.(jpg|png)/, '/600x600bb.$2').replace('/100x100bb', '/600x600bb');
 
+  // One retry for a source that drops a request now and then: the storefront answers
+  // 403 when it is busy and the next call a moment later is fine. Without this the
+  // same search left an artist page or a song match empty until a reload.
+  const jRetry = async (url, opts, ms, tries) => {
+    const n = tries || 2;
+    let last = null;
+    for (let i = 0; i < n; i++) {
+      try { return await j(url, opts, ms); }
+      catch (e) { last = e; if (i + 1 < n) await U.wait(220 + i * 260); }
+    }
+    throw last || new Error('요청 실패');
+  };
+
   // iTunes hands out 60/100px artwork for a song, but the same image exists at the
   // same path in any size: asking for the big one is free and keeps a 340px Moment
   // card (2x on a phone) from being a blur. YouTube thumbnails get their largest
@@ -42,17 +55,33 @@
   };
 
   // ================= iTunes =================
+  const itCache = new Map();
+  const itKey = (term, o) => term + '|' + o.country + '|' + o.media + '|' + o.entity + '|' + o.limit;
+  const itGet = (k) => { const v = itCache.get(k); return v && Date.now() - v.at < 10 * 60e3 ? v.list : null; };
+  const itPut = (k, list) => { itCache.set(k, { at: Date.now(), list }); if (itCache.size > 120) itCache.delete(itCache.keys().next().value); };
+
   API.itunes = {
     async search(term, opts) {
       const o = Object.assign({ country: 'KR', media: 'music', entity: 'song', limit: 25, lang: 'ko_kr' }, opts || {});
+      const key = itKey(term, o);
+      const hit = itGet(key);
+      if (hit) return hit;
       const stores = o.country === 'KR' ? ['KR', 'JP', 'US'] : [o.country];
       for (const country of stores) {
-        try {
-          const data = await j('https://itunes.apple.com/search?' + U.qs({ term, country, media: o.media, entity: o.entity, limit: o.limit, lang: o.lang }));
-          const list = (data.results || []).map(API.itunes.toTrack).filter((t) => t && t.title);
-          if (list.length) return list;
-        } catch (e) { /* next storefront */ }
+        // The `lang` parameter is a hint the store sometimes refuses; the same search
+        // without it is asked before moving to the next storefront.
+        for (const withLang of [true, false]) {
+          try {
+            const params = { term, country, media: o.media, entity: o.entity, limit: o.limit };
+            if (withLang) params.lang = o.lang;
+            const data = await jRetry('https://itunes.apple.com/search?' + U.qs(params), null, 12000, 2);
+            const list = (data.results || []).map(API.itunes.toTrack).filter((t) => t && t.title);
+            if (list.length) { itPut(key, list); return list; }
+            break;                                  // a real empty answer, not a failure
+          } catch (e) { /* next spelling / storefront */ }
+        }
       }
+      itPut(key, []);
       return [];
     },
     toTrack(r) {
@@ -98,18 +127,18 @@
       }).filter((t) => t.title);
     },
     async lookup(collectionId, entity) {
-      const data = await j('https://itunes.apple.com/lookup?' + U.qs({ id: collectionId, entity: entity || 'song', country: 'KR', limit: 200 }));
+      const data = await jRetry('https://itunes.apple.com/lookup?' + U.qs({ id: collectionId, entity: entity || 'song', country: 'KR', limit: 200 }), null, 15000, 2);
       return (data.results || []).map(API.itunes.toTrack).filter(Boolean);
     },
     async artist(term) {
       const o = Object.assign({ country: 'KR', media: 'music', entity: 'musicArtist', limit: 12, lang: 'ko_kr' }, term || {});
-      const data = await j('https://itunes.apple.com/search?' + U.qs({ term: o.term, country: o.country, media: o.media, entity: 'musicArtist', limit: o.limit }));
+      const data = await jRetry('https://itunes.apple.com/search?' + U.qs({ term: o.term, country: o.country, media: o.media, entity: 'musicArtist', limit: o.limit }), null, 12000, 2);
       return (data.results || []).map((r) => ({ id: r.artistId, name: r.artistName, genre: r.primaryGenreName, url: r.artistLinkUrl }));
     },
     /** Every song of one artist id: the discography, not a term match. */
     async byArtist(artistId, limit) {
       if (!artistId) return [];
-      const data = await j('https://itunes.apple.com/lookup?' + U.qs({ id: artistId, entity: 'song', country: 'KR', limit: limit || 200 }), null, 15000);
+      const data = await jRetry('https://itunes.apple.com/lookup?' + U.qs({ id: artistId, entity: 'song', country: 'KR', limit: limit || 200 }), null, 15000, 2);
       return (data.results || []).map(API.itunes.toTrack).filter((t) => t && t.title);
     },
   };
@@ -250,35 +279,45 @@
     return artistMerge(out, [], limit, names);
   }
 
-  /** A take that is not the song itself: a backing track, a sped-up edit, a cover. */
+  /** A take that is not the song itself: a backing track, an edit, a video, a cover. */
   const ARTIST_JUNK = /(^|[\s([\-])(inst\.?|instrumental|sped up|speed up|nightcore|slowed|reverb|karaoke|노래방|반주|\bmr\b)(?=[\s)\]\-]|$)/i;
+  // An artist page is the discography, not a video feed: teasers, MVs, fancams, live
+  // stages, interviews and covers are someone else's upload or not the song at all.
+  const ARTIST_VIDEO = /(\bmv\b|m\/v|music video|뮤직비디오|teaser|티저|\blive\b|라이브|fancam|직캠|fan ?cam|behind|비하인드|interview|인터뷰|reaction|리액션|dance practice|안무|performance|무대|쇼츠|shorts|challenge|챌린지|커버|\bcover\b)/i;
+
+  /** The artist's own shelf: an art-track (`- Topic`) or an official artist channel. */
+  const officialShelf = (channel) => {
+    const c = String(channel || '');
+    return /-\s*topic\s*$/i.test(c.trim()) || /vevo/i.test(c) || /official/i.test(c) || /[\[【(]\s*official/i.test(c);
+  };
 
   async function artistFromYouTube(names, display, limit) {
     const own = [], other = [];
-    const add = (list, strict) => (list || []).forEach((v) => {
+    const add = (list) => (list || []).forEach((v) => {
       const id = v && (v.videoId || v.id);
       if (!id) return;
       const dur = Number(v.duration) || 0;
-      if (dur > 900) return;                                  // a playlist, not a song
+      if (dur > 720) return;                                   // a playlist or a full album
       const channel = v.artist || '';
       const raw = String(v.title || '');
       const ownChannel = artistMatches(channel, names);
-      if (strict && !(ownChannel || names.some((n) => artNorm(raw).includes(artNorm(n))))) return;
+      // Only the artist's own/official shelf. A cover channel, a lyric re-upload or a
+      // random video is not part of the discography, even when its title names the song.
+      if (!ownChannel && !officialShelf(channel)) return;
       const title = cleanArtistTitle(raw, names);
-      if (!title || ARTIST_JUNK.test(title)) return;
+      if (!title || ARTIST_JUNK.test(title) || ARTIST_VIDEO.test(title)) return;
       const row = {
         id, videoId: id, title, artist: display, thumbnail: v.thumbnail || API.thumbHQ(id),
         duration: dur, kind: 'MUSIC', album: null, match: `${title} ${display}`.trim(), preview: null,
       };
-      // the artist's own channel first; a cover channel's clip stays, but behind
       (ownChannel ? own : other).push(row);
     });
     for (const term of names) {
       if (own.length + other.length >= limit) break;
       // art tracks: the cleanest song shelf YouTube has (title = the song alone)
-      try { add(await API.ytSearch(term + ' topic', 'music_songs'), true); } catch {}
-      if (own.length < 6) { try { add(await API.ytSearch(term + ' songs', 'music_songs'), true); } catch {} }
-      if (own.length < 4) { try { add(await API.ytSearch(term, 'music_songs'), true); } catch {} }
+      try { add(await API.ytSearch(term + ' topic', 'music_songs')); } catch {}
+      if (own.length < 8) { try { add(await API.ytSearch(term + ' songs', 'music_songs')); } catch {} }
+      if (own.length < 5) { try { add(await API.ytSearch(term, 'music_songs')); } catch {} }
     }
     return artistMerge(own, other, limit, names);
   }
@@ -344,112 +383,233 @@
   };
 
   // ================= Lyrics =================
-  const lrcTime = (s) => {
-    const m = /^\[(\d+):(\d+(?:[.:]\d+)?)\]/.exec(s);
-    if (!m) return null;
-    return parseInt(m[1], 10) * 60 + parseFloat(m[2].replace(':', '.'));
+  // The Android app's order, in the browser. Every provider is asked at once; the first
+  // real answer is drawn, and a word-timed answer replaces it a moment later. The same
+  // sources, in the same order the app ranks them:
+  //
+  //   KuGou       KRC  — a timestamp per syllable (decoded by the proxy Worker)
+  //   Apple Music TTML — syllable timing, only for songs the public cache already has
+  //   NetEase     yrc  — word timing where the song has one, otherwise its LRC
+  //   LRCLIB      LRC  — line timing, written for the recording itself
+  //   lyrics.ovh       — plain words
+  //
+  // A Korean release is often stored under its English name (아일릿 "체포하겠어" is
+  // `ILLIT - NOT CUTE ANYMORE`). Those names are asked too — from a bracketed second
+  // title and from the US storefront's spelling of the same recording — instead of
+  // giving up on the first spelling that finds nothing.
+
+  const lyHangul = (s) => /[가-힣]/.test(String(s || ''));
+  API.lyHangul = lyHangul;
+
+  const normLoose = (s) => String(s == null ? '' : s).normalize('NFKC').toLowerCase().replace(/[^0-9a-z가-힣]+/g, '');
+  const BRACKETS = /[（(\[【][^)）\]】]*[)）\]】]/g;
+  const LY_NOISE = /(official|video|\bmv\b|m\/v|lyric|lyrics|가사|audio|뮤직비디오|performance|live|fancam|fan cam|color coded|한글|자막|korean|japanese|english|\bver\.?\b|version|cover|커버|remaster|inst\.?|instrumental|teaser|쇼츠|shorts|1시간|hour|loop)/i;
+
+  // A lyric file often opens with the credits, which are not sung: no time is spent
+  // translating them, and a tap on them would seek nowhere useful.
+  const LY_CREDIT = /^(作词|作曲|编曲|词|曲|producer|produced|composer|composed|arranger|arranged|lyrics?|lyricist|mix(ed)?|master(ed)?|recorded)(?:\s*(?:by)?\s*[:：])/i;
+  const dropCredits = (lines) => lines.filter((l) => !LY_CREDIT.test(String((l && l.text) || '').trim()));
+
+  /** The title with version notes cut out but a second name kept: "내꺼 (Sunset Glow)". */
+  API.cleanTitle = (raw) => String(raw || '')
+    .replace(BRACKETS, (m) => (LY_NOISE.test(m) ? ' ' : ' ' + m + ' '))
+    .replace(/\s+/g, ' ').trim()
+    .replace(/^[\s\-|·–—]+|[\s\-|·–—]+$/g, '');
+
+  /** The song's own name: every bracket gone. */
+  API.bareTitle = (raw) => String(raw || '')
+    .replace(BRACKETS, ' ')
+    .replace(/\s+/g, ' ').trim()
+    .replace(/^[\s\-|·––—]+|[\s\-|·––—]+$/g, '');
+
+  /** Title/artist pairs to ask the lyric databases, most faithful first. */
+  API.lyricCandidates = (track) => {
+    const out = [], seen = new Set();
+    const add = (title, artist) => {
+      const t = String(title || '').trim();
+      if (t.length < 2) return;
+      const a = String(artist || '').trim();
+      const k = normLoose(t) + '|' + normLoose(a);
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push({ title: t, artist: a });
+    };
+    const raw = String(track.title || '');
+    const artist = String(track.artist || '').replace(/\s*-\s*topic$/i, '').replace(/VEVO/gi, '').trim();
+    add(API.cleanTitle(raw), artist);
+    add(API.bareTitle(raw), artist);
+    for (const d of [' - ', ' – ', ' — ', ' | ']) {
+      const i = raw.indexOf(d);
+      if (i <= 0) continue;
+      const left = raw.slice(0, i).trim();
+      const right = raw.slice(i + d.length).trim();
+      [API.cleanTitle(right), API.bareTitle(right)].filter(Boolean).forEach((t) => { add(t, left); add(t, artist); add(t, ''); });
+      add(API.cleanTitle(left), artist);
+    }
+    (raw.match(BRACKETS) || []).forEach((b) => {
+      const inner = b.slice(1, -1).trim();
+      if (inner.length < 2 || LY_NOISE.test(inner) || /^feat\b/i.test(inner)) return;
+      add(inner, artist);
+      add(API.cleanTitle(inner), artist);
+    });
+    add(raw, artist);
+    return out.slice(0, 8);
+  };
+
+  // ---------- parsers ----------
+  /** `mm:ss`, `mm:ss.x`, `.xx`, `.xxx` — as seconds. */
+  const clockSec = (m, s, frac) => {
+    const f = !frac ? 0 : frac.length === 1 ? Number(frac) / 10 : frac.length === 2 ? Number(frac) / 100 : Number(frac.slice(0, 3)) / 1000;
+    return Number(m) * 60 + Number(s) + f;
   };
 
   API.parseLrc = (text) => {
-    if (!text) return [];
+    const rawText = String(text || '').replace(/\r\n?/g, '\n');
+    const off = /\[offset:\s*([+-]?\d+)\s*\]/i.exec(rawText);
+    const shift = off ? Number(off[1]) / 1000 : 0;
     const out = [];
-    String(text).split(/\r?\n/).forEach((raw) => {
-      const stamps = raw.match(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g);
-      if (!stamps) return;
-      const textPart = raw.replace(/\[[^\]]*\]/g, '').trim();
-      if (!textPart) return;
-      stamps.forEach((st) => {
-        const m = /\[(\d+):(\d+(?:[.:]\d+)?)\]/.exec(st);
-        const t = parseInt(m[1], 10) * 60 + parseFloat(m[2].replace(':', '.'));
-        out.push({ t, text: textPart, words: API.parseInlineWords(textPart) });
+    rawText.split('\n').forEach((line) => {
+      const stamps = [...line.matchAll(/\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g)];
+      if (!stamps.length) return;
+      const tail = stamps[stamps.length - 1];
+      const body = line.slice(tail.index + tail[0].length).trim();
+      if (!body || /^\[[a-z]+:.*\]$/i.test(body)) return;
+      const words = API.parseInlineWords(body);
+      const plain = words ? words.map((w) => w.w).join('').trim() : body;
+      stamps.forEach((m) => {
+        out.push({ t: clockSec(m[1], m[2], m[3]) + shift, text: plain, words });
       });
     });
-    return out.sort((a, b) => a.t - b.t);
+    return dropCredits(out.sort((a, b) => a.t - b.t));
   };
-
-  // enhanced LRC / krc style <mm:ss.xx>word
+  /** Enhanced LRC's `<mm:ss.xx>word` — absolute word times inside one line. */
   API.parseInlineWords = (line) => {
-    const re = /<(\d+):(\d+(?:\.\d+)?)>([^<]*)/g;
-    const words = []; let m;
+    const re = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>([^<]*)/g;
+    const words = [];
+    let m;
     while ((m = re.exec(line))) {
-      const t = parseInt(m[1], 10) * 60 + parseFloat(m[2]);
-      const w = m[3];
+      const t = clockSec(m[1], m[2], m[3]);
+      const w = m[4];
       if (w) words.push({ t, w });
     }
-    return words.length > 1 ? words : null;
+    return words.length >= 2 ? words : null;
   };
 
-  // NetEase YRC: "[lineStart,dur](wordStart,dur,0)단어(…)" — real word timestamps
+  /**
+   * KuGou `krc` (the proxy Worker inflates it): `[start,duration]<offset,duration,0>word…`
+   * per line, offsets relative to the line. A syllable-level file splits one word into
+   * several tokens, so the line's own text is read back from the tags removed, never by
+   * joining tokens with spaces.
+   */
+  API.parseKrc = (text) => {
+    const out = [];
+    for (const rawLine of String(text || '').split(/\r?\n/)) {
+      const line = rawLine.replace(/^\uFEFF/, '').trim();
+      const head = /^\[(\d+),(\d+)\](.*)$/.exec(line);
+      if (!head) continue;
+      const start = Number(head[1]) / 1000;
+      const span = Number(head[2]) / 1000;
+      const body = head[3];
+      if (/^\[(ti|ar|al|by|id|language):/.test(body)) continue;
+      const words = [];
+      const re = /<(\d+),(\d+),\d+>([^<]*)/g;
+      let m;
+      while ((m = re.exec(body))) {
+        const t = (Number(head[1]) + Number(m[1])) / 1000;
+        if (m[3]) words.push({ t, w: m[3] });
+      }
+      const plain = body.replace(/<\d+,\d+,\d+>/g, '').replace(/[ \t]+/g, ' ').trim();
+      const textLine = plain || words.map((w) => w.w).join('').trim();
+      if (!textLine && !words.length) continue;
+      out.push({
+        t: start,
+        end: start + Math.max(span, 0.2),
+        text: textLine,
+        words: words.length >= 2 ? words : null,
+      });
+    }
+    return dropCredits(out.sort((a, b) => a.t - b.t));
+  };
+
+  /** NetEase YRC: `[lineStart,span](wordStart,span,0)word…`, all in milliseconds. */
   API.parseYrc = (text) => {
     const out = [];
-    String(text || '').split(/\r?\n/).forEach((raw) => {
-      const line = raw.trim();
+    for (const rawLine of String(text || '').split(/\r?\n/)) {
+      const line = rawLine.trim();
       const head = /^\[(\d+),(\d+)\](.*)$/.exec(line);
-      if (!head) return;
+      if (!head) continue;
       const start = Number(head[1]) / 1000;
+      const span = Number(head[2]) / 1000;
       const body = head[3];
       const words = [];
       const re = /\((\d+),(\d+),\d+\)([^()]*)/g;
       let m;
       while ((m = re.exec(body))) {
         const t = Number(m[1]) / 1000;
-        const w = m[3];
-        if (w) words.push({ t, w });
+        if (m[3]) words.push({ t, w: m[3] });
       }
-      const text = (words.length ? words.map((x) => x.w).join('') : body).trim();
-      if (!text) return;
-      out.push({ t: start, text, words: words.length > 1 ? words : null });
-    });
-    return out.sort((a, b) => a.t - b.t);
+      const plain = body.replace(/\(\d+,\d+,\d+\)/g, '').trim();
+      const textLine = (words.length >= 2 ? words.map((w) => w.w).join('') : plain).trim();
+      if (!textLine) continue;
+      out.push({ t: start, end: start + Math.max(span, 0.2), text: textLine, words: words.length >= 2 ? words : null });
+    }
+    return dropCredits(out.sort((a, b) => a.t - b.t));
   };
 
-  API.lyrics = {
-    async lrclibSearch(q, limit) {
-      const data = await j('https://lrclib.net/api/search?' + U.qs({ q, limit: limit || 8 }), null, 12000);
-      return Array.isArray(data) ? data : [];
-    },
-    async lrclibGet(title, artist, album, duration) {
-      const url = 'https://lrclib.net/api/get?' + U.qs({ track_name: title, artist_name: artist, album_name: album || undefined, duration: duration ? Math.round(duration) : undefined });
-      try { return await j(url, null, 12000); } catch { return null; }
-    },
-    async ovh(title, artist) {
-      const data = await j(`https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`, null, 12000);
-      return data && data.lyrics ? data.lyrics : null;
-    },
-    async netease(q, track) {
-      const out = await API.proxyJson(API.proxyBase + '/lyrics/netease?' + U.qs({ q }));
-      const song = out && out.data;
-      const raw = song && song.lrc;
-      if (!raw) return null;
-      const lines = API.parseLrc(raw);
-      return lines.length ? { lines, source: 'NetEase' } : null;
-    },
-    async kugou(q) {
-      const out = await API.proxy('https://mobileservice.kugou.com/api/v3/search/song?' + U.qs({ format: 'json', keyword: q, page: 1, pagesize: 3 }), 'json');
-      const info = out && out.data && out.data.info && out.data.info[0];
-      if (!info) return null;
-      return null; // krc needs binary decode; handled as unavailable rather than shown wrong
-    },
-    // Word-by-word lyrics: the Worker resolves the NetEase song id, then its own
-    // allow-listed relay fetches the same lyric endpoint with yv=-1, which carries
-    // the yrc block (word timestamps) when the song has one.
-    async neteaseWord(q) {
-      try {
-        const base = await API.proxyJson(API.proxyBase + '/lyrics/netease?' + U.qs({ q }));
-        const id = base && base.data && base.data.id;
-        if (!id) return null;
-        const target = `https://music.163.com/api/song/lyric?id=${id}&lv=-1&kv=-1&tv=-1&yv=-1`;
-        const d = await API.proxyJson(API.proxyBase + '/proxy?' + U.qs({ url: target }));
-        const yrc = d && d.yrc && d.yrc.lyric;
-        if (!yrc) return null;
-        const lines = API.parseYrc(yrc);
-        if (!lines.some((l) => l.words)) return null;
-        return { lines, source: 'NetEase', words: true };
-      } catch { return null; }
-    },
+  /** Apple Music TTML: `<p begin=…>` lines with timed `<span>` syllables. */
+  API.parseTtml = (xml) => {
+    const unesc = (s) => String(s || '')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      .replace(/&apos;|&#39;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+    const attrs = (raw) => {
+      const o = {};
+      const re = /([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*"([^"]*)"/g;
+      let m;
+      while ((m = re.exec(raw))) o[m[1].includes(':') ? m[1].split(':').pop().toLowerCase() : m[1].toLowerCase()] = m[2];
+      return o;
+    };
+    const time = (v) => {
+      const s = String(v || '').trim();
+      if (!s) return null;
+      if (!s.includes(':')) return Number(s) || null;
+      let sec = 0;
+      for (const p of s.split(':')) sec = sec * 60 + (Number(p) || 0);
+      return sec;
+    };
+    const out = [];
+    const pRe = /<p\b([^>]*)>([\s\S]*?)<\/p>/gi;
+    let pm;
+    while ((pm = pRe.exec(String(xml || '')))) {
+      const a = attrs(pm[1]);
+      const start = time(a.begin) != null ? time(a.begin) : time(a.start);
+      if (start == null) continue;
+      const inner = pm[2];
+      const words = [];
+      const sRe = /<span\b([^>]*)>([\s\S]*?)<\/span>/gi;
+      let sm;
+      while ((sm = sRe.exec(inner))) {
+        const sa = attrs(sm[1]);
+        const ws = time(sa.begin) != null ? time(sa.begin) : time(sa.start);
+        if (ws == null) continue;
+        const text = unesc(sm[2].replace(/<[^>]+>/g, '')).trim();
+        if (text) words.push({ t: ws, w: text });
+      }
+      const textLine = unesc(inner.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+      if (!textLine) continue;
+      const end = time(a.end);
+      out.push({
+        t: start,
+        end: end != null ? end : start + 3,
+        text: textLine,
+        words: words.length >= 2 ? words : null,
+      });
+    }
+    return dropCredits(out.sort((a, b) => a.t - b.t));
   };
 
-  // A tiny proxy chain for the sources that send no CORS header. If none answers, the source is skipped.
+  // ---------- providers ----------
+  // A tiny proxy chain for the sources that send no CORS header. If none answers, the
+  // source is skipped — the Worker is the primary route.
   const PROXIES = [
     (u) => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u),
     (u) => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u),
@@ -472,63 +632,359 @@
     try { return await j(url, null, ms || 12000); } catch { return null; }
   };
 
-  /** Pick the best lyric set for a track. Fast synced sources first, then a short race for the rest. */
-  const lyricCache = new Map();
-  const cap = (p, ms, fallback) => Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]);
-  API.findLyrics = async (track, opts) => {
-    const force = opts && opts.force;
-    const key = `${track.title}|${track.artist}|${track.duration || ''}`;
-    if (!force && lyricCache.has(key)) return lyricCache.get(key);
-    const title = track.title.replace(/\s*\(.*?(feat|with|ft)\..*?\)/i, '').trim();
-    const artist = (track.artist || '').split(/,|&|feat\./i)[0].trim();
-    const dur = track.duration || 0;
+  const LY_TIMEOUT = 11000;
+  const workerLyric = (path, params) => API.proxyJson(API.proxyBase + path + '?' + U.qs(params), LY_TIMEOUT);
 
-    const shape = (r, source) => {
-      if (!r) return null;
-      if (r.syncedLyrics) return { source, synced: true, lines: API.parseLrc(r.syncedLyrics) };
-      if (r.plainLyrics) return { source, synced: false, lines: String(r.plainLyrics).split(/\r?\n/).filter(Boolean).map((text) => ({ t: null, text })) };
-      return null;
+  /** LRCLIB: the exact record first, then a search that tolerates a written-out name. */
+  async function lrclibOffer(track, cands) {
+    const dur = Number(track.duration) || 0;
+    for (const c of cands.slice(0, 2)) {
+      for (const withDur of dur ? [dur, 0] : [0]) {
+        try {
+          const r = await j('https://lrclib.net/api/get?' + U.qs({
+            track_name: c.title, artist_name: c.artist || undefined,
+            duration: withDur ? Math.round(withDur) : undefined,
+          }), null, 9000);
+          const d = fromLrclib(r, dur);
+          if (d) return d;
+        } catch { /* next */ }
+      }
+    }
+    for (const c of cands.slice(0, 3)) {
+      try {
+        const list = await j('https://lrclib.net/api/search?' + U.qs({ q: [c.title, c.artist].filter(Boolean).join(' '), limit: 10 }), null, 9000);
+        const pick = (Array.isArray(list) ? list : []).map((r) => ({ r, sc: lrclibScore(r, c.title, c.artist, dur) }))
+          .filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc)[0];
+        const d = pick ? fromLrclib(pick.r, dur) : null;
+        if (d) return d;
+      } catch { /* next */ }
+    }
+    return null;
+  }
+
+  function lrclibScore(r, title, artist, dur) {
+    if (!r || r.instrumental) return 0;
+    if (!r.syncedLyrics && !r.plainLyrics) return 0;
+    const a = normLoose(r.trackName), b = normLoose(title);
+    let sc = 0;
+    if (a && b) {
+      if (a === b) sc += 10;
+      else if (a.includes(b) || b.includes(a)) sc += 6;
+    }
+    if (artist && r.artistName) {
+      const x = normLoose(artist), y = normLoose(r.artistName);
+      if (x && y && (x.includes(y) || y.includes(x))) sc += 3;
+    }
+    const d = Number(r.duration) || 0;
+    if (dur && d) {
+      const gap = Math.abs(d - dur);
+      sc += gap <= 3 ? 6 : gap <= 10 ? 3 : gap <= 35 ? 0 : -8;
+    }
+    return sc;
+  }
+
+  function fromLrclib(r, dur) {
+    if (!r) return null;
+    const sourceDur = Number(r.duration) || 0;
+    const drift = dur > 0 && sourceDur > 0 ? Math.abs(sourceDur - dur) : 0;
+    if (r.syncedLyrics) {
+      const lines = API.parseLrc(r.syncedLyrics);
+      if (lines.length >= 2) {
+        // A file written for another edit (an intro, a radio cut) reads late; keep the
+        // words but drop its timing instead of showing the wrong one.
+        if (drift > 35) return { source: 'LRCLIB', lines: lines.map((l) => ({ t: null, text: l.text })), synced: false, durationMs: sourceDur * 1000 };
+        return { source: 'LRCLIB', lines, synced: true, durationMs: sourceDur * 1000 };
+      }
+    }
+    if (r.plainLyrics) {
+      const lines = String(r.plainLyrics).split(/\r?\n/).map((x) => x.trim()).filter(Boolean).map((text) => ({ t: null, text }));
+      if (lines.length >= 2) return { source: 'LRCLIB', lines, synced: false, durationMs: sourceDur * 1000 };
+    }
+    return null;
+  }
+
+  /** NetEase: exact song (title + length), then lrc / yrc / translation. */
+  async function neteaseOffer(cands, dur) {
+    for (const c of cands.slice(0, 2)) {
+      const out = await workerLyric('/lyrics/netease', {
+        title: c.title, artist: c.artist, duration: dur || '', q: [c.title, c.artist].filter(Boolean).join(' '),
+      });
+      const d = out && out.data;
+      if (!d) continue;
+      // An older Worker answers with the LRC only. Its `/proxy` allow-list reaches the
+      // same endpoint with `yv=-1`, which is where the word timing lives.
+      if (!d.yrc && d.id) {
+        try {
+          const raw = await API.proxyJson(API.proxyBase + '/proxy?' + U.qs({
+            url: `https://music.163.com/api/song/lyric?id=${d.id}&lv=-1&kv=-1&tv=-1&yv=-1`,
+          }), 10000);
+          if (raw && raw.yrc && raw.yrc.lyric) d.yrc = raw.yrc.lyric;
+        } catch { /* no word timing */ }
+      }
+      const words = API.parseYrc(d.yrc || '');
+      if (words.filter((l) => l.words && l.words.length >= 2).length >= 3) {
+        return { source: 'Netease', lines: words, synced: true, wordSynced: true, durationMs: Number(d.duration) || 0 };
+      }
+      const lines = API.parseLrc(d.lrc || '');
+      if (lines.length >= 2) return { source: 'Netease', lines, synced: true, durationMs: Number(d.duration) || 0 };
+      const plain = API.parseLrc(d.klyric || '');
+      if (plain.length >= 2) return { source: 'Netease', lines: plain.map((l) => ({ t: null, text: l.text })), synced: false, durationMs: Number(d.duration) || 0 };
+    }
+    return null;
+  }
+
+  /** KuGou: the KRC file (syllable timing) and its LRC as the line-level fallback. */
+  async function kugouOffer(cands, dur) {
+    for (const c of cands.slice(0, 2)) {
+      const out = await workerLyric('/lyrics/kugou', {
+        title: c.title, artist: c.artist, duration: dur || '', q: [c.title, c.artist].filter(Boolean).join(' '),
+      });
+      const d = out && out.data;
+      if (!d) continue;
+      if (d.krc) {
+        const lines = dropKrcHeader(API.parseKrc(d.krc), c);
+        if (lines.length >= 2) {
+          return { source: 'Kugou', lines, synced: true, wordSynced: lines.some((l) => l.words && l.words.length >= 2), durationMs: Number(d.duration) || 0 };
+        }
+      }
+      if (d.lrc) {
+        const lines = API.parseLrc(d.lrc);
+        if (lines.length >= 2) return { source: 'Kugou', lines, synced: true, durationMs: Number(d.duration) || 0 };
+      }
+    }
+    return null;
+  }
+
+  /** KuGou files open with a `title - artist` line; it is a header, not a sung line. */
+  function dropKrcHeader(lines, c) {
+    if (!lines.length) return lines;
+    const norm = (s) => String(s || '').toLowerCase().replace(/[^0-9a-z가-힣]+/g, '');
+    const title = norm(c && c.title);
+    const artist = norm(c && c.artist);
+    return lines.filter((l, i) => {
+      if (i > 1 || l.t > 2 || !/\s-\s/.test(l.text)) return true;
+      const key = norm(l.text);
+      return !key || !((artist && key.includes(artist)) || (title && key.includes(title)));
+    });
+  }
+
+  /** Apple Music: syllable timing, only when the public cache already holds the song. */
+  async function appleOffer(cands) {
+    for (const c of cands.slice(0, 2)) {
+      if (!c.artist) continue;
+      const out = await workerLyric('/lyrics/apple', { s: c.title, a: c.artist });
+      const d = out && out.data;
+      if (!d) continue;
+      if (d.needsKey) return { source: 'Apple Music', lines: [], needsKey: true };
+      if (d.ttml) {
+        const lines = API.parseTtml(d.ttml);
+        if (lines.length >= 2) return { source: 'Apple Music', lines, synced: true, wordSynced: lines.some((l) => l.words && l.words.length >= 2) };
+      }
+    }
+    return null;
+  }
+
+  async function ovhOffer(cands) {
+    for (const c of cands.slice(0, 2)) {
+      if (!c.artist) continue;
+      try {
+        const d = await j('https://api.lyrics.ovh/v1/' + encodeURIComponent(c.artist) + '/' + encodeURIComponent(c.title), null, 9000);
+        if (d && d.lyrics) {
+          const lines = String(d.lyrics).split(/\r?\n/).map((x) => x.trim()).filter(Boolean).map((text) => ({ t: null, text }));
+          if (lines.length >= 2) return { source: 'lyrics.ovh', lines, synced: false };
+        }
+      } catch { /* next */ }
+    }
+    return null;
+  }
+
+  /** The US storefront's spelling of the same recording: the English name of a Korean song. */
+  API.alternateTitles = async (track) => {
+    if (!lyHangul(track.title) && !lyHangul(track.artist)) return [];
+    const dur = Number(track.duration) || 0;
+    const numeric = String(track.itunesId || (String(track.id || '').match(/^itunes:(\d+)$/) || [])[1] || '');
+    const known = new Set(API.lyricCandidates(track).map((c) => normLoose(c.title)));
+    const out = [];
+    const push = (rows) => {
+      (rows || []).forEach((r) => {
+        const title = String(r.trackName || r.collectionName || '').trim();
+        if (!title) return;
+        const key = normLoose(title);
+        if (!key || known.has(key)) return;
+        const len = Number(r.trackTimeMillis) || 0;
+        if (dur > 0 && len > 0 && Math.abs(len / 1000 - dur) > 4) return;
+        if (lyHangul(title) === lyHangul(track.title)) return;   // only the other spelling
+        known.add(key);
+        out.push({ title, artist: r.artistName || track.artist || '' });
+      });
     };
-
-    // 1) LRCLIB exact + search together (both answer in well under a second normally)
-    let found = null;
-    const [exact, list] = await Promise.all([
-      cap(API.lyrics.lrclibGet(title, artist, track.album, dur).catch(() => null), 7000, null),
-      cap(API.lyrics.lrclibSearch(`${title} ${artist}`, 10).catch(() => []), 7000, []),
-    ]);
-    const exactShape = shape(exact, 'LRCLIB');
-    const scored = (list || []).map((r) => {
-      let sc = 0;
-      if ((r.syncedLyrics || '').trim()) sc += 3;
-      if ((r.trackName || '').toLowerCase() === title.toLowerCase()) sc += 3;
-      if (artist && (r.artistName || '').toLowerCase().includes(artist.toLowerCase().split(' ')[0])) sc += 2;
-      if (dur && r.duration && Math.abs(r.duration - dur) <= 4) sc += 2;
-      return { r, sc };
-    }).sort((a, b) => b.sc - a.sc);
-    const searchShape = scored[0] ? shape(scored[0].r, 'LRCLIB') : null;
-    if (exactShape && exactShape.synced) found = exactShape;
-    else if (searchShape && searchShape.synced) found = searchShape;
-    else found = exactShape || searchShape;
-
-    // 2) nothing synced yet: give NetEase and lyrics.ovh a short race
-    if (!found || !found.synced) {
-      const [ne, ovh] = await Promise.all([
-        cap(API.lyrics.netease(`${title} ${artist}`, track).catch(() => null), 4500, null),
-        cap(API.lyrics.ovh(title, artist).catch(() => null), 5000, null),
-      ]);
-      const neShape = ne && ne.lines && ne.lines.length ? { source: 'NetEase', synced: true, lines: ne.lines } : null;
-      const ovhShape = ovh ? { source: 'lyrics.ovh', synced: false, lines: String(ovh).split(/\r?\n/).map((x) => x.trim()).filter(Boolean).map((text) => ({ t: null, text })) } : null;
-      if (neShape) found = neShape;
-      else if (!found && ovhShape) found = ovhShape;
+    const tasks = [];
+    if (numeric) {
+      tasks.push(j('https://itunes.apple.com/lookup?' + U.qs({ id: numeric, country: 'us', lang: 'ko_kr' }), null, 8000)
+        .then((d) => push(d && d.results)).catch(() => {}));
     }
-    // 3) real word timestamps (NetEase yrc) so the sweep follows the singer
+    tasks.push(j('https://itunes.apple.com/search?' + U.qs({
+      term: [track.title, track.artist].filter(Boolean).join(' '), country: 'us', media: 'music', entity: 'song', limit: 15, lang: 'ko_kr',
+    }), null, 8000).then((d) => push(d && d.results)).catch(() => {}));
+    await Promise.all(tasks);
+    return out.slice(0, 3);
+  };
+
+  // ---------- ranking and the board ----------
+  const LY_PROVIDERS = ['Kugou', 'Apple Music', 'Netease', 'LRCLIB', 'lyrics.ovh'];
+  API.lyricProviders = LY_PROVIDERS;
+
+  const hasWords = (d) => !!(d && d.lines && d.lines.some((l) => l.words && l.words.length >= 2));
+  const isSynced = (d) => !!(d && d.lines && d.lines.some((l) => l.t != null));
+  const lyricRank = (d) => {
+    if (!d || !d.lines || !d.lines.length) return 0;
+    if (hasWords(d)) return 4;
+    if (!isSynced(d)) return 1;
+    return String(d.source).toUpperCase().startsWith('LRC') ? 3 : 2;   // LRCLIB over other line files
+  };
+  API.lyricRank = lyricRank;
+
+  API.lyricState = (d) => {
+    if (!d) return '가사 없음';
+    if (d.needsKey) return '키 필요';
+    if (!d.lines || !d.lines.length) return '가사 없음';
+    if (hasWords(d)) return '단어별';
+    if (isSynced(d)) return '줄별';
+    return '동기화되지 않음';
+  };
+
+  const picksHangul = (list) => {
+    const ko = list.filter((d) => lyHangul((d.lines || []).map((l) => l.text).join(' ')));
+    return ko.length ? ko : list;
+  };
+  const bestOf = (offers) => {
+    const list = picksHangul((offers || []).filter((d) => d && !d.needsKey && d.lines && d.lines.length >= 2));
+    if (!list.length) return null;
+    return list.slice().sort((a, b) => lyricRank(b) - lyricRank(a) || (b.lines || []).length - (a.lines || []).length)[0];
+  };
+
+  const lyricBoards = new Map();
+  const boardKey = (track) => [track.id || '', track.title || '', track.artist || '', Math.round(Number(track.duration) || 0)].join('|');
+
+  /**
+   * The lyric board of a track: every provider's answer, the pick, and whether it is
+   * still filling. `onOffer(best, board)` is called whenever a source lands, so the
+   * panel can swap in a word-timed file after the first plain one was drawn.
+   */
+  API.findLyrics = (track, opts) => {
+    const o = opts || {};
+    const key = boardKey(track);
+    const known = lyricBoards.get(key);
+    if (known && known.best && !o.force) {
+      if (o.onOffer) { try { o.onOffer(known.best, known); } catch {} }
+      return Promise.resolve(known.best);
+    }
+    const board = { track, offers: [], best: null, ready: false, key };
+    lyricBoards.set(key, board);
     const wantWords = !(window.Settings && window.Settings.get().wordLyrics === false);
-    if (wantWords && (!found || !found.lines.some((l) => l.words))) {
-      const w = await cap(API.lyrics.neteaseWord(`${title} ${artist}`.trim()).catch(() => null), 6500, null);
-      if (w && w.lines && w.lines.some((l) => l.words)) found = { source: w.source, synced: true, lines: w.lines, wordSynced: true };
-    }
-    lyricCache.set(key, found);
-    return found;
+    const dur = Number(track.duration) || 0;
+
+    return new Promise((resolve) => {
+      let settled = false, pending = 0, altDone = false;
+      const settle = () => { if (settled) return; settled = true; board.ready = true; resolve(board.best); };
+      const consider = (offer) => {
+        if (!offer) return;
+        const i = board.offers.findIndex((x) => x.source === offer.source);
+        if (i >= 0) { if (lyricRank(offer) >= lyricRank(board.offers[i])) board.offers[i] = offer; }
+        else board.offers.push(offer);
+        const best = bestOf(board.offers);
+        if (best) board.best = best;
+        try { if (o.onOffer) o.onOffer(board.best, board); } catch {}
+        if (board.best && !settled) settle();
+      };
+      const ask = (fn) => {
+        pending += 1;
+        Promise.resolve().then(fn).then(consider).catch(() => {}).finally(() => { if (--pending === 0) settle(); });
+      };
+
+      const cands = API.lyricCandidates(track);
+      ask(() => lrclibOffer(track, cands));
+      ask(() => neteaseOffer(cands, dur));
+      if (wantWords) ask(() => kugouOffer(cands, dur));
+      ask(() => ovhOffer(cands));
+      if (wantWords) ask(() => appleOffer(cands));
+
+      // The other name of the song, only when the first spelling found no timed file.
+      // It runs after the first answers, so it never delays the words on screen.
+      setTimeout(() => {
+        if (altDone || (board.best && lyricRank(board.best) >= 2)) return;
+        altDone = true;
+        API.alternateTitles(track).then((alts) => {
+          if (!alts.length) return;
+          const run = (fn) => {
+            if (settled) return Promise.resolve(fn).then(consider).catch(() => {});
+            ask(fn);
+            return Promise.resolve();
+          };
+          return Promise.all([
+            run(() => neteaseOffer(alts.slice(0, 2), dur)),
+            wantWords ? run(() => kugouOffer(alts.slice(0, 2), dur)) : null,
+          ]);
+        }).catch(() => {});
+      }, 4000);
+
+      setTimeout(settle, 12000);
+    });
+  };
+
+  /** What the source sheet lists: every provider, its answer, and how good it is. */
+  API.lyricSources = (track) => {
+    const board = lyricBoards.get(boardKey(track));
+    return LY_PROVIDERS.map((name) => {
+      const found = board ? board.offers.find((x) => x.source === name) : null;
+      return { name, data: found || null, state: API.lyricState(found) };
+    });
+  };
+
+  /** Load one provider explicitly (the source sheet's pick). */
+  API.lyricsFrom = async (track, name) => {
+    const board = lyricBoards.get(boardKey(track));
+    const hit = board && board.offers.find((x) => x.source === name);
+    if (hit && hit.lines && hit.lines.length) return hit;
+    const cands = API.lyricCandidates(track);
+    const dur = Number(track.duration) || 0;
+    let data = null;
+    if (name === 'LRCLIB') data = await lrclibOffer(track, cands);
+    else if (name === 'Netease') data = await neteaseOffer(cands, dur);
+    else if (name === 'Kugou') data = await kugouOffer(cands, dur);
+    else if (name === 'Apple Music') data = await appleOffer(cands);
+    else if (name === 'lyrics.ovh') data = await ovhOffer(cands);
+    if (data && board && !board.offers.some((x) => x.source === name)) board.offers.push(data);
+    return data;
+  };
+
+  // Kept for the views that call the raw providers.
+  API.lyrics = {
+    async lrclibSearch(q, limit) {
+      const data = await j('https://lrclib.net/api/search?' + U.qs({ q, limit: limit || 8 }), null, 12000);
+      return Array.isArray(data) ? data : [];
+    },
+    async lrclibGet(title, artist, album, duration) {
+      const url = 'https://lrclib.net/api/get?' + U.qs({ track_name: title, artist_name: artist, album_name: album || undefined, duration: duration ? Math.round(duration) : undefined });
+      try { return await j(url, null, 12000); } catch { return null; }
+    },
+    async ovh(title, artist) {
+      try {
+        const data = await j(`https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`, null, 12000);
+        return data && data.lyrics ? data.lyrics : null;
+      } catch { return null; }
+    },
+    async netease(q, track) {
+      const out = await workerLyric('/lyrics/netease', { q, title: track && track.title, artist: track && track.artist, duration: track && track.duration });
+      const d = out && out.data;
+      if (!d || !d.lrc) return null;
+      const lines = API.parseLrc(d.lrc);
+      return lines.length ? { lines, source: 'Netease' } : null;
+    },
+    async kugou(q) {
+      const out = await workerLyric('/lyrics/kugou', { q });
+      return out && out.data ? out.data : null;
+    },
   };
 
   API.lyricsByQuery = async (q) => {
@@ -906,20 +1362,23 @@
   API.piped = {
     ensure: Piped.ensure,
     async search(q, filter, limit) {
-      // Worker first (InnerTube from Cloudflare); Piped instances as a long shot.
-      try {
-        const d = await j(API.proxyBase + '/yt/search?' + U.qs({ q, limit: limit || 30 }), null, 15000);
-        const list = ((d && d.items) || []).map((x) => ({
-          id: x.videoId || x.id, videoId: x.videoId || x.id, title: x.title, artist: x.artist,
-          thumbnail: x.thumbnail, duration: x.duration || 0, kind: 'VIDEO', album: null, match: null,
-          views: x.views, uploaded: x.published || null,
-        }));
-        if (list.length) {
-          const out = list.slice(0, limit || 30);
-          API.localize(out, 8).catch(() => {});
-          return out;
-        }
-      } catch {}
+      // Worker first (InnerTube from Cloudflare), asked twice: a source that answers an
+      // empty shelf once is not a source that has no song. Piped instances are the long shot.
+      for (const fresh of [false, true]) {
+        try {
+          const d = await j(API.proxyBase + '/yt/search?' + U.qs({ q, limit: limit || 30, fresh: fresh ? 1 : '' }), null, 15000);
+          const list = ((d && d.items) || []).map((x) => ({
+            id: x.videoId || x.id, videoId: x.videoId || x.id, title: x.title, artist: x.artist,
+            thumbnail: x.thumbnail, duration: x.duration || 0, kind: 'VIDEO', album: null, match: null,
+            views: x.views, uploaded: x.published || null,
+          }));
+          if (list.length) {
+            const out = list.slice(0, limit || 30);
+            API.localize(out, 8).catch(() => {});
+            return out;
+          }
+        } catch { /* ask again / fall through */ }
+      }
       try {
         const d = await Piped.get('/search?q=' + encodeURIComponent(q) + '&filter=' + (filter || 'videos'));
         const items = (d.items || []);
@@ -988,28 +1447,37 @@
     return s;
   }
 
-  API.matchVideo = async (track) => {
+  API.matchVideo = async (track, opts) => {
     if (!track) return null;
+    const o = opts || {};
     const key = `${track.title}|${track.artist}|${track.duration || ''}`;
-    if (matchCache.has(key)) return matchCache.get(key);
-    // 1) Worker: one request, server-side scoring, art tracks preferred.
-    try {
-      const d = await j(API.proxyBase + '/yt/match?' + U.qs({
-        title: track.title || '', artist: track.artist || '', duration: track.duration || 0,
-      }), null, 12000);
-      if (d && d.match) {
-        const m = d.match;
-        const out = { id: m.videoId || m.id, videoId: m.videoId || m.id, title: m.title, artist: m.artist, thumbnail: m.thumbnail, duration: m.duration || 0, kind: 'VIDEO', album: null, match: null };
-        matchCache.set(key, out);
-        return out;
-      }
-      if (d && d.ok) { matchCache.set(key, null); return null; }
-    } catch {}
-    // 2) Piped instances, then client-side scoring (legacy path).
-    const queries = [`${track.title} ${track.artist}`, `${track.title} ${track.artist} official`, track.alias ? `${track.alias} ${track.artist}` : null, `${track.title}`].filter(Boolean);
+    const cached = matchCache.get(key);
+    if (!o.fresh && cached) {
+      if (cached.exp) { if (cached.exp > Date.now()) return cached.v; }
+      else return cached;
+    }
+    const remember = (v, ms) => { matchCache.set(key, { v, exp: Date.now() + (ms || 6 * 3600e3) }); return v; };
+
+    // 1) Worker: one request, server-side scoring, art tracks preferred. A miss is
+    //    asked once more behind a fresh shelf before the client does the scoring.
+    for (const fresh of [false, true]) {
+      try {
+        const d = await jRetry(API.proxyBase + '/yt/match?' + U.qs({
+          title: track.title || '', artist: track.artist || '', duration: track.duration || 0,
+          fresh: fresh ? 1 : '',
+        }), null, 13000, 2);
+        if (d && d.match) {
+          const m = d.match;
+          return remember({ id: m.videoId || m.id, videoId: m.videoId || m.id, title: m.title, artist: m.artist, thumbnail: m.thumbnail, duration: m.duration || 0, kind: 'VIDEO', album: null, match: null });
+        }
+      } catch { /* client-side matching below */ }
+    }
+
+    // 2) The client's own scoring over the same search shelf.
+    const queries = [`${track.title} ${track.artist}`.trim(), `${track.title} ${track.artist} official`.trim(), track.alias ? `${track.alias} ${track.artist}` : null, `${track.title}`].filter(Boolean);
     const filters = ['music_songs', 'videos'];
     let best = null, bestScore = -1;
-    for (const q of queries.slice(0, 2)) {
+    for (const q of queries.slice(0, 3)) {
       for (const f of filters) {
         const list = await API.piped.search(q, f, 12);
         list.forEach((v) => { const sc = scoreVideo(track, v); if (sc > bestScore) { bestScore = sc; best = v; } });
@@ -1017,8 +1485,9 @@
       }
       if (best && bestScore >= 10) break;
     }
-    if (best && bestScore >= 3) { matchCache.set(key, best); return best; }
-    matchCache.set(key, null);
+    if (best && bestScore >= 3) return remember(best);
+    // A miss is remembered for ten minutes, not for the session: the shelf changes.
+    remember(null, 10 * 60e3);
     return null;
   };
 

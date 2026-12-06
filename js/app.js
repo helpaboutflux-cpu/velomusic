@@ -453,6 +453,7 @@
       case 'ly-source': window.Views.lySource(view); return;
       case 'ly-reload': window.Views.lyReload(view); return;
       case 'ly-offset': window.Views.lyOffset(view); return;
+      case 'adblock-tip': showAdBlockTip(true); return;
       case 'lyrics-more': { const t = Player.current(); if (t) UI.trackMenu(t, { source: Player.source }); return; }
       case 'lyric-offset-reset': window.Store.mutate((st) => { st.lyricOffsets = {}; }); U.toast('곡별 가사 보정을 초기화했습니다'); return;
       default: break;
@@ -468,6 +469,43 @@
     if (e.code === 'ArrowRight' && e.shiftKey) Player.next(false);
     if (e.code === 'ArrowLeft' && e.shiftKey) Player.prev();
   });
+
+  // ---------- first-run tip: an ad blocker (or Brave) ----------
+  // The web player runs inside YouTube's frame, so a pre-roll is the video's own ad and
+  // the page cannot remove it. A blocker in the browser can. Shown once, on the first
+  // visit, and never again unless it is asked for from settings.
+  const AD_TIP_KEY = 'velomusic.adblockTip.v1';
+  function showAdBlockTip(force) {
+    if (!force) { try { if (localStorage.getItem(AD_TIP_KEY)) return; } catch {} }
+    const layers = document.getElementById('layers');
+    if (!layers || layers.querySelector('.adblock-wrap')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'adblock-wrap';
+    wrap.innerHTML = `
+      <div class="adblock-scrim" data-abclose></div>
+      <div class="adblock" role="dialog" aria-modal="true" aria-labelledby="ab-title">
+        <div class="ab-mark">${window.Icon('eye', 24)}</div>
+        <h3 id="ab-title">광고 없이 듣는 것을 권합니다</h3>
+        <p>VeloMusic 웹은 유튜브 재생을 쓰기 때문에 곡 앞에 광고가 나올 수 있습니다. 브라우저에 광고 차단 확장 프로그램을 설치하거나 <b>Brave</b> 브라우저로 열면 광고가 재생되지 않고 곡도 더 빨리 시작합니다.</p>
+        <p class="ab-sub">컴퓨터: uBlock Origin 같은 확장 프로그램 · 휴대폰: Brave 브라우저</p>
+        <div class="ab-keys">
+          <button class="btn ghost" data-abclose>닫기</button>
+          <button class="btn" data-abok>확인</button>
+        </div>
+      </div>`;
+    const close = () => {
+      wrap.remove();
+      document.removeEventListener('keydown', onKey);
+      try { localStorage.setItem(AD_TIP_KEY, '1'); } catch {}
+    };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    wrap.addEventListener('click', (e) => { if (e.target.closest('[data-abclose],[data-abok]')) close(); });
+    document.addEventListener('keydown', onKey);
+    layers.appendChild(wrap);
+    const ok = wrap.querySelector('[data-abok]');
+    if (ok) setTimeout(() => { try { ok.focus(); } catch {} }, 60);
+  }
+  App.showAdBlockTip = showAdBlockTip;
 
   // ---------- boot ----------
   async function boot() {
@@ -492,6 +530,7 @@
     document.getElementById('boot').hidden = true;
 
     await App.render();
+    setTimeout(() => showAdBlockTip(false), 1400);
     window.Sync.init().catch((e) => console.warn('sync init', e));
     if (window.Connect) window.Connect.init();
 

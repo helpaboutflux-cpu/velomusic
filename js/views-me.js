@@ -88,10 +88,10 @@
 
       <section class="sec">
         <div class="sec-head"><h2 class="h2">앱 정보</h2></div>
-        <div class="kv"><span>버전</span><b>VeloMusic Web 1.2.0</b></div>
+        <div class="kv"><span>버전</span><b>VeloMusic Web 1.3.0</b></div>
         <div class="kv"><span>재생 엔진</span><b>유튜브 IFrame · 직접 스트림</b></div>
         <div class="kv"><span>계정</span><b>LK ID (soft-hub)</b></div>
-        <div class="kv"><span>Velo Connect</span><b>v1.7.3 규격 · 기기 간 원격 재생</b></div>
+        <div class="kv"><span>Velo Connect</span><b>v1.8.0 규격 · 기기 간 원격 재생</b></div>
         <div class="kv"><span>안드로이드 앱</span><b>v1.7.3과 같은 기록 형식</b></div>
         <div class="section-note">재생 기록·좋아요·재생목록은 이 브라우저와 LK 계정에 저장됩니다. 로그인하지 않으면 이 브라우저에만 남습니다.</div>
       </section>
@@ -461,6 +461,7 @@
           ${toggleRow('가사 번역', '가사를 한국어로 함께 보여 줍니다', 'translate', s.translate)}
           ${toggleRow('단어별 가사', '줄 안에서 단어가 시간에 맞춰 채워집니다', 'wordLyrics', s.wordLyrics)}
           <div class="kv"><span>가사 싱크 보정</span><b><button class="pill" data-act="lyric-offset-reset">곡별 보정 초기화</button></b></div>
+          <div class="kv"><span>광고 차단 안내</span><b><button class="pill" data-act="adblock-tip">다시 보기</button></b></div>
         </div>
       </section>
 
@@ -486,9 +487,9 @@
       </section>
 
       <section class="sec"><div class="sec-head"><h2 class="h2">앱 정보</h2></div>
-        <div class="kv"><span>버전</span><b>1.2.0 (web)</b></div>
+        <div class="kv"><span>버전</span><b>1.3.0 (web)</b></div>
         <div class="kv"><span>음원</span><b>iTunes 검색 · 유튜브 재생</b></div>
-        <div class="kv"><span>가사</span><b>LRCLIB · lyrics.ovh · NetEase</b></div>
+        <div class="kv"><span>가사</span><b>KuGou · Apple Music · NetEase · LRCLIB · lyrics.ovh</b></div>
         <div class="kv"><span>저작권</span><b>개인용</b></div>
         <div class="section-note">이 앱은 개인용입니다. 음원은 유튜브에서 재생하며, 곡 정보와 커버는 iTunes Search API에서 가져옵니다.</div>
       </section>

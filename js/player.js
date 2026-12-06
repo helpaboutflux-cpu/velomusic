@@ -551,7 +551,10 @@
     emit();
     let id = cur.videoId || (isPlayableId(cur.id) ? cur.id : null);
     if (!id) {
-      const v = await API.matchVideo(cur).catch(() => null);
+      let v = await API.matchVideo(cur).catch(() => null);
+      // One more try behind a fresh shelf before giving up on the song: a single
+      // dropped search used to end as "이 곡의 음원을 찾지 못했습니다".
+      if (!v) { await U.wait(420); v = await API.matchVideo(cur, { fresh: true }).catch(() => null); }
       if (v) {
         id = v.videoId || v.id;
         cur.videoId = id;

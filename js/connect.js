@@ -60,11 +60,18 @@
   C.deviceId = () => {
     try {
       const known = localStorage.getItem(LS_DEVICE);
-      if (known) return known;
-      const fresh = randomId();
+      // The app reads the key as `velomusic:now:<device>` and shows the row it finds;
+      // the `web-` prefix is what tells the phone at a glance that this row is a browser.
+      if (known) {
+        if (/^web/i.test(known)) return known;
+        const next = 'web-' + known.replace(/^-?/, '');
+        localStorage.setItem(LS_DEVICE, next);
+        return next;
+      }
+      const fresh = 'web-' + randomId().slice(0, 6);
       localStorage.setItem(LS_DEVICE, fresh);
       return fresh;
-    } catch { return 'web00001'; }
+    } catch { return 'web-000001'; }
   };
 
   const platform = () => {
@@ -115,16 +122,20 @@
   }
 
   // ---------- what this browser is playing ----------
-  /** The account's snapshot of this device, in the shape the app writes (and reads). */
+  /**
+   * The account's snapshot of this device, in the exact shape the Android app writes
+   * (v1.8.0): the queue from its first row, `queueIndex` as the row this device is on,
+   * `queue` as its length. The phone reads web's row with the same code it reads a
+   * tablet's, so the whole queue and the current row are the same there.
+   */
   function snapshot() {
     const P = window.Player;
     if (!P) return null;
     const cur = P.current && P.current();
     if (!cur) return null;
     const queue = Array.isArray(P.queue) ? P.queue : [];
-    const from = P.index >= 0 ? P.index : 0;
     const rows = [];
-    for (let i = from; i < queue.length && rows.length < MAX_ROWS; i++) {
+    for (let i = 0; i < queue.length && rows.length < MAX_ROWS; i++) {
       const t = queue[i];
       if (!t || !t.id) continue;
       rows.push({
@@ -145,8 +156,8 @@
       thumbnail: cur.thumbnail || null,
       playing: !!P.playing,
       pos: Math.round((Number(P.position) || 0) * 1000),
-      queue: rows.length || queue.length,
-      queueIndex: 0,
+      queue: queue.length || rows.length,
+      queueIndex: P.index >= 0 ? P.index : 0,
       queueList: rows,
       at: Date.now(),
     };
@@ -191,44 +202,58 @@
     const at = Number(value.at || 0);
     if (!at || Date.now() - at > CMD_MS) return;
     C.lastCmdId = id;
-    apply(action, Number(value.index));
+    apply(action, Number(value.index), String(value.trackId || ''));
     putRow(CMD_PREFIX + C.deviceId(), { id, action: '', from: C.deviceId(), at }).catch(() => {});
     publish(true).catch(() => {});
   }
 
   /** A row of this device's published queue: go there. */
-  function jumpToPublished(index) {
-    if (!(index >= 0)) return;
-    const id = C.published[index];
+  function jumpToPublished(index, trackId) {
     const P = window.Player;
-    if (!id || !P) return;
-    const i = (P.queue || []).findIndex((t) => t && t.id === id);
+    if (!P) return;
+    const queue = P.queue || [];
+    // The row's own id first: a queue that moved on between the two polls still lands
+    // on the song the other device pointed at, not on whatever now sits at that index.
+    let i = trackId ? queue.findIndex((t) => t && t.id === trackId) : -1;
+    if (i < 0 && index >= 0) {
+      const id = C.published[index];
+      if (id) i = queue.findIndex((t) => t && t.id === id);
+    }
+    if (i < 0 && index >= 0 && index < queue.length) i = index;
     if (i < 0) return;
     if (i === P.index) P.seek(0);
     else P.playIndex(i);
+    if (!P.playing) { try { P.toggle(); } catch {} }
   }
 
-  function apply(action, index) {
+  function apply(action, index, trackId) {
     const P = window.Player;
     if (!P) return;
     switch (action) {
       case 'toggle': P.toggle(); break;
-      case 'play': if (!P.playing) P.toggle(); break;
+      case 'play':
+        if (P.playing) break;
+        // A browser that was restarted holds a queue but no sound: a "play" from the
+        // phone starts the row it was left on.
+        if (!P.current() && P.queue && P.queue.length) P.playIndex(Math.max(0, Math.min(P.index, P.queue.length - 1)));
+        else P.toggle();
+        break;
       case 'pause': if (P.playing) P.toggle(); break;
       case 'next': P.next(false); break;
       case 'previous': P.prev(); break;
-      case 'jump': jumpToPublished(index); break;
+      case 'jump': jumpToPublished(index, trackId); break;
       default: break;
     }
   }
 
-  async function send(action, index) {
+  async function send(action, index, trackId) {
     const peer = C.peer;
     if (!peer || !action) return false;
     C.sending = action;
     emit();
     const cmd = { id: randomId(), action, from: C.deviceId(), at: Date.now() };
     if (index != null && index >= 0) cmd.index = index;
+    if (trackId) cmd.trackId = trackId;
     const ok = await putRow(CMD_PREFIX + peer.deviceId, cmd).catch(() => false);
     if (C.sending === action) { C.sending = null; emit(); }
     if (!ok) U.toast('다른 기기에 신호를 보내지 못했습니다');
@@ -237,7 +262,11 @@
   C.toggle = () => send('toggle');
   C.next = () => send('next');
   C.prev = () => send('previous');
-  C.jump = (i) => send('jump', Number(i));
+  C.jump = (i) => {
+    const rows = (C.peer && Array.isArray(C.peer.queueList)) ? C.peer.queueList : [];
+    const row = rows[Number(i)] || null;
+    return send('jump', Number(i), row ? row.id : '');
+  };
   C.toggleQueue = (open) => {
     C.ui.queueOpen = open == null ? !C.ui.queueOpen : !!open;
     lastSig = '';
@@ -246,7 +275,7 @@
 
   // ---------- the loop ----------
   const sigOf = (p) => (p
-    ? [p.deviceId, p.device, p.title, p.artist, p.thumbnail, p.playing ? 1 : 0, (p.queueList || []).length].join('|')
+    ? [p.deviceId, p.device, p.title, p.artist, p.thumbnail, p.playing ? 1 : 0, p.queueIndex, (p.queueList || []).length].join('|')
     : '');
 
   async function tick() {
@@ -289,6 +318,9 @@
       });
     }
     C.start();
+    // The other device's bar is drawn every second from its last position and clock,
+    // so it moves smoothly even though the row itself is written every 12 seconds.
+    setInterval(() => { if (C.peer && C.visible()) paint(); }, 1000);
   };
 
   /** Settings changed: start or stop quietly, and redraw the home card at once. */
@@ -302,11 +334,24 @@
   C.visible = () => !!C.peer && enabled() && cfg().connectHome !== false;
 
   const seconds = (ms) => Math.round((Number(ms) || 0) / 1000);
+  // The row publishes every 12 seconds; between two publishes the other device's bar
+  // should still move. Only a healthy gap is extrapolated, never a stale row.
+  const livePos = (p) => {
+    const base = Number(p && p.pos) || 0;
+    if (!p || !p.playing) return base;
+    const gap = Date.now() - Number(p.at || 0);
+    return base + (gap > 0 && gap < 90e3 ? gap : 0);
+  };
+  const currentRow = (p) => {
+    const rows = (p && Array.isArray(p.queueList)) ? p.queueList : [];
+    const i = Number(p && p.queueIndex);
+    return (i >= 0 && rows[i]) ? rows[i] : (rows[0] || null);
+  };
   const positionPct = (p) => {
-    const dur = p && p.queueList && p.queueList[0] ? Number(p.queueList[0].dur) || 0 : 0;
-    const pos = Number(p && p.pos) || 0;
+    const row = currentRow(p);
+    const dur = row ? Number(row.dur) || 0 : 0;
     if (dur <= 0) return -1;
-    return Math.max(0, Math.min(100, (pos / 1000) / dur * 100));
+    return Math.max(0, Math.min(100, (livePos(p) / 1000) / dur * 100));
   };
 
   C.cardHtml = () => {
@@ -314,9 +359,11 @@
     if (!p) return '';
     const rows = Array.isArray(p.queueList) ? p.queueList : [];
     const open = !!C.ui.queueOpen && rows.length > 0;
-    const dur = rows[0] ? Number(rows[0].dur) || 0 : 0;
+    const row = currentRow(p);
+    const dur = row ? Number(row.dur) || 0 : 0;
     const pct = positionPct(p);
     const count = Number(p.queue) || rows.length;
+    const cur = Number(p.queueIndex);
     return `
       <div class="cc-top">
         <span class="cc-mark"><i></i>Velo Connect</span>
@@ -330,7 +377,7 @@
           <div class="cc-title">${U.esc(p.title || '재생 중인 곡')}</div>
           <div class="cc-sub">${U.esc(p.artist || '')}</div>
           ${pct >= 0 ? `<div class="cc-line"><i style="width:${pct.toFixed(1)}%"></i></div>` : ''}
-          <div class="cc-time">${U.time(seconds(p.pos))}${dur ? ' / ' + U.time(dur) : ''}</div>
+          <div class="cc-time">${U.time(seconds(livePos(p)))}${dur ? ' / ' + U.time(dur) : ''}</div>
         </div>
         <div class="cc-keys">
           <button class="cc-key" data-act="connect-prev" aria-label="이전 곡">${window.Icon('prev', 18)}</button>
@@ -343,8 +390,8 @@
         <span class="cc-fold-r">${count}곡<span class="cc-caret">${window.Icon('chevronDown', 15)}</span></span>
       </button>
       <div class="cc-list"${open ? '' : ' hidden'}>${rows.map((r, i) => `
-        <button class="cc-row${i === 0 ? ' on' : ''}" data-act="connect-jump" data-i="${i}">
-          <span class="cc-n">${i === 0 ? window.Icon('play', 11) : i + 1}</span>
+        <button class="cc-row${i === cur ? ' on' : ''}" data-act="connect-jump" data-i="${i}">
+          <span class="cc-n">${i === cur ? window.Icon('play', 11) : i + 1}</span>
           ${UI.art(r.thumbnail, { style: 'width:34px;height:34px;border-radius:7px' })}
           <span class="cc-rt"><b>${U.esc(r.title || '')}</b><span>${U.esc(r.artist || '')}</span></span>
           ${Number(r.dur) ? `<span class="cc-d">${U.time(Number(r.dur))}</span>` : ''}
@@ -383,8 +430,9 @@
     if (bar && pct >= 0) bar.style.width = pct.toFixed(1) + '%';
     const time = node.querySelector('.cc-time');
     if (time) {
-      const dur = p.queueList && p.queueList[0] ? Number(p.queueList[0].dur) || 0 : 0;
-      time.textContent = `${U.time(seconds(p.pos))}${dur ? ' / ' + U.time(dur) : ''}`;
+      const row = currentRow(p);
+      const dur = row ? Number(row.dur) || 0 : 0;
+      time.textContent = `${U.time(seconds(livePos(p)))}${dur ? ' / ' + U.time(dur) : ''}`;
     }
     node.classList.toggle('live', !!p.playing);
   }

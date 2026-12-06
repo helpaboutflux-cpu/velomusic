@@ -3,7 +3,7 @@
   const U = window.U;
   const Views = window.Views = window.Views || {};
 
-  const LY = { trackId: null, data: null, mode: 'auto', provider: 'auto', tr: null, loading: false, active: -1, offset: 0, seq: 0 };
+  const LY = { trackId: null, data: null, mode: 'auto', provider: 'auto', tr: null, loading: false, active: -1, offset: 0, seq: 0, board: null };
   let unsub = null;
   let panel = 'lyrics';
 
@@ -72,7 +72,7 @@
           <div class="pright">
             <div class="lyr-tools" id="lyr-tools"></div>
             <div class="lyrics-wrap"><div class="lyrics" id="lyrics" aria-live="polite"></div></div>
-            <div class="lyr-more">스크롤하여 더 보기</div>
+            <div class="lyr-more">${LY.data && LY.data.lines.some((l) => l.t != null) ? '가사를 누르면 그 부분으로 이동 · ' : ''}스크롤하여 더 보기</div>
           </div>
         </div>
       </div>
@@ -80,6 +80,7 @@
 
     paintInfo(el);
     setupSeek(el);
+    setupLyricSeek(el);
     el.querySelector('[data-act="volume"]')?.addEventListener('input', (e) => Player.setVolume(e.target.value));
 
     if (LY.trackId !== t.id) { LY.trackId = t.id; LY.data = null; LY.tr = null; LY.active = -1; LY.mode = window.Settings.get().wordLyrics === false ? 'line' : 'auto'; }
@@ -119,6 +120,37 @@
     el._seekDragging = () => dragging;
   }
 
+  // A tap on a lyric line plays from that line: the words are a place in the song, not
+  // only something to read. The offset the listener set is applied, because that is
+  // where the line is actually heard.
+  function setupLyricSeek(el) {
+    const box = el.querySelector('#lyrics');
+    if (!box) return;
+    const pick = (node) => {
+      const line = node && node.closest ? node.closest('.lyr-line') : null;
+      if (!line || !box.contains(line)) return;
+      const i = Number(line.dataset.i);
+      if (!Number.isFinite(i)) return;
+      Views.seekToLine(el, i);
+    };
+    box.addEventListener('click', (e) => pick(e.target));
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(e.target); }
+    });
+  }
+
+  Views.seekToLine = (el, i) => {
+    const lines = LY.data && LY.data.lines;
+    const line = lines && lines[i];
+    if (!line) return;
+    if (line.t == null) { U.toast('시간 정보가 없는 가사입니다'); return; }
+    const target = Math.max(0, line.t - (Number(LY.offset) || 0) / 1000);
+    Player.seek(target);
+    if (!Player.playing) { try { Player.toggle(); } catch {} }
+    const node = el.querySelector(`.lyr-line[data-i="${i}"]`);
+    if (node) { node.classList.add('seeking'); setTimeout(() => node.classList.remove('seeking'), 620); }
+  };
+
   function updateProgress(el) {
     const t = Player.current(); if (!t) return;
     const d = Player.duration || t.duration || 0;
@@ -143,7 +175,11 @@
     const heart = el.querySelector('.heart');
     if (heart) { const on = window.Store.isLiked(t.id); heart.classList.toggle('on', on); heart.innerHTML = window.Icon(on ? 'heartFill' : 'heart'); }
     const src = el.querySelector('#psrc');
-    if (src) src.innerHTML = `가사 출처 <b style="margin-left:2px">${LY.data ? U.esc(LY.data.source) : LY.loading ? '찾는 중' : '없음'}</b>`;
+    if (src) {
+      const state = LY.data ? API.lyricState(LY.data) : (LY.loading ? '찾는 중' : '없음');
+      const word = LY.data && LY.data.lines.some((l) => l.words && l.words.length >= 2);
+      src.innerHTML = `가사 출처 <b style="margin-left:2px">${LY.data ? U.esc(LY.data.source) : (LY.loading ? '찾는 중' : '없음')}</b>${word ? '<i class="ly-word">단어별</i>' : state && state !== '찾는 중' && LY.data ? `<i class="ly-word ghost">${U.esc(state)}</i>` : ''}`;
+    }
   }
 
   async function renderPanel(el, t, which) {
@@ -214,7 +250,7 @@
   function renderTools(el, t) {
     const box = el.querySelector('#lyr-tools'); if (!box) return;
     const d = LY.data;
-    const wordOk = d && d.lines && d.lines.some((l) => l.words);
+    const wordOk = d && d.lines && d.lines.some((l) => l.words && l.words.length >= 2);
     box.innerHTML = `
       <button class="pill ${LY.mode !== 'line' ? 'on' : ''}" data-act="ly-mode" data-v="auto">${wordOk ? '단어별' : '자동'}</button>
       <button class="pill ${LY.mode === 'line' ? 'on' : ''}" data-act="ly-mode" data-v="line">줄별</button>
@@ -223,55 +259,70 @@
       ${LY.offset ? `<button class="pill" data-act="ly-offset">${(LY.offset / 1000).toFixed(1)}초</button>` : ''}`;
   }
 
-  async function loadLyrics(el, t, fresh) {
-    const box = el.querySelector('#lyrics'); if (!box) return;
-    if (LY.loading) return;
-    const seq = ++LY.seq;
-    LY.loading = true;
-    box.innerHTML = `<div class="lyr-empty"><span class="spinner" style="margin:0 auto 12px"></span>가사를 찾는 중</div>`;
-    let data = null;
-    try {
-      if (LY.provider === 'auto' || !LY.provider) data = await API.findLyrics(t, { force: fresh });
-      else data = await loadFromProvider(t, LY.provider);
-    } catch (e) { data = null; }
-    LY.loading = false;
-    if (seq !== LY.seq || !box.isConnected) return;
+  function paintLyricData(el, t, data) {
     LY.data = data;
-    if (!data || !data.lines || !data.lines.length) {
-      box.innerHTML = `<div class="lyr-empty">가사를 찾지 못했습니다.<br>가사가 없는 곡이거나 이 네트워크에서 제공처가 막혀 있을 수 있습니다.<br><button class="btn ghost sm" style="margin:14px auto 0;color:#111;background:#fff;border:0" data-act="ly-reload">다시 찾기</button><br><button class="linkbtn" style="color:rgba(255,255,255,.6);margin-top:10px" data-act="ly-source">다른 제공처 선택</button></div>`;
-      renderTools(el, t); updateProgress(el);
-      return;
-    }
     renderLyrics(el);
     renderTools(el, t);
+    const more = el.querySelector('.lyr-more');
+    if (more) more.textContent = (data.lines.some((l) => l.t != null) ? '가사를 누르면 그 부분으로 이동 · ' : '') + '스크롤하여 더 보기';
     if (window.Settings.get().translate) translateLyrics(el, t);
-    LY.active = -1; tickLyrics(el);
+    LY.active = -1;
+    tickLyrics(el);
     updateProgress(el);
   }
 
+  async function loadLyrics(el, t, fresh) {
+    const box = el.querySelector('#lyrics'); if (!box) return;
+    const seq = ++LY.seq;
+    LY.loading = true;
+    LY.data = null; LY.tr = null; LY.board = null;
+    box.innerHTML = `<div class="lyr-empty"><span class="spinner" style="margin:0 auto 12px"></span>가사를 찾는 중</div>`;
+    // The board fills while the panel is already readable: the first answer is drawn
+    // at once, and a word-timed file replaces it when it lands (Kugou's KRC, NetEase's
+    // yrc, Apple's TTML) — exactly what the Android app does.
+    const consider = (best, board) => {
+      if (board) LY.board = board;
+      if (seq !== LY.seq || !box.isConnected) return;
+      if (!best || !best.lines || !best.lines.length) { renderTools(el, t); return; }
+      const better = !LY.data
+        || API.lyricRank(best) > API.lyricRank(LY.data)
+        || (API.lyricRank(best) === API.lyricRank(LY.data) && best.lines.length > LY.data.lines.length);
+      if (better) paintLyricData(el, t, best);
+      else renderTools(el, t);
+    };
+    let data = null;
+    try {
+      if (LY.provider === 'auto' || !LY.provider) data = await API.findLyrics(t, { force: fresh, onOffer: consider });
+      else data = await API.lyricsFrom(t, LY.provider);
+    } catch (e) { data = null; }
+    if (seq !== LY.seq || !box.isConnected) return;
+    LY.loading = false;
+    if (data && data.lines && data.lines.length) {
+      if (!LY.data) paintLyricData(el, t, data);
+      else { renderTools(el, t); updateProgress(el); }
+      return;
+    }
+    if (LY.provider !== 'auto') {
+      box.innerHTML = `<div class="lyr-empty">${U.esc(LY.provider)}에서 가사를 찾지 못했습니다.<br>다른 제공처를 골라 보세요.<br><button class="linkbtn" style="color:rgba(255,255,255,.6);margin-top:10px" data-act="ly-source">가사 제공처 선택</button></div>`;
+      renderTools(el, t); updateProgress(el);
+      return;
+    }
+    box.innerHTML = `<div class="lyr-empty">가사를 찾지 못했습니다.<br>가사가 없는 곡이거나 이 네트워크에서 제공처가 막혀 있을 수 있습니다.<br><button class="btn ghost sm" style="margin:14px auto 0;color:#111;background:#fff;border:0" data-act="ly-reload">다시 찾기</button><br><button class="linkbtn" style="color:rgba(255,255,255,.6);margin-top:10px" data-act="ly-source">다른 제공처 선택</button></div>`;
+    renderTools(el, t); updateProgress(el);
+  }
+
   async function loadFromProvider(t, name) {
-    const title = t.title.replace(/\s*\(.*?(feat|with|ft)\..*?\)/i, '').trim();
-    const artist = (t.artist || '').split(/,|&|feat\./i)[0].trim();
-    if (name === 'LRCLIB') {
-      const r = await API.lyrics.lrclibGet(title, artist, t.album, t.duration);
-      if (r && (r.syncedLyrics || r.plainLyrics)) return { source: 'LRCLIB', synced: !!r.syncedLyrics, lines: r.syncedLyrics ? API.parseLrc(r.syncedLyrics) : r.plainLyrics.split(/\r?\n/).filter(Boolean).map((text) => ({ t: null, text })) };
-    }
-    if (name === 'lyrics.ovh') {
-      const txt = await API.lyrics.ovh(title, artist);
-      if (txt) return { source: 'lyrics.ovh', synced: false, lines: txt.split(/\r?\n/).map((x) => x.trim()).filter(Boolean).map((text) => ({ t: null, text })) };
-    }
-    if (name === 'NetEase') {
-      const r = await API.lyrics.netease(`${title} ${artist}`, t);
-      if (r) return { source: 'NetEase', synced: true, lines: r.lines };
-    }
-    return null;
+    return API.lyricsFrom(t, name);
   }
 
   function renderLyrics(el) {
     const box = el.querySelector('#lyrics'); if (!box || !LY.data) return;
     const lines = LY.data.lines;
     const synced = lines.some((l) => l.t != null);
-    box.innerHTML = lines.map((l, i) => `<div class="lyr-line ${synced ? '' : 'plain'}" data-i="${i}" data-t="${l.t != null ? l.t : ''}">${wordsHtml(l)}</div>`).join('') + (!synced ? `<div class="lyr-empty tiny">시간 정보가 없는 가사입니다 · ${U.esc(LY.data.source)}</div>` : '');
+    box.innerHTML = lines.map((l, i) => {
+      const timed = l.t != null;
+      return `<div class="lyr-line ${synced ? '' : 'plain'}${timed ? ' tap' : ''}" data-i="${i}" data-t="${timed ? l.t : ''}"${timed ? ' role="button" tabindex="0" aria-label="이 가사로 이동"' : ''}>${wordsHtml(l)}</div>`;
+    }).join('') + (!synced ? `<div class="lyr-empty tiny">시간 정보가 없는 가사입니다 · ${U.esc(LY.data.source)}</div>` : '');
   }
 
   function wordsHtml(l) {
@@ -300,6 +351,12 @@
     const lines = LY.data.lines; if (!lines) return;
     const pos = Player.position + (LY.offset || 0) / 1000;
     const nodes = box.querySelectorAll('.lyr-line');
+    const endOf = (i) => {
+      const l = lines[i];
+      if (l.end != null && l.end > l.t) return l.end;
+      const next = lines[i + 1];
+      return next && next.t != null ? next.t : l.t + 4;
+    };
     let idx = -1;
     for (let i = 0; i < lines.length; i++) {
       const t0 = lines[i].t; if (t0 == null) continue;
@@ -310,21 +367,26 @@
       nodes.forEach((n, i) => n.classList.toggle('on', i === idx));
       if (idx >= 0 && nodes[idx]) scrollToLine(box, nodes[idx]);
     }
-    if (idx >= 0 && lines[idx].words && LY.mode !== 'line') {
+    if (idx >= 0 && lines[idx].words && lines[idx].words.length >= 2 && LY.mode !== 'line') {
+      // Real word times: each word fills over its own span, never a guessed sweep.
       const node = nodes[idx];
-      const next = lines[idx + 1] && lines[idx + 1].t != null ? lines[idx + 1].t : pos + 4;
       const ws = node.querySelectorAll('.w');
+      const words = lines[idx].words;
+      const lineEnd = endOf(idx);
       ws.forEach((wEl, wi) => {
+        const w = words[wi] || {};
         const wt = Number(wEl.dataset.wt);
-        const wEnd = wi + 1 < ws.length ? Number(ws[wi + 1].dataset.wt) : next;
-        const p = U.clamp((pos - wt) / Math.max(0.001, wEnd - wt), 0, 1);
+        const wNext = words[wi + 1] ? Number(words[wi + 1].t) : null;
+        const wEnd = wNext != null && wNext > wt ? wNext : (Number(w.t) >= 0 && wi === words.length - 1 ? lineEnd : (wEnd || wt + 0.3));
+        const span = Math.max(0.08, (wNext != null ? wNext : lineEnd) - wt);
+        const p = U.clamp((pos - wt) / Math.max(0.08, span), 0, 1);
         wEl.style.setProperty('--p', (p * 100) + '%');
         wEl.classList.toggle('done', p >= 1);
       });
     } else if (idx >= 0) {
       const node = nodes[idx];
       const start = lines[idx].t != null ? lines[idx].t : pos;
-      const end = lines[idx + 1] && lines[idx + 1].t != null ? lines[idx + 1].t : start + 4;
+      const end = endOf(idx);
       const p = U.clamp((pos - start) / Math.max(0.4, end - start), 0, 1);
       const lineMode = LY.mode === 'line';
       node.querySelectorAll('.w').forEach((wEl) => {
@@ -367,10 +429,12 @@
   Views.lySource = (el) => {
     const t = Player.current(); if (!t) return;
     const cur = LY.provider || 'auto';
-    const rows = [['auto', '자동', 'LRCLIB → 다른 출처 순서'], ['LRCLIB', 'LRCLIB', '싱크 가사 1순위'], ['lyrics.ovh', 'lyrics.ovh', '줄만 있는 가사'], ['NetEase', 'NetEase', '싱크 가사 · 네트워크에 따라 막힘']];
+    const rows = [['auto', '자동', '가장 좋은 가사를 골라 씁니다']].concat(
+      API.lyricSources(t).map((s) => [s.name, s.name, s.state])
+    );
     U.sheet({
       title: '가사 제공처', sub: '지금 곡의 가사를 어디서 가져올지 고릅니다',
-      body: `<div class="sheet-list">${rows.map(([k, l, d]) => `<button class="sheet-item" data-src="${k}">${window.Icon(k === cur ? 'check' : 'lyrics')}<span style="flex:1"><b style="display:block;font-size:14px">${l}</b><small style="color:var(--muted-2);font-weight:500">${d}</small></span></button>`).join('')}</div>`,
+      body: `<div class="sheet-list">${rows.map(([k, l, d]) => `<button class="sheet-item" data-src="${U.attr(k)}">${window.Icon(k === cur ? 'check' : 'lyrics')}<span style="flex:1"><b style="display:block;font-size:14px">${U.esc(l)}</b><small style="color:var(--muted-2);font-weight:500">${U.esc(d)}</small></span></button>`).join('')}</div>`,
       onMount: (body, close) => body.addEventListener('click', (ev) => {
         const b = ev.target.closest('[data-src]'); if (!b) return;
         LY.provider = b.dataset.src; LY.data = null; LY.tr = null; close();
@@ -449,7 +513,6 @@
       <div style="display:flex;gap:8px;margin-top:18px"><button class="btn sm ${followed ? 'ghost' : ''}" data-act="follow-artist" data-name="${U.attr(name)}">${followed ? '팔로잉' : '팔로우'}</button>
       <button class="btn ghost sm" data-act="artist-play" data-name="${U.attr(name)}">전체 재생</button></div>
       <div id="asongs" class="mt20">${UI.skeletonRows(6)}</div>
-      <div id="avideos"></div>
     </div>`;
 
     const box = el.querySelector('#asongs');
@@ -488,14 +551,6 @@
     } catch (e) {
       if (!shown.length && box) box.innerHTML = UI.empty('music', '곡을 불러오지 못했습니다', U.netErr(e));
     }
-
-    (async () => {
-      try {
-        const vids = await API.ytSearch(names[0] + ' 뮤직비디오', 'videos');
-        const vbox = el.querySelector('#avideos'); if (!vbox || !vids || !vids.length) return;
-        vbox.innerHTML = UI.section('영상', null, `<div class="grid">${vids.slice(0, 6).map((v) => `<button class="card" data-act="video" data-vid="${U.attr(v.videoId || v.id)}" data-tk="${UI.reg(v)}"><div class="art" style="aspect-ratio:16/9"><img src="${U.attr(v.thumbnail)}" alt="" loading="lazy"></div><div class="c-title">${U.esc(v.title)}</div><div class="c-sub">${U.esc(v.artist)}</div></button>`).join('')}</div>`);
-      } catch {}
-    })();
   };
 
 

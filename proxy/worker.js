@@ -14,9 +14,10 @@
  *   GET /yt/audio?id=&itag=140       full-length audio relay, Range-aware
  *   GET /lyrics/lrclib/search?q=
  *   GET /lyrics/lrclib/get?track_name=&artist_name=&album_name=&duration=
- *   GET /lyrics/netease?q=
+ *   GET /lyrics/netease?q=&title=&artist=&duration=   exact-song pick, lrc + yrc + tlyric
  *   GET /lyrics/ovh?title=&artist=
- *   GET /lyrics/kugou?q=
+ *   GET /lyrics/kugou?q=&title=&artist=&duration=     KRC (syllable timing) + LRC, decoded
+ *   GET /lyrics/apple?s=&a=          Apple Music TTML through the public Better Lyrics cache
  *   GET /proxy?url=                  allow-listed CORS relay (lyrics + iTunes)
  *
  * Audio is relayed by the same invocation that resolves the googlevideo URL:
@@ -24,7 +25,7 @@
  * here, not in the browser.
  */
 
-const VERSION = '1.0.0';
+const VERSION = '1.3.0';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -50,8 +51,8 @@ function cacheGet(key, maxAgeMs) {
   try {
     const raw = localStorageLike.get(key);
     if (!raw) return null;
-    const { at, data } = raw;
-    if (Date.now() - at > maxAgeMs) return null;
+    const { at, data, ttl } = raw;
+    if (Date.now() - at > Math.min(maxAgeMs, ttl || maxAgeMs)) return null;
     return data;
   } catch {
     return null;
@@ -59,8 +60,8 @@ function cacheGet(key, maxAgeMs) {
 }
 // Isolate-local cache (no KV needed for the free plan).
 const localStorageLike = new Map();
-function memSet(key, data) {
-  localStorageLike.set(key, { at: Date.now(), data });
+function memSet(key, data, ttlMs) {
+  localStorageLike.set(key, { at: Date.now(), data, ttl: ttlMs || 0 });
   if (localStorageLike.size > 300) localStorageLike.delete(localStorageLike.keys().next().value);
 }
 
@@ -384,18 +385,15 @@ async function ytSearch(url) {
   const q = (url.searchParams.get('q') || '').trim();
   if (!q) return bad('q가 필요합니다');
   const limit = Math.min(Number(url.searchParams.get('limit')) || 30, 50);
-  const key = 'search:' + q.toLowerCase() + ':' + limit;
-  const cached = cacheGet(key, 15 * 60e3);
-  if (cached) return json({ ok: true, cached: true, items: cached });
-
-  const data = await innerTube('search', { query: q });
-  const seen = new Set();
-  const items = collectVideos(data)
-    .map(videoShape)
-    .filter((v) => v && v.id && !seen.has(v.id) && seen.add(v.id))
-    .slice(0, limit);
-  memSet(key, items);
-  return json({ ok: true, items });
+  const fresh = url.searchParams.get('fresh') === '1';
+  try {
+    const items = await searchVideos(q, limit, { fresh });
+    return json({ ok: true, items, count: items.length });
+  } catch (e) {
+    // An empty answer is not an answer: the client is told, so it can ask again
+    // instead of drawing "no results" over a source that was briefly down.
+    return json({ ok: false, items: [], error: String((e && e.message) || e) }, 200);
+  }
 }
 
 const BAD =
@@ -426,6 +424,44 @@ function scoreVideo(wantTitle, wantArtist, wantDuration, v) {
   return s;
 }
 
+const SEARCH_CLIENTS = ['vr', 'web', 'android', 'mweb'];
+
+/**
+ * One search, asked through the clients in turn. YouTube answers an empty shelf to one
+ * client while another client has the whole catalogue, which is why a song was
+ * intermittently "not found" until a reload. Only a non-empty answer is cached.
+ */
+async function searchVideos(q, limit, opts) {
+  const key = 'search:' + q.toLowerCase() + ':' + limit;
+  if (!(opts && opts.fresh)) {
+    const cached = cacheGet(key, 15 * 60e3);
+    if (cached) return cached;
+  }
+  let items = [];
+  let lastError = null;
+  for (const client of SEARCH_CLIENTS.slice(0, 3)) {
+    let data;
+    try {
+      data = await innerTube('search', { query: q }, client);
+    } catch (e) {
+      lastError = e;
+      continue;
+    }
+    const seen = new Set();
+    items = collectVideos(data)
+      .map(videoShape)
+      .filter((v) => v && v.id && !seen.has(v.id) && seen.add(v.id))
+      .slice(0, limit);
+    if (items.length) break;
+  }
+  if (!items.length) {
+    if (lastError) throw lastError;
+    return items;
+  }
+  memSet(key, items);
+  return items;
+}
+
 function stripTitle(s) {
   return String(s || '')
     .replace(/\(.*?(feat|with|ft)\..*?\)/gi, '')
@@ -435,51 +471,51 @@ function stripTitle(s) {
     .trim();
 }
 
-async function searchVideos(q, limit) {
-  const key = 'search:' + q.toLowerCase() + ':' + limit;
-  const cached = cacheGet(key, 15 * 60e3);
-  if (cached) return cached;
-  const data = await innerTube('search', { query: q });
-  const seen = new Set();
-  const items = collectVideos(data)
-    .map(videoShape)
-    .filter((v) => v && v.id && !seen.has(v.id) && seen.add(v.id))
-    .slice(0, limit);
-  memSet(key, items);
-  return items;
-}
-
 async function ytMatch(url) {
   const title = stripTitle(url.searchParams.get('title') || '');
   const artist = (url.searchParams.get('artist') || '').split(/,|&|feat\./i)[0].trim();
   const duration = Number(url.searchParams.get('duration')) || 0;
+  const fresh = url.searchParams.get('fresh') === '1';
   if (!title && !artist) return bad('title 또는 artist가 필요합니다');
   const key = `match:${title}|${artist}|${duration}`;
-  const cached = cacheGet(key, 6 * 3600e3);
-  if (cached) return json({ ok: true, cached: true, ...cached });
+  if (!fresh) {
+    const cached = cacheGet(key, 6 * 3600e3);
+    if (cached) return json({ ok: true, cached: true, ...cached });
+  }
 
-  const queries = [`${title} ${artist}`.trim(), `${title} ${artist} official`.trim(), title].filter(Boolean);
+  const queries = [
+    `${title} ${artist}`.trim(),
+    `${title} ${artist} official`.trim(),
+    `${title} ${artist} topic`.trim(),
+    title,
+  ].filter(Boolean);
   let best = null;
   let bestScore = -1;
-  for (const q of queries.slice(0, 2)) {
-    let list = [];
-    try {
-      list = await searchVideos(q, 24);
-    } catch {
-      continue;
-    }
-    for (const v of list) {
-      const sc = scoreVideo(title, artist, duration, v);
-      if (sc > bestScore) {
-        bestScore = sc;
-        best = v;
+  // Two passes: the second asks again (fresh, another client order) when the first
+  // pass found nothing worth playing. A song is not "missing" because one shelf was.
+  for (let pass = 0; pass < 2 && bestScore < 10; pass++) {
+    for (const q of queries) {
+      let list = [];
+      try {
+        list = await searchVideos(q, 24, { fresh: pass > 0 });
+      } catch {
+        continue;
       }
+      for (const v of list) {
+        const sc = scoreVideo(title, artist, duration, v);
+        if (sc > bestScore) {
+          bestScore = sc;
+          best = v;
+        }
+      }
+      if (best && bestScore >= 10) break;
     }
-    if (best && bestScore >= 10) break;
   }
   if (!best || bestScore < 3) {
+    // A miss is remembered briefly, not for six hours: a broken client is not a
+    // song that does not exist.
     const out = { match: null, score: bestScore };
-    memSet(key, out);
+    memSet(key, out, 10 * 60e3);
     return json({ ok: true, ...out }, 200);
   }
   const out = { match: best, score: Math.round(bestScore * 10) / 10 };
@@ -625,10 +661,109 @@ async function ytRelated(url) {
 
 /* ----------------------------------------------------------------- lyrics */
 
+const LYRIC_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+/* One song name, compared the way the app compares it: letters and digits only. */
+function normSong(s) {
+  return String(s || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^0-9a-z가-힣]+/g, '');
+}
+
+const SONG_JUNK = /(inst\.?|instrumental|karaoke|노래방|반주|remix|sped up|slowed|nightcore|reverb|cover|커버|live\b|라이브|伴奏|翻自|piano|피아노)/i;
+
+/**
+ * The record that is actually playing, out of a search answer. A same-named cover,
+ * remix, live take or instrumental is not it, and its timing belongs to another
+ * recording — which is exactly what put the words out of step on the web.
+ */
+function pickSong(songs, title, wantSec, artist) {
+  const want = normSong(title);
+  const who = normSong(artist);
+  const rows = [];
+  (songs || []).forEach((s, i) => {
+    const got = normSong(s.name || s.songname || s.title);
+    let m = 0;
+    if (!want || !got) m = 4;
+    else if (got === want) m = 10;
+    else if (got.startsWith(want) || want.startsWith(got)) m = 7;
+    else if (got.includes(want) || want.includes(got)) m = 5;
+    if (m <= 0) return;
+    const name = s.name || s.songname || s.title || '';
+    if (SONG_JUNK.test(name)) m -= 5;
+    // The artist is what tells the song from a same-named cover. NetEase's search
+    // answers "Magnetic" by an unknown singer before ILLIT's own release; without
+    // this the panel showed another recording's words.
+    const by = (s.artists || s.ar || []).map((a) => a && a.name).filter(Boolean).join(', ') || s.singername || s.singer || s.artist || '';
+    const gotWho = normSong(by);
+    if (who && gotWho) {
+      if (gotWho === who) m += 10;
+      else if (gotWho.includes(who) || who.includes(gotWho)) m += 6;
+      else m -= 4;
+    }
+    const d = Number(s.duration) || 0;                 // milliseconds here
+    const drift = wantSec > 0 && d > 0 ? Math.abs(d / 1000 - wantSec) : 0;
+    if (wantSec > 0 && d > 0 && drift > 35) m -= 7;
+    rows.push({ s, i, m, drift });
+  });
+  rows.sort((a, b) => b.m - a.m || a.drift - b.drift || a.i - b.i);
+  if (rows.length) return rows[0].s;
+  // A free-text search with no title of its own may still answer the right song.
+  return want ? null : ((songs || [])[0] || null);
+}
+
+async function lyricFetch(url, headers, ms) {
+  const r = await fetch(url, {
+    headers: { 'User-Agent': LYRIC_UA, Accept: 'application/json', ...(headers || {}) },
+    signal: AbortSignal.timeout(ms || 8000),
+  });
+  if (!r.ok) return { status: r.status, data: null };
+  const data = await r.json().catch(() => null);
+  return { status: r.status, data };
+}
+
+const KRC_KEY = [0x40, 0x47, 0x61, 0x77, 0x5e, 0x32, 0x74, 0x47, 0x51, 0x36, 0x31, 0x2d, 0xce, 0xd2, 0x6e, 0x69];
+
+function base64Bytes(text) {
+  const bin = atob(String(text || ''));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/**
+ * KuGou's `krc` file: the four ASCII letters `krc1`, then a zlib stream XOR-ed with a
+ * fixed 16-byte key. The bytes have to be handled here — the browser cannot read the
+ * lyric host at all (its CORS header names only `acsing.kugou.com`).
+ */
+async function decodeKrc(bytes) {
+  if (!bytes || bytes.length < 12) return null;
+  if (String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) !== 'krc1') return null;
+  const body = new Uint8Array(bytes.length - 4);
+  for (let i = 4; i < bytes.length; i++) body[i - 4] = bytes[i] ^ KRC_KEY[(i - 4) % KRC_KEY.length];
+  try {
+    const stream = new Blob([body]).stream().pipeThrough(new DecompressionStream('deflate'));
+    return await new Response(stream).text();
+  } catch {
+    return null;
+  }
+}
+
+function countKrcWords(text) {
+  let n = 0;
+  for (const line of String(text || '').split('\n')) {
+    if (!/^\[\d+,\d+]/.test(line)) continue;
+    if ((line.match(/<\d+,\d+,\d+>/g) || []).length >= 2) n++;
+  }
+  return n;
+}
+
 const LYR = {
   async lrclibSearch(q, limit) {
     const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams({ q, limit: String(limit || 8) }), {
-      headers: { 'User-Agent': 'VeloMusic/1.0 (https://helpaboutflux-cpu.github.io/cream-ai-hub-android/velomusic-web/)' },
+      headers: { 'User-Agent': 'VeloMusic/1.3 (https://helpaboutflux-cpu.github.io/cream-ai-hub-android/velomusic-web/)' },
     });
     if (!r.ok) return null;
     return r.json();
@@ -637,47 +772,150 @@ const LYR = {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(p)) if (v) qs.set(k, v);
     const r = await fetch('https://lrclib.net/api/get?' + qs, {
-      headers: { 'User-Agent': 'VeloMusic/1.0 (https://helpaboutflux-cpu.github.io/cream-ai-hub-android/velomusic-web/)' },
+      headers: { 'User-Agent': 'VeloMusic/1.3 (https://helpaboutflux-cpu.github.io/cream-ai-hub-android/velomusic-web/)' },
     });
     if (!r.ok) return null;
     return r.json();
   },
-  async netease(q) {
-    const search = await fetch('https://music.163.com/api/search/get?' + new URLSearchParams({ s: q, type: '1', limit: '3', offset: '0', e_r: 'true' }), {
-      headers: { 'User-Agent': UA_DESKTOP, 'Referer': 'https://music.163.com/' },
-    });
-    if (!search.ok) return null;
-    const sd = await search.json();
-    const song = ((sd.result || {}).songs || [])[0];    if (!song) return null;
-    const lyr = await fetch(`https://music.163.com/api/song/lyric?id=${song.id}&lv=-1&kv=-1&tv=-1`, {
-      headers: { 'User-Agent': UA_DESKTOP, 'Referer': 'https://music.163.com/' },
-    });
-    if (!lyr.ok) return null;
-    const ld = await lyr.json();
-    const raw = (ld.lrc && ld.lrc.lyric) || '';
-    const tlyric = (ld.tlyric && ld.tlyric.lyric) || '';
-    if (!raw) return null;
-    return { id: song.id, name: song.name, artist: ((song.artists || [])[0] || {}).name || '', lrc: raw, tlyric };
+
+  /**
+   * NetEase: the search answer is filtered to the recording that is playing (title and
+   * length), then the lyric endpoint is read with `yv=-1` so it carries the `yrc` block
+   * of real word timestamps when the song has one. The old route took `songs[0]`, which
+   * for "IU 좋은 날" was the Japanese version — words in the wrong language on top of
+   * the wrong timing.
+   */
+  async netease(params) {
+    const title = params.title || '';
+    const artist = params.artist || '';
+    const q = params.q || [title, artist].filter(Boolean).join(' ') || title;
+    if (!q) return null;
+    const queries = [...new Set([q, [title, artist].filter(Boolean).join(' '), title].filter(Boolean))].slice(0, 2);
+    let song = null;
+    const pooled = [];
+    const seen = new Set();
+    for (const query of queries) {
+      const search = await lyricFetch(
+        'https://music.163.com/api/search/get?' + new URLSearchParams({ s: query, type: '1', limit: '12', offset: '0', e_r: 'true' }),
+        { Referer: 'https://music.163.com/' }
+      );
+      for (const s of (search.data && search.data.result && search.data.result.songs) || []) {
+        if (!s || !s.id || seen.has(s.id)) continue;
+        seen.add(s.id);
+        pooled.push(s);
+      }
+    }
+    song = pickSong(pooled, title, Number(params.duration) || 0, artist);
+    if (!song) return null;
+    const lyr = await lyricFetch(
+      `https://music.163.com/api/song/lyric?os=pc&id=${song.id}&lv=-1&kv=-1&tv=-1&yv=-1`,
+      { Referer: 'https://music.163.com/' }
+    );
+    const ld = lyr.data || {};
+    const artists = (song.artists || song.ar || []).map((a) => a && a.name).filter(Boolean);
+    const out = {
+      id: song.id,
+      name: song.name || '',
+      artist: (artists.length ? artists : [(song.artist || '')]).filter(Boolean).join(', '),
+      duration: Number(song.duration) || Number(song.dt) || 0,
+      lrc: (ld.lrc && ld.lrc.lyric) || '',
+      yrc: (ld.yrc && ld.yrc.lyric) || '',
+      tlyric: (ld.tlyric && ld.tlyric.lyric) || '',
+      klyric: (ld.klyric && ld.klyric.lyric) || '',
+    };
+    if (!out.lrc && !out.yrc && !out.klyric) return null;
+    return out;
   },
+
+  /**
+   * KuGou: search → lyric candidates (`krcs`) → download. The KRC file carries a
+   * timestamp per syllable, which is the word-level lyrics the Android app shows. The
+   * LRC file of the same candidate is kept as the line-level fallback.
+   */
+  async kugou(params) {
+    const title = params.title || '';
+    const artist = params.artist || '';
+    const wantSec = Number(params.duration) || 0;
+    const queries = [];
+    const add = (v) => { const s = String(v || '').trim(); if (s && !queries.includes(s)) queries.push(s); };
+    add(params.q);
+    add([title, artist].filter(Boolean).join(' '));
+    add(title);
+    let lineOnly = null;
+    for (const query of queries.slice(0, 2)) {
+      const search = await lyricFetch(
+        'https://mobileservice.kugou.com/api/v3/search/song?' + new URLSearchParams({ format: 'json', keyword: query, page: '1', pagesize: '8' }),
+        { Referer: 'https://www.kugou.com/' }
+      );
+      const info = (search.data && search.data.data && search.data.data.info) || [];
+      for (const song of info.slice(0, 4)) {
+        if (!song || !song.hash || String(song.hash).length < 8) continue;
+        const dur = Number(song.duration) || 0;
+        if (wantSec > 0 && dur > 0 && Math.abs(dur - wantSec) > 45) continue;
+        const cands = await lyricFetch(
+          'https://krcs.kugou.com/search?' + new URLSearchParams({
+            ver: '1', man: 'yes', client: 'mobi', keyword: query,
+            duration: String(wantSec > 0 ? wantSec : dur), hash: song.hash,
+          })
+        );
+        const list = (cands.data && cands.data.candidates) || [];
+        const hit = pickSong(list.map((c) => ({ ...c, name: c.song, duration: c.duration })), title || song.songname, wantSec, artist || song.singername);
+        if (!hit || !hit.id || !hit.accesskey) continue;
+        const official = Number(hit.krctype) >= 1 && Number(hit.krctype) <= 2;
+        const dl = (fmt) => lyricFetch(
+          'https://lyrics.kugou.com/download?' + new URLSearchParams({
+            ver: '1', client: 'pc', id: String(hit.id), accesskey: hit.accesskey, fmt, charset: 'utf8',
+          })
+        );
+        const krcDl = await dl('krc');
+        const content = krcDl.data && krcDl.data.content ? base64Bytes(krcDl.data.content) : null;
+        const krcText = await decodeKrc(content);
+        const meta = {
+          song: hit.song || song.songname || '',
+          artist: hit.singer || song.singername || '',
+          duration: Number(hit.duration) || dur * 1000,
+          official,
+        };
+        if (krcText && countKrcWords(krcText) >= 2) {
+          return { ...meta, format: 'krc', krc: krcText };
+        }
+        if (!lineOnly) {
+          const lrcDl = await dl('lrc');
+          const raw = lrcDl.data && lrcDl.data.content ? atob(lrcDl.data.content) : '';
+          const text = raw ? new TextDecoder('utf-8').decode(Uint8Array.from(raw, (ch) => ch.charCodeAt(0))) : '';
+          if (text && /\[\d+:\d+/.test(text)) lineOnly = { ...meta, format: 'lrc', lrc: text };
+        }
+      }
+    }
+    return lineOnly;
+  },
+
+  /** Apple Music's syllable-level TTML, when the public service has the song cached. */
+  async apple(s, a) {
+    if (!s || !a) return { needsKey: false, ttml: '' };
+    for (const path of ['/getLyrics', '/ttml/getLyrics']) {
+      const r = await fetch(`https://lyrics-api.boidu.dev${path}?` + new URLSearchParams({ s, a }), {
+        headers: { 'User-Agent': LYRIC_UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (r.status === 401) return { needsKey: true, ttml: '' };
+      if (!r.ok) continue;
+      const d = await r.json().catch(() => null);
+      const ttml = (d && (d.ttml || (typeof d.lyrics === 'string' && d.lyrics.includes('<p') ? d.lyrics : ''))) || '';
+      if (ttml) return { needsKey: false, ttml };
+    }
+    return { needsKey: false, ttml: '' };
+  },
+
   async ovh(title, artist) {
     const r = await fetch(`https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`);
     if (!r.ok) return null;
     const d = await r.json();
     return d && d.lyrics ? d.lyrics : null;
   },
-  async kugou(q) {
-    const r = await fetch('https://mobileservice.kugou.com/api/v3/search/song?' + new URLSearchParams({ format: 'json', keyword: q, page: '1', pagesize: '3' }), {
-      headers: { 'User-Agent': UA_DESKTOP, 'Referer': 'https://www.kugou.com/' },
-    });
-    if (!r.ok) return null;
-    const d = await r.json();
-    const info = d && d.data && d.data.info && d.data.info[0];
-    if (!info) return null;
-    // krc is an encrypted binary payload; we return the metadata so the client
-    // can offer the track and its hash instead of showing wrong text.
-    return { hash: info.hash, songname: info.songname, singername: info.singername, duration: info.duration };
-  },
 };
+
+const LYRIC_CACHE_MS = 6 * 3600e3;
 
 async function lyrics(path, url) {
   const p = url.searchParams;
@@ -691,10 +929,25 @@ async function lyrics(path, url) {
     });
     return json({ ok: !!d, data: d || null });
   }
-  if (path === 'netease') return json({ ok: true, data: await LYR.netease(p.get('q') || '') });
-  if (path === 'ovh') return json({ ok: true, data: await LYR.ovh(p.get('title') || '', p.get('artist') || '') });
-  if (path === 'kugou') return json({ ok: true, data: await LYR.kugou(p.get('q') || '') });
-  return bad('알 수 없는 가사 경로', 404);
+  const params = {
+    q: p.get('q') || '',
+    title: p.get('title') || '',
+    artist: p.get('artist') || '',
+    duration: p.get('duration') || '',
+  };
+  // Every lyric answer is cached by the request it came from: the panel asks again on a
+  // retry, and the same question is not sent upstream twice within six hours.
+  const key = path + '|' + JSON.stringify(params);
+  const hit = cacheGet('lyrics:' + key, LYRIC_CACHE_MS);
+  if (hit && !p.get('fresh')) return json({ ok: true, cached: true, data: hit });
+  let data = null;
+  if (path === 'netease') data = await LYR.netease(params);
+  else if (path === 'kugou') data = await LYR.kugou(params);
+  else if (path === 'apple') data = await LYR.apple(p.get('s') || params.title, p.get('a') || params.artist);
+  else if (path === 'ovh') data = await LYR.ovh(params.title, params.artist);
+  else return bad('알 수 없는 가사 경로', 404);
+  if (data) memSet('lyrics:' + key, data);
+  return json({ ok: true, data: data || null });
 }
 
 /* ----------------------------------------------------------------- proxy */
@@ -703,8 +956,10 @@ const ALLOW = [
   'lrclib.net',
   'music.163.com',
   'mobileservice.kugou.com',
+  'krcs.kugou.com',
+  'lyrics.kugou.com',
   'api.lyrics.ovh',
-  'itunes.apple.com',
+  'lyrics-api.boidu.dev',
   'itunes.apple.com',
   'suggestqueries.google.com',
   'www.youtube.com',
