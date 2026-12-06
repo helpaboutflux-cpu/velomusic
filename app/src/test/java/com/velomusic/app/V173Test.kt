@@ -72,6 +72,14 @@ class V173Test {
         assertFalse(ArtistNames.matches("IU", "AIUI"))
     }
 
+    @Test
+    fun theArtistIsAskedAtTheStoreThatHasMusicFirst() {
+        // KR is always empty for a music search, so US leads until KR proves otherwise.
+        assertEquals(listOf("US", "KR"), com.velomusic.app.net.ITunes.artistStorefronts(null))
+        assertEquals(listOf("US", "KR"), com.velomusic.app.net.ITunes.artistStorefronts(false))
+        assertEquals(listOf("KR", "US"), com.velomusic.app.net.ITunes.artistStorefronts(true))
+    }
+
     // ------------------------------------------------------------------
     // The artist page's song list
     // ------------------------------------------------------------------

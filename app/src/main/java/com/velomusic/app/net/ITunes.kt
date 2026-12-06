@@ -95,6 +95,16 @@ object ITunes {
     fun storefronts(krWorks: Boolean?): List<String> =
         if (krWorks == false) listOf("US") else listOf("KR", "US")
 
+    /**
+     * The stores to ask for an **artist**, in this order.
+     *
+     * The Korean storefront carries no music catalogue, so an `artistTerm` there is always
+     * an empty answer - a round trip that also costs the page time. Until a Korean answer
+     * has ever had music, the US store is asked first and KR only as a fallback.
+     */
+    fun artistStorefronts(krWorks: Boolean?): List<String> =
+        if (krWorks == true) listOf("KR", "US") else listOf("US", "KR")
+
     suspend fun search(term: String, limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
         val q = term.trim()
         if (q.isEmpty()) return@withContext emptyList()
@@ -464,7 +474,7 @@ object ITunes {
     /** Rows of an `artistTerm` search, over every storefront, for every spelling. */
     private suspend fun songsByArtistTerm(queries: List<String>, limit: Int): List<Track> = withContext(Dispatchers.IO) {
         val out = LinkedHashMap<String, Track>()
-        for (country in storefronts(krStorefrontHasMusic)) {
+        for (country in artistStorefronts(krStorefrontHasMusic)) {
             for (query in queries) {
                 val term = URLEncoder.encode(query, "UTF-8")
                 val found = runCatching {
@@ -490,7 +500,7 @@ object ITunes {
     /** A plain song search for a spelling, unfiltered; the caller keeps the right rows. */
     private suspend fun broadSongs(queries: List<String>, limit: Int): List<Track> = withContext(Dispatchers.IO) {
         val out = LinkedHashMap<String, Track>()
-        for (country in storefronts(krStorefrontHasMusic)) {
+        for (country in artistStorefronts(krStorefrontHasMusic)) {
             for (query in queries) {
                 val term = URLEncoder.encode(query, "UTF-8")
                 val found = runCatching {
@@ -514,7 +524,7 @@ object ITunes {
         if (q.length < 2) return@withContext emptyList()
         val encoded = URLEncoder.encode(q, "UTF-8")
         val out = LinkedHashSet<String>()
-        for (country in storefronts(krStorefrontHasMusic)) {
+        for (country in artistStorefronts(krStorefrontHasMusic)) {
             runCatching {
                 Http.get(
                     "https://itunes.apple.com/search?term=$encoded&country=$country" +
@@ -540,7 +550,7 @@ object ITunes {
         val q = name.trim()
         if (q.length < 2) return@withContext emptyList()
         val term = URLEncoder.encode(q, "UTF-8")
-        for (country in storefronts(krStorefrontHasMusic)) {
+        for (country in artistStorefronts(krStorefrontHasMusic)) {
             val url = "https://itunes.apple.com/search?term=$term&country=$country&media=music" +
                 "&entity=album&attribute=artistTerm&limit=$limit&lang=ko_kr"
             val body = runCatching {
