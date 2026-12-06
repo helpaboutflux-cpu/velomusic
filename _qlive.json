@@ -1,62 +1,36 @@
 {
  "errors": [],
  "steps": {
-  "version": null,
-  "assets": [
-   "www-widgetapi.js",
-   "iframe_api",
-   "icons.js?v=128",
-   "util.js?v=128"
-  ],
-  "start": {
-   "chart": 100,
-   "seed": "꿈꾸던 어른이 되었나요?",
-   "artist": "머무르"
+  "v": "128",
+  "play": {
+   "seed": "꿈꾸던 어른이 되었나요?"
   },
-  "single": {
+  "filled": {
    "queue": 24,
    "ahead": 23,
-   "current": "꿈꾸던 어른이 되었나요?",
-   "dupes": 0,
-   "junk": [],
-   "tail": [
-    "만찬가 / 태연 (TAEYEON)",
-    "삐그덕 (Feat. 아이유) / Crush",
-    "어떻게 이별까지 사랑하겠어, 널 사랑하는 거지 / AKMU (악뮤)",
-    "It′s Me / 아일릿(ILLIT)"
-   ],
-   "busy": false,
-   "long": []
+   "junk": 0,
+   "long": 0
   },
   "panel": {
    "head": "대기열 24곡 · 다음 23곡",
-   "rows": 24,
-   "note": "이 곡과 어울리는 추천을 뒤에 채우는 중…"
+   "rows": 24
   },
-  "playlist": {
-   "before": {
-    "queue": 3,
-    "index": 2
-   },
+  "restore": {
+   "title": "꿈꾸던 어른이 되었나요?",
+   "index": 0,
    "after": {
-    "queue": 26,
-    "index": 2,
-    "ahead": 23
-   },
-   "kept": [
-    "퇴사할게여 (Narr. 기안84)",
-    "LOVE ATTACK",
-    "생각을 멈추다 보면"
-   ]
+    "title": "꿈꾸던 어른이 되었나요?",
+    "index": 0,
+    "queue": 24
+   }
   },
   "moment": {
-   "artist": "머무르",
    "node": true,
    "radius": "50%",
    "w": 286,
-   "src": "https://cdnimg.melon.co.kr/cm2/album/images/137/44/621/13744621_20260617115134_500.jpg/melon/resize/500/quality/90/optimize",
-   "natural": 500,
-   "cards": 7
-  }
+   "src": "https://cdnimg.melon.co.kr/cm2/album/images/137/44/621/13744621_20260617115134_500.jpg/mel",
+   "natural": 500
+  },
+  "overflow": 0
  }
 }
