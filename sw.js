@@ -1,8 +1,8 @@
 /* Offline shell for VeloMusic web. API calls always go to the network. */
-const CACHE = 'velomusic-v22';
+const CACHE = 'velomusic-v23';
 const SHELL = [
   './', 'index.html', 'css/app.css',
-  'js/icons.js', 'js/util.js', 'js/store.js', 'js/sync.js', 'js/api.js', 'js/player.js', 'js/ui.js',
+  'js/icons.js', 'js/util.js', 'js/store.js', 'js/sync.js', 'js/api.js', 'js/player.js', 'js/ui.js', 'js/connect.js',
   'js/views-home.js', 'js/views-search.js', 'js/views-library.js', 'js/views-youtube.js', 'js/views-me.js', 'js/views-player.js',
   'js/app.js', 'assets/icon.svg', 'assets/app-icon.svg', 'manifest.webmanifest',
 ];

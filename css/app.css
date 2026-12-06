@@ -668,3 +668,58 @@ html[data-theme="dark"] .pl-wash::after{background:linear-gradient(180deg,rgba(1
 .st-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:10px;font-size:11.5px;color:rgba(255,255,255,.45)}
 .st-foot .linkbtn{color:rgba(255,255,255,.7);font-size:12px}
 @media(min-width:1024px){.story .st-shell{max-width:620px;padding-top:26px}.st-cover{width:min(46vh,360px)}}
+
+/* ---------- Velo Connect ---------- */
+/* The other device's card, above everything on the home screen. Monochrome like the
+   rest of the app: a hairline frame, the album's own cover, round keys. */
+.connect{margin-top:6px;padding:16px 18px 6px;border:1px solid var(--line);border-radius:22px;background:var(--surface-2)}
+.connect .cc-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:13px}
+.connect .cc-mark{display:inline-flex;align-items:center;gap:8px;font-size:10.5px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.connect .cc-mark i{width:7px;height:7px;border-radius:50%;background:var(--muted-2);flex:none}
+.connect.live .cc-mark i{background:var(--ink);box-shadow:0 0 0 3px color-mix(in srgb,var(--ink) 12%,transparent);animation:ccpulse 1.8s var(--ease) infinite}
+@keyframes ccpulse{0%{opacity:1}50%{opacity:.35}100%{opacity:1}}
+.connect .cc-dev{font-size:12px;font-weight:600;color:var(--muted-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:56%}
+.connect .cc-main{display:flex;align-items:center;gap:14px}
+.connect .cc-art{width:60px;height:60px;border-radius:13px;overflow:hidden;flex:none;background:var(--inset);display:grid;place-items:center;color:var(--muted-2)}
+.connect .cc-art img{width:100%;height:100%;object-fit:cover}
+.connect .cc-art svg{width:22px;height:22px}
+.connect .cc-meta{flex:1;min-width:0}
+.connect .cc-title{font-size:15.5px;font-weight:720;letter-spacing:-.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.connect .cc-sub{font-size:12.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.connect .cc-line{height:3px;border-radius:3px;background:var(--inset);margin-top:9px;overflow:hidden}
+.connect .cc-line i{display:block;height:100%;background:var(--ink);opacity:.7;transition:width .5s linear}
+.connect .cc-time{font-size:11.5px;color:var(--muted-2);margin-top:6px;font-variant-numeric:tabular-nums}
+.connect .cc-keys{display:flex;align-items:center;gap:5px;flex:none}
+.connect .cc-key{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line);color:var(--ink);transition:transform .12s var(--ease),background .15s}
+.connect .cc-key:hover{background:var(--surface)}
+.connect .cc-key:active{transform:scale(.93)}
+.connect .cc-key.main{width:46px;height:46px;background:var(--ink);color:var(--bg);border-color:transparent;margin:0 2px}
+.connect .cc-key svg{width:17px;height:17px}
+.connect .cc-key.main svg{width:19px;height:19px}
+.connect .cc-fold{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin-top:14px;padding:12px 0 8px;border-top:1px solid var(--line-soft);font-size:12.5px;font-weight:650;color:var(--muted)}
+.connect .cc-fold:hover{color:var(--ink)}
+.connect .cc-fold-l{display:inline-flex;align-items:center;gap:7px}
+.connect .cc-fold-r{display:inline-flex;align-items:center;gap:6px;color:var(--muted-2);font-variant-numeric:tabular-nums}
+.connect .cc-fold svg{width:15px;height:15px}
+.connect .cc-caret{display:inline-grid;place-items:center;transition:transform .22s var(--ease)}
+.connect .cc-fold[aria-expanded="true"] .cc-caret{transform:rotate(180deg)}
+.connect .cc-list{display:flex;flex-direction:column;gap:1px;padding:2px 0 10px;max-height:min(52vh,340px);overflow-y:auto;scrollbar-width:thin}
+.connect .cc-list[hidden]{display:none}
+.connect .cc-row{display:flex;align-items:center;gap:10px;width:100%;padding:6px 4px;border-radius:10px;text-align:left;transition:background .14s}
+.connect .cc-row:hover{background:var(--surface)}
+.connect .cc-n{width:18px;flex:none;display:grid;place-items:center;font-size:11.5px;color:var(--muted-2);font-variant-numeric:tabular-nums}
+.connect .cc-n svg{width:11px;height:11px}
+.connect .cc-rt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.connect .cc-rt b{font-size:13px;font-weight:600;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.connect .cc-rt span{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.connect .cc-row.on .cc-rt b{font-weight:750}
+.connect .cc-d{font-size:11.5px;color:var(--muted-2);font-variant-numeric:tabular-nums;flex:none}
+.connect .cc-note{font-size:12px;color:var(--muted-2);padding:0 0 14px;border-top:1px solid var(--line-soft);margin-top:0;padding-top:12px}
+@media(max-width:520px){
+  .connect{padding:14px 14px 4px;border-radius:20px}
+  .connect .cc-art{width:52px;height:52px;border-radius:11px}
+  .connect .cc-title{font-size:14.5px}
+  .connect .cc-key{width:33px;height:33px}
+  .connect .cc-key.main{width:42px;height:42px}
+  .connect .cc-main{gap:11px}
+}

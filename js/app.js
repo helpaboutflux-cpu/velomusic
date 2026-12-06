@@ -4,7 +4,7 @@
 
   // ---------- settings ----------
   const SK = 'velomusic.settings.v1';
-  const DEFAULTS = { theme: 'light', autoplay: true, previewFallback: true, translate: false, wordLyrics: true, directStream: false, volume: 78 };
+  const DEFAULTS = { theme: 'light', autoplay: true, previewFallback: true, translate: false, wordLyrics: true, directStream: false, volume: 78, connect: true, connectHome: true };
   const Settings = {
     data: { ...DEFAULTS },
     get() { return this.data; },
@@ -62,7 +62,7 @@
     const box = document.getElementById('mini');
     const t = Player.current();
     if (!t) { box.hidden = true; box.innerHTML = ''; miniSig = ''; return; }
-    const sig = [t.id, Player.playing ? 1 : 0, t.title, Player.mode, window.Store.isLiked(t.id) ? 1 : 0, Player.ad ? 1 : 0].join('|');
+    const sig = [t.id, Player.playing ? 1 : 0, t.title, Player.mode, window.Store.isLiked(t.id) ? 1 : 0, Player.ad ? 1 : 0, Player.hold ? 1 : 0].join('|');
     if (sig !== miniSig) {
       miniSig = sig;
       box.hidden = false;
@@ -71,7 +71,7 @@
         <button data-act="open-player" aria-label="플레이어 열기" style="display:contents">
           ${t.thumbnail ? `<img class="mcover" src="${U.attr(t.thumbnail)}" alt="">` : `<span class="mcover art fallback">${window.Icon('music')}</span>`}
         </button>
-        <button class="mmain" data-act="open-player"><span class="mtitle">${U.esc(t.title)}</span><span class="martist">${Player.ad ? '광고 재생 중 · 곡 준비 중…' : U.esc(t.artist || 'VeloMusic')}</span></button>
+        <button class="mmain" data-act="open-player"><span class="mtitle">${U.esc(t.title)}</span><span class="martist">${Player.hold || Player.ad ? '로딩 중…' : U.esc(t.artist || 'VeloMusic')}</span></button>
         <button class="mbtn" data-act="like-current" aria-label="좋아요" style="color:${liked ? 'var(--ink)' : 'var(--muted)'}">${window.Icon(liked ? 'heartFill' : 'heart', 20)}</button>
         <div class="mdesk">
           <div class="mcontrols">
@@ -217,6 +217,7 @@
       const key = a.dataset.key;
       const cur = Settings.get()[key];
       Settings.set({ [key]: !cur });
+      if (window.Connect && (key === 'connect' || key === 'connectHome')) window.Connect.applySettings();
       App.render();
       return;
     }
@@ -267,6 +268,12 @@
       }
       case 'close-moment': { const v = document.getElementById('view'); if (v && v._momentStop) { v._momentStop(); v._momentStop = null; } if (history.length > 1) history.back(); else App.go('#/me'); return; }
       case 'open-queue': App.go('#/queue'); return;
+      // ---- Velo Connect: keys pressed for the device that owns the sound ----
+      case 'connect-toggle': window.Connect && window.Connect.toggle(); return;
+      case 'connect-next': window.Connect && window.Connect.next(); return;
+      case 'connect-prev': window.Connect && window.Connect.prev(); return;
+      case 'connect-queue': window.Connect && window.Connect.toggleQueue(); return;
+      case 'connect-jump': window.Connect && window.Connect.jump(Number(a.dataset.i)); return;
       case 'close-queue': { if (history.length > 1) history.back(); else App.go('#/home'); return; }
       case 'shuffle-mini': Player.shuffle = !Player.shuffle; U.toast(Player.shuffle ? '셔플을 켰습니다' : '셔플을 껐습니다'); renderMini(); return;
       case 'repeat-mini': Player.repeat = Player.repeat === 'off' ? 'all' : Player.repeat === 'all' ? 'one' : 'off'; U.toast(Player.repeat === 'off' ? '반복 꺼짐' : Player.repeat === 'one' ? '한 곡 반복' : '전체 반복'); renderMini(); return;
@@ -486,6 +493,7 @@
 
     await App.render();
     window.Sync.init().catch((e) => console.warn('sync init', e));
+    if (window.Connect) window.Connect.init();
 
     // Rows saved before the Korean lookup existed get their Korean names back here:
     // a few at a time, in the background, redrawing only screens that show names.

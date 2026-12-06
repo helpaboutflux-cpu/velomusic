@@ -106,8 +106,202 @@
       const data = await j('https://itunes.apple.com/search?' + U.qs({ term: o.term, country: o.country, media: o.media, entity: 'musicArtist', limit: o.limit }));
       return (data.results || []).map((r) => ({ id: r.artistId, name: r.artistName, genre: r.primaryGenreName, url: r.artistLinkUrl }));
     },
+    /** Every song of one artist id: the discography, not a term match. */
+    async byArtist(artistId, limit) {
+      if (!artistId) return [];
+      const data = await j('https://itunes.apple.com/lookup?' + U.qs({ id: artistId, entity: 'song', country: 'KR', limit: limit || 200 }), null, 15000);
+      return (data.results || []).map(API.itunes.toTrack).filter((t) => t && t.title);
+    },
   };
 
+
+  // ================= artist catalogue =================
+  // One artist, one page — whatever spelling the app knows for the name and whichever
+  // catalogue answers. The storefront carries clean titles and durations but rate-limits
+  // a busy browser (a 403 with no results), so YouTube's art-track shelf ("<name> topic")
+  // is asked in parallel: its rows are plain song titles and its channel is named after
+  // the artist. Korean and English spellings of one artist are searched together — from
+  // the small table below, which covers the names the app actually meets — so '아일릿'
+  // and 'ILLIT' are the same artist page.
+  const ARTIST_ALIAS_GROUPS = [
+    ['아일릿', 'ILLIT'], ['아이유', 'IU'], ['방탄소년단', 'BTS'], ['뉴진스', 'NewJeans', 'New Jeans'],
+    ['르세라핌', 'LE SSERAFIM', 'Le Sserafim'], ['에스파', 'aespa'], ['트와이스', 'TWICE'],
+    ['블랙핑크', 'BLACKPINK'], ['세븐틴', 'SEVENTEEN'], ['스트레이 키즈', 'Stray Kids'],
+    ['엔하이픈', 'ENHYPEN'], ['있지', 'ITZY'], ['엔시티 드림', 'NCT DREAM'], ['엔시티', 'NCT'],
+    ['엑소', 'EXO'], ['샤이니', 'SHINee'], ['소녀시대', 'Girls Generation', "Girls' Generation"],
+    ['레드벨벳', 'Red Velvet'], ['마마무', 'MAMAMOO'], ['여자친구', 'GFRIEND'],
+    ['오마이걸', 'OH MY GIRL'], ['러블리즈', 'Lovelyz'], ['프로미스나인', 'fromis_9'],
+    ['몬스타엑스', 'MONSTA X'], ['갓세븐', 'GOT7'], ['아이즈원', 'IZ*ONE'], ['케이플러', 'Kep1er'],
+    ['아이브', 'IVE'], ['엔믹스', 'NMIXX'], ['베이비몬스터', 'BABYMONSTER'], ['투어스', 'TWS'],
+    ['보이넥스트도어', 'BOYNEXTDOOR'], ['라이즈', 'RIIZE'], ['제로베이스원', 'ZEROBASEONE'],
+    ['키스오브라이프', 'KISS OF LIFE'], ['임영웅', 'Lim Young Woong'], ['태연', 'TAEYEON', 'Taeyeon'],
+    ['백현', 'BAEKHYUN'], ['지코', 'ZICO'], ['악뮤', 'AKMU'], ['볼빨간사춘기', 'Bolbbalgan4', 'Bol4'],
+    ['멜로망스', 'MeloMance'], ['자우림', 'Jaurim'], ['윤하', 'YOUNHA', 'Younha'],
+    ['성시경', 'Sung Si Kyung'], ['크러쉬', 'Crush'], ['헤이즈', 'HEIZE'], ['비비', 'BIBI'],
+    ['이무진', 'Lee Mujin'], ['잔나비', 'JANNABI'], ['십센치', '10CM'], ['새소년', 'SE SO NEON'],
+    ['아야츠노 유니', 'Ayatsuno Yuni', '아야츠노유니'],
+  ];
+
+  const artNorm = (s) => {
+    let v = String(s == null ? '' : s);
+    try { v = v.normalize('NFKC'); } catch {}
+    return v.toLowerCase().replace(/\s*-\s*topic\s*$/, '').replace(/[^0-9a-z가-힣]+/g, '');
+  };
+  API.artistNorm = artNorm;
+
+  /** Every spelling of this artist the app will search for, the given one first. */
+  API.artistNames = (name) => {
+    const out = [];
+    const add = (v) => {
+      const s = String(v == null ? '' : v).trim();
+      if (!s) return;
+      if (out.some((x) => artNorm(x) === artNorm(s))) return;
+      out.push(s);
+    };
+    add(name);
+    const key = artNorm(name);
+    if (key) {
+      ARTIST_ALIAS_GROUPS.forEach((group) => {
+        if (group.some((n) => artNorm(n) === key)) group.forEach(add);
+      });
+    }
+    return out;
+  };
+
+  const artistRowKey = (t) => artNorm(t && t.title) + '|' + artNorm(String((t && t.artist) || '').split(/,|&|feat\./i)[0]);
+  API.artistTrackKey = artistRowKey;
+
+  /** Does a row's artist (a channel, a credit) belong to one of these spellings? */
+  const artistMatches = (value, names) => {
+    const v = artNorm(String(value || '').split(/,|&|feat\./i)[0]);
+    if (!v) return false;
+    return names.some((n) => {
+      const k = artNorm(n);
+      if (!k) return false;
+      if (v === k) return true;
+      if (k.length >= 2 && v.includes(k)) return true;
+      return k.length > 2 && v.length >= 2 && k.includes(v);
+    });
+  };
+  API.artistMatches = artistMatches;
+
+  /** Two source lists as one, the first source's row winning for the same song. */
+  function artistMerge(primary, secondary, limit, names) {
+    const out = [], seen = new Set();
+    // Every spelling of this artist folds to one token, so the storefront's 'ILLIT'
+    // and YouTube's '아일릿' are the same artist when the same song comes from both.
+    const who = (t) => (names && names.length && artistMatches(t.artist, names)
+      ? '~'
+      : artNorm(String((t && t.artist) || '').split(/,|&|feat\./i)[0]));
+    const push = (t) => {
+      if (!t || !t.title || !t.id) return;
+      const k = artNorm(t.title) + '|' + who(t);
+      if (seen.has('i:' + t.id) || seen.has('k:' + k)) return;
+      seen.add('i:' + t.id);
+      seen.add('k:' + k);
+      out.push(t);
+    };
+    (primary || []).forEach(push);
+    (secondary || []).forEach(push);
+    return out.slice(0, limit || 60);
+  }
+  API.artistMerge = artistMerge;
+
+  /** "ILLIT (아일릿) 'Magnetic' Official MV" → "Magnetic". */
+  function cleanArtistTitle(raw, names) {
+    let s = String(raw || '');
+    try { s = s.normalize('NFKC'); } catch {}
+    s = s.replace(/\[[^\]]*\]/g, ' ');
+    s = s.replace(/\([^)]*(?:official|\bmv\b|m\/v|가사|lyrics?|4k|live|audio)[^)]*\)/gi, ' ');
+    s = s.replace(/\b(?:official\s*(?:mv|m\/v|music video|video|audio|performance|live|lyric(?:s)? video)|m\/v|mv|lyric(?:s)? video|lyrics?|audio|가사|직캠|교차편집)\b/gi, ' ');
+    s = s.replace(/\b(?:4k|8k|uhd|hd|1080p|2160p)\b/gi, ' ');
+    (names || []).forEach((n) => {
+      const esc = String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!esc) return;
+      s = s.replace(new RegExp('^' + esc + '\\s*(\\([^)]*\\))?\\s*[-–:|]*\\s*', 'i'), '');
+    });
+    s = s.replace(/\s*[|｜]\s*.*$/, ' ');
+    s = s.replace(/\s{2,}/g, ' ').replace(/^[\s'"“”‘’]+|[\s'"“”‘’]+$/g, '');
+    return s.trim();
+  }
+  API.cleanArtistTitle = cleanArtistTitle;
+
+  async function artistFromStore(names, limit) {
+    const out = [];
+    for (const term of names) {
+      if (out.length >= limit) break;
+      try {
+        const found = await API.itunes.artist({ term });
+        const best = found.find((a) => artNorm(a.name) === artNorm(term))
+          || found.find((a) => artistMatches(a.name, names))
+          || null;
+        if (best && best.id) {
+          const rows = await API.itunes.byArtist(best.id, 200);
+          rows.filter((t) => artistMatches(t.artist, names)).forEach((t) => out.push(t));
+        }
+      } catch { /* the storefront may be rate-limiting */ }
+      if (out.length < 5) {
+        try {
+          const rows = await API.itunes.search(term, { limit: 50 });
+          rows.filter((t) => artistMatches(t.artist, names)).forEach((t) => out.push(t));
+        } catch {}
+      }
+    }
+    return artistMerge(out, [], limit, names);
+  }
+
+  async function artistFromYouTube(names, display, limit) {
+    const own = [], other = [];
+    const add = (list, strict) => (list || []).forEach((v) => {
+      const id = v && (v.videoId || v.id);
+      if (!id) return;
+      const dur = Number(v.duration) || 0;
+      if (dur > 900) return;                                  // a playlist, not a song
+      const channel = v.artist || '';
+      const raw = String(v.title || '');
+      const ownChannel = artistMatches(channel, names);
+      if (strict && !(ownChannel || names.some((n) => artNorm(raw).includes(artNorm(n))))) return;
+      const title = cleanArtistTitle(raw, names);
+      if (!title) return;
+      const row = {
+        id, videoId: id, title, artist: display, thumbnail: v.thumbnail || API.thumbHQ(id),
+        duration: dur, kind: 'MUSIC', album: null, match: `${title} ${display}`.trim(), preview: null,
+      };
+      // the artist's own channel first; a cover channel's clip stays, but behind
+      (ownChannel ? own : other).push(row);
+    });
+    for (const term of names) {
+      if (own.length + other.length >= limit) break;
+      // art tracks: the cleanest song shelf YouTube has (title = the song alone)
+      try { add(await API.ytSearch(term + ' topic', 'music_songs'), true); } catch {}
+      if (own.length < 6) { try { add(await API.ytSearch(term + ' songs', 'music_songs'), true); } catch {} }
+      if (own.length < 4) { try { add(await API.ytSearch(term, 'music_songs'), true); } catch {} }
+    }
+    return artistMerge(own, other, limit, names);
+  }
+
+  /**
+   * The songs an artist page shows: the storefront and YouTube in parallel, merged by
+   * song, each half reported as it lands so the page fills while the slower one runs.
+   */
+  API.artistSongs = async (name, opts, onPart) => {
+    const names = API.artistNames(name);
+    const limit = Math.max(8, Math.min(80, (opts && opts.limit) || 40));
+    const display = names[0] || String(name || '');
+    const got = { store: [], tube: [] };
+    let done = false;
+    const report = () => {
+      if (done) return;
+      try { if (onPart) onPart(artistMerge(got.store, got.tube, limit, names), got); } catch {}
+    };
+    const run = async (key, fn) => { try { got[key] = await fn(); } catch {} report(); };
+    await Promise.all([
+      run('store', () => artistFromStore(names, limit)),
+      run('tube', () => artistFromYouTube(names, display, limit)),
+    ]);
+    done = true;
+    return { tracks: artistMerge(got.store, got.tube, limit, names), aliases: names };
+  };
 
   API.enrichTrack = async (t) => {
     if (!t) return t;

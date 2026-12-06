@@ -130,6 +130,9 @@
       if (!list.length || !box.isConnected) { if (box) box.innerHTML = ''; return; }
       box.innerHTML = UI.section(seedLike ? '좋아하는 곡과 비슷한 추천' : '이런 음악은 어떠세요', { act: 'go', label: '더 보기', id: '#/collection?type=reco' }, `<div class="shelf">${list.map((t) => UI.card(t)).join('')}</div>`, seed ? `${seed} 주변으로` : '');
     })();
+
+    // Velo Connect sits above everything else when another device is playing.
+    if (window.Connect) window.Connect.mount(el);
   };
 
   // The hero mix: real history first, then the listened artists, then the chart.

@@ -122,7 +122,7 @@
   function updateProgress(el) {
     const t = Player.current(); if (!t) return;
     const d = Player.duration || t.duration || 0;
-    const ad = !!(Player.adActive && Player.adActive());
+    const ad = !!(Player.adActive && Player.adActive()) || !!Player.hold;
     if (!el._seekDragging || !el._seekDragging()) {
       const r = ad ? 0 : (d ? U.clamp(Player.position / d, 0, 1) : 0);
       const fill = el.querySelector('#pfill'), knob = el.querySelector('#pknob');
@@ -134,7 +134,7 @@
     const status = el.querySelector('#pstatus');
     if (status) {
       const label = status.querySelector('#pstatus-t');
-      const txt = ad ? '광고 재생 중 · 곡 준비 중…' : (Player.buffering && !Player.position ? '곡 준비 중…' : '');
+      const txt = ad ? '로딩 중…' : (Player.buffering && !Player.position ? '곡 준비 중…' : '');
       if (label) label.textContent = txt;
       status.hidden = !txt;
     }
@@ -414,44 +414,90 @@
   };
 
   // ============ artist / album / collection ============
+  // What this account already has of one artist: likes, recents, playlists, history.
+  // Shown first so an artist page is never empty while the catalogues are answering.
+  function localArtistRows(names) {
+    const st = window.Store.state;
+    const ok = (a) => API.artistMatches(a, names);
+    const out = [], seen = new Set();
+    const add = (t) => {
+      if (!t || !t.title || !ok(t.artist)) return;
+      const id = t.id || t.trackId || t.title;
+      if (seen.has(id)) return;
+      seen.add(id);
+      out.push(Object.assign({}, t, { id }));
+    };
+    st.favorites.forEach(add);
+    st.recent.forEach(add);
+    st.playlists.forEach((p) => (p.tracks || []).forEach(add));
+    st.playEvents.forEach((e) => add({
+      id: e.trackId, title: e.title, artist: e.artist, thumbnail: e.thumbnail,
+      duration: Math.round((e.durationMs || 0) / 1000) || 0, kind: 'MUSIC', match: `${e.title} ${e.artist}`,
+    }));
+    return out;
+  }
+
   Views.artist = async function (el, name) {
+    const names = API.artistNames(name);
     const followed = window.Store.isFollowing(name);
+    const alias = names.slice(1).join(' · ');
     el.innerHTML = `<div class="page">
       <div style="display:flex;align-items:flex-end;gap:20px;margin-top:6px">
         <div class="art round artist-photo" id="artist-photo" style="width:104px;height:104px;border-radius:50%">${window.Icon('music', 34)}</div>
-        <div style="min-width:0"><h1 class="h1">${U.esc(name)}</h1><div class="sub mt8">아티스트</div></div>
+        <div style="min-width:0"><h1 class="h1">${U.esc(name)}</h1><div class="sub mt8" id="artist-sub">아티스트${alias ? ' · ' + U.esc(alias) : ''}</div></div>
       </div>
       <div style="display:flex;gap:8px;margin-top:18px"><button class="btn sm ${followed ? 'ghost' : ''}" data-act="follow-artist" data-name="${U.attr(name)}">${followed ? '팔로잉' : '팔로우'}</button>
       <button class="btn ghost sm" data-act="artist-play" data-name="${U.attr(name)}">전체 재생</button></div>
       <div id="asongs" class="mt20">${UI.skeletonRows(6)}</div>
       <div id="avideos"></div>
     </div>`;
-    try {
-      const songs = await API.itunes.search(name, { limit: 30 });
-      const box = el.querySelector('#asongs');
-      const key = name.toLowerCase().split(' ')[0];
-      const mine = songs.filter((s) => s.artist.toLowerCase().includes(key) || name.toLowerCase().includes(s.artist.toLowerCase().split(' ')[0]));
-      const list = mine.length ? mine : songs;
+
+    const box = el.querySelector('#asongs');
+    const sub = el.querySelector('#artist-sub');
+    let shown = [];
+    const paint = (list, note) => {
+      if (!box || !box.isConnected) return;
+      shown = list;
       el._list = list;
+      if (sub) sub.textContent = `아티스트${alias ? ' · ' + alias : ''}${list.length ? ' · ' + list.length + '곡' : ''}`;
+      box.innerHTML = list.length
+        ? (note ? `<div class="sub" style="margin-bottom:10px">${U.esc(note)}</div>` : '') + Views.tableRows(list)
+        : '';
+    };
+
+    let local = [];
+    try {
+      local = localArtistRows(names);
+      if (local.length) paint(local, `보관함의 ${local.length}곡`);
+      const note = (n) => (local.length ? `보관함 ${local.length}곡 포함 · ${n}곡` : '');
+      const res = await API.artistSongs(name, { limit: 40 }, (part) => {
+        const merged = API.artistMerge(part, local, 60, names);
+        if (merged.length) paint(merged, note(merged.length));
+      });
+      const list = API.artistMerge(res.tracks, local, 60, names);
+      if (list.length) paint(list, note(list.length));
+      else if (box) box.innerHTML = UI.empty('music', '곡을 찾지 못했습니다', `${names.join(' · ')} 이름으로 찾아봤지만 곡이 나오지 않습니다.`, { act: 'go', label: '직접 검색', q: '#/search?q=' + encodeURIComponent(name) });
+
       // real profile image: official art first, the artist's own cover art as fallback
       const photo = el.querySelector('#artist-photo');
-      API.artistImage(name, list).then((url) => {
+      API.artistImage(name, list.length ? list : local).then((url) => {
         if (!url || !photo || !photo.isConnected) return;
         photo.classList.remove('fallback');
         photo.innerHTML = `<img src="${U.attr(url)}" alt="" loading="lazy" decoding="async">`;
       }).catch(() => {});
-      if (box) box.innerHTML = list.length ? Views.tableRows(list) : UI.empty('music', '곡을 찾지 못했습니다', '다른 이름으로 검색해 보세요.');
     } catch (e) {
-      const box = el.querySelector('#asongs'); if (box) box.innerHTML = UI.empty('music', '곡을 불러오지 못했습니다', U.netErr(e));
+      if (!shown.length && box) box.innerHTML = UI.empty('music', '곡을 불러오지 못했습니다', U.netErr(e));
     }
+
     (async () => {
       try {
-        const vids = await API.ytSearch(name + ' 뮤직비디오', 'videos');
-        const box = el.querySelector('#avideos'); if (!box || !vids || !vids.length) return;
-        box.innerHTML = UI.section('영상', null, `<div class="grid">${vids.slice(0, 6).map((v) => `<button class="card" data-act="video" data-vid="${U.attr(v.videoId || v.id)}" data-tk="${UI.reg(v)}"><div class="art" style="aspect-ratio:16/9"><img src="${U.attr(v.thumbnail)}" alt="" loading="lazy"></div><div class="c-title">${U.esc(v.title)}</div><div class="c-sub">${U.esc(v.artist)}</div></button>`).join('')}</div>`);
+        const vids = await API.ytSearch(names[0] + ' 뮤직비디오', 'videos');
+        const vbox = el.querySelector('#avideos'); if (!vbox || !vids || !vids.length) return;
+        vbox.innerHTML = UI.section('영상', null, `<div class="grid">${vids.slice(0, 6).map((v) => `<button class="card" data-act="video" data-vid="${U.attr(v.videoId || v.id)}" data-tk="${UI.reg(v)}"><div class="art" style="aspect-ratio:16/9"><img src="${U.attr(v.thumbnail)}" alt="" loading="lazy"></div><div class="c-title">${U.esc(v.title)}</div><div class="c-sub">${U.esc(v.artist)}</div></button>`).join('')}</div>`);
       } catch {}
     })();
   };
+
 
   Views.album = async function (el, id) {
     el.innerHTML = `<div class="page"><div id="al" class="mt12">${UI.skeletonRows(6)}</div></div>`;

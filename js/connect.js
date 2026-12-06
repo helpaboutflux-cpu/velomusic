@@ -1,0 +1,395 @@
+/* Velo Connect — the account's other devices, playing.
+ *
+ * The same two rows the Android app keeps in the LK store (`user_sync_data` of the
+ * soft-hub Supabase project):
+ *
+ *   velomusic:now:<device>   what that device is playing (v2, with the queue rows)
+ *   velomusic:cmd:<device>   the last key pressed for that device
+ *
+ * Each device writes only its own keys, so two devices never overwrite one another's
+ * state, and the phone reads the web's row exactly as it reads the tablet's. The card
+ * the home screen shows is built from the other device's row: cover, title, artist,
+ * play/pause, previous/next, and the queue it is holding — folded away by default.
+ */
+(function () {
+  const U = window.U;
+  const PROJECT = 'https://dgqagaiaykmrmmyxqtol.supabase.co';
+  const ANON = 'sb_publishable_RJ0U_IQwByuK-3Sqa9j0uQ_l_7AmZEY';
+  const NOW_PREFIX = 'velomusic:now:';
+  const CMD_PREFIX = 'velomusic:cmd:';
+  const LS_DEVICE = 'velomusic.connect.device';
+
+  const LIVE_MS = 3 * 60e3;      // a device silent for 3 minutes is not "now playing"
+  const CMD_MS = 90e3;           // a key older than this is stale and never carried out
+  const POLL_MS = 9000;
+  const PUBLISH_MS = 12000;      // keep the row warm even while nothing changes
+  const PUBLISH_MIN_MS = 2500;   // never write on every player event
+  const MAX_ROWS = 60;           // the same cut the app makes
+
+  const C = {
+    peer: null,        // the other device that is playing, newest first
+    peers: [],
+    self: null,        // a small summary of what this browser last published
+    sending: null,
+    lastPublish: 0,
+    lastCmdId: null,
+    published: [],     // the rows of the last published queue, for a jump aimed at us
+    ui: { queueOpen: false },
+    listeners: new Set(),
+  };
+
+  let loop = null;
+  let busy = false;
+  let dirty = false;
+  let dirtyTimer = null;
+  let lastSig = '';
+
+  const cfg = () => (window.Settings ? window.Settings.get() : {});
+  const enabled = () => cfg().connect !== false;
+  const signedIn = () => !!(window.Sync && window.Sync.session);
+
+  C.on = (fn) => { C.listeners.add(fn); return () => C.listeners.delete(fn); };
+  function emit() { C.listeners.forEach((fn) => { try { fn(C); } catch (e) { console.warn(e); } }); paint(); }
+
+  // ---------- this device ----------
+  const randomId = () => {
+    try { return (crypto.randomUUID ? crypto.randomUUID() : String(Math.random())).replace(/-/g, '').slice(0, 8); }
+    catch { return String(Math.random()).slice(2, 10); }
+  };
+
+  C.deviceId = () => {
+    try {
+      const known = localStorage.getItem(LS_DEVICE);
+      if (known) return known;
+      const fresh = randomId();
+      localStorage.setItem(LS_DEVICE, fresh);
+      return fresh;
+    } catch { return 'web00001'; }
+  };
+
+  const platform = () => {
+    const ua = navigator.userAgent || '';
+    if (/Android/i.test(ua)) return 'Android';
+    if (/iPhone|iPad|iPod/i.test(ua)) return 'iPhone';
+    if (/Windows/i.test(ua)) return 'Windows';
+    if (/Macintosh|Mac OS X/i.test(ua)) return 'Mac';
+    if (/CrOS/i.test(ua)) return 'ChromeOS';
+    if (/Linux/i.test(ua)) return 'Linux';
+    return '브라우저';
+  };
+
+  C.deviceName = () => `웹 · ${platform()}`;
+
+  // ---------- REST (the LK store, one row per key) ----------
+  async function restGet(query) {
+    const t = await window.Sync.token().catch(() => null);
+    if (!t) return null;
+    const r = await fetch(`${PROJECT}/rest/v1/user_sync_data?${query}`, {
+      headers: { apikey: ANON, Authorization: 'Bearer ' + t, Accept: 'application/json' },
+    });
+    if (!r.ok) throw new Error('row ' + r.status);
+    return r.json();
+  }
+
+  async function rowValue(query) {
+    const rows = await restGet(query);
+    return (Array.isArray(rows) && rows[0] && rows[0].value) || null;
+  }
+
+  async function putRow(key, value) {
+    const t = await window.Sync.token().catch(() => null);
+    if (!t) return false;
+    const session = window.Sync.session || {};
+    const row = { user_id: session.user_id || '', key, value };
+    const r = await fetch(`${PROJECT}/rest/v1/user_sync_data?on_conflict=user_id,key`, {
+      method: 'POST',
+      headers: {
+        apikey: ANON,
+        Authorization: 'Bearer ' + t,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify([row]),
+    });
+    return r.ok;
+  }
+
+  // ---------- what this browser is playing ----------
+  /** The account's snapshot of this device, in the shape the app writes (and reads). */
+  function snapshot() {
+    const P = window.Player;
+    if (!P) return null;
+    const cur = P.current && P.current();
+    if (!cur) return null;
+    const queue = Array.isArray(P.queue) ? P.queue : [];
+    const from = P.index >= 0 ? P.index : 0;
+    const rows = [];
+    for (let i = from; i < queue.length && rows.length < MAX_ROWS; i++) {
+      const t = queue[i];
+      if (!t || !t.id) continue;
+      rows.push({
+        id: t.id,
+        title: t.title || '',
+        artist: t.artist || '',
+        thumbnail: t.thumbnail || null,
+        dur: Math.round(Number(t.duration) || 0),
+      });
+    }
+    return {
+      v: 2,
+      deviceId: C.deviceId(),
+      device: C.deviceName(),
+      trackId: cur.id || '',
+      title: cur.title || '',
+      artist: cur.artist || '',
+      thumbnail: cur.thumbnail || null,
+      playing: !!P.playing,
+      pos: Math.round((Number(P.position) || 0) * 1000),
+      queue: rows.length || queue.length,
+      queueIndex: 0,
+      queueList: rows,
+      at: Date.now(),
+    };
+  }
+
+  async function publish(force) {
+    if (!enabled() || !signedIn()) return false;
+    const snap = snapshot();
+    if (!snap) return false;
+    C.self = { title: snap.title, artist: snap.artist, playing: snap.playing, queue: snap.queueList.length, at: snap.at };
+    const now = Date.now();
+    const due = now - C.lastPublish >= PUBLISH_MS;
+    const changed = dirty && now - C.lastPublish >= PUBLISH_MIN_MS;
+    if (!force && !due && !changed) { paint(); return false; }
+    dirty = false;
+    C.lastPublish = now;
+    C.published = snap.queueList.map((r) => r.id);
+    return putRow(NOW_PREFIX + snap.deviceId, snap).catch(() => false);
+  }
+
+  // ---------- the other devices ----------
+  async function readPeers() {
+    const query = `select=key,value&key=like.${encodeURIComponent(NOW_PREFIX)}*`;
+    const rows = await restGet(query);
+    const mine = C.deviceId();
+    const now = Date.now();
+    const list = (rows || [])
+      .map((r) => (r && r.value) || null)
+      .filter((v) => v && v.deviceId && v.deviceId !== mine)
+      .filter((v) => Number(v.at) > 0 && now - Number(v.at) <= LIVE_MS)
+      .sort((a, b) => Number(b.at) - Number(a.at));
+    return list;
+  }
+
+  async function readCommand() {
+    const value = await rowValue(`select=key,value&key=eq.${encodeURIComponent(CMD_PREFIX + C.deviceId())}`);
+    if (!value) return;
+    const id = String(value.id || '');
+    const action = String(value.action || '');
+    if (!id || !action || id === C.lastCmdId) return;
+    if (String(value.from || '') === C.deviceId()) return;
+    const at = Number(value.at || 0);
+    if (!at || Date.now() - at > CMD_MS) return;
+    C.lastCmdId = id;
+    apply(action, Number(value.index));
+    putRow(CMD_PREFIX + C.deviceId(), { id, action: '', from: C.deviceId(), at }).catch(() => {});
+    publish(true).catch(() => {});
+  }
+
+  /** A row of this device's published queue: go there. */
+  function jumpToPublished(index) {
+    if (!(index >= 0)) return;
+    const id = C.published[index];
+    const P = window.Player;
+    if (!id || !P) return;
+    const i = (P.queue || []).findIndex((t) => t && t.id === id);
+    if (i < 0) return;
+    if (i === P.index) P.seek(0);
+    else P.playIndex(i);
+  }
+
+  function apply(action, index) {
+    const P = window.Player;
+    if (!P) return;
+    switch (action) {
+      case 'toggle': P.toggle(); break;
+      case 'play': if (!P.playing) P.toggle(); break;
+      case 'pause': if (P.playing) P.toggle(); break;
+      case 'next': P.next(false); break;
+      case 'previous': P.prev(); break;
+      case 'jump': jumpToPublished(index); break;
+      default: break;
+    }
+  }
+
+  async function send(action, index) {
+    const peer = C.peer;
+    if (!peer || !action) return false;
+    C.sending = action;
+    emit();
+    const cmd = { id: randomId(), action, from: C.deviceId(), at: Date.now() };
+    if (index != null && index >= 0) cmd.index = index;
+    const ok = await putRow(CMD_PREFIX + peer.deviceId, cmd).catch(() => false);
+    if (C.sending === action) { C.sending = null; emit(); }
+    if (!ok) U.toast('다른 기기에 신호를 보내지 못했습니다');
+    return ok;
+  }
+  C.toggle = () => send('toggle');
+  C.next = () => send('next');
+  C.prev = () => send('previous');
+  C.jump = (i) => send('jump', Number(i));
+  C.toggleQueue = (open) => {
+    C.ui.queueOpen = open == null ? !C.ui.queueOpen : !!open;
+    lastSig = '';
+    paint(true);
+  };
+
+  // ---------- the loop ----------
+  const sigOf = (p) => (p
+    ? [p.deviceId, p.device, p.title, p.artist, p.thumbnail, p.playing ? 1 : 0, (p.queueList || []).length].join('|')
+    : '');
+
+  async function tick() {
+    if (busy) return;
+    if (!enabled() || !signedIn()) {
+      if (C.peer || C.peers.length) { C.peer = null; C.peers = []; lastSig = ''; emit(); }
+      return;
+    }
+    busy = true;
+    try {
+      await readCommand().catch(() => {});
+      const peers = await readPeers();
+      const next = peers[0] || null;
+      const changed = sigOf(next) !== sigOf(C.peer);
+      C.peers = peers;
+      C.peer = next;
+      if (changed) { lastSig = ''; emit(); } else paint();
+      await publish(false).catch(() => {});
+    } catch (e) {
+      // A poll that fails keeps the last card on screen; the next pass tries again.
+      C.error = e && e.message ? e.message : String(e);
+    } finally { busy = false; }
+  }
+
+  C.start = () => {
+    if (loop) return;
+    loop = setInterval(() => { tick(); }, POLL_MS);
+    tick();
+  };
+  C.stop = () => { clearInterval(loop); loop = null; };
+
+  C.init = () => {
+    C.ui.queueOpen = false;
+    if (window.Player && window.Player.on) {
+      window.Player.on(() => {
+        if (!loop) return;
+        dirty = true;
+        clearTimeout(dirtyTimer);
+        dirtyTimer = setTimeout(() => { if (!busy) publish(false).catch(() => {}); }, 1200);
+      });
+    }
+    C.start();
+  };
+
+  /** Settings changed: start or stop quietly, and redraw the home card at once. */
+  C.applySettings = () => {
+    if (!enabled()) { C.peer = null; C.peers = []; lastSig = ''; }
+    else tick();
+    emit();
+  };
+
+  // ---------- the card ----------
+  C.visible = () => !!C.peer && enabled() && cfg().connectHome !== false;
+
+  const seconds = (ms) => Math.round((Number(ms) || 0) / 1000);
+  const positionPct = (p) => {
+    const dur = p && p.queueList && p.queueList[0] ? Number(p.queueList[0].dur) || 0 : 0;
+    const pos = Number(p && p.pos) || 0;
+    if (dur <= 0) return -1;
+    return Math.max(0, Math.min(100, (pos / 1000) / dur * 100));
+  };
+
+  C.cardHtml = () => {
+    const p = C.peer;
+    if (!p) return '';
+    const rows = Array.isArray(p.queueList) ? p.queueList : [];
+    const open = !!C.ui.queueOpen && rows.length > 0;
+    const dur = rows[0] ? Number(rows[0].dur) || 0 : 0;
+    const pct = positionPct(p);
+    const count = Number(p.queue) || rows.length;
+    return `
+      <div class="cc-top">
+        <span class="cc-mark"><i></i>Velo Connect</span>
+        <span class="cc-dev">${U.esc(p.device || '다른 기기')} · ${p.playing ? '재생 중' : '일시정지'}</span>
+      </div>
+      <div class="cc-main">
+        <div class="cc-art">${p.thumbnail
+          ? `<img src="${U.attr(p.thumbnail)}" alt="" loading="lazy" onerror="__artFail(this)">`
+          : window.Icon('music', 22)}</div>
+        <div class="cc-meta">
+          <div class="cc-title">${U.esc(p.title || '재생 중인 곡')}</div>
+          <div class="cc-sub">${U.esc(p.artist || '')}</div>
+          ${pct >= 0 ? `<div class="cc-line"><i style="width:${pct.toFixed(1)}%"></i></div>` : ''}
+          <div class="cc-time">${U.time(seconds(p.pos))}${dur ? ' / ' + U.time(dur) : ''}</div>
+        </div>
+        <div class="cc-keys">
+          <button class="cc-key" data-act="connect-prev" aria-label="이전 곡">${window.Icon('prev', 18)}</button>
+          <button class="cc-key main" data-act="connect-toggle" aria-label="${p.playing ? '일시정지' : '재생'}">${window.Icon(p.playing ? 'pause' : 'play', 20)}</button>
+          <button class="cc-key" data-act="connect-next" aria-label="다음 곡">${window.Icon('next', 18)}</button>
+        </div>
+      </div>
+      ${rows.length ? `<button class="cc-fold" data-act="connect-queue" aria-expanded="${open ? 'true' : 'false'}">
+        <span class="cc-fold-l">${window.Icon('queue', 15)}재생 대기열</span>
+        <span class="cc-fold-r">${count}곡<span class="cc-caret">${window.Icon('chevronDown', 15)}</span></span>
+      </button>
+      <div class="cc-list"${open ? '' : ' hidden'}>${rows.map((r, i) => `
+        <button class="cc-row${i === 0 ? ' on' : ''}" data-act="connect-jump" data-i="${i}">
+          <span class="cc-n">${i === 0 ? window.Icon('play', 11) : i + 1}</span>
+          ${UI.art(r.thumbnail, { style: 'width:34px;height:34px;border-radius:7px' })}
+          <span class="cc-rt"><b>${U.esc(r.title || '')}</b><span>${U.esc(r.artist || '')}</span></span>
+          ${Number(r.dur) ? `<span class="cc-d">${U.time(Number(r.dur))}</span>` : ''}
+        </button>`).join('')}</div>`
+        : (count ? `<div class="cc-note">대기열 ${count}곡 · 이 기기는 목록을 함께 보내지 않았습니다</div>` : '')}
+    `;
+  };
+
+  function paint(force) {
+    const el = C.el;
+    if (!el || !el.isConnected) return;
+    const page = el.querySelector('.page');
+    if (!page) return;
+    let node = page.querySelector('#connect-card');
+    if (!C.visible()) {
+      if (node) node.remove();
+      lastSig = '';
+      return;
+    }
+    if (!node) {
+      node = document.createElement('section');
+      node.id = 'connect-card';
+      node.className = 'connect';
+      node.setAttribute('aria-label', 'Velo Connect');
+      page.insertBefore(node, page.firstChild);
+      lastSig = '';
+    }
+    const p = C.peer;
+    const sig = JSON.stringify([sigOf(p), C.ui.queueOpen, C.sending]);
+    if (force || sig !== lastSig) {
+      node.innerHTML = C.cardHtml();
+      lastSig = sig;
+    }
+    const bar = node.querySelector('.cc-line i');
+    const pct = positionPct(p);
+    if (bar && pct >= 0) bar.style.width = pct.toFixed(1) + '%';
+    const time = node.querySelector('.cc-time');
+    if (time) {
+      const dur = p.queueList && p.queueList[0] ? Number(p.queueList[0].dur) || 0 : 0;
+      time.textContent = `${U.time(seconds(p.pos))}${dur ? ' / ' + U.time(dur) : ''}`;
+    }
+    node.classList.toggle('live', !!p.playing);
+  }
+
+  C.mount = (el) => { C.el = el; paint(true); };
+
+  window.Connect = C;
+})();

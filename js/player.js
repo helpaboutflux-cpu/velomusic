@@ -29,6 +29,11 @@
     directUrl: null,
     _fillTick: 0,
     _searchFallbackDone: false,
+    // Pre-mute hold: true from the moment a video is asked for until the frame proves
+    // the song itself is on. The UI says "로딩 중…" and nothing can be heard meanwhile.
+    hold: false,
+    holdId: '',
+    holdAt: 0,
   };
 
   const emit = () => { P.listeners.forEach((fn) => { try { fn(P); } catch (e) { console.warn(e); } }); };
@@ -135,7 +140,11 @@
   function onState(player, data) {
     const isAudio = player === P.ytAudio;
     if (data === 1) {
-      P.playing = true; P.buffering = false;
+      P.playing = true;
+      // While the hold runs this may still be the ad: keep the loading state, do not
+      // count listening time, and let holdCheck decide when the song itself began.
+      if (P.hold) { P.buffering = true; P.lastTick = performance.now(); emit(); return; }
+      P.buffering = false;
       if (!P.currentEvent || P.currentEvent.trackId !== currentTrack()?.id) startListen();
       P.lastTick = performance.now();
       if (isAudio && P.mode === 'audio') P.position = safe(() => player.getCurrentTime());
@@ -157,7 +166,7 @@
       P.playing = false; emit(); updateMediaSession();
     } else if (data === 0) {
       // an ad finishing also reports ENDED before the real video starts
-      if (AD.active) return;
+      if (AD.active || P.hold) return;
       flushListen(true, false);
       P.playing = false; P.position = P.duration;
       emit();
@@ -203,24 +212,102 @@
   P.adActive = () => AD.active;
   P.adSince = () => AD.since;
 
+  // ---------- pre-mute hold ----------
+  // Waiting for an ad to be *detected* means its first moments play at full volume.
+  // So every load starts muted instead: the iframe is muted before loadVideoById, the
+  // UI shows "로딩 중…", and the unmute happens only once the frame reports the song we
+  // asked for — the same video id and not a shorter clip than the song. A 5/15/30s
+  // pre-roll therefore never leaks, and BUFFERING/UNSTARTED while the ad hands over to
+  // the song keeps the hold (and the quiet) in place.
+  const HOLD_MAX_MS = 45000;
+
+  /** The song's own length, when the row carries one worth comparing against. */
+  const songLength = (track) => Number((track && (track.durationSec || track.duration)) || 0);
+
+  P.holdActive = () => !!P.hold;
+  P.holding = () => !!P.hold || AD.active;
+
+  function startHold(id) {
+    P.hold = true;
+    P.holdId = id || '';
+    P.holdAt = Date.now();
+    P.ad = true;
+    AD.active = false; AD.hits = 0;
+    P.buffering = true;
+    const pl = P.mode === 'video' && P.ytVideo ? P.ytVideo : P.ytAudio;
+    try { if (pl) pl.mute(); } catch {}
+    emit();
+  }
+
+  /** Drops the hold's flags without touching the volume (the sound is elsewhere now). */
+  function clearHold() {
+    if (P.hold || AD.active) { P.hold = false; P.holdId = ''; P.holdAt = 0; P.ad = false; }
+    AD.active = false; AD.hits = 0;
+  }
+
+  function endHold(pl) {
+    if (!P.hold) return;
+    P.hold = false; P.holdId = ''; P.holdAt = 0;
+    AD.active = false; AD.hits = 0;
+    P.ad = false; P.buffering = false;
+    const target = pl || (P.mode === 'video' && P.ytVideo ? P.ytVideo : P.ytAudio);
+    try { if (target) target.setVolume(P.volume); } catch {}
+    try { if (target) (P.muted || P.volume === 0 ? target.mute() : target.unMute()); } catch {}
+    P.lastTick = performance.now();
+    emit();
+  }
+  P.releaseHold = () => endHold(null);
+
+  /**
+   * Is the frame on the song we asked for, or still on its ad?
+   * Runs on every tick while the hold is on: the same video id, a length that is not
+   * shorter than the song, and a clock that has actually started.
+   */
+  function holdCheck(pl) {
+    if (!pl || !P.hold) return;
+    const cur = currentTrack();
+    const want = P.holdId;
+    let state = 0, vd = null, d = 0, t = 0;
+    try { state = pl.getPlayerState(); } catch {}
+    try { vd = pl.getVideoData ? pl.getVideoData() : null; } catch {}
+    try { d = Number(pl.getDuration()) || 0; } catch {}
+    try { t = Number(pl.getCurrentTime()) || 0; } catch {}
+    const got = vd && vd.video_id;
+    const expected = songLength(cur);
+    const knowLength = expected > 45;                    // long enough to tell a song from an ad
+    const foreign = !!want && !!got && got !== want;     // the ad runs as its own video
+    const blank = state === 1 && !!want && !got;         // ads blank the id while playing
+    const shortAd = knowLength && d > 0 && d < expected - 4;
+    if (foreign || blank || shortAd) {                   // still the ad: stay quiet
+      P.buffering = true;
+      try { pl.mute(); } catch {}
+      P.lastTick = performance.now();
+      emit();
+      return;
+    }
+    if (state === 1 && t > 0.2) endHold(pl);
+  }
+
+  /** Why the frame does not look like the song: 'id' | 'dur' | 'blank' | null. */
   function adSignal(pl, cur) {
-    if (!pl || !cur) return false;
+    if (!pl || !cur) return null;
     let state = 0;
-    try { state = pl.getPlayerState(); } catch { return false; }
-    if (state !== 1 && state !== 3) return false;
+    try { state = pl.getPlayerState(); } catch { return null; }
+    if (state !== 1 && state !== 3) return null;
     let vd = null, d = 0;
     try { vd = pl.getVideoData ? pl.getVideoData() : null; } catch {}
     try { d = Number(pl.getDuration()) || 0; } catch {}
     const want = cur.videoId || (isPlayableId(cur.id) ? cur.id : '');
     const got = vd && vd.video_id;
-    // 1) the iframe runs a different video than the one we asked for
-    if (want && got && got !== want) return true;
-    // 2) the id goes blank while something is playing (ads do this)
-    if (state === 1 && vd && vd.video_id === '' && want) return true;
-    // 3) a short clip where we expect a long track
-    const expected = Number(cur.duration) || 0;
-    if (d > 0 && expected > 90 && d < 75 && d + 25 < expected) return true;
-    return false;
+    // 1) the iframe runs a different video than the one we asked for — an ad, at once
+    if (want && got && got !== want) return 'id';
+    // 2) a clip shorter than the song where we expect a long track — an ad, at once
+    const expected = songLength(cur);
+    if (d > 0 && expected > 90 && d < expected - 4) return 'dur';
+    // 3) the id goes blank while something is playing (ads do this too, but some
+    //    videos report the same for a moment, so this one waits for a second tick)
+    if (state === 1 && vd && vd.video_id === '' && want) return 'blank';
+    return null;
   }
 
   function beginAd(pl) {
@@ -257,6 +344,9 @@
     const a = ensureAudioEl();
     P.directUrl = url;
     P.mode = 'direct';
+    // The sound is on the audio element now: the iframe's hold no longer applies.
+    clearHold();
+    P.buffering = false; P.ad = false;
     if (P.ytAudio) { try { P.ytAudio.pauseVideo(); } catch {} }
     a.loop = false;
     a.volume = P.volume / 100;
@@ -494,9 +584,18 @@
   function playYouTube(id, startAt) {
     if (!P.ytAudio) return;
     P.resetAd();
+    // Muted before the load, not after the ad is noticed: the pre-roll's first moments
+    // are the ones that used to leak.
+    startHold(id);
     try {
       P.ytAudio.loadVideoById({ videoId: id, startSeconds: startAt || 0 });
-      try { P.ytAudio.setVolume(P.volume); P.muted || P.volume === 0 ? P.ytAudio.mute() : P.ytAudio.unMute(); } catch {}
+      try {
+        P.ytAudio.setVolume(P.volume);
+        // The hold owns the mute until holdCheck releases it: an unmute here would put
+        // the pre-roll back at full volume.
+        if (P.hold) P.ytAudio.mute();
+        else if (P.muted || P.volume === 0) P.ytAudio.mute(); else P.ytAudio.unMute();
+      } catch {}
       P.mode = 'audio'; P.directUrl = null;
       P.playing = true; P.buffering = true;
       try { P.ytAudio.playVideo(); } catch {}
@@ -504,7 +603,9 @@
       emit();
     } catch (e) {
       const cur = currentTrack();
+      clearHold();
       if (cur && cur.preview) playDirect(cur.preview, 0, true);
+      else { P.buffering = false; emit(); }
     }
   }
   P.playYouTube = playYouTube;
@@ -611,8 +712,8 @@
     try { P.ytAudio && P.ytAudio.setVolume(P.volume); } catch {}
     try { P.ytVideo && P.ytVideo.setVolume(P.volume); } catch {}
     if (P.audioEl) P.audioEl.volume = P.volume / 100;
-    // an ad keeps its own mute until it ends
-    if (AD.active) { try { P.ytAudio && P.ytAudio.mute(); } catch {} try { P.ytVideo && P.ytVideo.mute(); } catch {} }
+    // an ad (or the pre-mute hold) keeps its own mute until it ends
+    if (AD.active || P.hold) { try { P.ytAudio && P.ytAudio.mute(); } catch {} try { P.ytVideo && P.ytVideo.mute(); } catch {} }
     if (window.Settings) window.Settings.set({ volume: P.volume });
     emit();
   };
@@ -620,6 +721,9 @@
   P.toggleMute = () => {
     if (AD.active) endAd(null, 'user');
     P.muted = !P.muted;
+    // A tap during the hold only remembers the wish: the ad stays quiet, and the
+    // volume the listener chose is what plays once the song starts.
+    if (P.hold) { emit(); return; }
     try { P.ytAudio && (P.muted ? P.ytAudio.mute() : P.ytAudio.unMute()); } catch {}
     try { P.ytVideo && (P.muted ? P.ytVideo.mute() : P.ytVideo.unMute()); } catch {}
     if (P.audioEl) P.audioEl.muted = P.muted;
@@ -631,6 +735,7 @@
     await ytReady;
     P.videoHost = host;
     P.mode = 'video';
+    clearHold();
     try { P.ytVideo && P.ytVideo.destroy(); } catch {}
     P.ytVideo = null;
     host.innerHTML = '';
@@ -651,7 +756,7 @@
     if (cur) {
       const id = cur.videoId || (isPlayableId(cur.id) ? cur.id : null);
       try {
-        if (id) P.ytVideo.loadVideoById({ videoId: id, startSeconds: P.position || 0 });
+        if (id) { startHold(id); P.ytVideo.loadVideoById({ videoId: id, startSeconds: P.position || 0 }); }
         else P.ytVideo.loadPlaylist({ listType: 'search', list: cur.match || `${cur.title} ${cur.artist}`, index: 0 });
         P.ytVideo.setVolume(P.volume);
       } catch {}
@@ -718,21 +823,29 @@
       // An ad shares the iframe but has its own clock and length: keep our
       // progress, duration and listening time off it, and stay muted until the
       // real video starts.
-      const adNow = adSignal(pl, cur);
-      if (AD.active) {
-        let running = false;
-        try { const s = pl.getPlayerState(); running = s === 1 || s === 3; } catch {}
-        if (Date.now() - AD.since > AD.maxMs) endAd(pl, 'guard');
-        else if (running && !adNow) endAd(pl, 'done');
-      } else if (adNow) {
-        AD.hits += 1;
-        if (AD.hits >= 2) beginAd(pl);
-      } else { AD.hits = 0; }
+      if (P.hold) {
+        // Muted since before the load: nothing is heard until the song is on.
+        if (Date.now() - P.holdAt > HOLD_MAX_MS) endHold(pl);
+        else holdCheck(pl);
+      } else {
+        const adNow = adSignal(pl, cur);
+        if (AD.active) {
+          let running = false;
+          try { const s = pl.getPlayerState(); running = s === 1 || s === 3; } catch {}
+          if (Date.now() - AD.since > AD.maxMs) endAd(pl, 'guard');
+          else if (running && !adNow) endAd(pl, 'done');
+        } else if (adNow) {
+          // A foreign id or a clip shorter than the song mutes on the first tick; the
+          // blank id needs two in a row, because a just-loaded video reports it briefly.
+          AD.hits += 1;
+          if (AD.hits >= (adNow === 'blank' ? 2 : 1)) beginAd(pl);
+        } else { AD.hits = 0; }
+      }
 
       // No stall timeout here: a pre-roll ad keeps the clock at 0 for a while and
       // is not a failure. Network walls surface through the player's error events.
       P._stall = 0;
-      if (!AD.active) {
+      if (!AD.active && !P.hold) {
         P._lastPos = t;
         if (d) P.duration = d;
         if (P.playing) {
