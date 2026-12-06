@@ -292,7 +292,8 @@
       const o = JSON.parse(raw);
       if (o.queue && o.queue.length) {
         P.queue = o.queue;
-        P.index = U.clamp((o.start || 0) + (o.index || 0), 0, o.queue.length - 1);
+        // the saved copy is the window itself, so its index counts inside it
+        P.index = U.clamp(o.index || 0, 0, o.queue.length - 1);
         P.repeat = o.repeat || 'off'; P.shuffle = !!o.shuffle;
         P.duration = (P.queue[P.index] && P.queue[P.index].duration) || 0;
         P.position = 0;

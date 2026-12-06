@@ -54,8 +54,8 @@
    "node": true,
    "radius": "50%",
    "w": 286,
-   "src": null,
-   "natural": null,
+   "src": "https://cdnimg.melon.co.kr/cm2/album/images/137/44/621/13744621_20260617115134_500.jpg/melon/resize/500/quality/90/optimize",
+   "natural": 500,
    "cards": 7
   }
  }
