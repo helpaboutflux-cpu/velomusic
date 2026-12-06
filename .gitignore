@@ -8,3 +8,7 @@ serve.py
 _qfill*
 _srv.log
 _qlive.json
+_live_check.py
+_shots_*.py
+_smoke_*.py
+_db*.py
