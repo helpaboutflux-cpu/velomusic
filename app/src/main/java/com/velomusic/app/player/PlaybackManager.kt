@@ -1059,7 +1059,14 @@ object PlaybackManager {
         }
     }
 
-    /** The rows one refill adds, from the pools of [EndlessQueue]. */
+    /**
+     * The rows one refill adds, from the pools of [EndlessQueue].
+     *
+     * The pools are asked one at a time and the next is only reached when the ones before
+     * it left fewer than [MIN_REFILL] rows: a song whose radio answered ten songs never
+     * pays for the chart to be matched, and the expensive answers (the rows around it, then
+     * the chart) are only asked when the cheap ones came back short.
+     */
     private suspend fun refillNow(st: PlayerState): List<Track> {
         val ctx = appContext ?: return emptyList()
         val seed = st.current ?: return emptyList()
@@ -1070,52 +1077,66 @@ object PlaybackManager {
         val queued = st.queue.mapTo(HashSet()) { it.id }
         val taste = autoPlayTaste()
 
+        val pools = ArrayList<EndlessQueue.Pool>()
+        fun pick(): List<Track> = EndlessQueue.pick(pools, queued, recent, seed.id)
+
         // 1. The song's own radio: YouTube Music's related songs (or, for a video, YouTube's
         //    related videos), then the same artist. This is the answer that belongs here.
         val radio = runCatching {
             if (video) Radio.relatedVideos(seed, EndlessQueue.REFILL_SIZE)
             else Radio.extend(seed, st.queue, recent, EndlessQueue.REFILL_SIZE, taste = taste)
         }.getOrDefault(emptyList())
+        pools += EndlessQueue.Pool(radio)
+        var rows = pick()
 
         // 2. The rows around it: a seed with nothing of its own (a very new or very small
         //    release) still sits next to songs the listener chose to hear.
-        val neighbours = runCatching {
-            st.queue.asSequence()
-                .filter { it.id != seed.id && QueuePlan.isPlayable(it) && !it.isLocal }
-                .toList()
-                .takeLast(2)
-                .mapNotNull { row ->
-                    if (video) Radio.relatedVideos(row, 4).firstOrNull()
-                    else Radio.related(row, 6, taste = taste).firstOrNull()
-                }
-        }.getOrDefault(emptyList())
-
-        // 3. The device's own music, which plays with no network at all.
-        val library = LibraryStore.get(ctx).state.value.let { lib ->
-            (lib.favorites + lib.recent)
-                .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
-                .distinctBy { it.id }
+        if (rows.size < MIN_REFILL) {
+            val neighbours = runCatching {
+                st.queue.asSequence()
+                    .filter { it.id != seed.id && QueuePlan.isPlayable(it) && !it.isLocal }
+                    .toList()
+                    .takeLast(2)
+                    .mapNotNull { row ->
+                        if (video) Radio.relatedVideos(row, 4).firstOrNull()
+                        else Radio.related(row, 6, taste = taste).firstOrNull()
+                    }
+            }.getOrDefault(emptyList())
+            pools += EndlessQueue.Pool(neighbours)
+            rows = pick()
         }
 
-        // 4. The chart, matched to a stream: the last real answer before repeats.
-        val chart = runCatching {
-            ITunes.topSongs(20).mapNotNull { song -> runCatching { ITunes.match(song) }.getOrNull() }
-                .filter { it.id.isNotBlank() && !it.needsMatch }
-        }.getOrDefault(emptyList())
+        // 3. The device's own music, which plays with no network at all.
+        if (rows.size < MIN_REFILL) {
+            val library = LibraryStore.get(ctx).state.value.let { lib ->
+                (lib.favorites + lib.recent)
+                    .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
+                    .distinctBy { it.id }
+            }
+            pools += EndlessQueue.Pool(library)
+            rows = pick()
+            if (rows.isEmpty()) {
+                // Everything the device knows is already in the queue: the music still
+                // carries on, with a row that was heard before.
+                pools += EndlessQueue.Pool(library, strict = false)
+                rows = pick()
+            }
+        }
 
-        return EndlessQueue.pick(
-            pools = EndlessQueue.pools(
-                radio = radio,
-                neighbourRadio = neighbours,
-                library = library,
-                chart = chart,
-                lastResort = library
-            ),
-            queuedIds = queued,
-            recentIds = recent,
-            seedId = seed.id
-        )
+        // 4. The chart, matched to a stream: the last real answer before a repeat.
+        if (rows.size < MIN_REFILL) {
+            val chart = runCatching {
+                ITunes.topSongs(20).mapNotNull { song -> runCatching { ITunes.match(song) }.getOrNull() }
+                    .filter { it.id.isNotBlank() && !it.needsMatch }
+            }.getOrDefault(emptyList())
+            pools += EndlessQueue.Pool(chart)
+            rows = pick()
+        }
+        return rows
     }
+
+    /** A refill stops asking further pools once it has this many rows. */
+    private val MIN_REFILL = 3
 
     // ------------------------------------------------------------------
     // Listeners

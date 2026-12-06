@@ -370,6 +370,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
+    // The story is its own full screen: no mini player, no tab bar, and its background runs
+    // under the status bar and the navigation bar.
+    val momentOpen = detail is Route.Moment
+
     BoxWithConstraints(Modifier.fillMaxSize().background(Velo.Bg)) {
         val windowWidthDp = maxWidth.value
         val tablet = MagazineSpec.isTablet(windowWidthDp)
@@ -466,7 +470,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         onBack = { detail = null },
                         onOpenRecap = { detail = Route.Moment }
                     )
-                    route is Route.Moment -> MomentScreen(vm = vm, onBack = { detail = null })
+                    // Drawn as a full-screen overlay below, not inside this page column:
+                    // here it would sit above the mini player and the tab bar and be cut off
+                    // by them.
+                    route is Route.Moment -> Box(Modifier.fillMaxSize())
                     route is Route.SavedList -> SavedListScreen(
                         vm = vm,
                         kind = route.kind,
@@ -646,7 +653,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
         }
 
-        if (tablet) {
+        if (tablet && !momentOpen) {
             Column(Modifier.fillMaxWidth()) {
                 CompositionLocalProvider(LocalHazeState provides hazeState) {
                     ExportBanner(
@@ -681,7 +688,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             strength = if (detail == null && !playerOpen && !videoOpen && shorts == null) TopBlur.value else 0f
         )
 
-        if (!tablet && !playerOpen && !videoOpen && shorts == null) {
+        if (!tablet && !playerOpen && !videoOpen && shorts == null && !momentOpen) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -771,6 +778,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 onToggleFavorite = { vm.toggleFavorite(it) },
                 onOpenComments = { commentsTrack = it }
             )
+        }
+
+        // Moment: the whole screen, over the status bar and the navigation bar, so the card,
+        // its share key and the "위로 스와이프해 다음 보기" line are never covered.
+        if (momentOpen) {
+            MomentScreen(vm = vm, onBack = { detail = null })
         }
 
         commentsTrack?.let { track ->

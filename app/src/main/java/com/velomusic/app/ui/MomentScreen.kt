@@ -42,6 +42,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -53,11 +55,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.data.KoreanWeekdays
@@ -108,6 +112,21 @@ fun MomentScreen(vm: MainViewModel, onBack: () -> Unit) {
     }
     val scope = rememberCoroutineScope()
 
+    // The story paints to the very top and bottom edges of the screen, so the system icons
+    // turn white while it is open (a light theme would otherwise draw dark ones on the
+    // night background) and go back to the theme's own appearance when it closes.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = view.context.windowOf()
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
+        onDispose {
+            controller?.isAppearanceLightStatusBars = !Velo.isDark
+            controller?.isAppearanceLightNavigationBars = !Velo.isDark
+        }
+    }
+
     if (stats.isEmpty) {
         MomentEmpty(onBack)
         return
@@ -115,7 +134,11 @@ fun MomentScreen(vm: MainViewModel, onBack: () -> Unit) {
 
     val pages = remember(stats, library) { momentPages(stats, library) }
     val pager = rememberPagerState(pageCount = { pages.size })
-    val progress = remember(pager.currentPage) { Animatable(0f) }
+    val progress = remember { Animatable(0f) }
+    // True while the story moves itself to the next page. The pager reports a scroll in
+    // progress for that too, and it must not be mistaken for the listener's own drag - the
+    // timer would then be cancelled in the middle of its own advance.
+    var autoScrolling by remember { mutableStateOf(false) }
 
     suspend fun playPage(track: Track?) {
         val row = track ?: return
@@ -132,14 +155,31 @@ fun MomentScreen(vm: MainViewModel, onBack: () -> Unit) {
         onDispose { MomentAudio.finish(context) }
     }
 
-    LaunchedEffect(pager.currentPage) {
-        val page = pages.getOrNull(pager.currentPage)
-        playPage(page?.track)
+    // The page's own seven seconds, and the move to the next page.
+    //
+    // This used to be keyed on currentPage, which the pager flips at the half-way point of
+    // its own animation: the effect was cancelled and restarted in the middle of every
+    // advance, animateScrollToPage was cancelled with it, and the story came to rest with
+    // two pages half on screen. It is keyed on the page the pager has settled on, and on a
+    // drag by the listener (which stops the timer and resumes it when the finger is lifted).
+    // The story's own scroll is not a key, so nothing cancels it while it runs.
+    val settled = pager.settledPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+    val dragging = pager.isScrollInProgress && !autoScrolling
+    LaunchedEffect(settled, dragging, pages.size) {
+        if (dragging) return@LaunchedEffect
+        playPage(pages.getOrNull(settled)?.track)
         progress.snapTo(0f)
         progress.animateTo(1f, tween(MOMENT_PAGE_MS.toInt(), easing = LinearEasing))
-        val next = pager.currentPage + 1
-        if (next <= pages.lastIndex) {
-            pager.animateScrollToPage(next)
+        if (settled < pages.lastIndex) {
+            autoScrolling = true
+            try {
+                pager.animateScrollToPage(
+                    page = settled + 1,
+                    animationSpec = tween(520, easing = FastOutSlowInEasing)
+                )
+            } finally {
+                autoScrolling = false
+            }
         }
     }
 
@@ -154,12 +194,21 @@ fun MomentScreen(vm: MainViewModel, onBack: () -> Unit) {
                 monthLabel = monthLabel(now),
                 index = index,
                 total = pages.size,
-                progressProvider = { if (index == pager.currentPage) progress.value else if (index < pager.currentPage) 1f else 0f },
+                progressProvider = { if (index == settled) progress.value else if (index < settled) 1f else 0f },
                 onClose = onBack,
                 onPlay = { track -> scope.launch { playPage(track) } },
                 isLast = index == pages.lastIndex
             )
         }
+    }
+}
+
+/** The window of the activity this view lives in, through any context wrapper. */
+private fun Context.windowOf(): android.view.Window? {
+    var context: Context = this
+    while (true) {
+        if (context is android.app.Activity) return context.window
+        context = (context as? android.content.ContextWrapper)?.baseContext ?: return null
     }
 }
 
