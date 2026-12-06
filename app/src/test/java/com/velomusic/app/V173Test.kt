@@ -118,13 +118,19 @@ class V173Test {
     }
 
     @Test
-    fun aVideoByTheArtistFillsAnEmptyPage() {
+    fun anArtTrackFillsAnEmptyPageAndAGeneralVideoDoesNot() {
+        // 1.8.0: the artist page is a discography. The label's own art track ("… - Topic")
+        // is the recording and fills a page the store left empty; a general upload by the
+        // artist's name - a stage, a cover, a lyric clip - is a video and stays in the 영상
+        // shelf, not among the songs.
         val youtube = listOf(
-            Track(id = "v1", title = "Cherish (My Love)", artist = "ILLIT"),
+            Track(id = "v1", title = "Cherish (My Love)", artist = "ILLIT - Topic"),
+            Track(id = "v3", title = "Cherish (My Love) (Live)", artist = "ILLIT"),
             Track(id = "v2", title = "아일릿 커버 모음", artist = "커버 채널")
         )
         val merged = ArtistCatalog.merge(emptyList(), emptyList(), youtube, artist = "ILLIT")
         assertEquals(listOf("Cherish (My Love)"), merged.map { it.title })
+        assertEquals("v1", merged.single().id)
     }
 
     // ------------------------------------------------------------------

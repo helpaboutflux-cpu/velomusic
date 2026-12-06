@@ -33,6 +33,18 @@ object ITunes {
     private val matched = ConcurrentHashMap<String, Track>()
     private val NO_MATCH = Track(id = "itunes:nomatch", title = "", artist = "")
 
+    /**
+     * When a song was last found to have no playable upload.
+     *
+     * "Nothing found" was remembered for the whole session, so one minute of a bad network
+     * or a bot check left a song unplayable until the app was killed - a tap said 재생할 음원을
+     * 찾지 못했습니다 although the song was right there. The answer stands for a few minutes
+     * (a search costs a request, and a listener tapping a broken row twice should not pay
+     * for it twice), and a tap on the song always asks once more.
+     */
+    private val noMatchAt = ConcurrentHashMap<String, Long>()
+    private const val NO_MATCH_TTL_MS = 4L * 60 * 1000
+
     /** iTunes serves the cover at whatever square size the url asks for. */
     fun artwork(url100: String?, size: Int = 600): String? {
         if (url100.isNullOrBlank()) return null
@@ -110,15 +122,30 @@ object ITunes {
         if (q.isEmpty()) return@withContext emptyList()
         cache[q]?.let { return@withContext it }
         var result = emptyList<Track>()
+        var failure: Throwable? = null
         for (country in storefronts(krStorefrontHasMusic)) {
-            val found = fetch(q, limit, country)
-            if (country == "KR") krStorefrontHasMusic = found.isNotEmpty()
-            if (found.isNotEmpty()) {
-                result = localize(found)
+            val answer = fetch(q, limit, country)
+            if (!answer.ok) {
+                // A request that did not come back says nothing about what the store holds,
+                // and it must not say anything about the Korean storefront either: that
+                // flag used to be set from a failed request, after which every later search
+                // in the session skipped KR without asking it once.
+                failure = answer.error
+                continue
+            }
+            if (country == "KR") krStorefrontHasMusic = answer.rows.isNotEmpty()
+            if (answer.rows.isNotEmpty()) {
+                result = localize(answer.rows)
                 break
             }
         }
         if (result.isNotEmpty()) cache[q] = result
+        // Nothing found and every store failed: that is a failure the caller may fall back
+        // from (to YouTube, which is where the song plays from anyway). Nothing found and
+        // the stores answered: that is simply an empty search.
+        if (result.isEmpty() && failure != null) {
+            throw IllegalStateException("iTunes 검색이 응답하지 않습니다", failure)
+        }
         result
     }
 
@@ -228,13 +255,16 @@ object ITunes {
 
     private val MISSING = Track(id = "itunes:missing", title = "", artist = "")
 
-    private fun fetch(term: String, limit: Int, country: String): List<Track> = runCatching {
+    /** One store's answer: the rows, and whether the request came back at all. */
+    data class StoreAnswer(val rows: List<Track>, val ok: Boolean, val error: Throwable? = null)
+
+    private fun fetch(term: String, limit: Int, country: String): StoreAnswer = runCatching {
         Http.get(searchUrl(term, limit, country)).use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IllegalStateException("iTunes 검색 ${resp.code}")
-            parse(body)
+            StoreAnswer(parse(body), true)
         }
-    }.getOrDefault(emptyList())
+    }.getOrElse { error -> StoreAnswer(emptyList(), false, error) }
 
     // ------------------------------------------------------------------
     // Charts (home screen without a VPN)
@@ -810,11 +840,19 @@ object ITunes {
      */
     suspend fun match(
         song: Track,
+        /** A tap on the song itself: a previous "nothing found" is asked about again. */
+        ignoreNegative: Boolean = false,
         find: suspend (String) -> List<Track> = { phrase -> searchPhrase(phrase) }
     ): Track? = withContext(Dispatchers.IO) {
         if (!song.needsMatch) return@withContext song
         val key = (song.match ?: (song.title + " " + song.artist)).lowercase()
-        matched[key]?.let { return@withContext if (it === NO_MATCH) null else it }
+        matched[key]?.let { hit ->
+            if (hit !== NO_MATCH) return@withContext hit
+            val at = noMatchAt[key] ?: 0L
+            if (!ignoreNegative && at > 0L && System.currentTimeMillis() - at < NO_MATCH_TTL_MS) {
+                return@withContext null
+            }
+        }
         // The row is shown in Korean but the recording may only be uploaded under its
         // original name: every phrase the row knows is searched, and the best candidate of
         // all the answers wins. One request is still the common case.
@@ -836,7 +874,15 @@ object ITunes {
         }.onFailure { answered = false }.getOrNull()
         // A lookup that failed is not an answer: only a search that ran to the end is kept,
         // so a network hiccup does not leave the song permanently unplayable.
-        if (answered) matched[key] = found ?: NO_MATCH
+        if (answered) {
+            if (found != null) {
+                matched[key] = found
+                noMatchAt.remove(key)
+            } else {
+                matched[key] = NO_MATCH
+                noMatchAt[key] = System.currentTimeMillis()
+            }
+        }
         found
     }
 
@@ -868,6 +914,7 @@ object ITunes {
 
     fun forgetMatches() {
         matched.clear()
+        noMatchAt.clear()
         cache.clear()
         charts.clear()
         alternateCache.clear()

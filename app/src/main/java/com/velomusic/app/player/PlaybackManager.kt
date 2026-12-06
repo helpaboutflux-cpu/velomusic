@@ -534,13 +534,41 @@ object PlaybackManager {
         val items = plan.queue
             .filter { QueuePlan.isPlayable(it) }
             .map { buildItem(it, video = video && !it.isLocal) }
+        // The row that was asked for cannot play (its stream was not found). The queue
+        // behind it still can, so the player starts on the nearest row that has a stream
+        // instead of sitting on a spinner for ever, and says which row it moved to.
+        var playerStart = plan.playerStartIndex
+        if (playerStart !in items.indices && items.isNotEmpty()) {
+            val playableRows = plan.queue.withIndex().filter { QueuePlan.isPlayable(it.value) }
+            val nearest = playableRows.minByOrNull { kotlin.math.abs(it.index - plan.startIndex) }
+            if (nearest != null) {
+                playerStart = playableRows.indexOfFirst { it.index == nearest.index }
+                val row = _state.value.copy(
+                    index = nearest.index,
+                    current = nearest.value,
+                    queueTitle = title,
+                    durationMs = (nearest.value.durationSec * 1000L).coerceAtLeast(0L),
+                    notice = "재생할 수 없는 곡을 건넜습니다: " +
+                        (nearest.value.title.takeIf { it.isNotBlank() } ?: "다음 곡")
+                )
+                _state.value = row
+            }
+        }
         withController { c ->
-            if (plan.playerStartIndex in items.indices) {
+            if (playerStart in items.indices) {
                 guarded("재생을 시작하지 못했습니다") {
-                    c.setMediaItems(items, plan.playerStartIndex, 0L)
+                    c.setMediaItems(items, playerStart, 0L)
                     c.prepare()
                     c.play()
                 }
+            } else {
+                // Nothing in this list has a stream: say so now rather than buffering for
+                // half a minute and then timing out in the watchdog.
+                _state.value = _state.value.copy(
+                    buffering = false,
+                    playing = false,
+                    error = "재생할 수 있는 곡이 없습니다. 다른 곡을 골라 주세요"
+                )
             }
         }
         prefetchAround(plan.queue, plan.startIndex)
@@ -749,6 +777,31 @@ object PlaybackManager {
                 }
             }
         }
+    }
+
+    /**
+     * Moves the queue to a song by its id, for a key pressed on another device.
+     *
+     * The other device can only know this device's queue as it was published, and the queue
+     * moves on by itself while nobody presses anything. The id is the one thing both sides
+     * agree on, so it is looked up in the queue as it is now; the published row number is
+     * used only when the song has already left the queue (it was skipped, or a new
+     * recommendation replaced it).
+     */
+    fun jumpTo(trackId: String, publishedIndex: Int = -1) {
+        val st = _state.value
+        val byId = trackId.takeIf { it.isNotBlank() }
+            ?.let { id -> st.queue.indexOfFirst { it.id == id } } ?: -1
+        val row = when {
+            byId >= 0 -> byId
+            publishedIndex in st.queue.indices -> publishedIndex
+            else -> -1
+        }
+        if (row < 0) {
+            _state.value = st.copy(notice = "다른 기기에서 고른 곡이 지금 대기열에 없습니다")
+            return
+        }
+        seekTo(row)
     }
 
     fun seekToPosition(ms: Long) {

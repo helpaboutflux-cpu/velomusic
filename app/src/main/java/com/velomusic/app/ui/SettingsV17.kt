@@ -1,6 +1,25 @@
 package com.velomusic.app.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.data.BlockStore
+import com.velomusic.app.data.FlowPace
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.ui.theme.Velo
 
@@ -156,6 +177,269 @@ fun CanvasMotionSection(modifier: Modifier = Modifier) {
 @Composable
 fun RemotePlaybackSection(modifier: Modifier = Modifier) {
     VeloConnectSection(modifier)
+}
+
+/**
+ * 애니메이션 속도: how fast the water flow moves run.
+ *
+ * Three named paces rather than a naked number. The moves are the app's signature - the mark
+ * flowing into the header, the mini player growing into the page - and a listener who finds
+ * them too quick or too hurried can say so in the words the settings use elsewhere. The
+ * easing curves of the reference stay whatever the pace; only the clock changes, and it
+ * applies to the very next move and to the next launch.
+ */
+@Composable
+fun FlowSpeedSection(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val speed by settings.flowSpeed.collectAsStateWithLifecycle()
+
+    Column(modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "애니메이션 속도",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Velo.Text
+                )
+                Text(
+                    "시작 로고와 미니 플레이어가 플레이어로 커지는 움직임. 곡선은 그대로 두고 시간만 바뀝니다.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Velo.Muted2,
+                    maxLines = 3
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                FlowPace.scale(speed),
+                style = MaterialTheme.typography.headlineLarge.copy(fontSize = 26.sp, letterSpacing = (-0.6).sp),
+                color = Velo.Text
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        // The dial itself: 0.50x to 2.00x in twentieths, the value under the thumb being the
+        // value the moves run at - no apply step, no restart.
+        Slider(
+            value = speed,
+            onValueChange = { settings.setFlowSpeed(it) },
+            valueRange = FlowPace.MIN..FlowPace.MAX,
+            steps = (((FlowPace.MAX - FlowPace.MIN) / FlowPace.STEP).toInt() - 1).coerceAtLeast(1),
+            colors = SliderDefaults.colors(
+                thumbColor = Velo.Text,
+                activeTrackColor = Velo.Text,
+                inactiveTrackColor = Velo.Surface3,
+                activeTickColor = Velo.Bg.copy(alpha = 0.35f),
+                inactiveTickColor = Velo.Muted2.copy(alpha = 0.4f)
+            )
+        )
+        Row(Modifier.fillMaxWidth()) {
+            Text("0.50x 느리게", style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
+            Spacer(Modifier.weight(1f))
+            Text("2.00x 빠르게", style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "${FlowPace.label(speed)} · 플레이어 스프링 ≈${WaterFlow.openMs(speed)}ms · 시작 로고 ${WaterFlow.openingFlightMs(speed)}ms",
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.Muted2
+        )
+
+        Spacer(Modifier.height(12.dp))
+        // Five places to start from, for the listener who does not want to dial first.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FlowPace.options.forEach { option ->
+                val selected = kotlin.math.abs(option.value - speed) < 0.001f
+                Column(
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) Velo.Text else Velo.Surface2)
+                        .border(
+                            width = 0.8.dp,
+                            color = if (selected) Velo.Text else Velo.Line,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { settings.setFlowSpeed(option.value) }
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        option.label + if (option.isDefault) " · 기본" else "",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) Velo.Bg else Velo.Text,
+                        maxLines = 1
+                    )
+                    Text(
+                        option.scale,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) Velo.Bg.copy(alpha = 0.7f) else Velo.Muted2,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        FlowPreviewStage(speed)
+    }
+}
+
+/**
+ * A small stage where the move can be watched without leaving the settings page.
+ *
+ * It runs the app's own numbers: the same rectangles (a bar at the bottom, the stage itself
+ * above it), the same curves, and the durations of the pace on the slider - so the shape and
+ * the speed a listener sees here are the ones the player will use. A tap plays it once,
+ * there and back; while it runs the tap is ignored rather than starting a second copy.
+ */
+@Composable
+private fun FlowPreviewStage(speed: Float) {
+    val progress = remember { Animatable(0f) }
+    var running by remember { mutableStateOf(false) }
+    var run by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+
+    // One driver: the first frame, the "다시 보기" key and every move of the slider restart
+    // the same run by its token, so two animations can never fight over the thumb.
+    LaunchedEffect(run, speed) {
+        running = true
+        progress.snapTo(0f)
+        delay(60)
+        // The player's own spring, at the pace on the slider: the demo is the move, not a
+        // drawn imitation of it.
+        val move = spring<Float>(
+            dampingRatio = WaterFlow.PLAYER_DAMPING,
+            stiffness = WaterFlow.playerStiffness(speed)
+        )
+        progress.animateTo(1f, move)
+        delay(420)
+        progress.animateTo(0f, move)
+        running = false
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "미리보기",
+                style = MaterialTheme.typography.titleMedium,
+                color = Velo.Text
+            )
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(Velo.Surface2)
+                    .border(0.8.dp, Velo.Line, CircleShape)
+                    .clickable { run += 1 }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    if (running) "재생 중" else "다시 보기",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Velo.Text
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .height(150.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Velo.Surface2)
+                .border(0.8.dp, Velo.Line, RoundedCornerShape(16.dp))
+                .padding(10.dp)
+        ) {
+            val widthPx = with(density) { maxWidth.toPx() }
+            val heightPx = with(density) { maxHeight.toPx() }
+            val t = progress.value
+            // The bar the player grows out of, and the page it grows into: the same two
+            // rectangles of the real move, at the size this stage has.
+            val bar = WfRect.of(0f, heightPx - 46f * density.density, widthPx, 46f * density.density)
+            val page = WfRect(0f, 0f, widthPx, heightPx)
+            val rect = WaterFlow.lerpRect(bar, page, t)
+            val radius = WaterFlow.containerRadiusDp(t).coerceAtLeast(10f)
+
+            Box(
+                Modifier
+                    .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
+                    .size(with(density) { rect.width.toDp() }, with(density) { rect.height.toDp() })
+                    .clip(RoundedCornerShape(radius.dp))
+                    .background(Velo.Surface)
+                    .border(0.8.dp, Velo.Line, RoundedCornerShape(radius.dp))
+            ) {
+                // The cover: the bar's small tile travelling into the page's square.
+                val coverT = WaterFlow.coverProgress(t)
+                val small = 26f * density.density
+                val big = 54f * density.density
+                val coverSize = WaterFlow.lerp(small, big, coverT)
+                val coverLeft = WaterFlow.lerp(8f * density.density, (rect.width - coverSize) / 2f, coverT)
+                val coverTop = WaterFlow.lerp((rect.height - coverSize) / 2f, 10f * density.density, coverT)
+                Box(
+                    Modifier
+                        .offset { IntOffset(coverLeft.roundToInt(), coverTop.roundToInt()) }
+                        .size(with(density) { coverSize.toDp() })
+                        .clip(RoundedCornerShape(WaterFlow.coverRadiusDp(t).dp))
+                        .background(Velo.Text.copy(alpha = 0.9f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlayingBars(color = Velo.Bg, animate = running)
+                }
+                // The words: the bar's own line fades as the page's take over.
+                Column(
+                    Modifier
+                        .padding(
+                            start = with(density) { (8f * density.density + small + 10f * density.density).toDp() },
+                            top = with(density) { (rect.height - 34f * density.density).toDp() }
+                        )
+                        .graphicsLayer { alpha = WaterFlow.miniLayerAlpha(t) }
+                ) {
+                    Box(
+                        Modifier
+                            .width(with(density) { (rect.width * 0.42f).toDp() })
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Velo.Text.copy(alpha = 0.85f))
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Box(
+                        Modifier
+                            .width(with(density) { (rect.width * 0.28f).toDp() })
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Velo.Muted2.copy(alpha = 0.6f))
+                    )
+                }
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer { alpha = WaterFlow.fullLayerAlpha(t) }
+                        .padding(bottom = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        Modifier
+                            .width(with(density) { (rect.width * 0.46f).toDp() })
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Velo.Text.copy(alpha = 0.8f))
+                    )
+                    Spacer(Modifier.height(7.dp))
+                    Box(
+                        Modifier.size(22.dp).clip(CircleShape).background(Velo.Text),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(VeloIcons.Play, null, tint = Velo.Bg, modifier = Modifier.size(12.dp))
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** A switch that slides, drawn here so the settings rows share one look. */

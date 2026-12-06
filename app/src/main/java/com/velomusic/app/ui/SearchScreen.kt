@@ -113,6 +113,22 @@ fun SearchScreen(
     val state by vm.search.collectAsStateWithLifecycle()
     val lyricResultResult by vm.lyricsResult.collectAsStateWithLifecycle()
     val lyricResult = lyricResultResult
+    // A song tapped in the results is the end of the search. The keyboard goes down with
+    // it - the field keeps its words, only the focus and the keys leave - so the player
+    // opens on the whole screen instead of the top half of one, and the first frame of the
+    // song is not pushed around by an IME still sliding away. Videos get the same.
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val playMusic: (List<Track>, Int) -> Unit = { list, index ->
+        keyboard?.hide()
+        focus.clearFocus()
+        onPlayMusic(list, index)
+    }
+    val playVideo: (List<Track>, Int) -> Unit = { list, index ->
+        keyboard?.hide()
+        focus.clearFocus()
+        onPlayVideo(list, index)
+    }
     val home by vm.home.collectAsStateWithLifecycle()
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
 
@@ -239,7 +255,7 @@ fun SearchScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = pad.dp, vertical = 3.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onPlayMusic(listOf(hit.track), 0) }
+                                    .clickable { playMusic(listOf(hit.track), 0) }
                                     .padding(horizontal = 10.dp, vertical = 9.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -336,7 +352,7 @@ fun SearchScreen(
                             SectionBar(
                                 "추천 트랙",
                                 action = "전체 재생",
-                                onAction = { onPlayMusic(hotTracks, 0) }
+                                onAction = { playMusic(hotTracks, 0) }
                             )
                         }
                         item {
@@ -348,13 +364,13 @@ fun SearchScreen(
                                             current = track.id == player.current?.id,
                                             playing = player.playing,
                                             onClick = {
-                                                onPlayMusic(
+                                                playMusic(
                                                     hotTracks,
                                                     hotTracks.indexOf(track).coerceAtLeast(0)
                                                 )
                                             },
                                             onPlay = {
-                                                onPlayMusic(
+                                                playMusic(
                                                     hotTracks,
                                                     hotTracks.indexOf(track).coerceAtLeast(0)
                                                 )
@@ -443,13 +459,13 @@ fun SearchScreen(
                                             current = track.id == player.current?.id,
                                             playing = player.playing,
                                             onClick = {
-                                                onPlayMusic(
+                                                playMusic(
                                                     payload.music,
                                                     payload.music.indexOf(track).coerceAtLeast(0)
                                                 )
                                             },
                                             onPlay = {
-                                                onPlayMusic(
+                                                playMusic(
                                                     payload.music,
                                                     payload.music.indexOf(track).coerceAtLeast(0)
                                                 )
@@ -467,7 +483,7 @@ fun SearchScreen(
                             filter = ytFilter,
                             currentId = player.current?.id,
                             playing = player.playing,
-                            onPlayVideo = onPlayVideo,
+                            onPlayVideo = playVideo,
                             onOpenChannel = onOpenChannel,
                             onOpenPlaylist = onOpenPlaylist,
                             onTrackMore = onTrackMore

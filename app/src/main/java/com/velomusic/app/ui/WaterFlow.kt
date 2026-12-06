@@ -1,5 +1,17 @@
 package com.velomusic.app.ui
 
+import androidx.compose.runtime.compositionLocalOf
+import kotlin.math.pow
+import com.velomusic.app.data.FlowPace
+
+/**
+ * The pace the water flow moves run at, provided once at the root of the app.
+ *
+ * A composition local rather than a setting read at every call site: the settings row
+ * writes it once, every move composed under it picks it up on its next frame, and the
+ * player's opening, the mini bar's drag and the launch opening all follow the same number.
+ */
+val LocalFlowSpeed = compositionLocalOf { FlowPace.NORMAL }
 
 /**
  * A rectangle in root pixels.
@@ -55,40 +67,79 @@ object WaterFlow {
     const val PLAYER_COVER_RADIUS_DP = 26f
 
     // ------------------------------------------------------------------------------------
-    // The reference's clock
+    // The clock, and the shape of the two moves
     // ------------------------------------------------------------------------------------
     //
-    // Every number below was measured off the listener's own reference recording
-    // (`3701-e7c107be7b4d4612989dc357195e7260.mp4`: 590x1280, 29.97fps, one frame every
-    // 33.33ms, 529 frames) rather than guessed:
+    // The listener sent a capture of the animation the app should feel like, then checked the
+    // Mochy-Music motion for its numbers: a low, quiet spring for the player and a long
+    // geometric flight for the mark. What is below is that specification, not a fitted guess,
+    // and 1.8.0 runs it as the 1.00x setting. The 설정 slider multiplies only the clock.
     //
-    //  - the opening: the mark rests in the middle for five frames (11-15, ~150ms), then
-    //    crosses to the header over frames 15-24 (277ms). Its distance travelled frame by
-    //    frame was 0, 7, 21, 53, 74, 86, 91, 97, 99, 100% - a soft start, a fast middle and
-    //    a long, easing settle with **no overshoot at all**.
-    //  - the expand: the cover grew from the bar's tile to the player's square over frames
-    //    156-167 (395ms), at 0, 8, 37, 55, 71, 82, 87, 92, 95, 97, 100%.
-    //  - the close: the same square shrank back into the bar over frames 229-236 (227ms),
-    //    at 0, 13, 39, 61, 79, 89, 97, 100% - it leaves at once and spends its whole tail
-    //    easing into the card.
-    //
-    // A cubic bezier was fitted to each sample set (least squares over the per-frame
-    // values, the duration free). This is what makes the move read the way the listener
-    // asked for: not "quicker" or "slower", but the same *shape* as the reference. The
-    // springs this replaced reached 70% of the distance in 128ms and then crawled - fast at
-    // the eye and slow to finish, which is what read as a snap.
+    //  - the player grows and shrinks on `spring(dampingRatio = 0.96, stiffness = 80)`: almost
+    //    no bounce at all, a soft tail that keeps moving for nearly a second;
+    //  - the mark holds 150ms in the middle, then flies 660ms on
+    //    `cubic-bezier(0.55, 0, 0.1, 1)` - a slow leave, a fast middle, a settle;
+    //  - its size is not interpolated linearly but geometrically
+    //    (`start * (end / start) ^ t`, on `cubic-bezier(0.45, 0, 0.1, 1)`), so the shrinking
+    //    mark reads as moving away from the eye rather than flattening;
+    //  - the home's own elements start rising 80ms after the flight begins and take 520ms to
+    //    arrive, on `cubic-bezier(0.2, 0, 0, 1)`.
 
     /** How long the big mark holds still in the middle before it starts to move. */
     const val OPENING_HOLD_MS = 150
 
     /** The mark's own flight, from the middle of the screen to the header's rectangle. */
-    const val OPENING_FLIGHT_MS = 280
+    const val OPENING_FLIGHT_MS = 660
 
-    /** The player growing out of the mini card. */
-    const val OPEN_MS = 400
+    /** The home's elements begin to rise this long after the flight has started. */
+    const val HOME_RISE_DELAY_MS = 80
 
-    /** The player shrinking back into the mini card. */
-    const val CLOSE_MS = 240
+    /** ... and take this long to arrive. */
+    const val HOME_RISE_MS = 520
+
+    /** The player's spring: a ratio just short of 1, so it settles without a visible bounce. */
+    const val PLAYER_DAMPING = 0.96f
+
+    /** The player's spring, as measured. The pace scales it by its square (see [playerStiffness]). */
+    const val PLAYER_STIFFNESS = 80f
+
+    /**
+     * The spring constant for a pace.
+     *
+     * A spring's own frequency is the square root of its stiffness, so scaling the *squared*
+     * pace makes the whole move - overshoot, settle time and tail - run at exactly the pace
+     * chosen: 1.00x leaves the measured 80, 1.50x gives 180, 0.65x gives 33.8. Keeping the
+     * damping ratio fixed is what keeps the character: fast is the same quiet move, sooner.
+     */
+    fun playerStiffness(speed: Float = 1f): Float {
+        val pace = FlowPace.normalize(speed)
+        return PLAYER_STIFFNESS * pace * pace
+    }
+
+    /**
+     * About how long a spring of this shape keeps moving before it is visually at rest.
+     *
+     * Four time constants is the usual "settled" line (about 2% of the distance left). It is
+     * what the settings page shows as 펼치기/닫기, since a spring has no duration of its own.
+     */
+    fun springSettleMs(
+        damping: Float = PLAYER_DAMPING,
+        stiffness: Float = PLAYER_STIFFNESS
+    ): Int {
+        if (damping <= 0f || stiffness <= 0f) return OPENING_FLIGHT_MS
+        return (4.6f / (damping * kotlin.math.sqrt(stiffness)) * 1000f).toInt().coerceAtLeast(120)
+    }
+
+    /** The clock of one move under the listener's pace: the same for opening and closing. */
+    fun openingHoldMs(speed: Float = 1f): Int = FlowPace.duration(OPENING_HOLD_MS, speed)
+
+    fun openingFlightMs(speed: Float = 1f): Int = FlowPace.duration(OPENING_FLIGHT_MS, speed)
+
+    /** The player's growth, expressed as the time its spring takes to settle at this pace. */
+    fun openMs(speed: Float = 1f): Int = springSettleMs(PLAYER_DAMPING, playerStiffness(speed))
+
+    /** The player's shrink: the same spring, so the same time. */
+    fun closeMs(speed: Float = 1f): Int = openMs(speed)
 
     /**
      * A CSS-style cubic bezier: the easing curve of a move, `x` running 0..1 on the clock
@@ -121,17 +172,54 @@ object WaterFlow {
         return 3f * mt * mt * t * y1 + 3f * mt * t * t * y2 + t * t * t
     }
 
-    /** `cubic-bezier(0.518, 0.231, 0.105, 0.828)` - the opening's flight, 277ms. */
+    /** `cubic-bezier(0.55, 0, 0.1, 1)` - the mark's flight across the screen, 660ms. */
     fun flightProgress(progress: Float): Float =
-        cubicBezier(0.518f, 0.231f, 0.105f, 0.828f, progress)
+        cubicBezier(0.55f, 0f, 0.1f, 1f, progress)
 
-    /** `cubic-bezier(0.208, 0, 0.043, 0.997)` - the player opening, 395ms. */
-    fun openProgress(progress: Float): Float =
-        cubicBezier(0.208f, 0f, 0.043f, 0.997f, progress)
+    /**
+     * `cubic-bezier(0.45, 0, 0.1, 1)` - the mark's own size on the way.
+     *
+     * It runs on a curve of its own, a little ahead of the position: the mark shrinks into
+     * the header's corner rather than arriving big and popping small at the end.
+     */
+    fun sizeProgress(progress: Float): Float =
+        cubicBezier(0.45f, 0f, 0.1f, 1f, progress)
 
-    /** `cubic-bezier(0.209, 0.003, 0.348, 0.876)` - the player closing, 227ms. */
-    fun closeProgress(progress: Float): Float =
-        cubicBezier(0.209f, 0.003f, 0.348f, 0.876f, progress)
+    /**
+     * `cubic-bezier(0.2, 0, 0, 1)` over the window [HOME_RISE_DELAY_MS] .. delay + [HOME_RISE_MS]
+     * of the flight: how far the home's own elements have risen into place.
+     */
+    fun homeProgress(progress: Float): Float {
+        val elapsed = clamp01(progress) * OPENING_FLIGHT_MS
+        val local = (elapsed - HOME_RISE_DELAY_MS) / HOME_RISE_MS.toFloat()
+        return cubicBezier(0.2f, 0f, 0f, 1f, local)
+    }
+
+    /**
+     * A size that changes by a ratio rather than by a difference.
+     *
+     * A mark shrinking from 160dp to 38dp linearly loses most of its size in the first half
+     * and then crawls, which reads as flattening. Growing it by the same *factor* each frame
+     * is what a thing moving away from the eye does: at halfway it is the geometric mean of
+     * the two sizes, sqrt(160 * 38) = 78dp, not their average, 99dp.
+     */
+    fun geometric(from: Float, to: Float, t: Float): Float {
+        if (from <= 0f || to <= 0f) return lerp(from, to, clamp01(t))
+        return from * (to / from).pow(clamp01(t))
+    }
+
+    /**
+     * The mark's rectangle on one frame of the flight: its centre moves on [flightProgress],
+     * its side on [sizeProgress] through [geometric]. Pure, so the whole opening can be
+     * checked without a screen.
+     */
+    fun flightRect(from: WfRect, to: WfRect, progress: Float): WfRect {
+        val t = flightProgress(progress)
+        val size = geometric(from.width, to.width, sizeProgress(progress))
+        val cx = lerp(from.centerX, to.centerX, t)
+        val cy = lerp(from.centerY, to.centerY, t)
+        return WfRect.of(cx - size / 2f, cy - size / 2f, size, size)
+    }
 
     fun clamp01(value: Float): Float = when {
         value.isNaN() -> 0f

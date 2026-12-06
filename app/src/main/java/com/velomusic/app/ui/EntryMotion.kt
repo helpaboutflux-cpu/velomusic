@@ -53,13 +53,16 @@ object IntroState {
 @Composable
 fun rememberIntro(): Animatable<Float, AnimationVector1D> {
     val anim = remember { Animatable(if (IntroState.played) 1f else 0f) }
+    // The opening listens to the listener's pace like every other water flow move; the
+    // value is read when the launch starts, which is the one time this runs.
+    val speed = LocalFlowSpeed.current
     LaunchedEffect(Unit) {
         if (IntroState.played) return@LaunchedEffect
         // A beat of the mark alone, then the flight. Both are the reference recording's own
         // clock: the mark rests for five of its frames (~150ms) and then crosses to the
         // header in 277ms on the curve the video draws, not on a spring.
-        delay(WaterFlow.OPENING_HOLD_MS.toLong())
-        anim.animateTo(1f, tween(WaterFlow.OPENING_FLIGHT_MS, easing = FlowLogoEase))
+        delay(WaterFlow.openingHoldMs(speed).toLong())
+        anim.animateTo(1f, tween(WaterFlow.openingFlightMs(speed), easing = FlowLogoEase))
         IntroState.played = true
     }
     return anim
@@ -181,8 +184,9 @@ fun IntroCurtain(intro: Animatable<Float, AnimationVector1D>) {
             Box(Modifier.fillMaxSize().background(Velo.Bg.copy(alpha = curtain)))
         }
 
-        val t = WaterFlow.flightProgress(progress)
-        val rect = WaterFlow.lerpRect(from, header, t)
+        // The centre travels on the flight curve; the size shrinks geometrically on its own
+        // curve, so the mark reads as moving away from the eye instead of flattening.
+        val rect = WaterFlow.flightRect(from, header, progress)
         val width = with(density) { rect.width.toDp() }
         val height = with(density) { rect.height.toDp() }
         Box(

@@ -254,6 +254,30 @@ class SettingsStore private constructor(context: Context) {
             prefs.edit().putBoolean("connect_home", value).apply()
         }
 
+    // ---- v1.8.0 ----------------------------------------------------------
+
+    private val _flowSpeed = MutableStateFlow(
+        FlowPace.normalize(prefs.getFloat("flow_speed", 1f))
+    )
+
+    /**
+     * How fast the water flow moves run: 0.6x (여유롭게), 1.0x (기본 감성) or 1.5x (빠르게).
+     *
+     * Only the durations change with it; the easing curves fitted to the reference stay.
+     * The value is a preference like the theme, so it survives a restart, and the player,
+     * the mini bar's drag and the launch opening all read it through [com.velomusic.app.ui.LocalFlowSpeed].
+     */
+    val flowSpeed: StateFlow<Float> = _flowSpeed.asStateFlow()
+
+    fun setFlowSpeed(value: Float) {
+        val clean = FlowPace.normalize(value)
+        prefs.edit().putFloat("flow_speed", clean).apply()
+        _flowSpeed.value = clean
+    }
+
+    /** The value without a flow, for code that runs outside composition. */
+    val flowSpeedValue: Float get() = _flowSpeed.value
+
     private val _spatial = MutableStateFlow(prefs.getBoolean("lab_spatial", false))
     private val _mono = MutableStateFlow(prefs.getBoolean("lab_mono", false))
     private val _surround = MutableStateFlow(prefs.getBoolean("lab_surround", false))

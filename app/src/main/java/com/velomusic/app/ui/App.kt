@@ -164,6 +164,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     var tab by remember { mutableStateOf(Tab.Music) }
     var detail by remember { mutableStateOf<Route?>(null) }
     var playerOpen by remember { mutableStateOf(false) }
+    // The tablet's player bar has a queue key of its own; opening the player from it must
+    // land on the queue list, and every other way in must not.
+    var queueOnOpen by remember { mutableStateOf(false) }
     // How far the full player has been pulled up. Shared with the mini player so a finger
     // dragging up on the bar grows the player itself, and a collapse lands back on the bar.
     val playerExpand = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -220,11 +223,23 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                UpdateCenter.recheckPermission(context)
-                // The song on screen must be the song that is playing, even when the app
-                // spent time in the background and the queue moved on without it.
-                PlaybackManager.refreshNow()
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START ->
+                    // While the app is on screen the other device's card is polled quickly;
+                    // in the background the account is left alone.
+                    runCatching { com.velomusic.app.data.RemoteControl.setForeground(true) }
+                androidx.lifecycle.Lifecycle.Event.ON_STOP ->
+                    runCatching { com.velomusic.app.data.RemoteControl.setForeground(false) }
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    UpdateCenter.recheckPermission(context)
+                    // The song on screen must be the song that is playing, even when the app
+                    // spent time in the background and the queue moved on without it.
+                    PlaybackManager.refreshNow()
+                    // Every entry into the app re-reads the shelf that changes on the
+                    // outside; a cached home from the last visit is not the same home.
+                    runCatching { vm.onForeground() }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -257,8 +272,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 videoOpen = false
             }
             playerOpen -> playerOpen = false
-            else -> detail = null
-        }
+            else -> detail = null        }
     }
 
     /** Resolves the other catalogue rows of a queue in the background after it starts. */
@@ -289,6 +303,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         val start = index.coerceIn(0, list.size - 1)
         val selected = list[start]
         videoOpen = false
+        queueOnOpen = false
         playerOpen = true
         // A single song tapped in a search or on the home screen starts its own queue: the
         // recommendations for it become what plays next, not the rest of the list it was
@@ -431,11 +446,16 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     current = tab,
                     settingsOpen = detail is Route.Settings,
                     widthDp = MagazineSpec.railWidth(windowWidthDp),
+                    likedCount = library.favorites.size,
+                    playlists = library.playlists,
                     onSelect = { t ->
                         tab = t
                         detail = null
                     },
-                    onSettings = { detail = Route.Settings }
+                    onSettings = { detail = Route.Settings },
+                    onOpenLiked = { detail = Route.SavedList("favorites", "all") },
+                    onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
+                    onCreatePlaylist = { createPlaylistOpen = true }
                 )
             }
         ) {
@@ -449,6 +469,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 .background(Velo.Bg)
                 .statusBarsPadding()
                 .haze(hazeState)
+                .graphicsLayer {
+                    // The home's own elements rise into place while the mark is still in the
+                    // air: 80ms after the flight begins, over 520ms, on
+                    // cubic-bezier(0.2, 0, 0, 1). By the time the mark lands they are where
+                    // they will stay, so the landing never moves the page under it.
+                    val rise = WaterFlow.homeProgress(intro.value)
+                    translationY = (1f - rise) * 22.dp.toPx()
+                    alpha = 0.12f + 0.88f * rise
+                }
         ) {
             // Every screen keeps a horizontal direction: a detail page slides in from the
             // right and leaves back to the right, the tab under it fades in underneath.
@@ -733,13 +762,21 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 }
                 TabletNowPlayingBar(
                     state = state,
-                    onOpen = { playerOpen = true },
+                    onOpen = {
+                        queueOnOpen = false
+                        playerOpen = true
+                    },
                     onPlayPause = { PlaybackManager.playPause(context) },
                     onNext = { PlaybackManager.next() },
                     onPrevious = { PlaybackManager.previous() },
                     onToggleFavorite = { state.current?.let { vm.toggleFavorite(it) } },
                     onMore = { state.current?.let { actionTrack = it } },
-                    onQueue = { playerOpen = true }
+                    // The queue key opens the queue, not the cover: a key named 대기열 that
+                    // lands somewhere else is one tap the listener did not ask to make.
+                    onQueue = {
+                        queueOnOpen = true
+                        playerOpen = true
+                    }
                 )
             }
         }
@@ -767,7 +804,13 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                    .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                    .graphicsLayer {
+                        // The bar and the tab capsule arrive with the page, not after it.
+                        val rise = WaterFlow.homeProgress(intro.value)
+                        translationY = (1f - rise) * 22.dp.toPx()
+                        alpha = 0.12f + 0.88f * rise
+                    },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 CompositionLocalProvider(LocalHazeState provides hazeState) {
@@ -780,7 +823,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     if (state.current != null) {
                         MiniPlayer(
                             state = state,
-                            onOpen = { playerOpen = true },
+                            onOpen = {
+                                queueOnOpen = false
+                                playerOpen = true
+                            },
                             onPlayPause = { PlaybackManager.playPause(context) },
                             onNext = { PlaybackManager.next() },
                             expandProgress = playerExpand
@@ -800,7 +846,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
 
         PlayerOverlay(
             open = playerOpen,
-            onClose = { playerOpen = false },
+            onClose = {
+                playerOpen = false
+                queueOnOpen = false
+            },
             onOpenVideo = {
                 playerOpen = false
                 videoOpen = true
@@ -823,7 +872,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 actionContext = SheetContext.Queue
                 actionTrack = it
             },
-            expand = playerExpand
+            expand = playerExpand,
+            openAtQueue = queueOnOpen
         )
 
         AnimatedVisibility(
@@ -1616,44 +1666,59 @@ private fun TopBlurOverlay(hazeState: HazeState, strength: Float) {
 // ---------------------------------------------------------------------------
 
 /**
- * The left rail of the large-screen layout: the wordmark, five destinations, one white
- * card marking where the app is. The capsule bar at the bottom is gone here, because the
- * rail and the unified player bar replace it.
+ * The left sidebar of the large-screen layout, as the web player's page draws it.
+ *
+ * A full-height column flush with the window's left edge - the surface of the page, a
+ * hairline at its right - rather than the floating card 1.7.x had: the wordmark and its
+ * icon at the top, the five destinations as filled pills when chosen, then the shelves the
+ * listener actually keeps (좋아요 and their own playlists), and 새 플레이리스트 pinned to
+ * the bottom. The bottom tab bar is gone here, because this rail is the navigation, exactly
+ * as on the web where the same page is opened on a desk.
  */
 @Composable
 private fun TabletRail(
     current: Tab,
     settingsOpen: Boolean,
     widthDp: Float,
+    likedCount: Int,
+    playlists: List<Playlist>,
     onSelect: (Tab) -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onOpenLiked: () -> Unit,
+    onOpenPlaylist: (String) -> Unit,
+    onCreatePlaylist: () -> Unit
 ) {
     Column(
         Modifier
             .width(widthDp.dp)
             .fillMaxHeight()
+            .background(Velo.Surface)
             .statusBarsPadding()
-            .padding(start = 14.dp, top = 14.dp, bottom = 14.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(
-                Brush.verticalGradient(
-                    if (Velo.isDark) {
-                        listOf(Velo.Surface, Velo.Surface2)
-                    } else {
-                        listOf(Color(0xFFFEFEFF), Color(0xFFF3EEF6), Color(0xFFFBF7F8))
-                    }
-                )
-            )
-            .border(0.8.dp, Velo.Line, RoundedCornerShape(28.dp))
-            .padding(horizontal = 12.dp, vertical = 18.dp)
     ) {
-        Text(
-            "VELOMUSIC",
-            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 3.4.sp),
-            fontSize = 10.sp,
-            color = Velo.Muted,
-            modifier = Modifier.padding(start = 14.dp, bottom = 18.dp)
-        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 22.dp, end = 18.dp, top = 22.dp, bottom = 22.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Velo.Bg)
+                    .border(0.8.dp, Velo.Line, RoundedCornerShape(9.dp))
+            ) {
+                VeloMark(Modifier.fillMaxSize().padding(5.dp), corner = 0.30f)
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "VeloMusic",
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                fontWeight = FontWeight.Bold,
+                color = Velo.Text,
+                maxLines = 1
+            )
+        }
 
         val items = listOf(
             Triple(Tab.Music, VeloIcons.Home, "홈"),
@@ -1662,25 +1727,80 @@ private fun TabletRail(
             Triple(Tab.YouTube, VeloIcons.YouTube, "유튜브"),
             Triple(Tab.Me, VeloIcons.Person, "나")
         )
-        items.forEach { (target, icon, label) ->
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            items.forEach { (target, icon, label) ->
+                RailItem(
+                    icon = icon,
+                    label = label,
+                    selected = current == target,
+                    onClick = { onSelect(target) }
+                )
+            }
             RailItem(
-                icon = icon,
-                label = label,
-                selected = current == target,
-                onClick = { onSelect(target) }
+                icon = VeloIcons.Settings,
+                label = "설정",
+                selected = settingsOpen,
+                onClick = onSettings
             )
-            Spacer(Modifier.height(6.dp))
         }
-        // Settings lives inside "나" now; the rail keeps one direct way in for the tablet.
-        RailItem(
-            icon = VeloIcons.Settings,
-            label = "설정",
-            selected = settingsOpen,
-            onClick = onSettings
+
+        Spacer(Modifier.height(18.dp))
+        Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+        Spacer(Modifier.height(16.dp))
+
+        Text(
+            "내 플레이리스트",
+            style = MaterialTheme.typography.labelMedium,
+            color = Velo.Muted2,
+            modifier = Modifier.padding(start = 24.dp, bottom = 8.dp)
         )
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .padding(horizontal = 12.dp)
+        ) {
+            // The two shelves the web page leads with: the liked songs, then the playlists.
+            RailShelf(
+                title = "좋아요 표시한 곡",
+                subtitle = if (likedCount > 0) "${likedCount}곡" else "아직 없음",
+                cover = null,
+                selected = false,
+                onClick = onOpenLiked
+            )
+            playlists.take(6).forEach { playlist ->
+                RailShelf(
+                    title = playlist.name,
+                    subtitle = "${playlist.tracks.size}곡",
+                    cover = playlist.tracks.firstOrNull()?.thumbnail ?: playlist.cover,
+                    selected = false,
+                    onClick = { onOpenPlaylist(playlist.id) }
+                )
+            }
+        }
+
+        Spacer(Modifier.weight(1f, fill = false))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onCreatePlaylist)
+                .padding(horizontal = 24.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(VeloIcons.Plus, null, tint = Velo.Muted, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(11.dp))
+            Text(
+                "새 플레이리스트",
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp),
+                color = Velo.Muted,
+                maxLines = 1
+            )
+        }
     }
 }
 
+/** One destination of the rail: a filled pill when it is the page on screen. */
 @Composable
 private fun RailItem(
     icon: ImageVector,
@@ -1688,34 +1808,78 @@ private fun RailItem(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .height(52.dp)
-
+            .height(46.dp)
+            .padding(vertical = 2.dp)
             .clip(shape)
-            .background(if (selected) Velo.Surface else Color.Transparent)
-            .then(if (selected) Modifier.border(0.8.dp, Velo.Line, shape) else Modifier)
+            .background(if (selected) Velo.Text else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             icon,
             contentDescription = label,
-            tint = if (selected) Velo.Text else Velo.Muted,
-            modifier = Modifier.size(21.dp)
+            tint = if (selected) Velo.Bg else Velo.Muted,
+            modifier = Modifier.size(19.dp)
         )
-        Spacer(Modifier.width(13.dp))
+        Spacer(Modifier.width(14.dp))
         Text(
             label,
             style = MaterialTheme.typography.titleMedium,
-            fontSize = 15.sp,
-            color = if (selected) Velo.Text else Velo.Muted,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontSize = 14.5.sp,
+            color = if (selected) Velo.Bg else Velo.Muted,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1
         )
+    }
+}
+
+/** One playlist line of the rail: its cover, its name and how many songs it holds. */
+@Composable
+private fun RailShelf(
+    title: String,
+    subtitle: String,
+    cover: String?,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(if (selected) Velo.Surface2 else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ArtImage(
+            cover,
+            Modifier.size(34.dp),
+            corner = 8.dp,
+            iconSize = 13.dp
+        )
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp),
+                color = Velo.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

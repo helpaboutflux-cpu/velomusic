@@ -51,7 +51,18 @@ object ArtistCatalog {
         artist: String,
         limit: Int = 40,
         /** Other spellings of the artist the catalogue answered for (Apple's `ILLIT`). */
-        alsoKnownAs: List<String> = emptyList()
+        alsoKnownAs: List<String> = emptyList(),
+        /**
+         * Only the recording itself from YouTube, never a video of it.
+         *
+         * 1.7.x merged the video search into the song list to fill a page the store had
+         * left thin, and a general YouTube search for a name answers with stages, fancams,
+         * covers and reaction clips. They all carry the artist's name, so they sat among the
+         * songs as if they were songs. The artist page is a discography now: the catalogue's
+         * rows and the label's own art tracks (the `- Topic` channel), and the videos stay
+         * in their own shelf further down the page, where they are asked for as videos.
+         */
+        officialYouTubeOnly: Boolean = true
     ): List<Track> {
         val out = ArrayList<Track>(limit + 8)
         val seen = HashSet<String>()
@@ -68,7 +79,9 @@ object ArtistCatalog {
         }
         youtube.forEach { row ->
             // A video search for the name holds the artist's own uploads; it also holds
-            // covers and reaction clips, which are not this artist's songs.
+            // covers and reaction clips, which are not this artist's songs. Only the
+            // label's own art tracks ("… - Topic") belong in a song list.
+            if (officialYouTubeOnly && !com.velomusic.app.net.OfficialAudio.isOfficialArtTrack(row)) return@forEach
             if (row.artist.isBlank() || artist.isBlank() || names.any { ArtistNames.matches(it, row.artist) }) put(row)
         }
         return out

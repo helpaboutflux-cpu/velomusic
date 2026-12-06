@@ -43,11 +43,35 @@ object OfficialAudio {
         "killing voice", "엠넷", "kbs", "sbs", "mbc", "jtbc", "tvn"
     )
 
-    /** Words of an official audio upload: the same song, without the stage around it. */
+    /**
+     * Words of the official audio upload: the same song, without the stage around it.
+     */
     private val audioWords = listOf(
         "official audio", "audio only", "official music", "audio", "topic",
         "1thek", "official", "lyric"
     )
+
+    /**
+     * True when the channel is one of YouTube's own "artist - Topic" channels.
+     *
+     * YouTube builds one for every artist whose label delivered audio: the uploads are the
+     * record itself, titled exactly as the catalogue titles it, with no camera and no
+     * presenter. It is the one YouTube channel that is an "official 음원" rather than a
+     * performance of one.
+     */
+    fun isTopicChannel(channel: String): Boolean {
+        val c = channel.lowercase().trim().replace(" ", "")
+        return c.endsWith("-topic") || c == "topic"
+    }
+
+    /**
+     * A row that is the recording itself, for an artist page's song list.
+     *
+     * The channel is the whole test: an art track is uploaded by the artist's Topic channel
+     * and nothing else. A video id is not asked for - a library row of the same recording is
+     * just as much the song, and the channel is what says whose upload it is.
+     */
+    fun isOfficialArtTrack(track: Track): Boolean = isTopicChannel(track.artist)
 
     /** `\b` matching for latin words, plain containment for Korean. */
     private fun hasWord(haystack: String, word: String): Boolean = countWord(haystack, word) > 0

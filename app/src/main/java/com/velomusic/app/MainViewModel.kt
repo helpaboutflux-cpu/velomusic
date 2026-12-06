@@ -239,7 +239,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (haveCards.isEmpty()) {
             val curated = runCatching { curationCards() }.getOrDefault(emptyList())
             if (curated.isNotEmpty()) {
-                out.add(MusicSection("큐레이션 플레이리스트", cards = curated))
+                out.add(MusicSection(CURATION_TITLE, cards = curated))
             }
         }
         if (topSongs.isEmpty()) {
@@ -301,6 +301,55 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .filter { it.tracks.isNotEmpty() || it.cards.isNotEmpty() }
             )
         }
+    }
+
+    /**
+     * Re-reads the curation shelf and puts it back in the page.
+     *
+     * The curated playlists are the one part of the home that is about the world rather
+     * than about this device: a playlist is added, renamed or taken down on YouTube, and a
+     * page that has not been reopened for a day was still showing the same six covers. The
+     * home itself is only loaded once per process, so an app opened again from the launcher
+     * - the process still alive, the page still in memory - used to keep yesterday's shelf
+     * for good. This asks again on every entry into the app and replaces that one section
+     * in place: nothing else on the page flickers, and a failed answer leaves the old cards
+     * where they are instead of emptying the row.
+     */
+    private var curationAt = 0L
+    private var curationJob: Job? = null
+
+    fun refreshCuration(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - curationAt < 15_000) return
+        if (curationJob?.isActive == true) return
+        curationAt = now
+        curationJob = viewModelScope.launch {
+            val cards = runCatching { curationCards() }.getOrDefault(emptyList())
+            if (cards.isEmpty()) return@launch
+            val current = _home.value as? UiState.Ready ?: return@launch
+            val at = current.data.indexOfFirst { it.title == CURATION_TITLE }
+            if (at < 0) return@launch
+            val sections = current.data.toMutableList()
+            // The same cards in the same order are no reason to redraw the page.
+            if (sections[at].cards.map { it.id } == cards.map { it.id }) return@launch
+            sections[at] = sections[at].copy(cards = cards)
+            _home.value = UiState.Ready(sections)
+        }
+    }
+
+    /**
+     * The app was opened again: the shelf that changes on the outside is read again.
+     *
+     * Called from the root's foreground observer, which is the moment the listener sees the
+     * home page - not from `LaunchedEffect(Unit)`, which only runs once per composition and
+     * so skipped every return to an app the system had kept alive.
+     */
+    fun onForeground() {
+        if (!homeLoaded && _home.value !is UiState.Ready) {
+            loadHome()
+            return
+        }
+        refreshCuration()
     }
 
     /**
@@ -522,29 +571,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }.getOrDefault(emptyList())
                     when (method) {
                         MusicSearch.ITUNES_MATCH -> {
-                            val songs = ITunes.search(q)
-                            if (songs.isEmpty()) {
-                                // A catalogue with nothing for this query usually means the
-                                // song is only on YouTube; answer from there instead.
-                                SearchPayload(music = YouTubeSource.musicSearch(q), artists = artists)
+                            // The song has to be found even when one store is having a bad
+                            // minute. The catalogue is asked first; a failure or an empty
+                            // answer is not the end of the search, it is the reason to ask
+                            // YouTube - which is where the song would be played from anyway.
+                            val store = runCatching { withTimeout(12_000) { ITunes.search(q) } }
+                            val fromStore = store.getOrNull().orEmpty()
+                            if (fromStore.isNotEmpty()) {
+                                SearchPayload(music = fromStore, artists = artists)
                             } else {
-                                SearchPayload(music = songs, artists = artists)
+                                val fromYouTube = youtubeMusicSearch(q)
+                                when {
+                                    fromYouTube.isNotEmpty() -> {
+                                        if (store.isFailure) {
+                                            _searchNotice.value =
+                                                "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
+                                        }
+                                        SearchPayload(music = fromYouTube, artists = artists)
+                                    }
+                                    // Neither source answered with a song: only now is the
+                                    // search itself a failure, and the store's own error is
+                                    // the one worth showing.
+                                    store.isFailure -> throw store.exceptionOrNull()
+                                        ?: IllegalStateException("검색에 실패했습니다")
+                                    else -> SearchPayload(music = emptyList(), artists = artists)
+                                }
                             }
                         }
                         MusicSearch.YOUTUBE_AUDIO ->
-                            SearchPayload(music = YouTubeSource.musicSearch(q), artists = artists)
+                            SearchPayload(music = youtubeMusicSearch(q), artists = artists)
                         MusicSearch.YOUTUBE_MUSIC -> {
-                            runCatching { InnerTube.musicSearch(q) }
-                                .getOrElse { error ->
-                                    _searchNotice.value =
-                                        "유튜브 뮤직 검색이 응답하지 않아 유튜브 검색으로 대신했습니다"
-                                    YouTubeSource.musicSearch(q)
-                                }
-                                .let { SearchPayload(music = it, artists = artists) }
+                            val fromMusic = runCatching {
+                                withTimeout(14_000) { InnerTube.musicSearch(q) }
+                            }.getOrNull().orEmpty()
+                            if (fromMusic.isNotEmpty()) {
+                                SearchPayload(music = fromMusic, artists = artists)
+                            } else {
+                                _searchNotice.value =
+                                    "유튜브 뮤직 검색이 응답하지 않아 유튜브 검색으로 대신했습니다"
+                                SearchPayload(music = youtubeMusicSearch(q), artists = artists)
+                            }
                         }
                     }
                 } else {
-                    val yt = YouTubeSource.search(q, _ytFilter.value)
+                    val yt = youtubeSearch(q, _ytFilter.value)
                     SearchPayload(youtube = yt)
                 }
             }.onSuccess { payload ->
@@ -560,6 +630,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /**
+     * The YouTube fallback of a music search: one source, one budget, and an empty answer
+     * instead of an exception, because it is already the second chance.
+     */
+    private suspend fun youtubeMusicSearch(q: String): List<Track> = runCatching {
+        withTimeout(15_000) { YouTubeSource.musicSearch(q) }
+    }.getOrDefault(emptyList())
+
+    /**
+     * The YouTube tab's search, tried twice.
+     *
+     * A search is a single request to one endpoint, and YouTube answers a burst of them with
+     * a reset connection or a 5xx often enough that one lost attempt read as "검색에 실패했습니다"
+     * while the very next tap found everything. The second attempt is a fresh request, and a
+     * second failure is a real failure.
+     */
+    private suspend fun youtubeSearch(q: String, filter: YouTubeSource.Filter): SearchResults =
+        runCatching { withTimeout(15_000) { YouTubeSource.search(q, filter) } }
+            .recoverCatching { withTimeout(15_000) { YouTubeSource.search(q, filter) } }
+            .getOrThrow()
 
     /**
      * Turns catalogue rows into playable rows in the background. Each result keeps its
@@ -649,7 +740,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             track
         }
         return if (current.needsMatch) {
-            (ITunes.match(current) ?: current.copy(match = null, id = current.id))
+            // A tap on a row is an explicit request: a "nothing found" from before is
+            // asked about again, so a minute of bad network does not make the song dead.
+            (ITunes.match(current, ignoreNegative = true) ?: current.copy(match = null, id = current.id))
         } else {
             current
         }
@@ -1037,6 +1130,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        /** The home shelf of real YouTube playlists, refreshed on every entry into the app. */
+        const val CURATION_TITLE = "큐레이션 플레이리스트"
+
         /** The account's playlists are re-read at most this often unless a refresh was asked. */
         private const val SYNC_INTERVAL_MS = 10L * 60 * 1000
 

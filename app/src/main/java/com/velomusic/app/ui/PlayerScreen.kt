@@ -16,6 +16,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -181,7 +182,12 @@ fun PlayerOverlay(
      * on the bar grows this screen under the finger instead of firing an open animation
      * after the finger has left.
      */
-    expand: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
+    expand: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null,
+    /**
+     * Opens straight onto the queue pane instead of the cover: the tablet's player bar has a
+     * queue key of its own, and a key named 대기열 must land on the queue, not one tap later.
+     */
+    openAtQueue: Boolean = false
 ) {
     val state by PlaybackManager.state.collectAsStateWithLifecycle()
     val track = state.current
@@ -195,29 +201,21 @@ fun PlayerOverlay(
     val playerOwnsDark = onlyPlayerDark && !Velo.isDark
 
     val animated = expand ?: remember { Animatable(0f) }
-    LaunchedEffect(open) {
-        // The reference recording's own clock. Opening runs the measured curve over 395ms -
-        // a soft start, a quick middle and a long settling tail - and closing runs its own
-        // curve over 227ms, leaving at once and easing the whole way into the card. A drag
-        // that already carried the card part of the way up only pays for what is left.
+    // The listener's own pace for the water flow moves (설정 > 애니메이션 속도).
+    val flowSpeed = LocalFlowSpeed.current
+    LaunchedEffect(open, flowSpeed) {
+        // The player's move is a spring, not a clock: dampingRatio 0.96 and stiffness 80 at
+        // 1.00x - a move with almost no bounce whose tail keeps softening for nearly a second,
+        // which is what gives the page its weight. The pace scales the squared stiffness, so
+        // every setting is that same quiet spring, only sooner or later.
+        val playerSpring = spring<Float>(
+            dampingRatio = WaterFlow.PLAYER_DAMPING,
+            stiffness = WaterFlow.playerStiffness(flowSpeed)
+        )
         if (open) {
-            val left = (1f - animated.value).coerceIn(0f, 1f)
-            animated.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = (WaterFlow.OPEN_MS * left).toInt().coerceAtLeast(80),
-                    easing = FlowOpenEase
-                )
-            )
+            animated.animateTo(1f, playerSpring)
         } else {
-            val left = animated.value.coerceIn(0f, 1f)
-            animated.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(
-                    durationMillis = (WaterFlow.CLOSE_MS * left).toInt().coerceAtLeast(80),
-                    easing = FlowCloseEase
-                )
-            )
+            animated.animateTo(0f, playerSpring)
         }
     }
     if (!open && animated.value <= 0.003f) return
@@ -226,7 +224,7 @@ fun PlayerOverlay(
     // The lyrics pane is the one thing that survives a track change: the listener opened
     // it to read words, so the next song's words replace them instead of throwing the
     // player back to the cover. It only resets when the player itself is opened again.
-    LaunchedEffect(open) { if (open) mode = PlayerMode.Cover }
+    LaunchedEffect(open) { if (open) mode = if (openAtQueue) PlayerMode.Queue else PlayerMode.Cover }
     // Back leaves a sub-pane before it leaves the player: lyrics and the queue return to
     // the cover, and only the cover closes the player.
     BackHandler(enabled = open || animated.value > 0.01f) {
@@ -278,13 +276,12 @@ fun PlayerOverlay(
                 if (animated.value < 0.72f) {
                     onClose()
                 } else {
-                    val left = (1f - animated.value).coerceIn(0f, 1f)
                     scope.launch {
                         animated.animateTo(
                             1f,
-                            tween(
-                                (WaterFlow.OPEN_MS * left).toInt().coerceAtLeast(80),
-                                easing = FlowOpenEase
+                            spring(
+                                dampingRatio = WaterFlow.PLAYER_DAMPING,
+                                stiffness = WaterFlow.playerStiffness(flowSpeed)
                             )
                         )
                     }
@@ -830,7 +827,7 @@ private fun CoverPane(
             Spacer(Modifier.weight(1f))
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                 BottomKey(VeloIcons.Lyrics, "가사", Modifier.weight(1f), onClick = onOpenLyrics)
-                BottomKey(VeloIcons.Queue, "다음 곡", Modifier.weight(1f), onClick = onOpenQueue)
+                BottomKey(VeloIcons.Queue, "대기열", Modifier.weight(1f), onClick = onOpenQueue)
             }
         }
 
@@ -1634,7 +1631,7 @@ private fun LyricsPane(
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
                         BottomKey(VeloIcons.Lyrics, "가사", Modifier.weight(1f), active = true, onClick = {})
-                        BottomKey(VeloIcons.Queue, "다음 곡", Modifier.weight(1f), onClick = onOpenQueue)
+                        BottomKey(VeloIcons.Queue, "대기열", Modifier.weight(1f), onClick = onOpenQueue)
                     }
                 }
             }
@@ -2423,7 +2420,7 @@ private fun QueuePane(
         // from the words and the words one tap away from the queue.
         Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
             BottomKey(VeloIcons.Lyrics, "가사", Modifier.weight(1f), onClick = onOpenLyrics)
-            BottomKey(VeloIcons.Queue, "다음 곡", Modifier.weight(1f), active = true, onClick = {})
+            BottomKey(VeloIcons.Queue, "대기열", Modifier.weight(1f), active = true, onClick = {})
         }
     }
 }

@@ -1,109 +1,146 @@
 package com.velomusic.app
 
 import androidx.compose.ui.graphics.Color
-import com.velomusic.app.ui.FlowCloseEase
+import com.velomusic.app.data.FlowPace
+import com.velomusic.app.ui.FlowHomeEase
 import com.velomusic.app.ui.FlowLogoEase
-import com.velomusic.app.ui.FlowOpenEase
+import com.velomusic.app.ui.FlowLogoSizeEase
 import com.velomusic.app.ui.VeloLogo
 import com.velomusic.app.ui.WaterFlow
+import com.velomusic.app.ui.WfRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
 /**
- * What 1.7.5 holds without a screen: the water flow moves run on the reference recording's
- * own clock.
+ * What the water flow is, without a screen.
  *
- * The listener sent a 29.97fps capture of the animation and said its speed was exactly
- * right. These are the numbers measured off it, frame by frame - one frame every 33.33ms -
- * and the curves fitted to them. If a later change to the easing makes the app faster than
- * the video or slower than it, one of the tests below fails and says by how much.
+ * 1.8.0 moved the moves onto the motion the listener compared against Mochy-Music: a quiet
+ * low-stiffness spring for the player and a long geometric flight for the mark. These tests
+ * hold the numbers of that specification - the timings, the two curves, the exponential
+ * resizing and the rising home - so a later edit cannot quietly change the feel.
  *
- *  - the opening holds the mark ~150ms and then crosses in 277ms;
- *  - the player opens in 395ms and closes in 227ms;
- *  - none of the three overshoots: the reference settles, it does not bounce.
+ *  - the mark holds 150ms, then flies 660ms on `cubic-bezier(0.55, 0, 0.1, 1)`;
+ *  - its size shrinks on `cubic-bezier(0.45, 0, 0.1, 1)` by a ratio, not by a difference;
+ *  - the home rises from 80ms into the flight, over 520ms;
+ *  - the player is `spring(dampingRatio = 0.96, stiffness = 80)` at 1.00x.
  */
 class V175Test {
-
-    private val frameMs = 33.333f
-
-    /** The reference opening: the mark's distance travelled, frame by frame. */
-    private val openingFrames = listOf(0.0, 0.072, 0.215, 0.527, 0.743, 0.856, 0.907, 0.968, 0.989, 0.999)
-    private val openingMs = 277f
-
-    /** The reference expand: the cover's growth from the bar's tile to the player's square. */
-    private val expandFrames = listOf(0.0, 0.079, 0.368, 0.553, 0.711, 0.816, 0.868, 0.921, 0.947, 0.974, 0.974, 1.0)
-    private val expandMs = 395f
-
-    /** The reference close: the same square going back into the card. */
-    private val closeFrames = listOf(0.0, 0.13, 0.39, 0.61, 0.79, 0.89, 0.97)
-    private val closeMs = 227f
 
     // ------------------------------------------------------------------
     // The clock
     // ------------------------------------------------------------------
 
     @Test
-    fun theMovesRunForTheTimeTheVideoTakes() {
-        // Five frames of stillness, then the flight.
+    fun theMovesRunOnTheMochyClock() {
         assertEquals(150, WaterFlow.OPENING_HOLD_MS)
-        assertEquals(280, WaterFlow.OPENING_FLIGHT_MS)
-        // Four hundred milliseconds up, a quarter of a second back down.
-        assertEquals(400, WaterFlow.OPEN_MS)
-        assertEquals(240, WaterFlow.CLOSE_MS)
-        // The video's own durations, which the constants round to a frame.
-        assertTrue(abs(WaterFlow.OPENING_FLIGHT_MS - openingMs) <= 3f)
-        assertTrue(abs(WaterFlow.OPEN_MS - expandMs) <= 5f)
-        assertTrue(abs(WaterFlow.CLOSE_MS - closeMs) <= 15f)
+        assertEquals(660, WaterFlow.OPENING_FLIGHT_MS)
+        assertEquals(80, WaterFlow.HOME_RISE_DELAY_MS)
+        assertEquals(520, WaterFlow.HOME_RISE_MS)
+        // The player's spring, exactly as specified at the default pace.
+        assertEquals(0.96f, WaterFlow.PLAYER_DAMPING, 0.0001f)
+        assertEquals(80f, WaterFlow.PLAYER_STIFFNESS, 0.0001f)
+        assertEquals(80f, WaterFlow.playerStiffness(FlowPace.NORMAL), 0.0001f)
+    }
+
+    @Test
+    fun theSpringIsScaledByTheSquaredPace() {
+        // A spring's frequency is the square root of its stiffness: squaring the pace keeps
+        // the tail and the damping identical and only shortens the move.
+        assertEquals(80f * 1.5f * 1.5f, WaterFlow.playerStiffness(1.5f), 0.01f)
+        assertEquals(80f * 0.65f * 0.65f, WaterFlow.playerStiffness(0.65f), 0.01f)
+        // The time to settle follows the frequency: slower pace, longer tail.
+        assertTrue(WaterFlow.openMs(0.65f) > WaterFlow.openMs(1f))
+        assertTrue(WaterFlow.openMs(1f) > WaterFlow.openMs(1.5f))
+        // Near a second at the default: the long soft tail the listener asked for.
+        val settle = WaterFlow.openMs(1f)
+        assertTrue("settle $settle", settle in 420..700)
+        // Opening and closing are the same spring, so they take the same time.
+        assertEquals(WaterFlow.openMs(1f), WaterFlow.closeMs(1f))
     }
 
     // ------------------------------------------------------------------
-    // The curves, frame for frame
+    // The curves, frame by frame
     // ------------------------------------------------------------------
 
     @Test
-    fun theMarkCrossesAtTheVideosSpeedEachFrame() {
-        openingFrames.forEachIndexed { index, measured ->
-            val x = index * frameMs / openingMs
-            val ours = if (x >= 1f) 1f else WaterFlow.flightProgress(x)
+    fun theMarkCrossesOnTheSpecifiedCurve() {
+        // `cubic-bezier(0.55, 0, 0.1, 1)`: a slow leave, a fast middle, a settle.
+        assertTrue(WaterFlow.flightProgress(0.10f) < 0.05f)
+        assertTrue(WaterFlow.flightProgress(0.25f) < 0.20f)
+        assertTrue(WaterFlow.flightProgress(0.50f) > 0.75f)
+        assertTrue(WaterFlow.flightProgress(0.80f) > 0.96f)
+    }
+
+    @Test
+    fun theMarkShrinksOnItsOwnCurveAheadOfTheFlight() {
+        // `cubic-bezier(0.45, 0, 0.1, 1)` is a touch ahead of the position curve, so the
+        // mark has already given up its size when it nears the corner.
+        assertEquals(WaterFlow.sizeProgress(0f), 0f, 0.0001f)
+        assertEquals(WaterFlow.sizeProgress(1f), 1f, 0.0001f)
+        var x = 0.05f
+        while (x < 1f) {
             assertTrue(
-                "frame $index: the video is at $measured, the app at $ours",
-                abs(ours - measured) < 0.03f
+                "size is ahead of position at $x",
+                WaterFlow.sizeProgress(x) >= WaterFlow.flightProgress(x) - 0.0001f
             )
+            x += 0.05f
         }
     }
 
     @Test
-    fun theCoverGrowsAtTheVideosSpeedEachFrame() {
-        expandFrames.forEachIndexed { index, measured ->
-            val x = index * frameMs / expandMs
-            val ours = if (x >= 1f) 1f else WaterFlow.openProgress(x)
-            assertTrue(
-                "frame $index: the video is at $measured, the app at $ours",
-                abs(ours - measured) < 0.03f
-            )
-        }
+    fun theSizeChangesByARatioNotByADifference() {
+        // At halfway a shrinking 160dp mark is the geometric mean of its two sizes, not the
+        // average: 78dp, not 99dp. That is what makes it read as moving away from the eye.
+        val half = WaterFlow.geometric(160f, 38f, 0.5f)
+        assertEquals(77.974f, half, 0.01f)
+        assertEquals(160f, WaterFlow.geometric(160f, 38f, 0f), 0.001f)
+        assertEquals(38f, WaterFlow.geometric(160f, 38f, 1f), 0.001f)
+        // Growing uses the same rule, and a degenerate size falls back to a plain lerp.
+        assertEquals(160f, WaterFlow.geometric(38f, 160f, 1f), 0.001f)
+        assertEquals(10f, WaterFlow.geometric(0f, 10f, 1f), 0.001f)
     }
 
     @Test
-    fun theCoverGoesBackAtTheVideosSpeedEachFrame() {
-        closeFrames.forEachIndexed { index, measured ->
-            val x = index * frameMs / closeMs
-            val ours = if (x >= 1f) 1f else WaterFlow.closeProgress(x)
-            assertTrue(
-                "frame $index: the video is at $measured, the app at $ours",
-                abs(ours - measured) < 0.03f
-            )
+    fun theFlightRectangleLandsExactlyOnTheHeader() {
+        val from = WaterFlow.openingMarkRect(1080f, 2340f, 440f)
+        val header = WfRect(56f, 120f, 152f, 216f)
+        val landed = WaterFlow.flightRect(from, header, 1f)
+        assertEquals(header.centerX, landed.centerX, 0.01f)
+        assertEquals(header.centerY, landed.centerY, 0.01f)
+        assertEquals(header.width, landed.width, 0.01f)
+        assertEquals(header.height, landed.height, 0.01f)
+        // And it starts exactly as the big mark, centred where the reference opens.
+        val start = WaterFlow.flightRect(from, header, 0f)
+        assertEquals(from.centerX, start.centerX, 0.01f)
+        assertEquals(from.width, start.width, 0.01f)
+    }
+
+    @Test
+    fun theHomeRisesEightMillisecondsAfterTheFlightStarts() {
+        // Nothing has moved 80ms in, and everything has arrived 520ms later.
+        assertEquals(0f, WaterFlow.homeProgress(0f), 0.001f)
+        assertEquals(0f, WaterFlow.homeProgress(80f / 660f), 0.001f)
+        assertEquals(1f, WaterFlow.homeProgress(600f / 660f), 0.001f)
+        assertEquals(1f, WaterFlow.homeProgress(1f), 0.001f)
+        // Monotonic in between: a rise, never a bounce.
+        var previous = 0f
+        var x = 0f
+        while (x <= 1f) {
+            val value = WaterFlow.homeProgress(x)
+            assertTrue(value >= previous - 1e-4f)
+            previous = value
+            x += 0.01f
         }
     }
 
     @Test
     fun everyMoveStartsAtNothingAndEndsExactlyThere() {
         listOf<Pair<String, (Float) -> Float>>(
-            "opening" to WaterFlow::flightProgress,
-            "open" to WaterFlow::openProgress,
-            "close" to WaterFlow::closeProgress
+            "flight" to WaterFlow::flightProgress,
+            "size" to WaterFlow::sizeProgress,
+            "home" to WaterFlow::homeProgress
         ).forEach { (name, curve) ->
             assertEquals("$name start", 0f, curve(0f), 0.0001f)
             assertEquals("$name end", 1f, curve(1f), 0.0001f)
@@ -113,14 +150,12 @@ class V175Test {
     }
 
     @Test
-    fun noMoveOvershootsItsDestination() {
-        // The reference settles into place - it does not pass the header corner, or the
-        // player's square, and come back. A spring that ran 6% past it was what the listener
-        // heard as a bounce, so this is the test that keeps it gone.
+    fun noMoveOversehootsItsDestination() {
+        // A settle, not a bounce: the mark does not pass the header corner and come back.
         listOf<Pair<String, (Float) -> Float>>(
-            "opening" to WaterFlow::flightProgress,
-            "open" to WaterFlow::openProgress,
-            "close" to WaterFlow::closeProgress
+            "flight" to WaterFlow::flightProgress,
+            "size" to WaterFlow::sizeProgress,
+            "home" to WaterFlow::homeProgress
         ).forEach { (name, curve) ->
             var peak = 0f
             var previous = 0f
@@ -138,23 +173,23 @@ class V175Test {
 
     @Test
     fun theStartIsSoftAndTheEndIsALongSettle() {
-        // The whole complaint about 1.7.4 was the front-loaded spring: 70% of the distance in
-        // the first fifth of the time. The measured moves are gentler than that at the start
-        // and spend their last third of the clock settling.
-        assertTrue(WaterFlow.flightProgress(0.2f) < 0.20f)
-        assertTrue(WaterFlow.openProgress(0.2f) < 0.50f)
-        assertTrue(WaterFlow.openProgress(0.5f) > 0.80f)
-        assertTrue(WaterFlow.openProgress(1f) - WaterFlow.openProgress(0.75f) < 0.10f)
-        assertTrue(WaterFlow.flightProgress(1f) - WaterFlow.flightProgress(0.75f) < 0.08f)
+        // The whole complaint behind this spec was a spring that jumped and then crawled.
+        // The flight leaves slowly and spends its last fifth arriving.
+        assertTrue(WaterFlow.flightProgress(0.2f) < 0.10f)
+        assertTrue(WaterFlow.flightProgress(0.5f) > 0.75f)
+        assertTrue(WaterFlow.flightProgress(1f) - WaterFlow.flightProgress(0.8f) < 0.05f)
+        assertEquals(0f, FlowHomeEase.transform(0f), 0.001f)
+        assertEquals(1f, FlowHomeEase.transform(1f), 0.001f)
     }
 
     @Test
     fun theEasingsHandTheSameCurveToCompose() {
         assertEquals(WaterFlow.flightProgress(0.37f), FlowLogoEase.transform(0.37f), 0.0001f)
-        assertEquals(WaterFlow.openProgress(0.61f), FlowOpenEase.transform(0.61f), 0.0001f)
-        assertEquals(WaterFlow.closeProgress(0.44f), FlowCloseEase.transform(0.44f), 0.0001f)
-        assertEquals(0f, FlowOpenEase.transform(0f), 0.0001f)
-        assertEquals(1f, FlowCloseEase.transform(1f), 0.0001f)
+        assertEquals(WaterFlow.sizeProgress(0.61f), FlowLogoSizeEase.transform(0.61f), 0.0001f)
+        assertEquals(WaterFlow.homeProgress(0.44f), FlowHomeEase.transform(0.44f), 0.0001f)
+        assertEquals(0f, FlowLogoEase.transform(0f), 0.0001f)
+        assertEquals(1f, FlowLogoSizeEase.transform(1f), 0.0001f)
+        assertTrue(abs(WaterFlow.flightProgress(0.9f) - 1f) < 0.01f)
     }
 
     // ------------------------------------------------------------------

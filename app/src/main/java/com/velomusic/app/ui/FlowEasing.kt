@@ -3,16 +3,18 @@ package com.velomusic.app.ui
 import androidx.compose.animation.core.Easing
 
 /**
- * The reference recording's curves, handed to Compose as easings.
+ * The motion's curves, handed to Compose as easings.
  *
  * [WaterFlow] keeps the maths free of Compose so a unit test can read a whole move frame by
- * frame without a device; these three objects are the only bridge between it and the
- * animation clock. Each one is the cubic bezier fitted to the frames the listener pointed at
- * (see [WaterFlow.cubicBezier] and the numbers beside it), so `tween(WaterFlow.OPEN_MS,
- * easing = FlowOpenEase)` runs exactly the curve measured off the video.
+ * frame without a device; these are the only bridge between it and the animation clock.
+ *
+ * The launch mark's flight is a tween on [FlowLogoEase]; its size is a second tween on
+ * [FlowLogoSizeEase], interpolated geometrically by [WaterFlow.geometric]; the home's own
+ * elements rise on [FlowHomeEase]. The player is a spring, not a tween, so it has no easing
+ * here - [WaterFlow.PLAYER_DAMPING] and [WaterFlow.playerStiffness] describe it.
  */
 val FlowLogoEase: Easing = Easing { WaterFlow.flightProgress(it) }
 
-val FlowOpenEase: Easing = Easing { WaterFlow.openProgress(it) }
+val FlowLogoSizeEase: Easing = Easing { WaterFlow.sizeProgress(it) }
 
-val FlowCloseEase: Easing = Easing { WaterFlow.closeProgress(it) }
+val FlowHomeEase: Easing = Easing { WaterFlow.homeProgress(it) }

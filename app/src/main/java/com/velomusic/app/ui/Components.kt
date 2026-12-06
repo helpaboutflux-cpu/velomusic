@@ -4,6 +4,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -722,6 +723,8 @@ fun MiniPlayer(
     val position = rememberPlaybackPosition(state.playing, track.id, smooth = false)
     val duration = state.durationMs.takeIf { it > 0 } ?: track.durationSec * 1000
     val scope = rememberCoroutineScope()
+    // The bar's own collapse follows the listener's pace, like the player it grows into.
+    val flowSpeed = LocalFlowSpeed.current
     // While the player is growing out of this bar (or shrinking back into it), the sheet
     // draws this same row inside its moving card. The bar keeps its glass and hides its own
     // words for those frames, so the two copies can never be seen sliding apart.
@@ -763,7 +766,10 @@ fun MiniPlayer(
                             else scope.launch {
                                 expandProgress.animateTo(
                                     0f,
-                                    tween(WaterFlow.CLOSE_MS, easing = FlowCloseEase)
+                                    spring(
+                                        dampingRatio = WaterFlow.PLAYER_DAMPING,
+                                        stiffness = WaterFlow.playerStiffness(flowSpeed)
+                                    )
                                 )
                             }
                         },
@@ -772,7 +778,10 @@ fun MiniPlayer(
                             scope.launch {
                                 expandProgress.animateTo(
                                     0f,
-                                    tween(WaterFlow.CLOSE_MS, easing = FlowCloseEase)
+                                    spring(
+                                        dampingRatio = WaterFlow.PLAYER_DAMPING,
+                                        stiffness = WaterFlow.playerStiffness(flowSpeed)
+                                    )
                                 )
                             }
                         }

@@ -217,7 +217,12 @@ fun VeloConnectCard(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(11.dp))
-                                    .clickable { RemoteControl.jump(index) }
+                                    .clickable {
+                                        // The row's song travels with the key: the other
+                                        // device's queue may have moved on since it published,
+                                        // and then this row number means another song.
+                                        RemoteControl.jump(index, row.id)
+                                    }
                                     .padding(horizontal = 6.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {

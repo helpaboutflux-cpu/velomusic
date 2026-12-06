@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -64,6 +65,10 @@ class MainActivity : ComponentActivity() {
         val settings = runCatching { SettingsStore.get(this) }.getOrNull()
         setContent {
             val mode by (settings?.theme ?: MutableStateFlow(ThemeMode.Light)).collectAsStateWithLifecycle()
+            // 설정 > 애니메이션 속도: one value, provided once, read by every water flow move.
+            val speedFallback = remember { MutableStateFlow(1f) }
+            val flowSpeed by (settings?.flowSpeed ?: speedFallback)
+                .collectAsStateWithLifecycle()
             val dark = when (mode) {
                 ThemeMode.System -> isSystemInDarkTheme()
                 ThemeMode.Light -> false
@@ -77,7 +82,11 @@ class MainActivity : ComponentActivity() {
                         isAppearanceLightNavigationBars = !dark
                     }
                 }
-                VeloRoot()
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.velomusic.app.ui.LocalFlowSpeed provides flowSpeed
+                ) {
+                    VeloRoot()
+                }
             }
         }
     }

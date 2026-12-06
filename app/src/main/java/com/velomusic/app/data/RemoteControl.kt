@@ -145,8 +145,18 @@ data class RemoteCommand(
     val action: String,
     val from: String,
     val at: Long,
-    /** For "jump": the row of the device's queue to move to; -1 otherwise. */
-    val index: Int = -1
+    /** For "jump": the row of the sender's published queue that was tapped; -1 otherwise. */
+    val index: Int = -1,
+    /**
+     * For "jump": the song itself, not only its row number.
+     *
+     * A row number is only true for the queue the sender happened to see. The web publishes
+     * its queue starting at the song it is playing, the phone publishes the whole list, and
+     * the queue moves on between two polls - so a bare index lands on the wrong song exactly
+     * when the listener is using the card. The id is what both sides agree on, and the device
+     * that owns the sound looks the row up in its own queue.
+     */
+    val trackId: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -154,6 +164,7 @@ data class RemoteCommand(
         put("from", from)
         put("at", at)
         if (index >= 0) put("index", index)
+        if (trackId.isNotBlank()) put("track", trackId)
     }
 
     companion object {
@@ -166,7 +177,8 @@ data class RemoteCommand(
                 o.optString("action"),
                 o.optString("from"),
                 o.optLong("at"),
-                o.optInt("index", -1)
+                o.optInt("index", -1),
+                o.optString("track")
             )
         }
     }
@@ -205,8 +217,19 @@ object RemoteControl {
     /** A command older than this is stale and is never carried out. */
     const val COMMAND_WINDOW_MS = 90 * 1000L
 
-    private const val POLL_MS = 9_000L
+    /**
+     * How often the other devices are read. On screen a key has to land while the finger is
+     * still near the card, so the pass is quick; in the background the account is left alone.
+     * The old fixed nine seconds is what made a press on the web feel like it needed a second
+     * tap, and a press here take longer than the song stayed interesting.
+     */
+    private const val POLL_FOREGROUND_MS = 3_500L
+    private const val POLL_BACKGROUND_MS = 20_000L
     private const val PUBLISH_EVERY_MS = 12_000L
+
+    /** Quick passes after a key was sent, so the card shows the result without waiting a full poll. */
+    private const val AFTER_SEND_PASSES = 4
+    private const val AFTER_SEND_MS = 1_400L
 
     private val _state = MutableStateFlow(RemoteView())
     val state: StateFlow<RemoteView> = _state.asStateFlow()
@@ -218,6 +241,8 @@ object RemoteControl {
     private var lastCommandId: String? = null
     private var lastPublished: RemoteNow? = null
     private var ticking = false
+    @Volatile private var foreground = true
+    private var quickJob: Job? = null
 
     fun deviceId(context: Context): String {
         val prefs = context.getSharedPreferences("velo_device", Context.MODE_PRIVATE)
@@ -236,7 +261,31 @@ object RemoteControl {
         )
         loop = scope.launch {
             while (true) {
-                delay(POLL_MS)
+                delay(if (foreground) POLL_FOREGROUND_MS else POLL_BACKGROUND_MS)
+                runCatching { tick() }
+            }
+        }
+    }
+
+    /**
+     * The app went to the background or came back: the poll follows, so the other device's
+     * card is current while it is on screen and the account is left quiet while it is not.
+     */
+    fun setForeground(on: Boolean) {
+        foreground = on
+        if (on) quickPass()
+    }
+
+    /**
+     * A few fast passes now that something was pressed: the other device answers within a
+     * heartbeat, so the card's own state catches up before the listener looks away.
+     */
+    fun quickPass() {
+        if (loop == null || !foreground) return
+        quickJob?.cancel()
+        quickJob = scope.launch {
+            repeat(AFTER_SEND_PASSES) {
+                delay(AFTER_SEND_MS)
                 runCatching { tick() }
             }
         }
@@ -262,6 +311,7 @@ object RemoteControl {
      */
     fun publishNow() {
         lastPublish = 0L
+        quickPass()
     }
 
     /** One key for the other device: toggle, play, pause, next, previous. */
@@ -269,6 +319,12 @@ object RemoteControl {
         val ctx = context ?: return
         val target = _state.value.peer ?: return
         _state.value = _state.value.copy(sending = action)
+        // A toggle is the one key whose result is known before the other device reports:
+        // the card flips now and the next pass corrects it if the device refused.
+        if (action == "toggle" && target.hasTrack) {
+            val flipped = target.copy(playing = !target.playing, updatedAt = target.updatedAt)
+            _state.value = _state.value.copy(peer = flipped)
+        }
         scope.launch {
             runCatching {
                 val cmd = RemoteCommand(
@@ -280,12 +336,21 @@ object RemoteControl {
                 LkAuth.putRow(CMD_KEY + target.deviceId, cmd.toJson())
             }
             _state.value = _state.value.copy(sending = null)
+            quickPass()
         }
     }
 
-    /** A tap on a row of the other device's queue: that device moves there and plays. */
-    fun jump(index: Int) {
-        if (index < 0) return
+    /**
+     * A tap on a row of the other device's queue: that device moves there and plays.
+     *
+     * [index] is the row in the list the card is showing, which is the list the other device
+     * published; [trackId] is that row's song. The song travels with the key, because the
+     * other device's queue may have moved on since it published (a song of its own ended, a
+     * recommendation arrived), and then the row number no longer means the same song. The
+     * receiving device looks the id up in its own queue and only falls back to the index.
+     */
+    fun jump(index: Int, trackId: String = "") {
+        if (index < 0 && trackId.isBlank()) return
         val ctx = context ?: return
         val target = _state.value.peer ?: return
         _state.value = _state.value.copy(sending = "jump")
@@ -296,11 +361,13 @@ object RemoteControl {
                     action = "jump",
                     from = deviceId(ctx),
                     at = System.currentTimeMillis(),
-                    index = index
+                    index = index,
+                    trackId = trackId
                 )
                 LkAuth.putRow(CMD_KEY + target.deviceId, cmd.toJson())
             }
             _state.value = _state.value.copy(sending = null)
+            quickPass()
         }
     }
 
@@ -370,9 +437,12 @@ object RemoteControl {
             val cmd = RemoteCommand.fromJson(LkAuth.fetchRow(CMD_KEY + mine))
             if (cmd != null && shouldApply(cmd, mine, System.currentTimeMillis()) && cmd.id != lastCommandId) {
                 lastCommandId = cmd.id
-                apply(ctx, cmd.action, cmd.index)
+                apply(ctx, cmd.action, cmd.index, cmd.trackId)
                 // Cleared so the same press never runs twice after a restart.
                 LkAuth.putRow(CMD_KEY + mine, RemoteCommand(cmd.id, "", mine, cmd.at).toJson())
+                // The other device is looking at this card: publish at once instead of on the
+                // next twelve-second pass, so its row shows the move that just happened.
+                lastPublish = 0L
             }
             _state.value = RemoteView(enabled = true, peer = peer)
         } finally {
@@ -380,11 +450,19 @@ object RemoteControl {
         }
     }
 
-    private fun apply(ctx: Context, action: String, index: Int = -1) {
+    private fun apply(ctx: Context, action: String, index: Int = -1, trackId: String = "") {
         when (action) {
             "next" -> PlaybackManager.next()
             "previous" -> PlaybackManager.previous()
-            "jump" -> if (index >= 0) PlaybackManager.seekTo(index)
+            "jump" -> {
+                // The song first, the row only as a fallback: a row number belongs to the
+                // queue the sender saw, and that queue may have moved on. What the sender
+                // published as that row is the next best answer, and the raw index last.
+                PlaybackManager.jumpTo(
+                    jumpTarget(trackId, index, lastPublished?.queueTracks.orEmpty()),
+                    index
+                )
+            }
             "play" -> {
                 val c = PlaybackManager.controller()
                 if (c != null) {
@@ -405,13 +483,31 @@ object RemoteControl {
     // Pure helpers
     // ------------------------------------------------------------------
 
-    /** The snapshot that is recent enough to be shown, newest first. */
-    fun freshest(peers: List<RemoteNow>, now: Long, windowMs: Long = LIVE_WINDOW_MS): RemoteNow? =
-        peers.filter { it.updatedAt > 0L && now - it.updatedAt <= windowMs }
-            .maxByOrNull { it.updatedAt }
+    /**
+     * The snapshot that is recent enough to be shown.
+     *
+     * The newest live row wins, except that a device that is actually playing is preferred
+     * over one that is paused: the card says "지금 재생 중", and a tablet left paused should
+     * not hide the web that is playing right now. Within each group the newest is taken.
+     */
+    fun freshest(peers: List<RemoteNow>, now: Long, windowMs: Long = LIVE_WINDOW_MS): RemoteNow? {
+        val live = peers.filter { it.updatedAt > 0L && now - it.updatedAt <= windowMs }
+        return live.filter { it.playing && it.hasTrack }.maxByOrNull { it.updatedAt }
+            ?: live.maxByOrNull { it.updatedAt }
+    }
 
     /** The longest queue the account carries; long enough for a playlist, small enough to poll. */
     const val MAX_QUEUE_ROWS = 60
+
+    /**
+     * The song a `jump` key means.
+     *
+     * The key carries the row's id when this build sent it. An older build (and the web
+     * until it is updated) sends only a row number, so the sender's own last published queue
+     * turns that number back into a song. Pure, so the mapping can be tested.
+     */
+    fun jumpTarget(trackId: String, index: Int, published: List<RemoteQueueEntry>): String =
+        trackId.ifBlank { published.getOrNull(index)?.id.orEmpty() }
 
     /** A command is carried out once, by its addressee, inside its window. */
     fun shouldApply(
