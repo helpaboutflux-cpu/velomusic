@@ -257,6 +257,7 @@
 
   async function artistFromStore(names, limit) {
     const out = [];
+    const keep = (t) => t && t.title && !ARTIST_TAKE.test(t.title);
     for (const term of names) {
       if (out.length >= limit) break;
       try {
@@ -266,13 +267,13 @@
           || null;
         if (best && best.id) {
           const rows = await API.itunes.byArtist(best.id, 200);
-          rows.filter((t) => artistMatches(t.artist, names)).forEach((t) => out.push(t));
+          rows.filter((t) => keep(t) && artistMatches(t.artist, names)).forEach((t) => out.push(t));
         }
       } catch { /* the storefront may be rate-limiting */ }
       if (out.length < 5) {
         try {
           const rows = await API.itunes.search(term, { limit: 50 });
-          rows.filter((t) => artistMatches(t.artist, names)).forEach((t) => out.push(t));
+          rows.filter((t) => keep(t) && artistMatches(t.artist, names)).forEach((t) => out.push(t));
         } catch {}
       }
     }
@@ -281,6 +282,8 @@
 
   /** A take that is not the song itself: a backing track, an edit, a video, a cover. */
   const ARTIST_JUNK = /(^|[\s([\-])(inst\.?|instrumental|sped up|speed up|nightcore|slowed|reverb|karaoke|노래방|반주|\bmr\b)(?=[\s)\]\-]|$)/i;
+  /** Remixes and alternate takes are not the discography either (앱도 반주·스피드업을 뺀다). */
+  const ARTIST_TAKE = /(inst\.?\s*(ver\.?|version)?|instrumental|sped\s*up|speed\s*up|nightcore|slowed|reverb|karaoke|노래방|반주|무반주|remix|\bmixed\b|club\s*mix)/i;
   // An artist page is the discography, not a video feed: teasers, MVs, fancams, live
   // stages, interviews and covers are someone else's upload or not the song at all.
   const ARTIST_VIDEO = /(\bmv\b|m\/v|music video|뮤직비디오|teaser|티저|\blive\b|라이브|fancam|직캠|fan ?cam|behind|비하인드|interview|인터뷰|reaction|리액션|dance practice|안무|performance|무대|쇼츠|shorts|challenge|챌린지|커버|\bcover\b)/i;
@@ -305,7 +308,7 @@
       // random video is not part of the discography, even when its title names the song.
       if (!ownChannel && !officialShelf(channel)) return;
       const title = cleanArtistTitle(raw, names);
-      if (!title || ARTIST_JUNK.test(title) || ARTIST_VIDEO.test(title)) return;
+      if (!title || ARTIST_JUNK.test(title) || ARTIST_VIDEO.test(title) || ARTIST_TAKE.test(title)) return;
       const row = {
         id, videoId: id, title, artist: display, thumbnail: v.thumbnail || API.thumbHQ(id),
         duration: dur, kind: 'MUSIC', album: null, match: `${title} ${display}`.trim(), preview: null,
