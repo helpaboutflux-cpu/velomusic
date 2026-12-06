@@ -56,4 +56,4 @@
 ## 업데이트
 
 - `앱 업데이트`에서 1.7.2를 내려받아 설치하면 됩니다(서명 키 동일).
-- 파일: `VeloMusic-v1.7.2.apk` · SHA-256 `2422ac207dd4c4ea1aabd04e492655346d30cdeaf9b8ae5cf9e8633f2c27a429`
+- 파일: `VeloMusic-v1.7.2.apk` · SHA-256 `23f4d604c14bca9bc750fbbb886dc0cc38941ab8dbc2f026b0853d11f60d5234`

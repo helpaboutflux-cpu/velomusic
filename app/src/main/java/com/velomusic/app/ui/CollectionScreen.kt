@@ -378,10 +378,10 @@ fun CollectionScreen(
                         // wallpaper rather than a cover ("커버 이미지를 양쪽에 붙이지 말고
                         // 정사각형으로, 그림자를 얕게").
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            // A square that never touches the sides: 180-208dp, and a little
-                            // smaller on a narrow phone.
+                            // A square that never touches the sides: 180-208dp wide, and the
+                            // room under it for a three-line title and its two lines of text.
                             val cover = (maxWidth.value * 0.54f).coerceIn(180f, 208f).dp
-                            val heroH = cover + 150.dp
+                            val heroH = cover + 190.dp
                             Box(Modifier.fillMaxWidth().height(heroH)) {
                                 // The blurred copy: the colour field the square floats on.
                                 PlaylistCover(
