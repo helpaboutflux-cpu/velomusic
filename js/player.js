@@ -323,11 +323,15 @@
   // list's edge. Backing tracks and hour-long compilations are dropped, and nothing
   // already in the queue is added twice.
   const FILL = { busy: null };
-  const FILL_JUNK = /(inst\.?(\s|$)|instrumental|\bmr\b|off\s*vocal|karaoke|노래방|반주|무반주|\d+\s*시간|\d+\s*hour|playlist|플레이리스트|모음|full album|sped up|nightcore)/i;
-  const fillKey = (t) => String(t.title || '').toLowerCase()
+  const FILL_JUNK = /(inst\.?(\s|$)|instrumental|\bmr\b|off\s*vocal|karaoke|노래방|반주|무반주|\d+\s*시간|\d+\s*hour|playlist|플레이리스트|모음|full album|compilation|sped up|nightcore)/i;
+  // YouTube titles come dressed up: "𝐏𝐥𝐚𝐲𝐥𝐢𝐬𝐭 🎧 …" is a playlist in mathematical bold,
+  // which a plain regex never sees. NFKC turns those letters back into ASCII first.
+  const normTxt = (s) => { const v = String(s == null ? '' : s); try { return v.normalize('NFKC'); } catch { return v; } };
+  const titleKey = (t) => normTxt(t.title).toLowerCase()
     .replace(/\((?:[^)]*)\)|\[[^\]]*\]/g, ' ').replace(/\b(feat\.?|ft\.?)\b.*$/, ' ')
-    .replace(/[^0-9a-z가-힣]+/g, '')
-    + '|' + String(t.artist || '').toLowerCase().replace(/\s*-\s*topic$/, '').replace(/\bvevo\b/g, '').replace(/[^0-9a-z가-힣]+/g, '');
+    .replace(/[^0-9a-z가-힣]+/g, '');
+  const fillKey = (t) => titleKey(t) + '|' + normTxt(t.artist).toLowerCase()
+    .replace(/\s*-\s*topic$/, '').replace(/\bvevo\b/g, '').replace(/[^0-9a-z가-힣]+/g, '');
   const aheadCount = () => Math.max(0, P.queue.length - P.index - 1);
   const fillOn = () => !window.Settings || window.Settings.get().autoplay !== false;
   P.filling = () => !!FILL.busy;
@@ -343,13 +347,20 @@
   }
 
   async function fillOnce(seed) {
+    const cur = currentTrack();
+    const curKey = cur ? titleKey(cur) : '';
     const take = (list) => {
       const keys = new Set(P.queue.map(fillKey));
       const ids = new Set(P.queue.map((t) => t.id));
       const fresh = [];
       (list || []).forEach((t) => {
         if (!t || !t.title || !t.id) return;
-        if (FILL_JUNK.test(t.title)) return;
+        const title = normTxt(t.title);
+        if (FILL_JUNK.test(title)) return;                      // backing track / hour-long mix
+        if ((Number(t.duration) || 0) > 900) return;             // a compilation, not a song
+        const tk = titleKey(t);
+        // the same song again as a lyric/cover video of what is playing now
+        if (curKey.length >= 5 && tk.includes(curKey) && tk.length - curKey.length <= 12) return;
         const k = fillKey(t);
         if (!k || keys.has(k) || ids.has(t.id)) return;
         keys.add(k); ids.add(t.id); fresh.push(t);
@@ -360,7 +371,6 @@
     // the same artist's shelf can run dry; the song playing now, then the chart,
     // always have something left so the queue never ends at a wall
     if (!fresh.length) {
-      const cur = currentTrack();
       if (cur && (!seed || fillKey(cur) !== fillKey(seed))) fresh = take(await API.related(cur, { limit: 26 }).catch(() => []));
     }
     if (!fresh.length) {

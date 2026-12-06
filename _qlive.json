@@ -1,0 +1,61 @@
+{
+ "errors": [],
+ "steps": {
+  "version": null,
+  "assets": [
+   "www-widgetapi.js",
+   "iframe_api",
+   "icons.js?v=128",
+   "util.js?v=128"
+  ],
+  "start": {
+   "chart": 100,
+   "seed": "꿈꾸던 어른이 되었나요?",
+   "artist": "머무르"
+  },
+  "single": {
+   "queue": 24,
+   "ahead": 23,
+   "current": "꿈꾸던 어른이 되었나요?",
+   "dupes": 0,
+   "junk": 0,
+   "tail": [
+    "Drowning / WOODZ",
+    "REDRED / CORTIS (코르티스)",
+    "BAD / ATEEZ(에이티즈)",
+    "만찬가 / 태연 (TAEYEON)"
+   ],
+   "busy": false
+  },
+  "panel": {
+   "head": "대기열 24곡 · 다음 23곡",
+   "rows": 24,
+   "note": "이 곡과 어울리는 추천을 뒤에 채우는 중…"
+  },
+  "playlist": {
+   "before": {
+    "queue": 3,
+    "index": 2
+   },
+   "after": {
+    "queue": 25,
+    "index": 2,
+    "ahead": 22
+   },
+   "kept": [
+    "퇴사할게여 (Narr. 기안84)",
+    "LOVE ATTACK",
+    "생각을 멈추다 보면"
+   ]
+  },
+  "moment": {
+   "artist": "머무르",
+   "node": true,
+   "radius": "50%",
+   "w": 286,
+   "src": null,
+   "natural": null,
+   "cards": 7
+  }
+ }
+}

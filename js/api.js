@@ -477,7 +477,7 @@
   // Same artist first, then the same genre, then the song's YouTube mixes, then the
   // chart — enough rows to fill the player's related panel (20+).
   const REL_JUNK = /(inst\.?(\s|$)|instrumental|\bmr\b|off\s*vocal|karaoke|노래방|반주|무반주|\d+\s*시간|플레이리스트|playlist)/i;
-  const relTitle = (t) => String(t.title || '').toLowerCase()
+  const relTitle = (t) => String(t.title || '').normalize('NFKC').toLowerCase()
     .replace(/\((?:[^)]*)\)|\[[^\]]*\]/g, ' ')
     .replace(/\b(feat\.?|ft\.?)\b.*$/, ' ')
     .replace(/[^0-9a-z가-힣]+/g, '');
@@ -493,7 +493,9 @@
     const out = [];
     const add = (t, cap) => {
       if (!t || !t.title || out.length >= (cap == null ? limit : Math.min(limit, cap))) return;
-      if (REL_JUNK.test(t.title)) return;
+      const title = String(t.title).normalize ? String(t.title).normalize('NFKC') : String(t.title);
+      if (REL_JUNK.test(title)) return;
+      if ((Number(t.duration) || 0) > 1200) return;   // a two-hour mix is not "related"
       const ti = relTitle(t);
       if (!ti || seenTitle.has(ti)) return;
       const key = ti + '|' + relArtist(t);
