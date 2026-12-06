@@ -90,3 +90,8 @@
 - `versionCode 24`, `versionName "1.8.0"`, 기존 릴리스 키(`d1aa01e6…41ba73`)로 서명.
 - 단위 테스트 **296개 / 27개 클래스 전체 통과**.
 - APK: `downloads/VeloMusic-v1.8.0.apk`
+
+## 업데이트
+
+- `앱 업데이트`에서 1.8.0을 내려받아 설치하면 됩니다(서명 키 동일, 덮어쓰기).
+- 파일: `VeloMusic-v1.8.0.apk` · SHA-256 `d454c81138effd22dfec4e1b82d63b6c458aa74ba8bc5372331caf7a2561c272`

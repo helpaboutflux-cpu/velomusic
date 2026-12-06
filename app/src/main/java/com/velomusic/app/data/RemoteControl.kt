@@ -243,6 +243,7 @@ object RemoteControl {
     private var ticking = false
     @Volatile private var foreground = true
     private var quickJob: Job? = null
+    @Volatile private var lastQuickAt = 0L
 
     fun deviceId(context: Context): String {
         val prefs = context.getSharedPreferences("velo_device", Context.MODE_PRIVATE)
@@ -282,6 +283,11 @@ object RemoteControl {
      */
     fun quickPass() {
         if (loop == null || !foreground) return
+        // A press is followed by four quick looks at the other device, but two presses in a
+        // row must not multiply them: one burst every few seconds is enough.
+        val now = System.currentTimeMillis()
+        if (now - lastQuickAt < 4_000L) return
+        lastQuickAt = now
         quickJob?.cancel()
         quickJob = scope.launch {
             repeat(AFTER_SEND_PASSES) {
@@ -310,8 +316,10 @@ object RemoteControl {
      * change within one pass (nine seconds).
      */
     fun publishNow() {
+        // The next poll writes this device's row. No extra pass here: the player reports its
+        // state many times a second, and one request per report would be a request storm on
+        // the account for a change the other device reads within one pass anyway.
         lastPublish = 0L
-        quickPass()
     }
 
     /** One key for the other device: toggle, play, pause, next, previous. */
