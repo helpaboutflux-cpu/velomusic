@@ -15,6 +15,106 @@ import com.velomusic.app.net.ArtistNames
  */
 object ArtistCatalog {
 
+    /**
+     * The artist's newest work, newest first.
+     *
+     * Only a row the catalogue dated can be the newest one: a library row carries no
+     * release date, so it never takes the first slot of this shelf - it is still in the
+     * discography below, where it belongs (v2.1.0).
+     */
+    fun latest(rows: List<Track>, limit: Int = 6): List<Track> =
+        rows.filter { it.releasedAt > 0L && it.title.isNotBlank() }
+            .sortedByDescending { it.releasedAt }
+            .distinctBy { ArtistNames.songKey(it.title, it.artist) }
+            .take(limit)
+
+    /**
+     * The recordings themselves, and nothing that is a video of one.
+     *
+     * The artist page is a discography: a stage cut, a fancam, a cover, a reaction or any
+     * other upload the app cannot vouch for is not one of the artist's songs, so it does
+     * not sit in the list as if it were. A catalogue row (`itunes:`) is a released song by
+     * definition, a local file is the listener's own, and a YouTube row has to pass the
+     * official-recording gate.
+     */
+    fun officialOnly(rows: List<Track>): List<Track> = rows.filter { row ->
+        when {
+            row.title.isBlank() -> false
+            row.kind != TrackKind.MUSIC -> false
+            row.isLocal -> true
+            row.id.startsWith("itunes:") -> true
+            else -> com.velomusic.app.net.OfficialAudio.isOfficialRecording(row, row.title)
+        }
+    }
+
+    /** An artist the page suggests beside this one: who, their face, and why they are here. */
+    data class ArtistRef(val name: String, val image: String?, val reason: String)
+
+    private val notAnArtist = setOf(
+        "various artists", "youtube music", "youtube", "topic", "vevo", "unknown", "기타"
+    )
+
+    /**
+     * The artists that belong beside this one, from what the app really knows.
+     *
+     * Two kinds of evidence, strongest first: the listener's own shelves (an artist who
+     * shares a playlist with this one, or whose songs are liked and replayed next to it)
+     * and the other artists whose official recordings came back in this artist's own video
+     * search - features, collaborations, the label's neighbours. Nothing is invented: an
+     * empty list means the page draws no such shelf, and a name that is a broadcaster, a
+     * store or the artist itself is never suggested. Pure, so the ranking is testable.
+     */
+    fun similarArtists(
+        artist: String,
+        library: LibraryState,
+        others: List<Track> = emptyList(),
+        limit: Int = 8
+    ): List<ArtistRef> {
+        val mine = artist.trim()
+        if (mine.isBlank()) return emptyList()
+        val score = LinkedHashMap<String, Int>()
+        val image = HashMap<String, String?>()
+        fun add(name: String, weight: Int, cover: String?) {
+            val clean = name.trim()
+            if (clean.isBlank()) return
+            if (names(clean) == names(mine)) return
+            if (clean.lowercase() in notAnArtist) return
+            if (com.velomusic.app.net.OfficialAudio.isStageChannel(clean)) return
+            if (clean.lowercase().endsWith(" - topic")) return
+            score[clean] = (score[clean] ?: 0) + weight
+            if (cover != null && !image.containsKey(clean)) image[clean] = cover
+        }
+        // 1. A playlist that holds this artist holds a few others around them.
+        library.playlists.forEach { playlist ->
+            val hasMine = playlist.tracks.any { ArtistNames.matches(mine, it.artist) }
+            if (!hasMine) return@forEach
+            playlist.tracks.forEach { row ->
+                if (!ArtistNames.matches(mine, row.artist)) add(row.artist, 3, row.thumbnail)
+            }
+        }
+        // 2. The artists of the liked and recently played songs.
+        (library.favorites + library.recent).forEach { row ->
+            if (!ArtistNames.matches(mine, row.artist)) add(row.artist, 1, row.thumbnail)
+        }
+        // 3. Whoever else the artist's own search answered with an official recording.
+        others.forEach { row ->
+            if (!ArtistNames.matches(mine, row.artist)) add(row.artist, 2, row.thumbnail)
+        }
+        return score.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .take(limit)
+            .map { entry ->
+                ArtistRef(
+                    name = entry.key,
+                    image = image[entry.key] ?: com.velomusic.app.data.ArtistPhotos.get(entry.key),
+                    reason = if (entry.value >= 3) "함께 듣는 아티스트" else "이 아티스트와 함께"
+                )
+            }
+    }
+
+    private fun names(text: String): String =
+        ArtistNames.normalize(text).lowercase().replace(" ", "")
+
     /** The rows this device holds for an artist, newest and liked first. */
     fun fromLibrary(state: LibraryState, artist: String, alsoKnownAs: List<String> = emptyList()): List<Track> {
         if (artist.isBlank()) return emptyList()

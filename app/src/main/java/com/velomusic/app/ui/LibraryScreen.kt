@@ -143,9 +143,9 @@ fun LibraryScreen(
             contentPadding = PaddingValues(bottom = MagazineListInset)
         ) {
             item {
-                MagazineTitle(title = "보관함") {
-                    HeaderCircleButton(VeloIcons.Settings, "설정", onOpenSettings)
-                }
+                // The gear that used to sit here is gone: the 나 tab's own 설정 key is the
+                // one door to the settings (v2.1.0).
+                MagazineTitle(title = "보관함")
             }
 
             item {

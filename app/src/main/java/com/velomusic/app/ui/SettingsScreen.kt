@@ -55,14 +55,18 @@ fun SettingsScreen(
     var licensesOpen by remember { mutableStateOf(false) }
     var privacyOpen by remember { mutableStateOf(false) }
 
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    TrackTopBlur(listState)
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = NavStackInset)
     ) {
         item { SettingsHeader(onBack) }
 
         // ---- 계정 ----------------------------------------------------------
-        item { SettingsSectionTitle("계정", Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[0], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
@@ -75,7 +79,7 @@ fun SettingsScreen(
         }
 
         // ---- 재생 ----------------------------------------------------------
-        item { SettingsSectionTitle("재생", Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[1], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "다음 곡", hint = "곡 사이의 쉼과 다음 곡의 출처") {
@@ -101,7 +105,7 @@ fun SettingsScreen(
         }
 
         // ---- 음질·오디오 ---------------------------------------------------
-        item { SettingsSectionTitle("음질 · 오디오", Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[2], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "고급 오디오 & 이퀄라이저") { EqualizerPanel() }
@@ -119,7 +123,7 @@ fun SettingsScreen(
         }
 
         // ---- 가사 ----------------------------------------------------------
-        item { SettingsSectionTitle("가사", Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[3], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "가사 표시", hint = "가사 화면이 움직이고 읽히는 방식") {
@@ -133,7 +137,7 @@ fun SettingsScreen(
         }
 
         // ---- 화면·모션 -----------------------------------------------------
-        item { SettingsSectionTitle("화면 · 모션", Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[4], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "테마 및 화면") {
@@ -168,7 +172,7 @@ fun SettingsScreen(
         }
 
         // ---- 검색·차트 -----------------------------------------------------
-        item { SettingsSectionTitle("검색 · 차트", Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[5], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
@@ -188,7 +192,14 @@ fun SettingsScreen(
         }
 
         // ---- 홈·추천 -------------------------------------------------------
-        item { SettingsSectionTitle("홈 · 추천", Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[6], Modifier.padding(horizontal = ScreenPad)) }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "홈 배너", hint = "홈 맨 위 카드를 고릅니다") {
+                    HomeBannerSection()
+                }
+            }
+        }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
@@ -201,7 +212,7 @@ fun SettingsScreen(
         }
 
         // ---- 데이터·정보 ---------------------------------------------------
-        item { SettingsSectionTitle("데이터 · 정보", Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[7], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "데이터 관리", hint = "지운 내용은 되돌릴 수 없습니다") {

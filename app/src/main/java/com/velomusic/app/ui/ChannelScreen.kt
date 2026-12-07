@@ -75,7 +75,10 @@ fun ChannelScreen(
     val active = tabs.getOrNull(tabIndex)
 
     Box(Modifier.fillMaxSize().background(Velo.Bg).blockTaps()) {
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        TrackTopBlur(listState)
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = NavStackInset)
         ) {

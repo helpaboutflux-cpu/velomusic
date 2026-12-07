@@ -56,7 +56,10 @@ fun Top100Screen(
 
     LaunchedEffect(Unit) { vm.loadTop100() }
 
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    TrackTopBlur(listState)
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = MagazineListInset)
     ) {

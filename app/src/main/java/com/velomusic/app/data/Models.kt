@@ -35,6 +35,15 @@ data class Track(
      */
     val alias: String? = null,
     /**
+     * When the record was released, in epoch milliseconds, when the catalogue said so.
+     *
+     * A store answer carries the album's release date for every song. The artist page needs
+     * it to put the newest work first: a list sorted by how well a search matched the name
+     * has no idea which song is new, which is why the newest release could be missing from
+     * an artist page while the same song sat in a search answer (v2.1.0). 0 means unknown.
+     */
+    val releasedAt: Long = 0L,
+    /**
      * The YouTube channel this row was uploaded by, when the source could tell it apart
      * from the artist name.
      *
@@ -64,6 +73,7 @@ data class Track(
         if (match != null) put("match", match)
         if (alias != null) put("alias", alias)
         if (sourceChannel != null) put("ch", sourceChannel)
+        if (releasedAt > 0L) put("rel", releasedAt)
     }
 
     companion object {
@@ -79,7 +89,8 @@ data class Track(
             explicit = o.optBoolean("explicit"),
             match = o.optString("match").takeIf { it.isNotEmpty() },
             alias = o.optString("alias").takeIf { it.isNotEmpty() },
-            sourceChannel = o.optString("ch").takeIf { it.isNotEmpty() }
+            sourceChannel = o.optString("ch").takeIf { it.isNotEmpty() },
+            releasedAt = o.optLong("rel", 0L)
         )
     }
 }
@@ -212,7 +223,16 @@ data class ArtistPage(
     val subscribers: Long = -1L,
     val songs: List<Track> = emptyList(),
     val albums: List<BrowseCard> = emptyList(),
-    val videos: List<Track> = emptyList()
+    val videos: List<Track> = emptyList(),
+    /**
+     * The artist's newest releases, newest first, as the store dates them.
+     *
+     * Kept beside [songs] because the two orders answer different questions: [songs] is
+     * the discography as it is played (this device's rows, then the catalogue), and this
+     * list is what came out most recently, which is the first thing the artist page now
+     * shows (v2.1.0).
+     */
+    val latest: List<Track> = emptyList()
 ) {
     val isEmpty: Boolean get() = songs.isEmpty() && albums.isEmpty() && videos.isEmpty()
 }

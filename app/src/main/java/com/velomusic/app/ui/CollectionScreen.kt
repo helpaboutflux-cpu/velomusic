@@ -170,6 +170,32 @@ fun CollectionScreen(
                             tracks = playlist?.tracks.orEmpty()
                         )
                     }
+                    // 아티스트 page's `모든 노래`: the discography on the playlist design,
+                    // headed by the artist. The artist page has already loaded it, so the
+                    // first frame is usually the finished list; a page opened cold asks
+                    // for the artist and waits for that answer instead of an empty list.
+                    is Route.ArtistSongs -> {
+                        var page = (vm.artist.value as? UiState.Ready)?.data
+                            ?.takeIf { it.name == route.name }
+                        if (page == null) {
+                            vm.loadArtist(route.name)
+                            var waited = 0
+                            while (page == null && waited < 120) {
+                                kotlinx.coroutines.delay(120)
+                                waited++
+                                page = (vm.artist.value as? UiState.Ready)?.data
+                                    ?.takeIf { it.name == route.name }
+                            }
+                        }
+                        val rows = page?.songs.orEmpty()
+                        Collection(
+                            id = "artist:" + route.name,
+                            title = route.name,
+                            subtitle = "모든 노래 · ${rows.size}곡",
+                            thumbnail = page?.avatar ?: rows.firstOrNull()?.thumbnail,
+                            tracks = rows
+                        )
+                    }
                     else -> Collection("", "", "", null, emptyList())
                 }
             }
@@ -205,6 +231,7 @@ fun CollectionScreen(
         is Route.YtChannel -> route.name
         is Route.YtPlaylist -> route.title.ifBlank { "재생목록" }
         is Route.LocalPlaylist -> local?.name ?: "재생목록"
+        is Route.ArtistSongs -> route.name
         else -> ""
     }
     val fallbackSubtitle = (route as? Route.MusicBrowse)?.subtitle.orEmpty()
@@ -342,7 +369,11 @@ fun CollectionScreen(
             }
         }
 
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        TrackTopBlur(listState)
+
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = NavStackInset)
         ) {
@@ -415,6 +446,15 @@ fun CollectionScreen(
                     }
 
                     Spacer(Modifier.height(20.dp))
+                    if (route is Route.ArtistSongs) {
+                        Text(
+                            "모든 노래",
+                            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.sp),
+                            color = ink.copy(alpha = 0.52f),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
                     Text(
                         title,
                         style = MaterialTheme.typography.headlineLarge.copy(

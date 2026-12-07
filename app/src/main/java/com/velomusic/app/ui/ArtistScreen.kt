@@ -1,5 +1,7 @@
 package com.velomusic.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -14,9 +16,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,9 +28,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,8 +59,10 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.UiState
-import com.velomusic.app.data.ArtistPage
-import com.velomusic.app.data.ListenSource
+import com.velomusic.app.data.ArtistCatalog
+import com.velomusic.app.data.ArtistPhotos
+import com.velomusic.app.data.BlockStore
+import com.velomusic.app.data.Playlist
 import com.velomusic.app.data.Track
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.ui.theme.Velo
@@ -64,6 +72,11 @@ import com.velomusic.app.ui.theme.Velo
  * name. Its official channel picture fills the whole page as a blurred colour field -
  * from the status bar down to the last row - and the page can be followed, so the artist
  * keeps a home in the listener's library instead of being a search away every time.
+ *
+ * v2.1.0 re-cut the page around what a listener opens it for: the newest music first, then
+ * the five most played, then the playlists that already hold the artist and the artists
+ * beside them. `모든 노래` leaves for the playlist design page instead of growing the list
+ * in place, and the ⋮ key holds the three decisions about the artist itself.
  */
 @Composable
 fun ArtistScreen(
@@ -71,11 +84,19 @@ fun ArtistScreen(
     name: String,
     onBack: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
-    onTrackMore: (Track) -> Unit
+    onTrackMore: (Track) -> Unit,
+    /** Opens the whole discography on the playlist design page. */
+    onOpenAllSongs: (String) -> Unit = {},
+    onOpenPlaylist: (String) -> Unit = {},
+    onOpenArtist: (String) -> Unit = {},
+    /** A queue that keeps its own order, for the mix. */
+    onPlayQueue: (List<Track>, Int, String) -> Unit = { list, index, _ -> onPlay(list, index) }
 ) {
     val state by vm.artist.collectAsStateWithLifecycle()
     val library by vm.library.state.collectAsStateWithLifecycle()
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val photos by vm.artistPhotos.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val page = (state as? UiState.Ready)?.data
     val news by vm.artistNews.collectAsStateWithLifecycle()
     LaunchedEffect(name) {
@@ -86,13 +107,41 @@ fun ArtistScreen(
         page?.let { vm.loadArtistNews(it.name, it.channelUrl, it.songs) }
     }
 
+    val artistName = page?.name ?: name
     val art = page?.banner ?: page?.avatar
     val palette = rememberArtworkPalette(art)
-    var allSongs by remember(name) { mutableStateOf(false) }
-    val following = library.follows(page?.name ?: name)
+    val following = library.follows(artistName)
     // One row per song: a catalogue answer can repeat the same recording (a deluxe edition,
     // two stores), and a LazyColumn with two equal keys closes the app on the next frame.
-    val songs = page?.songs.orEmpty().distinctBy { it.id }
+    val songs = remember(page) {
+        ArtistCatalog.officialOnly(page?.songs.orEmpty()).distinctBy { it.id }
+    }
+    val latest = remember(page, songs) {
+        page?.latest.orEmpty().takeIf { it.isNotEmpty() }
+            ?: ArtistCatalog.latest(songs, 6)
+    }
+    val popular = remember(songs) { songs.take(5) }
+    val playlistsWith = remember(library.playlists, artistName) {
+        library.playlists.filter { playlist ->
+            playlist.tracks.any { com.velomusic.app.net.ArtistNames.matches(artistName, it.artist) }
+        }.take(8)
+    }
+    val similar = remember(page, library, artistName) {
+        ArtistCatalog.similarArtists(
+            artist = artistName,
+            library = library,
+            others = page?.videos.orEmpty(),
+            limit = 8
+        )
+    }
+    LaunchedEffect(similar.map { it.name }) {
+        vm.warmArtistPhotos(similar.map { it.name })
+    }
+
+    var menuOpen by remember { mutableStateOf(false) }
+    var infoOpen by remember { mutableStateOf(false) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    TrackTopBlur(listState)
 
     Box(Modifier.fillMaxSize().background(Velo.Bg).blockTaps()) {
         // ---- one colour field over the entire page, behind the status bar too --
@@ -153,6 +202,7 @@ fun ArtistScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = NavStackInset)
         ) {
@@ -163,6 +213,19 @@ fun ArtistScreen(
                 ) {
                     IconAction(VeloIcons.Back, "뒤로", onBack, size = 22.dp)
                     Spacer(Modifier.weight(1f))
+                    // The page's own ⋮: what this artist means to the listener, and the
+                    // mix that starts from them (v2.1.0).
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.72f))
+                            .border(0.8.dp, Velo.Line, CircleShape)
+                            .clickable { menuOpen = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(VeloIcons.More, "아티스트 더보기", tint = Velo.Text, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
 
@@ -174,7 +237,7 @@ fun ArtistScreen(
                     ArtImage(page?.avatar, Modifier.size(132.dp), corner = 66.dp, iconSize = 42.dp)
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        page?.name ?: name,
+                        artistName,
                         style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, letterSpacing = (-1f).sp),
                         color = Velo.Text,
                         fontWeight = FontWeight.Bold,
@@ -199,7 +262,7 @@ fun ArtistScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ArtistButton(if (following) "팔로잉" else "팔로우", filled = !following, enabled = true) {
-                            vm.library.toggleFollow(page?.name ?: name)
+                            vm.library.toggleFollow(artistName)
                         }
                         ArtistButton("재생", filled = true, enabled = songs.isNotEmpty()) {
                             if (songs.isNotEmpty()) onPlay(songs, 0)
@@ -229,6 +292,58 @@ fun ArtistScreen(
                 else -> Unit
             }
 
+            // ---- ① 최신 음악: the newest releases, first (v2.1.0) ----------
+            if (latest.isNotEmpty()) {
+                item { SectionBar("최신 음악", subtitle = "가장 최근에 나온 순서") }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = ScreenPad),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(latest, key = { "new-" + it.id }) { track ->
+                            Column(
+                                Modifier
+                                    .width(150.dp)
+                                    .pressScale(onClick = {
+                                        onPlay(latest, latest.indexOf(track).coerceAtLeast(0))
+                                    })
+                            ) {
+                                Box {
+                                    ArtImage(track.thumbnail, Modifier.size(150.dp), corner = 16.dp)
+                                    if (track.id == player.current?.id) {
+                                        NowPlayingOverlay(
+                                            player.playing,
+                                            corner = 16.dp,
+                                            modifier = Modifier.size(150.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    track.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontSize = 13.5.sp,
+                                    color = Velo.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    listOfNotNull(
+                                        track.album?.takeIf { it.isNotBlank() } ?: track.artist,
+                                        releasedLabel(track.releasedAt)
+                                    ).joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Velo.Muted2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- ② 인기 곡: five at most; the rest is one page away ---------
             if (songs.isNotEmpty()) {
                 item {
                     Row(
@@ -237,27 +352,32 @@ fun ArtistScreen(
                             .padding(horizontal = ScreenPad, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "인기 곡",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Velo.Text,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "가장 많이 들은 다섯 곡",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Velo.Muted2
+                            )
+                        }
                         Text(
-                            if (allSongs) "모든 노래" else "인기 곡",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = Velo.Text,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            if (allSongs) "인기 곡만" else "모든 노래 (${songs.size})",
+                            "모든 노래 (${songs.size})",
                             style = MaterialTheme.typography.labelLarge,
-                            color = Velo.Text.copy(alpha = 0.72f),
+                            color = Velo.Text.copy(alpha = 0.78f),
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.8f))
-                                .clickable { allSongs = !allSongs }
+                                .clickable { onOpenAllSongs(artistName) }
                                 .padding(horizontal = 13.dp, vertical = 7.dp)
                         )
                     }
                 }
-                val shown = if (allSongs) songs else songs.take(12)
-                items(shown.withIndex().toList(), key = { "song-" + it.value.id + "-" + it.index }) { entry ->
+                items(popular.withIndex().toList(), key = { "song-" + it.value.id + "-" + it.index }) { entry ->
                     val index = entry.index
                     val track = entry.value
                     Row(
@@ -267,9 +387,11 @@ fun ArtistScreen(
                             .clip(RoundedCornerShape(15.dp))
                             .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.14f else 0.52f))
                             .clickable {
-                                // The tapped row's own place in the list, never a lookup that
-                                // could answer -1 when the page changed under the finger.
-                                val start = index.coerceIn(0, (songs.size - 1).coerceAtLeast(0))
+                                // The tapped row's own place in the discography, never a
+                                // lookup that could answer -1 when the page changed under
+                                // the finger.
+                                val start = songs.indexOfFirst { it.id == track.id }
+                                    .coerceIn(0, (songs.size - 1).coerceAtLeast(0))
                                 runCatching {
                                     if (track.id == player.current?.id && !player.playing) PlaybackManager.toggle()
                                     else onPlay(songs, start)
@@ -289,7 +411,10 @@ fun ArtistScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                track.album ?: track.artist,
+                                listOfNotNull(
+                                    track.album ?: track.artist,
+                                    releasedLabel(track.releasedAt)
+                                ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Velo.Muted2,
                                 maxLines = 1,
@@ -306,25 +431,16 @@ fun ArtistScreen(
                 }
             }
 
-            // What the artist is doing now: the channel's newest uploads, the concerts
-            // around the name and the videos other channels posted about them. Every row
-            // is a real video the app can play; when nothing answered, the section is not
-            // drawn at all.
-            if (news.isNotEmpty()) {
-                item {
-                    SectionBar("소식 · 공연", subtitle = "유튜브 채널과 공연 소식")
-                }
+            // ---- ③ 이 노래가 들어간 플레이리스트 -----------------------------
+            if (playlistsWith.isNotEmpty()) {
+                item { SectionBar("이 노래가 들어간 플레이리스트", subtitle = "내 보관함에서") }
                 item {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = ScreenPad),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(news, key = { "news-" + (it.track?.id ?: it.title) }) { item ->
-                            ArtistNewsCard(
-                                item = item,
-                                onOpen = { item.track?.let { track -> onPlay(listOf(track), 0) } },
-                                onMore = { item.track?.let(onTrackMore) }
-                            )
+                        items(playlistsWith, key = { "pw-" + it.id }) { playlist ->
+                            PlaylistWithCard(playlist) { onOpenPlaylist(playlist.id) }
                         }
                     }
                 }
@@ -355,6 +471,49 @@ fun ArtistScreen(
                                     color = Velo.Muted2,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- ④ 비슷한 아티스트 ------------------------------------------
+            if (similar.isNotEmpty()) {
+                item { SectionBar("비슷한 아티스트", subtitle = "함께 듣는 이름") }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = ScreenPad),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        items(similar, key = { "sim-" + it.name }) { ref ->
+                            val face = photos[ArtistPhotos.key(ref.name)] ?: ref.image
+                            Column(
+                                Modifier.width(92.dp).clickable { onOpenArtist(ref.name) },
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                ArtImage(face, Modifier.size(80.dp), corner = 40.dp, iconSize = 24.dp)
+                                Spacer(Modifier.height(7.dp))
+                                Text(
+                                    ref.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontSize = 12.5.sp,
+                                    color = Velo.Text,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    ref.reason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    color = Velo.Muted2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
@@ -408,6 +567,29 @@ fun ArtistScreen(
                 }
             }
 
+            // What the artist is doing now. A section that only exists when there is real
+            // news: a concert announcement or an official SNS post the app can vouch for.
+            // Nothing else is dressed up as one (v2.1.0).
+            if (news.isNotEmpty()) {
+                item {
+                    SectionBar("소식 · 공연", subtitle = "공식 발표만")
+                }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = ScreenPad),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(news, key = { "news-" + (it.track?.id ?: it.title) }) { item ->
+                            ArtistNewsCard(
+                                item = item,
+                                onOpen = { item.track?.let { track -> onPlay(listOf(track), 0) } },
+                                onMore = { item.track?.let(onTrackMore) }
+                            )
+                        }
+                    }
+                }
+            }
+
             if (page != null && page.isEmpty) {
                 item {
                     EmptyBox(
@@ -418,6 +600,97 @@ fun ArtistScreen(
                 }
             }
         }
+    }
+
+    if (menuOpen) {
+        ArtistMenuSheet(
+            name = artistName,
+            page = page,
+            blocked = BlockStore.get(context).isArtistBlocked(artistName),
+            canMix = songs.isNotEmpty(),
+            onBlock = {
+                val blocks = BlockStore.get(context)
+                if (blocks.isArtistBlocked(artistName)) blocks.unblockArtist(artistName)
+                else blocks.blockArtist(artistName)
+                vm.applyBlocklist()
+                PlaybackManager.setNotice(
+                    if (blocks.isArtistBlocked(artistName)) "$artistName 곡은 이제 추천에 나오지 않습니다"
+                    else "$artistName 곡을 다시 추천합니다"
+                )
+                menuOpen = false
+            },
+            onInfo = {
+                menuOpen = false
+                infoOpen = true
+            },
+            onMix = {
+                menuOpen = false
+                val rows = mixRows(songs, similar.map { it.name }, library.playlists)
+                if (rows.isEmpty()) {
+                    PlaybackManager.setNotice("믹스를 만들 곡이 아직 없습니다")
+                } else {
+                    val created = vm.library.createPlaylist("$artistName 믹스", rows.first())
+                    vm.library.addTracksToPlaylist(created.id, rows.drop(1))
+                    onPlayQueue(rows, 0, "$artistName 믹스")
+                    PlaybackManager.setNotice("'$artistName 믹스' ${rows.size}곡을 만들었습니다")
+                }
+            },
+            onDismiss = { menuOpen = false }
+        )
+    }
+
+    if (infoOpen) {
+        ArtistInfoSheet(
+            name = artistName,
+            page = page,
+            onOpenChannel = { url ->
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }
+            },
+            onDismiss = { infoOpen = false }
+        )
+    }
+}
+
+/**
+ * The mix a ⋮ press builds: the artist's own songs, then songs of the artists beside them
+ * that this device already holds. No song appears twice, and a new queue starts with the
+ * artist themselves. Pure, so the deck can be read without a screen.
+ */
+internal fun mixRows(
+    songs: List<Track>,
+    similarArtists: List<String>,
+    playlists: List<Playlist>,
+    limit: Int = 30
+): List<Track> {
+    if (songs.isEmpty()) return emptyList()
+    val out = ArrayList<Track>(limit)
+    val seen = HashSet<String>()
+    fun add(row: Track) {
+        if (out.size >= limit) return
+        val key = com.velomusic.app.net.ArtistNames.songKey(row.title, row.artist)
+        if (seen.add(key)) out.add(row)
+    }
+    songs.forEach { add(it) }
+    if (out.size < limit) {
+        val names = similarArtists.map { it.lowercase().replace(" ", "") }
+        val others = playlists.flatMap { it.tracks }
+            .filter { row -> names.any { row.artist.lowercase().replace(" ", "").contains(it) } }
+        others.forEach { add(it) }
+    }
+    return out
+}
+
+/** "2026년 3월" or "3월 12일" for the release date of a row. */
+internal fun releasedLabel(at: Long): String? {
+    if (at <= 0L) return null
+    val cal = java.util.Calendar.getInstance().apply { timeInMillis = at }
+    val now = java.util.Calendar.getInstance()
+    return if (cal.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR)) {
+        "${cal.get(java.util.Calendar.MONTH) + 1}월"
+    } else {
+        "${cal.get(java.util.Calendar.YEAR)}년"
     }
 }
 
@@ -449,6 +722,237 @@ private fun ArtistButton(label: String, filled: Boolean, enabled: Boolean, onCli
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 11.dp)
     )
+}
+
+/** One of the listener's playlists that already holds this artist. */
+@Composable
+private fun PlaylistWithCard(playlist: Playlist, onClick: () -> Unit) {
+    Column(Modifier.width(140.dp).clickable(onClick = onClick)) {
+        PlaylistCover(
+            playlist = playlist,
+            modifier = Modifier.size(140.dp),
+            corner = 14.dp,
+            iconSize = 26.dp
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            playlist.name,
+            style = MaterialTheme.typography.titleMedium,
+            fontSize = 13.sp,
+            color = Velo.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            "${playlist.tracks.size}곡",
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.Muted2,
+            maxLines = 1
+        )
+    }
+}
+
+/** The artist's ⋮ decisions, and the facts about them behind the second row. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArtistMenuSheet(
+    name: String,
+    page: com.velomusic.app.data.ArtistPage?,
+    blocked: Boolean,
+    canMix: Boolean,
+    onBlock: () -> Unit,
+    onInfo: () -> Unit,
+    onMix: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Velo.Surface,
+        contentColor = Velo.Text,
+        dragHandle = { SheetHandle() }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp)
+                .navigationBarsPadding()
+        ) {
+            Text(
+                name,
+                style = MaterialTheme.typography.titleLarge,
+                color = Velo.Text,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "이 아티스트에 대해 할 수 있는 것",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2
+            )
+            Spacer(Modifier.height(10.dp))
+            ArtistMenuRow(
+                icon = if (blocked) VeloIcons.Check else VeloIcons.Close,
+                label = if (blocked) "이 아티스트 추천 다시 받기" else "이 아티스트 추천 안 함",
+                detail = if (blocked) "다시 추천과 자동 재생에 나옵니다"
+                else "추천·자동 재생·오늘의 믹스에서 빠집니다",
+                tint = if (blocked) Velo.Teal else Velo.Text,
+                onClick = onBlock
+            )
+            ArtistMenuRow(
+                icon = VeloIcons.Info,
+                label = "아티스트 상세 정보",
+                detail = "구독자, 곡과 앨범 수, 공식 채널",
+                onClick = onInfo
+            )
+            ArtistMenuRow(
+                icon = VeloIcons.Music,
+                label = "이 아티스트로 믹스",
+                detail = if (canMix) "이 아티스트의 곡으로 재생목록을 만들고 바로 재생합니다"
+                else "아직 곡을 불러오지 못했습니다",
+                enabled = canMix,
+                onClick = onMix
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArtistMenuRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    detail: String,
+    tint: Color = Velo.Text,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 11.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = if (enabled) tint else Velo.Muted2, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (enabled) tint else Velo.Muted2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** The facts about an artist the page knows, and the door to their official channel. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArtistInfoSheet(
+    name: String,
+    page: com.velomusic.app.data.ArtistPage?,
+    onOpenChannel: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Velo.Surface,
+        contentColor = Velo.Text,
+        dragHandle = { SheetHandle() }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp)
+                .navigationBarsPadding()
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ArtImage(page?.avatar, Modifier.size(56.dp), corner = 28.dp, iconSize = 18.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Velo.Text,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        subscribersText(page?.subscribers ?: -1L) ?: "구독자 정보 없음",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Velo.Muted2
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            InfoFact("곡", "${page?.songs?.size ?: 0}곡")
+            InfoFact("앨범", "${page?.albums?.size ?: 0}개")
+            InfoFact("영상", "${page?.videos?.size ?: 0}개")
+            InfoFact("최신 음악", page?.latest?.firstOrNull()?.title ?: "정보 없음")
+            val channel = page?.channelUrl
+            if (!channel.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "유튜브 공식 채널 열기",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Velo.Bg,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(Velo.Text)
+                        .clickable { onOpenChannel(channel) }
+                        .padding(vertical = 13.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "구독자 수와 곡 정보는 유튜브·Apple 음원 카탈로그에서 읽은 값입니다.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2
+            )
+        }
+    }
+}
+
+@Composable
+private fun InfoFact(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = Velo.Muted2,
+            modifier = Modifier.width(80.dp)
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Velo.Text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }
 
 /** One line of the artist's news: a label, the picture, the words and where it came from. */

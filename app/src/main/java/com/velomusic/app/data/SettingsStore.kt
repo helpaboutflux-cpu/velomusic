@@ -178,6 +178,31 @@ class SettingsStore private constructor(context: Context) {
             prefs.edit().putString("home_sections", value).apply()
         }
 
+    // ---- v2.1.0: the home's banner ---------------------------------------
+
+    private val _homeBanner = MutableStateFlow(
+        HomeBanner.parse(prefs.getString("home_banner", null))
+    )
+
+    /**
+     * The cards the home's banner may show: the day's mix, the listener's own playlists,
+     * this month's numbers and the curated playlists. Read as a flow so a switch moved in
+     * the settings changes the home it returns to, without a restart.
+     */
+    val homeBannerIds: StateFlow<List<String>> = _homeBanner.asStateFlow()
+
+    fun setHomeBanner(id: String, on: Boolean) {
+        val stored = HomeBanner.toggle(prefs.getString("home_banner", null), id, on)
+        prefs.edit().putString("home_banner", stored).apply()
+        _homeBanner.value = HomeBanner.parse(stored)
+    }
+
+    /** Back to the three the listener named: the mix, their playlists, the numbers. */
+    fun setHomeBannerDefault() {
+        prefs.edit().putString("home_banner", HomeBanner.encode(HomeBanner.default)).apply()
+        _homeBanner.value = HomeBanner.default
+    }
+
     // ---- equaliser -------------------------------------------------------
 
     var eqEnabled: Boolean

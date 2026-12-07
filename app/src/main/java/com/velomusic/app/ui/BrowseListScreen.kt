@@ -66,6 +66,9 @@ fun BrowseListScreen(
     val title = if (which == "quick") "빠르게 선택" else "큐레이션 플레이리스트"
     val count = if (which == "quick" && quickTracks.isNotEmpty()) quickTracks.size else cards.size
 
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    TrackTopBlur(gridState)
+
     Column(Modifier.fillMaxSize().background(Velo.Bg)) {
         Row(
             Modifier.fillMaxWidth().padding(start = 10.dp, end = ScreenPad, top = 14.dp, bottom = 4.dp),
@@ -89,6 +92,7 @@ fun BrowseListScreen(
         if (which == "quick" && quickTracks.isNotEmpty()) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(1),
+                state = gridState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = ScreenPad, end = ScreenPad, top = 8.dp, bottom = NavStackInset),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -128,6 +132,7 @@ fun BrowseListScreen(
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
+            state = gridState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = ScreenPad, end = ScreenPad, top = 8.dp, bottom = NavStackInset),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

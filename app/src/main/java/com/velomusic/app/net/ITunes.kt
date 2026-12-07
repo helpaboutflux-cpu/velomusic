@@ -11,6 +11,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
@@ -53,6 +56,26 @@ object ITunes {
         return square.replace(url100) { match -> "${size}x$size" + (match.groupValues[1]) }
     }
 
+    /**
+     * The release date a store row carries, in epoch milliseconds.
+     *
+     * Apple writes `"2025-11-20T08:00:00Z"`; the date alone (`"2025-11-20"`) is read too,
+     * because the chart feeds are not always the same shape. Anything unreadable is 0 -
+     * an unknown date never moves a song to the top of a list (v2.1.0).
+     */
+    fun releaseMillis(text: String?): Long {
+        val raw = text?.trim().orEmpty()
+        if (raw.length < 10) return 0L
+        val date = raw.substring(0, 10)
+        val parsed = runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+                isLenient = false
+            }.parse(date)?.time ?: 0L
+        }.getOrDefault(0L)
+        return parsed
+    }
+
     fun searchUrl(term: String, limit: Int = 25, country: String = "KR"): String {
         val q = URLEncoder.encode(term, "UTF-8")
         return "https://itunes.apple.com/search" +
@@ -89,7 +112,8 @@ object ITunes {
                     durationSec = (o.optLong("trackTimeMillis") / 1000L).coerceAtLeast(0L),
                     kind = TrackKind.MUSIC,
                     explicit = o.optString("trackExplicitness") == "explicit",
-                    match = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+                    match = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" "),
+                    releasedAt = releaseMillis(o.optString("releaseDate"))
                 )
             )
         }
@@ -216,7 +240,8 @@ object ITunes {
                                 durationSec = (o.optLong("trackTimeMillis") / 1000L).coerceAtLeast(0L),
                                 kind = TrackKind.MUSIC,
                                 explicit = o.optString("trackExplicitness") == "explicit",
-                                match = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+                                match = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" "),
+                                releasedAt = releaseMillis(o.optString("releaseDate"))
                             )
                         }
                     }
@@ -533,6 +558,35 @@ object ITunes {
         // Localising is a bonus: the English rows stand when the Korean lookup is slow.
         val localized = runCatching { localize(rows) }.getOrDefault(rows)
         cache[cacheKey] = localized
+        localized
+    }
+
+    /**
+     * The artist's newest releases, as the store dates them.
+     *
+     * A search answers by how well a row matches the name, not by when it came out, so the
+     * newest single could sit far below the limit and never reach the artist page - the
+     * one place it is most looked for (v2.1.0). This asks the same `artistTerm` index with a
+     * wider limit, keeps only rows really by the artist and sorts them by the release date
+     * the store carries. A row without a date is left out: an unknown date cannot make a
+     * song the newest one.
+     */
+    suspend fun artistNewest(name: String, limit: Int = 6): List<Track> = withContext(Dispatchers.IO) {
+        val q = name.trim()
+        if (q.length < 2) return@withContext emptyList()
+        val key = "newest:$q:$limit"
+        cache[key]?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
+        val names = listOf(q) + ArtistNames.aliasesOf(q).take(2)
+        val rows = runCatching { songsByArtistTerm(names, limit = 50) }.getOrDefault(emptyList())
+        val mine = rows
+            .filter { row -> row.artist.isNotBlank() && names.any { ArtistNames.matches(it, row.artist) } }
+            .filter { it.releasedAt > 0L }
+            .sortedByDescending { it.releasedAt }
+            .distinctBy { ArtistNames.songKey(it.title, it.artist) }
+            .take(limit)
+        if (mine.isEmpty()) return@withContext emptyList()
+        val localized = runCatching { localize(mine) }.getOrDefault(mine)
+        cache[key] = localized
         localized
     }
 

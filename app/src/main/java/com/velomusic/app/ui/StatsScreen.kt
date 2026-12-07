@@ -82,7 +82,11 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
         com.velomusic.app.data.Genres.top(scoped)
     }
 
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    TrackTopBlur(listState)
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = NavStackInset)
     ) {

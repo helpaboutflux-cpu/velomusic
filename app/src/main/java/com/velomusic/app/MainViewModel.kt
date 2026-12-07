@@ -1234,6 +1234,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val songs = async {
                 runCatching { withTimeout(14_000) { ITunes.artistSongs(key, 30) } }.getOrDefault(emptyList())
             }
+            // The newest releases are asked for on their own: a search orders by relevance,
+            // so a just-released single could sit below the limit and never reach the page
+            // (the bug that left 최신 음악 off the artist page while the same song was in a
+            // search answer, v2.1.0).
+            val newest = async {
+                runCatching { withTimeout(12_000) { ITunes.artistNewest(key, 8) } }.getOrDefault(emptyList())
+            }
             val albums = async {
                 runCatching { withTimeout(14_000) { ITunes.artistAlbums(key, 12) } }.getOrDefault(emptyList())
             }
@@ -1273,23 +1280,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             val merged = com.velomusic.app.data.ArtistCatalog.merge(
                 library = local,
-                catalogue = songs.await(),
+                catalogue = songs.await() + newest.await(),
                 youtube = youtube,
                 artist = key,
-                limit = 40,
+                limit = 60,
                 alsoKnownAs = com.velomusic.app.net.ArtistNames.aliasesOf(key)
             )
+            // A stage cut saved in the library is not part of a discography: the page
+            // lists the recordings only (v2.1.0).
+            val discography = com.velomusic.app.data.ArtistCatalog.officialOnly(merged)
             // The page's own portrait is the home row's portrait from now on.
             com.velomusic.app.data.ArtistPhotos.put(key, channelHit?.thumbnail)
             val page = ArtistPage(
                 name = key,
-                avatar = channelHit?.thumbnail ?: merged.firstOrNull()?.thumbnail,
+                avatar = channelHit?.thumbnail ?: discography.firstOrNull()?.thumbnail,
                 banner = channelHit?.thumbnail,
                 channelUrl = channelHit?.url,
                 subscribers = channelHit?.subscribers ?: -1L,
-                songs = merged,
+                songs = discography,
                 albums = albums.await(),
-                videos = youtube
+                videos = youtube,
+                latest = com.velomusic.app.data.ArtistCatalog.latest(
+                    newest.await() + discography,
+                    limit = 6
+                )
             )
             artistCache[key] = page
             _artist.value = UiState.Ready(page)

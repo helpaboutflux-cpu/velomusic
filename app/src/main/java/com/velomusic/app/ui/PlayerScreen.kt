@@ -198,7 +198,12 @@ fun PlayerOverlay(
      * Opens straight onto the queue pane instead of the cover: the tablet's player bar has a
      * queue key of its own, and a key named 대기열 must land on the queue, not one tap later.
      */
-    openAtQueue: Boolean = false
+    openAtQueue: Boolean = false,
+    /**
+     * The app's view model, so the player's 아티스트 정보 page can ask for the artist's
+     * whole catalogue instead of showing only this device's rows (v2.1.0).
+     */
+    vm: com.velomusic.app.MainViewModel? = null
 ) {
     val state by PlaybackManager.state.collectAsStateWithLifecycle()
     val track = state.current
@@ -601,6 +606,7 @@ fun PlayerOverlay(
                 view = phoneView,
                 header = header,
                 callbacks = callbacks,
+                vm = vm,
                 state = state,
                 track = track,
                 favorite = track != null && library.isFavorite(track.id),
@@ -644,6 +650,7 @@ fun PlayerOverlay(
                 .padding(horizontal = 24.dp)
         ) {
             PlayerPillTutorial(
+                art = Thumbs.highRes(track?.thumbnail),
                 onDone = {
                     tour = false
                     settings.tutorialSeen = true
@@ -654,10 +661,17 @@ fun PlayerOverlay(
     }
 }
 
-/** The one-time card that shows the bottom pill's two gestures. */
+/**
+ * The one-time card that shows the bottom pill's two gestures.
+ *
+ * It sits on the song's own picture, blurred behind it and veiled so the words stay legible
+ * - the flat chip it used to be read as a second panel over the player rather than a note
+ * on it, and on a light cover its quiet grey text disappeared (v2.1.0).
+ */
 @Composable
-private fun PlayerPillTutorial(onDone: () -> Unit) {
+private fun PlayerPillTutorial(art: String?, onDone: () -> Unit) {
     val slide = remember { Animatable(0f) }
+    val context = LocalContext.current
     LaunchedEffect(Unit) {
         while (true) {
             slide.snapTo(0f)
@@ -667,14 +681,38 @@ private fun PlayerPillTutorial(onDone: () -> Unit) {
             delay(320)
         }
     }
-    Column(
+    val shape = RoundedCornerShape(20.dp)
+    Box(
         Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Velo.PlayerChip)
-            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.10f), RoundedCornerShape(20.dp))
+            .clip(shape)
             .clickable(onClick = onDone)
-            .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
+        // The blurred picture under the words: the same artwork the player is painted
+        // with, enlarged so no edge of it ever shows inside the card.
+        if (!art.isNullOrBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(context).data(art).crossfade(true).build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        scaleX = 1.35f
+                        scaleY = 1.35f
+                    }
+                    .blur(30.dp)
+            )
+        }
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(Velo.PlayerChip.copy(alpha = 0.76f))
+        )
+        Column(
+            Modifier
+                .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), shape)
+                .padding(horizontal = 18.dp, vertical = 14.dp)
+        ) {
         Text(
             "옆으로 밀면 다음 화면",
             style = MaterialTheme.typography.titleMedium,
@@ -714,6 +752,7 @@ private fun PlayerPillTutorial(onDone: () -> Unit) {
                 color = Velo.PlayerInk.copy(alpha = 0.6f),
                 modifier = Modifier.align(Alignment.CenterEnd).padding(end = 14.dp)
             )
+        }
         }
     }
 }
@@ -3439,7 +3478,8 @@ private fun PhonePlayer(
     autoOffset: Long,
     userOffset: Long,
     dragModifier: Modifier,
-    geometry: PhoneGeometry
+    geometry: PhoneGeometry,
+    vm: com.velomusic.app.MainViewModel? = null
 ) {
     val density = LocalDensity.current
     val d = density.density
@@ -3723,7 +3763,8 @@ private fun PhonePlayer(
                                         PlaybackManager.play(context, list, index, "${track?.title.orEmpty()} 추천", radio = true)
                                     },
                                     initialSection = 0,
-                                    showTabs = true
+                                    showTabs = true,
+                                    vm = vm
                                 )
                                 PhoneView.Artist -> ExploreView(
                                     state = state,
@@ -3740,7 +3781,8 @@ private fun PhonePlayer(
                                         PlaybackManager.play(context, list, index, "${track?.title.orEmpty()} 추천", radio = true)
                                     },
                                     initialSection = 1,
-                                    showTabs = false
+                                    showTabs = false,
+                                    vm = vm
                                 )
                                 PhoneView.Lyrics -> LyricsView(
                                     track = track,
@@ -4289,7 +4331,8 @@ private fun ExploreView(
     onToggleFavorite: (Track) -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
     initialSection: Int = 0,
-    showTabs: Boolean = true
+    showTabs: Boolean = true,
+    vm: com.velomusic.app.MainViewModel? = null
 ) {
     var section by remember(track?.id, initialSection) { mutableIntStateOf(initialSection) }
     val titles = listOf("노래 정보", "아티스트", "추천", "커버·영상")
@@ -4331,7 +4374,7 @@ private fun ExploreView(
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (section) {
                 0 -> SongInfoSection(track, state, favorite, library, onTrackMore, onAddToPlaylist, onDownload, onToggleFavorite, onOpenVideo)
-                1 -> ArtistSection(track, library, onOpenArtist, onPlay, onTrackMore)
+                1 -> ArtistSection(track, library, onOpenArtist, onPlay, onTrackMore, vm)
                 2 -> RecommendationsSection(track, library, onPlay, onTrackMore)
                 else -> CoversSection(track, onOpenVideo, onTrackMore)
             }
@@ -4463,12 +4506,35 @@ private fun ArtistSection(
     library: com.velomusic.app.data.LibraryState,
     onOpenArtist: (String) -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
-    onTrackMore: (Track) -> Unit
+    onTrackMore: (Track) -> Unit,
+    vm: com.velomusic.app.MainViewModel? = null
 ) {
     val name = track?.artist.orEmpty()
-    val artistTracks = remember(name, library) {
-        (library.recent + library.favorites).filter { it.artist == name }.distinctBy { it.id }.take(8)
+    // The page used to list only the songs of this artist that this device happened to
+    // hold - two or three rows of a discography. It now asks for the artist's catalogue
+    // the moment it opens and shows the catalogue's songs with the device's own rows in
+    // front of them, the same merge the full artist page uses (v2.1.0).
+    LaunchedEffect(name) {
+        if (name.isNotBlank()) vm?.loadArtist(name)
     }
+    val artistState = vm?.artist?.collectAsStateWithLifecycle()?.value
+    val page = (artistState as? com.velomusic.app.UiState.Ready)?.data
+        ?.takeIf { it.name.equals(name, true) }
+    val artistTracks = remember(name, library, page) {
+        val local = (library.recent + library.favorites)
+            .filter { it.artist == name }
+            .distinctBy { it.id }
+        com.velomusic.app.data.ArtistCatalog.officialOnly(
+            com.velomusic.app.data.ArtistCatalog.merge(
+                library = local,
+                catalogue = page?.songs.orEmpty(),
+                artist = name,
+                limit = 20
+            )
+        ).ifEmpty { local.take(8) }
+    }
+    val catalogLoading = artistTracks.size <= 8 &&
+        (artistState is com.velomusic.app.UiState.Loading || artistState == null)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ArtImage(track?.thumbnail, Modifier.size(64.dp), corner = 32.dp, iconSize = 20.dp)
@@ -4483,7 +4549,8 @@ private fun ArtistSection(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "${artistTracks.size}곡을 들었습니다",
+                    if (artistTracks.isEmpty() && catalogLoading) "곡을 불러오는 중…"
+                    else "${artistTracks.size}곡",
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
                     color = Velo.PlayerInk.copy(alpha = 0.55f)
                 )
@@ -4501,11 +4568,23 @@ private fun ArtistSection(
             }
         }
         Spacer(Modifier.height(16.dp))
-        Text("이 아티스트의 곡", style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp), color = Velo.PlayerInk, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "인기 곡 · 카탈로그",
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+                color = Velo.PlayerInk,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            if (catalogLoading && artistTracks.isNotEmpty()) {
+                LyricDots()
+            }
+        }
         Spacer(Modifier.height(6.dp))
         if (artistTracks.isEmpty()) {
             Text(
-                "이 기기에서 들은 곡이 아직 없습니다",
+                if (catalogLoading) "아티스트의 곡을 불러오는 중입니다"
+                else "이 아티스트의 곡을 찾지 못했습니다",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Velo.PlayerInk.copy(alpha = 0.5f)
             )

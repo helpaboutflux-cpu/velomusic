@@ -78,7 +78,12 @@ fun SubscriptionsScreen(
                         "유튜브에 로그인하면 구독한 채널이 여기에 모두 모입니다."
                     )
                 } else {
-                    LazyColumn(contentPadding = PaddingValues(bottom = NavStackInset)) {
+                    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    TrackTopBlur(listState)
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(bottom = NavStackInset)
+                    ) {
                         items(channels, key = { it.url }) { channel ->
                             ChannelRow(
                                 channel = channel,

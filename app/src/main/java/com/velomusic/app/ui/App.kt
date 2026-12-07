@@ -620,7 +620,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         name = route.name,
                         onBack = { detail = null },
                         onPlay = { list, index -> playTracks(list, index, route.name, single = true, source = ListenSource.Search) },
-                        onTrackMore = { actionTrack = it }
+                        onTrackMore = { actionTrack = it },
+                        // `모든 노래` is the playlist design page, headed by the artist's
+                        // own name, not a longer list on the artist page (v2.1.0).
+                        onOpenAllSongs = { name -> detail = Route.ArtistSongs(name) },
+                        onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
+                        onOpenArtist = { other -> detail = Route.Artist(other) },
+                        onPlayQueue = { list, index, title ->
+                            playTracks(list, index, title, single = false, source = ListenSource.Search)
+                        }
                     )
                     route is Route.BrowseList -> BrowseListScreen(
                         vm = vm,
@@ -700,6 +708,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                                     card.id.startsWith("artist:") -> Route.Artist(card.title)
                                     // The day's own mix is a real playlist, opened like one.
                                     card.id.startsWith("mix:") -> Route.LocalPlaylist(card.id.removePrefix("mix:"))
+                                    // The banner's own cards: one of this app's playlists,
+                                    // or the month's numbers (v2.1.0).
+                                    card.id.startsWith("pl:") -> Route.LocalPlaylist(card.id.removePrefix("pl:"))
+                                    card.id.startsWith("stats:") -> Route.Stats
                                     card.id.startsWith("ytpl:") ->
                                         Route.YtPlaylist(card.id.removePrefix("ytpl:"), card.title, card.thumbnail)
                                     else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
@@ -835,10 +847,20 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
 
         }
 
-        // The blur that gathers under the status bar as a list scrolls.
+        // The blur that gathers under the status bar as a list scrolls - on every page, a
+        // tab or a detail, with the page's own name written small on it (v2.1.0).
         TopBlurOverlay(
             hazeState = hazeState,
-            strength = if (detail == null && !playerOpen && !videoOpen && shorts == null) TopBlur.value else 0f
+            strength = if (!playerOpen && !videoOpen && shorts == null) TopBlur.value else 0f,
+            title = StickyTitle.of(
+                tabLabel = when (tab) {
+                    Tab.Music -> "Home"
+                    else -> tab.label
+                },
+                detail = detail,
+                playlistName = { id -> library.playlists.firstOrNull { it.id == id }?.name }
+            ),
+            onBack = if (detail != null) closeDetail else null
         )
 
         // The home's floating row stays while the player is on its way up or down: the
@@ -909,6 +931,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
 
         PlayerOverlay(
+            vm = vm,
             open = playerOpen,
             onClose = {
                 playerOpen = false
@@ -929,7 +952,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             onDownload = { vm.download(it) },
             onToggleFavorite = { vm.toggleFavorite(it) },
             onOpenArtist = { name ->
+                // The artist page opens over the player, not under it: the player folds
+                // away first, so the page is what the listener sees (v2.1.0).
                 playerOpen = false
+                queueOnOpen = false
                 detail = Route.Artist(name)
             },
             onMoreSheet = {
@@ -985,7 +1011,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 onDismiss = { actionTrack = null },
                 onPlayNext = { PlaybackManager.enqueue(track) },
                 onOpenComments = { commentsTrack = it },
-                onOpenArtist = { name -> detail = Route.Artist(name) },
+                // 아티스트 정보 from the player's ⋮ used to sit behind the player, which
+                // never closed: the page was built and hidden. The sheet is the player's
+                // own, so the player folds away with it (v2.1.0).
+                onOpenArtist = { name ->
+                    playerOpen = false
+                    queueOnOpen = false
+                    detail = Route.Artist(name)
+                },
                 onOpenVideo = { t ->
                     val playable = !t.isLocal && QueuePlan.isPlayable(t)
                     if (playable) {
@@ -1694,11 +1727,56 @@ object TopBlur {
 }
 
 /**
- * Draws the blurred header band. The list content is the haze source, so text that slides
- * under the status bar melts into a soft tint instead of running into the clock.
+ * The small title the sticky header carries, for the page that is on top.
+ *
+ * Every page keeps its big title in its own list; once that scrolls away the same name
+ * stays at the top left, small, over the soft blur band. A detail page says its own name -
+ * an artist's, the playlist's, a category of the settings - and a tab says its label, with
+ * the home keeping the reference's `Home`.
+ *
+ * Pure, so the tests can read the names without a screen.
+ */
+internal object StickyTitle {
+
+    fun of(tabLabel: String, detail: Route?, playlistName: (String) -> String? = { null }): String =
+        when (val route = detail) {
+            null -> tabLabel
+            is Route.Settings -> "설정"
+            is Route.Stats -> "통계"
+            is Route.Moment -> "Moment"
+            is Route.Artist -> route.name.ifBlank { "아티스트" }
+            is Route.Artists -> "아티스트"
+            is Route.Top100 -> "TOP 100 차트"
+            is Route.Playlists -> "재생목록"
+            is Route.SavedList -> if (route.kind == "liked") "좋아요" else "최근 재생"
+            is Route.LocalPlaylist -> playlistName(route.id)?.ifBlank { null } ?: "재생목록"
+            is Route.YtPlaylist -> route.title.ifBlank { "재생목록" }
+            is Route.MusicBrowse -> route.title.ifBlank { "재생목록" }
+            is Route.ArtistSongs -> route.name.ifBlank { "모든 노래" }
+            is Route.YtChannel -> route.name.ifBlank { "채널" }
+            is Route.BrowseList -> if (route.which == "quick") "빠르게 선택" else "큐레이션 플레이리스트"
+            is Route.Subscriptions -> "구독"
+            is Route.YoutubeLogin -> "유튜브 로그인"
+            else -> tabLabel
+        }
+}
+
+/**
+ * Draws the blurred header band and the page's small title on it.
+ *
+ * The list content is the haze source, so text that slides under the status bar melts into
+ * a soft tint instead of running into the clock. The title rises and clears with the same
+ * scroll it belongs to, and a detail page keeps its way back in the band too, so a page
+ * read to the bottom is still one tap from where it came from (v2.1.0).
  */
 @Composable
-private fun TopBlurOverlay(hazeState: HazeState, strength: Float) {
+private fun TopBlurOverlay(
+    hazeState: HazeState,
+    strength: Float,
+    title: String,
+    onBack: (() -> Unit)? = null,
+    scrim: Color = Velo.Bg
+) {
     if (strength <= 0.01f) return
     Box(
         Modifier
@@ -1708,8 +1786,8 @@ private fun TopBlurOverlay(hazeState: HazeState, strength: Float) {
                 state = hazeState,
                 shape = androidx.compose.ui.graphics.RectangleShape,
                 style = HazeStyle(
-                    backgroundColor = Velo.Bg,
-                    tints = listOf(HazeTint(Velo.Bg.copy(alpha = 0.72f))),
+                    backgroundColor = scrim,
+                    tints = listOf(HazeTint(scrim.copy(alpha = 0.58f))),
                     blurRadius = 26.dp,
                     noiseFactor = 0.03f
                 )
@@ -1717,13 +1795,54 @@ private fun TopBlurOverlay(hazeState: HazeState, strength: Float) {
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Velo.Bg.copy(alpha = 0.55f * strength),
-                        Velo.Bg.copy(alpha = 0.18f * strength),
+                        scrim.copy(alpha = 0.50f * strength),
+                        scrim.copy(alpha = 0.14f * strength),
                         Color.Transparent
                     )
                 )
             )
-    )
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(52.dp)
+                .padding(
+                    start = if (onBack != null) 6.dp else ScreenPad,
+                    end = ScreenPad
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onBack != null) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(VeloIcons.Back, "뒤로", tint = Velo.Text, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = if (onBack != null) 16.sp else 17.sp,
+                    letterSpacing = (-0.2).sp
+                ),
+                color = Velo.Text,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationY = (1f - strength) * 4.dp.toPx()
+                        alpha = strength
+                    }
+            )
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -53,6 +53,12 @@ sealed interface Route {
     /** An artist, opened from the player, a song row or a search result. */
     data class Artist(val name: String) : Route
 
+    /**
+     * Every song the artist page holds, on the playlist design page: the artist's name as
+     * the title, the whole discography as the list (v2.1.0).
+     */
+    data class ArtistSongs(val name: String) : Route
+
     /** Everything behind a library shelf's "모두 보기": liked songs, or the play history. */
     data class SavedList(val kind: String, val media: String) : Route
 }

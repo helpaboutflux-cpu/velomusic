@@ -67,8 +67,11 @@ fun PlaylistsScreen(
         val pad = MagazineSpec.pad(maxWidth.value)
         val columns = MagazineSpec.playlistColumns(maxWidth.value)
 
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        TrackTopBlur(listState)
         LazyColumn(
-            Modifier.fillMaxSize(),
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = NavStackInset)
         ) {
             item {

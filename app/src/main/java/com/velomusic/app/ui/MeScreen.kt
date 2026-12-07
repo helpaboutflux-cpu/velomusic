@@ -84,90 +84,83 @@ fun MeScreen(
     }
     var connectOpen by remember { mutableStateOf(false) }
 
-    // Three blocks, in this order, and nothing else: the account, the Moment banner, the
-    // number of listens. Every other row lives in 설정, which is pinned at the bottom with
-    // Velo Connect above it - the two doors the listener asked to keep within reach.
-    //
-    // The page is a column, not a list under a floating foot: the scroll area takes what is
-    // left above the two pinned keys, so the Moment banner and the statistics are never
-    // covered by them - the 168dp the list used to leave under itself was shorter than the
-    // foot it had to clear, and the banner was cut in half (v2.0.2).
-    Column(Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 12.dp)
-        ) {
-            // The title carries no gear of its own any more: the black 설정 button at the
-            // foot is the one door to the settings, and a second one in the corner was the
-            // same door drawn twice (v2.0.2).
-            item { MagazineTitle(title = "나") }
+    // One scroll, like every other tab: the account, the Moment banner, the numbers, then
+    // Velo Connect and settings, all the way to the bottom of the page. The two keys used
+    // to be pinned above the tab bar, so the page ended where they began and the list under
+    // them was cut short (the v2.0.2 screenshot). Nothing is fixed any more: the room the
+    // mini player and the tab bar need is the list's own bottom padding, the same as on
+    // 홈 and 보관함 (v2.1.0).
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    TrackTopBlur(listState)
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = MagazineListInset)
+    ) {
+        // The title carries no gear of its own any more: the black 설정 button at the
+        // foot is the one door to the settings, and a second one in the corner was the
+        // same door drawn twice (v2.0.2).
+        item { MagazineTitle(title = "나") }
 
-            // ① LK 계정
-            item {
-                Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                    SettingGroup(title = "LK 계정", hint = "기록·재생목록·좋아요·취향을 기기와 계정에 함께 저장합니다") {
-                        LkAccountCard(
-                            signedIn = lk != null,
-                            email = lk?.email.orEmpty(),
-                            name = lk?.name.orEmpty(),
-                            syncing = sync.syncing,
-                            lastAt = sync.lastAt,
-                            error = sync.error,
-                            message = sync.message,
-                            remoteEvents = sync.remoteEvents
-                        )
-                    }
-                }
-            }
-
-            // ② Moment 배너
-            item {
-                Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                    RecapMagazineCard(
-                        plays = stats.plays,
-                        artists = stats.topArtists.size,
-                        hours = String.format(Locale.KOREA, "%.1f", stats.totalMs / 3_600_000.0),
-                        period = month.label + " · 올해의 기록",
-                        artwork = library.favorites.firstOrNull()?.thumbnail
-                            ?: library.recent.firstOrNull()?.thumbnail,
-                        onOpen = onOpenRecap
+        // ① LK 계정
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
+                SettingGroup(title = "LK 계정", hint = "기록·재생목록·좋아요·취향을 기기와 계정에 함께 저장합니다") {
+                    LkAccountCard(
+                        signedIn = lk != null,
+                        email = lk?.email.orEmpty(),
+                        name = lk?.name.orEmpty(),
+                        syncing = sync.syncing,
+                        lastAt = sync.lastAt,
+                        error = sync.error,
+                        message = sync.message,
+                        remoteEvents = sync.remoteEvents
                     )
-                }
-            }
-
-            // ③ 청취 통계
-            item {
-                Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                    SettingGroup(title = "청취 통계", hint = "이 기기에서 실제로 들은 기록") {
-                        StatsSummary(stats.totalMs, stats.plays, stats.trackCount, stats.currentStreak)
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            MePill("상세 통계", filled = true) { onOpenStats() }
-                            MePill("Moment 보기", filled = false) { onOpenRecap() }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            "${month.label} 기록 · 처음 들은 곡 " +
-                                (month.firstListen?.title ?: "아직 없음") +
-                                " · 좋아요 ${month.liked.size}곡 · 새 재생목록 ${month.newPlaylists.size}개",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Velo.Muted2,
-                            maxLines = 3
-                        )
-                    }
                 }
             }
         }
 
-        // The foot of the page, in the column rather than over it: Velo Connect and 설정
-        // keep the place the listener asked for, and the list ends above them.
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(Velo.Bg)
-                .padding(horizontal = ScreenPad)
-                .padding(top = 4.dp, bottom = NavStackInset)
-        ) {
+        // ② Moment 배너
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
+                RecapMagazineCard(
+                    plays = stats.plays,
+                    artists = stats.topArtists.size,
+                    hours = String.format(Locale.KOREA, "%.1f", stats.totalMs / 3_600_000.0),
+                    period = month.label + " · 올해의 기록",
+                    artwork = library.favorites.firstOrNull()?.thumbnail
+                        ?: library.recent.firstOrNull()?.thumbnail,
+                    onOpen = onOpenRecap
+                )
+            }
+        }
+
+        // ③ 청취 통계
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
+                SettingGroup(title = "청취 통계", hint = "이 기기에서 실제로 들은 기록") {
+                    StatsSummary(stats.totalMs, stats.plays, stats.trackCount, stats.currentStreak)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        MePill("상세 통계", filled = true) { onOpenStats() }
+                        MePill("Moment 보기", filled = false) { onOpenRecap() }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "${month.label} 기록 · 처음 들은 곡 " +
+                            (month.firstListen?.title ?: "아직 없음") +
+                            " · 좋아요 ${month.liked.size}곡 · 새 재생목록 ${month.newPlaylists.size}개",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Velo.Muted2,
+                        maxLines = 3
+                    )
+                }
+            }
+        }
+
+        // ④ Velo Connect: another device of the account, and the sheet that explains it.
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -211,7 +204,12 @@ fun MeScreen(
                     }
                     Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(18.dp))
                 }
-                Spacer(Modifier.height(10.dp))
+            }
+        }
+
+        // ⑤ 설정: the last row of the page, one tap and no gear in any corner of the app.
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad).padding(top = 4.dp, bottom = 10.dp)) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -232,6 +230,7 @@ fun MeScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
         }
     }
 

@@ -163,6 +163,21 @@ fun TrackTopBlur(listState: LazyListState) {
     }
 }
 
+/** The same reading for a page built on a grid (the home's 두 전체 보기 pages). */
+@Composable
+fun TrackTopBlur(gridState: androidx.compose.foundation.lazy.grid.LazyGridState) {
+    val fraction by remember(gridState) {
+        derivedStateOf {
+            if (gridState.firstVisibleItemIndex > 0) 1f
+            else (gridState.firstVisibleItemScrollOffset / 140f).coerceIn(0f, 1f)
+        }
+    }
+    SideEffect { TopBlur.value = fraction }
+    DisposableEffect(gridState) {
+        onDispose { TopBlur.value = 0f }
+    }
+}
+
 /**
  * How tall the status bar is.
  *

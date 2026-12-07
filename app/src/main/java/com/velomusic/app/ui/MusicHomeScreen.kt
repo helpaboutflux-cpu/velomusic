@@ -32,6 +32,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
@@ -165,15 +174,36 @@ fun MusicHomeScreen(
             ?: library.playlists.filter { com.velomusic.app.data.DailyMix.isMix(it.id) }
                 .maxByOrNull { it.createdAt }
     }
-    val mixCard = dailyMix?.let { mix ->
-        BrowseCard(
-            id = "mix:" + mix.id,
-            title = mix.name,
-            subtitle = "내 취향 · 최근 들은 곡 · 새로운 곡 ${mix.tracks.size}곡",
-            thumbnail = mix.tracks.firstOrNull()?.thumbnail ?: mix.tracks.getOrNull(1)?.thumbnail,
-            pageType = "MIX"
+    // The banner is the listener's own now: the day's mix, their playlists, this month's
+    // numbers and the curated cards, in whatever the settings keep switched on (v2.1.0).
+    val bannerIds by settings.homeBannerIds.collectAsStateWithLifecycle()
+    val month = remember(library.playEvents) { com.velomusic.app.data.Monthly.of(library) }
+    val bannerStats = remember(month, library) {
+        HeroStats(
+            monthLabel = month.label,
+            plays = month.plays,
+            hours = String.format(java.util.Locale.KOREA, "%.1f", month.totalMs / 3_600_000.0),
+            artists = month.topTracks.map { it.name }.distinct().size,
+            cover = month.topTracks.firstOrNull()?.let { top ->
+                library.recent.firstOrNull { it.title == top.name }?.thumbnail
+                    ?: library.favorites.firstOrNull()?.thumbnail
+            } ?: library.favorites.firstOrNull()?.thumbnail
         )
     }
+    val heroDeck = remember(bannerIds, dailyMix, library.playlists, curatedCards, bannerStats) {
+        heroSlides(
+            ids = bannerIds,
+            mix = dailyMix,
+            playlists = library.playlists,
+            curated = curatedCards,
+            stats = bannerStats
+        )
+    }
+    val heroPager = androidx.compose.foundation.pager.rememberPagerState(
+        pageCount = { heroDeck.size.coerceAtLeast(1) }
+    )
+    val heroNow = heroDeck.getOrNull(heroPager.currentPage.coerceIn(0, (heroDeck.size - 1).coerceAtLeast(0)))
+    val heroPalette = rememberArtworkPalette(heroNow?.thumbnail)
     val currentId = player.current?.id
     // The account's other devices, read once per home frame: the card at the top only
     // exists while another device is really playing.
@@ -223,15 +253,11 @@ fun MusicHomeScreen(
             }
 
             item {
+                // The gear that used to sit here is gone: the 홈 배치 수정 key lives at
+                // the foot of the page now, where the home ends and the listener is done
+                // looking at it (v2.1.0).
                 MagazineTitle(title = "Home", leading = { BrandMark() }) {
                     HeaderCircleButton(VeloIcons.Search, "검색", onSearch)
-                    Spacer(Modifier.width(9.dp))
-                    HeaderCircleButton(
-                        VeloIcons.Settings,
-                        "홈 편집",
-                        { editing = true },
-                        iconSize = 18.dp
-                    )
                 }
             }
 
@@ -241,15 +267,53 @@ fun MusicHomeScreen(
             order.forEach { spec ->
                 when (spec.id) {
                     "hero" -> {
-                        val hero = (listOfNotNull(mixCard) + curatedCards).distinctBy { it.id }.take(6)
-                        if (hero.isNotEmpty()) {
+                        if (heroDeck.isNotEmpty()) {
                             item {
-                                HeroCarousel(
-                                    cards = hero,
-                                    width = width,
-                                    pad = pad,
-                                    onOpen = onOpenCard
-                                )
+                                Box(Modifier.fillMaxWidth()) {
+                                    // The banner's own colour, long and soft, behind the
+                                    // cards: it takes the current card's picture and moves
+                                    // gently while a song plays (v2.1.0).
+                                    HeroGlow(
+                                        palette = heroPalette,
+                                        playing = player.playing,
+                                        height = if (width >= 600f) 430.dp else 360.dp
+                                    )
+                                    HeroCarousel(
+                                        slides = heroDeck,
+                                        pager = heroPager,
+                                        width = width,
+                                        pad = pad,
+                                        onOpen = { slide ->
+                                            onOpenCard(
+                                                BrowseCard(
+                                                    id = slide.id,
+                                                    title = slide.title,
+                                                    subtitle = slide.note.orEmpty(),
+                                                    thumbnail = slide.thumbnail,
+                                                    pageType = if (slide.opensStats) "STATS" else "HERO"
+                                                )
+                                            )
+                                        },
+                                        // 지금 듣기 starts the queue itself: the page is one
+                                        // tap further, on the card, not in the way of the
+                                        // song (v2.1.0).
+                                        onPlayNow = { slide ->
+                                            if (slide.playable) {
+                                                onPlayList(slide.tracks, 0, slide.title)
+                                            } else {
+                                                onOpenCard(
+                                                    BrowseCard(
+                                                        id = slide.id,
+                                                        title = slide.title,
+                                                        subtitle = slide.note.orEmpty(),
+                                                        thumbnail = slide.thumbnail,
+                                                        pageType = if (slide.opensStats) "STATS" else "HERO"
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -472,6 +536,40 @@ fun MusicHomeScreen(
             if (homeState is UiState.Failed) {
                 item { ErrorBox((homeState as UiState.Failed).message, onRetry = { vm.loadHome(true) }) }
             }
+
+            // The foot of the home: the one key that changes the page's own order and
+            // which rows it shows (v2.1.0).
+            item {
+                Box(Modifier.fillMaxWidth().padding(horizontal = pad.dp, vertical = 18.dp)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(Velo.Surface)
+                            .border(0.8.dp, Velo.Line, CircleShape)
+                            .clickable { editing = true }
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            VeloIcons.Menu,
+                            contentDescription = null,
+                            tint = Velo.Muted,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Text(
+                            "홈 배치 수정",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 14.sp,
+                            color = Velo.Text,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -494,34 +592,35 @@ fun MusicHomeScreen(
 
 @Composable
 private fun HeroCarousel(
-    cards: List<BrowseCard>,
+    slides: List<HeroSlide>,
+    pager: androidx.compose.foundation.pager.PagerState,
     width: Float,
     pad: Float,
-    onOpen: (BrowseCard) -> Unit
+    onOpen: (HeroSlide) -> Unit,
+    onPlayNow: (HeroSlide) -> Unit
 ) {
-    if (cards.isEmpty()) return
-    val pager = rememberPagerState(pageCount = { cards.size })
+    if (slides.isEmpty()) return
     val cardHeight = if (width >= 600f) 300.dp else 236.dp
     Column {
-        HorizontalPager(
+        androidx.compose.foundation.pager.HorizontalPager(
             state = pager,
             contentPadding = PaddingValues(horizontal = pad.dp),
             pageSpacing = 12.dp
         ) { index ->
-            val card = cards[index]
+            val slide = slides.getOrNull(index) ?: return@HorizontalPager
             // The two pieces of chrome on the card - the badge and 지금 듣기 - are glass:
             // the card's own picture, blurred under a thin white rim, instead of a flat
             // white pill that hid the photograph behind it (v2.0.1).
-            val chrome = remember(card.id) { HazeState() }
+            val chrome = remember(slide.id) { HazeState() }
             Box(
                 Modifier
                     .fillMaxWidth()
                     .height(cardHeight)
                     .clip(RoundedCornerShape(MagazineSpec.CARD_RADIUS_DP.dp))
-                    .clickable { onOpen(card) }
+                    .clickable { onOpen(slide) }
             ) {
                 ArtImage(
-                    card.thumbnail,
+                    slide.thumbnail,
                     Modifier.fillMaxSize().haze(chrome),
                     corner = MagazineSpec.CARD_RADIUS_DP.dp,
                     iconSize = 44.dp
@@ -533,13 +632,13 @@ private fun HeroCarousel(
                             androidx.compose.ui.graphics.Brush.verticalGradient(
                                 0f to Color.Black.copy(alpha = 0.42f),
                                 0.45f to Color.Black.copy(alpha = 0.06f),
-                                1f to Color.Black.copy(alpha = 0.60f)
+                                1f to Color.Black.copy(alpha = 0.62f)
                             )
                         )
                 )
                 Column(Modifier.align(Alignment.TopStart).padding(18.dp)) {
                     Text(
-                        "오늘의 나만의 믹스",
+                        slide.badge,
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                         modifier = Modifier
@@ -561,13 +660,23 @@ private fun HeroCarousel(
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        card.title,
+                        slide.title,
                         style = MaterialTheme.typography.headlineMedium.copy(fontSize = 27.sp, lineHeight = 32.sp),
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    slide.note?.let { note ->
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            note,
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                            color = Color.White.copy(alpha = 0.82f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Row(
                     Modifier
@@ -584,11 +693,19 @@ private fun HeroCarousel(
                                 noiseFactor = 0.015f
                             )
                         )
-                        .clickable { onOpen(card) }
+                        .clickable { onPlayNow(slide) }
                         .padding(horizontal = 17.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("지금 듣기", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                    Text(
+                        when {
+                            slide.opensStats -> "통계 보기"
+                            slide.playable -> "지금 듣기"
+                            else -> "열어 보기"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White
+                    )
                     Spacer(Modifier.width(6.dp))
                     Icon(VeloIcons.Play, null, tint = Color.White, modifier = Modifier.size(14.dp))
                 }
@@ -599,7 +716,7 @@ private fun HeroCarousel(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center
         ) {
-            cards.indices.forEach { index ->
+            slides.indices.forEach { index ->
                 val active = index == pager.currentPage
                 Box(
                     Modifier
@@ -611,6 +728,68 @@ private fun HeroCarousel(
             }
         }
     }
+}
+
+/**
+ * The banner's colour under and above it: the current card's own picture, taken as a
+ * palette, spread over a tall soft field.
+ *
+ * Sliding to another card changes the colour over 720ms ([rememberArtworkPalette] does the
+ * cross-fade), and while a song is playing the field drifts and breathes a little, so the
+ * top of the home is never a still band of paint. A paused song slows it almost to rest.
+ */
+@Composable
+private fun HeroGlow(
+    palette: ArtworkPalette,
+    playing: Boolean,
+    height: androidx.compose.ui.unit.Dp
+) {
+    val motion = androidx.compose.animation.core.rememberInfiniteTransition(label = "heroGlow")
+    val drift by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = if (playing) 16_000 else 40_000,
+                easing = androidx.compose.animation.core.LinearEasing
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+        ),
+        label = "heroDrift"
+    )
+    val breathe by motion.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.04f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = if (playing) 6_500 else 14_000,
+                easing = androidx.compose.animation.core.FastOutSlowInEasing
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "heroBreathe"
+    )
+    val strength = if (Velo.isDark) 0.62f else 0.44f
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(height)
+            .graphicsLayer {
+                val wave = kotlin.math.sin(drift * 2f * Math.PI.toFloat())
+                translationX = wave * size.width.toFloat() * 0.05f
+                scaleX = breathe
+                scaleY = breathe * 1.04f
+            }
+            .blur(76.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
+            .background(
+                Brush.verticalGradient(
+                    0f to palette.accent.copy(alpha = strength),
+                    0.34f to palette.accent.copy(alpha = strength * 0.55f),
+                    0.66f to palette.mid.copy(alpha = strength * 0.30f),
+                    1f to Color.Transparent
+                )
+            )
+    )
 }
 
 /**
