@@ -422,7 +422,8 @@ fun MusicHomeScreen(
                                                     onClick = {
                                                         onPlay(mostPlayed, mostPlayed.indexOf(track).coerceAtLeast(0), "자주 듣는 곡")
                                                     },
-                                                    size = 30.dp
+                                                    size = 30.dp,
+                                                    art = track.thumbnail
                                                 )
                                             }
                                         }
@@ -1087,7 +1088,7 @@ private fun RecommendCard(
             // one more moving part at the exact moment a tap plays a song, and the flat key
             // reads just as well on any cover.
             Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
-                ArtPlayButton(onClick = onClick, size = 32.dp)
+                ArtPlayButton(onClick = onClick, size = 32.dp, art = track.thumbnail)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -1385,7 +1386,7 @@ private fun RecentCover(
                     .align(Alignment.BottomEnd)
                     .padding(8.dp)
             ) {
-                ArtPlayButton(onClick = onClick, size = 32.dp)
+                ArtPlayButton(onClick = onClick, size = 32.dp, art = track.thumbnail)
             }
         }
         Spacer(Modifier.height(9.dp))
@@ -1464,7 +1465,8 @@ private fun LazyListScope.magazineSection(
                             Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
                                 ArtPlayButton(
                                     onClick = { onPlay(queue, queue.indexOf(track).coerceAtLeast(0), label) },
-                                    size = 32.dp
+                                    size = 32.dp,
+                                    art = track.thumbnail
                                 )
                             }
                         }
@@ -1505,7 +1507,7 @@ private fun MagazineAlbumCard(card: BrowseCard, width: androidx.compose.ui.unit.
         Box {
             ArtImage(card.thumbnail, Modifier.size(width), corner = 18.dp)
             Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
-                ArtPlayButton(onClick = onClick, size = 32.dp)
+                ArtPlayButton(onClick = onClick, size = 32.dp, art = card.thumbnail)
             }
         }
         Spacer(Modifier.height(9.dp))

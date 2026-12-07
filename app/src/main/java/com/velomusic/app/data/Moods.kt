@@ -70,3 +70,34 @@ object Moods {
      */
     fun keep(mood: Mood, tracks: List<Track>): List<Track> = tracks.filter { mood == of(it) }
 }
+
+/**
+ * The moods the search home offers, each with its own page (v2.2.0).
+ *
+ * A card used to be a shortcut that typed its own words into the search field and dropped
+ * the listener into the result list. Now the card opens a page built for the mood: the
+ * section's music and the playlists that fit it together, with the mood's own cover.
+ * The keys are stable, so a route can carry one across a restart.
+ */
+object MoodPages {
+
+    data class Page(
+        val key: String,
+        val label: String,
+        /** What the catalogue is asked for, and what the page is built on. */
+        val query: String,
+        /** One line on the card, saying what the mood sounds like. */
+        val blurb: String
+    )
+
+    val all: List<Page> = listOf(
+        Page("new", "새로운 음악", "새로운 음악", "이번 주 새로 나온 곡"),
+        Page("daily", "오늘의 믹스", "오늘의 음악", "지금 기분에 맞춘 오늘의 곡"),
+        Page("kpop", "K-POP 인기", "K-POP 인기", "요즘 가장 많이 듣는 K-POP"),
+        Page("feel", "감성 집중", "감성 음악", "조용히 마음을 적시는 곡"),
+        Page("focus", "포커스 모드", "집중 음악", "일과 공부를 받쳐 주는 소리"),
+        Page("tone", "색채의 온도", "조용한 감정 음악", "낮은 목소리와 느린 선율")
+    )
+
+    fun of(key: String?): Page? = all.firstOrNull { it.key == key }
+}

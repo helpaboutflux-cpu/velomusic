@@ -29,12 +29,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +48,7 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
+import coil.compose.AsyncImage
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.velomusic.app.data.BrowseCard
@@ -330,47 +333,79 @@ fun CuratedCard(
                 )
             }
         }
-        Text(
-            "VELOMUSIC",
-            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-            fontSize = 9.sp,
-            color = Color.White.copy(alpha = 0.78f),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 16.dp, bottom = 16.dp)
-        )
-        Box(
+        // The card's mark: the black-and-white VeloMusic logo, not a word typed in a
+        // label style. The bars keep the icon's own shape and sit beside the wordmark.
+        Row(
             Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 14.dp)
-                .size(46.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.94f))
-                .clickable(onClick = onPlay),
-            contentAlignment = Alignment.Center
+                .align(Alignment.BottomStart)
+                .padding(start = 16.dp, bottom = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(VeloIcons.Play, "재생", tint = Color(0xFF101014), modifier = Modifier.size(19.dp))
+            VeloMonoMark(
+                Modifier.size(13.dp),
+                tint = Color.White.copy(alpha = 0.92f)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "VeloMusic",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.3.sp),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White.copy(alpha = 0.92f)
+            )
+        }
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 14.dp)) {
+            ArtPlayButton(onClick = onPlay, size = 46.dp, art = card.thumbnail)
         }
     }
 }
 
-/** The round white play key drawn over artwork cards. */
+/**
+ * The play key drawn over artwork cards, as quiet glass (v2.2.0).
+ *
+ * The cover itself is blurred inside the circle, under a thin white veil: no rim, no opaque
+ * disc, and no frame around the key. Every cover key in the app - 최근 재생, 자주 듣는 곡,
+ * 좋아하는 곡과 비슷한 추천, a mood card - draws this one, so they cannot drift apart again.
+ * [art] is the cover the key sits on; without it the key is the flat veil it was.
+ */
 @Composable
 fun ArtPlayButton(
     onClick: () -> Unit,
-    size: Dp = 40.dp
+    size: Dp = 40.dp,
+    art: String? = null
 ) {
-    // The same quiet glass as the banner's own keys: a thin white veil over the cover,
-    // no rim and no opaque disc. The 0.95 white circle read as a button pasted on the
-    // artwork; on a light cover it was also the brightest thing on the page (v2.0.2).
     Box(
         Modifier
             .size(size)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.20f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
+        if (!art.isNullOrBlank()) {
+            AsyncImage(
+                model = art,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (android.os.Build.VERSION.SDK_INT >= 31) {
+                            Modifier.blur(12.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
+                        } else Modifier
+                    )
+            )
+            // A dark breath first, so a white key still reads on a pale cover.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.10f))
+            )
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.White.copy(alpha = if (art.isNullOrBlank()) 0.20f else 0.18f))
+        )
         Icon(VeloIcons.Play, "재생", tint = Color.White, modifier = Modifier.size(size * 0.42f))
     }
 }

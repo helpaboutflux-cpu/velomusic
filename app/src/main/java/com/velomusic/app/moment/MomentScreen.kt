@@ -1,7 +1,9 @@
 package com.velomusic.app.moment
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import androidx.core.content.FileProvider
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -47,6 +49,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -408,8 +411,12 @@ fun MomentScreen(vm: MainViewModel, onBack: () -> Unit) {
                         message = result.message
                     }
                 },
-                onShareText = {
-                    shareText(context, year)
+                onShare = {
+                    scope.launch {
+                        message = "공유할 이미지를 만드는 중…"
+                        val ok = shareMomentImage(context, posterLayer, year)
+                        message = if (ok) "공유 창을 열었습니다" else "공유할 이미지를 만들지 못했습니다"
+                    }
                 }
             )
         }
@@ -477,7 +484,7 @@ private fun MomentKeepSheet(
     onPoster: () -> Unit,
     onReceipt: () -> Unit,
     onVideo: () -> Unit,
-    onShareText: () -> Unit
+    onShare: () -> Unit
 ) {
     Box(
         Modifier
@@ -521,7 +528,7 @@ private fun MomentKeepSheet(
             KeepRow(VeloIcons.Music, "포스터 저장", "1위 곡 · TOP 5 · 앨범 (PNG)") { if (!saving) onPoster() }
             KeepRow(VeloIcons.Chart, "감상 영수증 저장", "올 한 해 전체를 한 장에 (PNG)") { if (!saving) onReceipt() }
             KeepRow(VeloIcons.Video, "영상으로 저장", "16초 MP4 · 배경 음악 포함") { if (!saving) onVideo() }
-            KeepRow(VeloIcons.Share, "공유하기", "글과 음악 링크로 공유") { onShareText() }
+            KeepRow(VeloIcons.Share, "공유하기", "Moment 이미지 파일로 공유") { onShare() }
             Spacer(Modifier.height(10.dp))
             Text(
                 "닫기",
@@ -619,11 +626,11 @@ private fun Context.windowOf(): android.view.Window? {
     }
 }
 
-/** Opens the phone's share sheet with the year's words and a link to its top song. */
-private fun shareText(context: Context, year: YearMoment) {
+/** The year's words, the sentence that rides along with the shared picture. */
+private fun momentShareBody(year: YearMoment): String {
     val top = year.topSongs.firstOrNull()
     val link = top?.id?.takeIf { it.isNotBlank() }?.let { "https://music.youtube.com/watch?v=$it" }
-    val body = buildString {
+    return buildString {
         append("${year.year}년, 나는 ")
         append(YearMomentBuilder.number(year.minutes)).append("분을 들었어요")
         top?.let { append("\n1위는 ").append(it.title).append(" · ").append(it.artist) }
@@ -631,15 +638,42 @@ private fun shareText(context: Context, year: YearMoment) {
         if (link != null) append('\n').append(link)
         append("\n\nVeloMusic Moment 26")
     }
-    runCatching {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "VeloMusic Moment 26")
-            putExtra(Intent.EXTRA_TEXT, body)
-        }
-        context.startActivity(Intent.createChooser(send, "공유하기"))
-    }
 }
+
+/**
+ * `공유하기` now shares the picture itself (v2.2.0): the Moment poster is painted into a PNG
+ * in the app's own cache, handed to the phone through the existing FileProvider, and sent as
+ * an image attachment with the year's sentence beside it. A text-only share read as a link
+ * to nothing; the image is the Moment.
+ */
+private suspend fun shareMomentImage(
+    context: Context,
+    layer: androidx.compose.ui.graphics.layer.GraphicsLayer,
+    year: YearMoment
+): Boolean = runCatching {
+    val bitmap = layer.toImageBitmap().asAndroidBitmap()
+    val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
+        val target = java.io.File(dir, "VeloMusic-Moment26-${System.currentTimeMillis()}.png")
+        target.outputStream().use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
+        target
+    }
+    val uri = FileProvider.getUriForFile(context, context.packageName + ".updates", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, "VeloMusic Moment 26")
+        putExtra(Intent.EXTRA_TEXT, momentShareBody(year))
+        clipData = ClipData.newRawUri("Moment", uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(
+        Intent.createChooser(send, "공유하기").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    )
+    true
+}.getOrDefault(false)
 
 /**
  * The story's own sound: each page plays its song from the year, and the queue that was

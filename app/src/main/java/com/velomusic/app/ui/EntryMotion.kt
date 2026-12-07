@@ -166,6 +166,31 @@ fun VeloMark(modifier: Modifier = Modifier, corner: Float = 0.30f) {
 }
 
 /**
+ * The mark in one colour: the icon's three bars without the paper plate.
+ *
+ * The curated cards carry it beside the wordmark in place of the typed "VELOMUSIC" label
+ * (v2.2.0). It is the same geometry as the launcher's bars, so the small mark is the real
+ * logo rather than a redrawn guess.
+ */
+@Composable
+fun VeloMonoMark(modifier: Modifier = Modifier, tint: Color = Color.White) {
+    Canvas(modifier) {
+        val side = size.minDimension
+        val ox = (size.width - side) / 2f
+        val oy = (size.height - side) / 2f
+        VeloLogo.BARS.forEach { bar ->
+            val barWidth = bar.width * side
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(ox + bar.left * side, oy + bar.top * side),
+                size = Size(barWidth, bar.height * side),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
+        }
+    }
+}
+
+/**
  * What sits over the unfolding page: the curtain, clearing, and the mark in flight.
  *
  * The mark is one node whose rectangle is interpolated between the middle of the screen and

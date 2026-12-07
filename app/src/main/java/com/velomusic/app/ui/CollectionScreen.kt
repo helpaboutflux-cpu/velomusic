@@ -79,6 +79,8 @@ import com.velomusic.app.UiState
 import com.velomusic.app.data.Collection
 import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.Playlist
+import com.velomusic.app.data.PlaylistBackdrop
+import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.Track
 import com.velomusic.app.net.InnerTube
 import com.velomusic.app.net.YouTubeAuth
@@ -110,12 +112,16 @@ fun CollectionScreen(
     onPlay: (List<Track>, Int) -> Unit,
     onTrackMore: (Track) -> Unit,
     /** Opens another playlist of this app: a kept mix opens the playlist it became. */
-    onOpenPlaylist: (String) -> Unit = {}
+    onOpenPlaylist: (String) -> Unit = {},
+    /** A shelf of videos plays on the video screen; by default a list plays as music. */
+    onPlayVideo: ((List<Track>, Int) -> Unit)? = null
 ) {
     val library by vm.library.state.collectAsStateWithLifecycle()
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val settings = remember { SettingsStore.get(context) }
+    val backdrop by settings.playlistBackdrop.collectAsStateWithLifecycle()
 
     var reload by remember { mutableStateOf(0) }
 
@@ -174,6 +180,9 @@ fun CollectionScreen(
                     // headed by the artist. The artist page has already loaded it, so the
                     // first frame is usually the finished list; a page opened cold asks
                     // for the artist and waits for that answer instead of an empty list.
+                    // The library shelves are read from the library itself, not fetched:
+                    // this branch only answers "there is a page" (v2.2.0).
+                    is Route.SavedList -> Collection("", "", "", null, emptyList())
                     is Route.ArtistSongs -> {
                         var page = (vm.artist.value as? UiState.Ready)?.data
                             ?.takeIf { it.name == route.name }
@@ -212,6 +221,24 @@ fun CollectionScreen(
     }
 
     val local = (route as? Route.LocalPlaylist)?.let { r -> library.playlists.firstOrNull { it.id == r.id } }
+    val savedRoute = route as? Route.SavedList
+    val historyShelf = savedRoute?.kind == "history"
+    val videoShelf = savedRoute?.media == "video"
+    // The liked songs and the play history are live views of the library: a heart turned
+    // off, a history cleared or a song played updates the page immediately.
+    val savedTracks = when {
+        savedRoute == null -> null
+        else -> {
+            val source = if (historyShelf) library.recent else library.favorites
+            source.filter {
+                when (savedRoute.media) {
+                    "music" -> it.kind == com.velomusic.app.data.TrackKind.MUSIC
+                    "video" -> it.kind != com.velomusic.app.data.TrackKind.MUSIC
+                    else -> true
+                }
+            }
+        }
+    }
 
     // The songs that fit this playlist, kept by the view model for the page's lifetime.
     // The little spinner on the section's header is only shown while the first answer is
@@ -232,6 +259,7 @@ fun CollectionScreen(
         is Route.YtPlaylist -> route.title.ifBlank { "재생목록" }
         is Route.LocalPlaylist -> local?.name ?: "재생목록"
         is Route.ArtistSongs -> route.name
+        is Route.SavedList -> savedListTitle(route.kind, route.media)
         else -> ""
     }
     val fallbackSubtitle = (route as? Route.MusicBrowse)?.subtitle.orEmpty()
@@ -243,12 +271,15 @@ fun CollectionScreen(
 
     val collection = async?.getOrNull()
     val title = collection?.title?.ifEmpty { fallbackTitle } ?: fallbackTitle
-    val subtitle = collection?.subtitle?.ifEmpty { fallbackSubtitle } ?: fallbackSubtitle
-    val thumbnail = local?.cover ?: collection?.thumbnail ?: fallbackThumb
+    val subtitle = if (savedRoute != null) {
+        "${savedTracks?.size ?: 0}${if (videoShelf) "개" else "곡"}"
+    } else collection?.subtitle?.ifEmpty { fallbackSubtitle } ?: fallbackSubtitle
+    val thumbnail = local?.cover ?: savedTracks?.firstOrNull()?.thumbnail
+        ?: collection?.thumbnail ?: fallbackThumb
     // A playlist of this app is read from the library's own state, not from the snapshot
     // the page loaded with: deleting a song or adding a recommendation has to show on the
     // spot, without leaving the page and coming back (v2.0.1).
-    val allTracks = local?.tracks ?: collection?.tracks.orEmpty()
+    val allTracks = savedTracks ?: local?.tracks ?: collection?.tracks.orEmpty()
     val palette = rememberArtworkPalette(thumbnail)
     // The four covers of a playlist, and the colours inside them, for the page's own field.
     val heroThumbs = remember(local?.tracks, local?.cover) {
@@ -267,10 +298,14 @@ fun CollectionScreen(
     var selected by remember { mutableStateOf(setOf<String>()) }
     var moveOpen by remember { mutableStateOf(false) }
     var addedNotice by remember { mutableStateOf<String?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
     val tracks = if (query.isBlank()) allTracks else allTracks.filter {
         it.title.contains(query, true) || it.artist.contains(query, true)
     }
     val playingHere = player.playing && player.current != null && allTracks.any { it.id == player.current?.id }
+    // A shelf of videos starts on the video screen; every other page starts the queue of
+    // songs, exactly as before (v2.2.0).
+    val playHere: (List<Track>, Int) -> Unit = if (videoShelf) (onPlayVideo ?: onPlay) else onPlay
     val totalSec = allTracks.sumOf { it.durationSec }
     val ink = Velo.Text
     // A curated playlist (a YouTube one opened from the home) can be kept: its rows are
@@ -316,56 +351,74 @@ fun CollectionScreen(
                     .offset(y = -bleed)
                     .clipToBounds()
             ) {
-                if (local != null) {
-                    PlaylistCover(
-                        playlist = local,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = 1.35f
-                                scaleY = 1.35f
-                                translationY = -size.height * 0.06f
-                                alpha = if (Velo.isDark) 0.62f else 0.78f
-                            }
-                            .then(
-                                if (Build.VERSION.SDK_INT >= 31) {
-                                    Modifier.blur(70.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
-                                } else Modifier
-                            ),
-                        corner = 0.dp,
-                        iconSize = 40.dp
-                    )
-                } else {
-                    ArtImage(
-                        thumbnail,
+                if (backdrop == PlaylistBackdrop.MonoGradient) {
+                    // 단색 그라데이션: one colour of the artwork, no picture. The field is
+                    // a single-hue wash that ends in the page's own colour, so nothing of
+                    // the cover is recognisable below it (v2.2.0).
+                    val tint = if (Velo.isDark) 0.58f else 0.34f
+                    Box(
                         Modifier
                             .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = 1.3f
-                                scaleY = 1.3f
-                                alpha = if (Velo.isDark) 0.62f else 0.78f
-                            }
-                            .then(
-                                if (Build.VERSION.SDK_INT >= 31) {
-                                    Modifier.blur(70.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
-                                } else Modifier
-                            ),
-                        corner = 0.dp,
-                        iconSize = 40.dp
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to lerp(pageBg, palette.accent, tint),
+                                    0.55f to lerp(pageBg, palette.accent, tint * 0.44f),
+                                    1f to pageBg
+                                )
+                            )
+                    )
+                } else {
+                    if (local != null) {
+                        PlaylistCover(
+                            playlist = local,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = 1.35f
+                                    scaleY = 1.35f
+                                    translationY = -size.height * 0.06f
+                                    alpha = if (Velo.isDark) 0.62f else 0.78f
+                                }
+                                .then(
+                                    if (Build.VERSION.SDK_INT >= 31) {
+                                        Modifier.blur(70.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
+                                    } else Modifier
+                                ),
+                            corner = 0.dp,
+                            iconSize = 40.dp
+                        )
+                    } else {
+                        ArtImage(
+                            thumbnail,
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = 1.3f
+                                    scaleY = 1.3f
+                                    alpha = if (Velo.isDark) 0.62f else 0.78f
+                                }
+                                .then(
+                                    if (Build.VERSION.SDK_INT >= 31) {
+                                        Modifier.blur(70.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
+                                    } else Modifier
+                                ),
+                            corner = 0.dp,
+                            iconSize = 40.dp
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to pageBg.copy(alpha = 0.08f),
+                                    0.42f to pageBg.copy(alpha = 0.30f),
+                                    0.72f to pageBg.copy(alpha = 0.86f),
+                                    1f to pageBg
+                                )
+                            )
                     )
                 }
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to pageBg.copy(alpha = 0.08f),
-                                0.42f to pageBg.copy(alpha = 0.30f),
-                                0.72f to pageBg.copy(alpha = 0.86f),
-                                1f to pageBg
-                            )
-                        )
-                )
             }
         }
 
@@ -400,6 +453,25 @@ fun CollectionScreen(
                             Icon(VeloIcons.Back, "뒤로", tint = ink, modifier = Modifier.size(24.dp))
                         }
                         Spacer(Modifier.weight(1f))
+                        if (historyShelf && allTracks.isNotEmpty()) {
+                            // The one thing the history page can do that a playlist cannot:
+                            // empty itself, behind a second press.
+                            Text(
+                                if (confirmClear) "한 번 더 누르면 지워집니다" else "전체 비우기",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (confirmClear) Velo.Danger else ink.copy(alpha = 0.62f),
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        if (confirmClear) {
+                                            vm.library.clearHistory()
+                                            confirmClear = false
+                                        } else confirmClear = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
                         if (local != null && !selecting) {
                             Box(
                                 Modifier
@@ -548,7 +620,7 @@ fun CollectionScreen(
                                     .clickable {
                                         if (allTracks.isEmpty()) return@clickable
                                         if (playingHere) PlaybackManager.toggle()
-                                        else onPlay(allTracks, 0)
+                                        else playHere(allTracks, 0)
                                     }
                                     .padding(horizontal = 20.dp),
                                 horizontalArrangement = Arrangement.Center,
@@ -577,7 +649,7 @@ fun CollectionScreen(
                                     .background(Velo.Surface)
                                     .border(0.8.dp, Velo.Line, CircleShape)
                                     .clickable {
-                                        if (allTracks.isNotEmpty()) onPlay(allTracks.shuffled(), 0)
+                                        if (allTracks.isNotEmpty()) playHere(allTracks.shuffled(), 0)
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -699,7 +771,20 @@ fun CollectionScreen(
                     ErrorBox(result.exceptionOrNull()?.message ?: "불러오지 못했습니다", onRetry = { reload++ })
                 }
                 tracks.isEmpty() && allTracks.isEmpty() -> item {
-                    EmptyBox(VeloIcons.Music, "곡이 없습니다", "다른 콘텐츠를 선택해 보세요.")
+                    if (savedRoute != null) {
+                        EmptyBox(
+                            icon = if (historyShelf) VeloIcons.Clock else VeloIcons.HeartOutline,
+                            title = "아직 아무것도 없어요",
+                            body = when {
+                                historyShelf && videoShelf -> "동영상을 보면 여기에 쌓입니다."
+                                historyShelf -> "곡을 들으면 여기에 쌓입니다."
+                                videoShelf -> "동영상에서 하트를 누르면 여기에 모입니다."
+                                else -> "하트를 누른 곡이 여기에 모입니다."
+                            }
+                        )
+                    } else {
+                        EmptyBox(VeloIcons.Music, "곡이 없습니다", "다른 콘텐츠를 선택해 보세요.")
+                    }
                 }
                 tracks.isEmpty() -> item { ErrorBox("검색 결과가 없습니다") }
                 else -> {
@@ -724,7 +809,7 @@ fun CollectionScreen(
                                         } else if (isCurrent && !player.playing) {
                                             PlaybackManager.toggle()
                                         } else {
-                                            onPlay(allTracks, allTracks.indexOf(track).coerceAtLeast(0))
+                                            playHere(allTracks, allTracks.indexOf(track).coerceAtLeast(0))
                                         }
                                     },
                                     onLongClick = {

@@ -161,6 +161,20 @@ fun SettingsScreen(
         }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(
+                    title = "보관함 · 재생목록",
+                    hint = "페이지를 채우는 색과 보관함이 열리는 탭"
+                ) {
+                    PlaylistBackdropSection()
+                    Spacer(Modifier.height(16.dp))
+                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+                    Spacer(Modifier.height(14.dp))
+                    LibraryStartSection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "움직이는 재생 화면") {
                     CanvasMotionSection()
                     Spacer(Modifier.height(16.dp))

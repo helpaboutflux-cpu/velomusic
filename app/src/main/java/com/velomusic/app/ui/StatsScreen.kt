@@ -134,7 +134,7 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
             return@LazyColumn
         }
 
-        item { TotalCard(stats) }
+        item { TotalCard(stats, rollKey = stats) }
 
         if (genres.isNotEmpty()) {
             item { SectionHeader("많이 들은 장르") }
@@ -384,7 +384,15 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
 }
 
 @Composable
-private fun TotalCard(stats: ListeningStats) {
+private fun TotalCard(stats: ListeningStats, rollKey: Any? = null) {
+    // Every number on the card rolls up from zero, once per day chosen: the play count,
+    // the minutes, the artist count and the streaks all arrive together (v2.2.0).
+    val roll = rememberRollProgress(rollKey)
+    val shownMs = CountUp.at(stats.totalMs, roll)
+    val plays = CountUp.at(stats.plays.toLong(), roll)
+    val tracks = CountUp.at(stats.trackCount.toLong(), roll)
+    val artists = CountUp.at(stats.artistCount.toLong(), roll)
+    val days = CountUp.at(stats.distinctDays.toLong(), roll)
     Column(
         Modifier
             .fillMaxWidth()
@@ -396,30 +404,44 @@ private fun TotalCard(stats: ListeningStats) {
         Text("총 감상 시간", style = MaterialTheme.typography.labelLarge, color = Velo.Muted)
         Spacer(Modifier.height(4.dp))
         Text(
-            Listening.durationLabel(stats.totalMs),
+            Listening.durationLabel(shownMs),
             style = MaterialTheme.typography.displaySmall,
             color = Velo.Text,
             fontWeight = FontWeight.Bold
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "${stats.plays}회 재생 · ${stats.trackCount}곡 · ${stats.artistCount}명의 아티스트 · ${stats.distinctDays}일",
+            "${plays}회 재생 · ${tracks}곡 · ${artists}명의 아티스트 · ${days}일",
             style = MaterialTheme.typography.bodyMedium,
             color = Velo.Muted
         )
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            MiniStat("${stats.currentStreak}일", "연속 청취", Modifier.weight(1f))
-            MiniStat("${stats.longestStreak}일", "최장 연속", Modifier.weight(1f))
-            MiniStat("${(stats.completionRate * 100).toInt()}%", "완청 비율", Modifier.weight(1f))
+            RollingMiniStat(stats.currentStreak.toLong(), "일", "연속 청취", roll, Modifier.weight(1f))
+            RollingMiniStat(stats.longestStreak.toLong(), "일", "최장 연속", roll, Modifier.weight(1f))
+            RollingMiniStat(
+                (stats.completionRate * 100).toLong(), "%", "완청 비율", roll, Modifier.weight(1f)
+            )
         }
         Spacer(Modifier.height(7.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            MiniStat("${stats.completedCount}", "완청", Modifier.weight(1f))
-            MiniStat("${stats.skippedCount}", "스킵", Modifier.weight(1f))
-            MiniStat(Listening.durationLabel(stats.averageDailyMs), "하루 평균", Modifier.weight(1f))
+            RollingMiniStat(stats.completedCount.toLong(), "", "완청", roll, Modifier.weight(1f))
+            RollingMiniStat(stats.skippedCount.toLong(), "", "스킵", roll, Modifier.weight(1f))
+            MiniStat(Listening.durationLabel(CountUp.at(stats.averageDailyMs, roll)), "하루 평균", Modifier.weight(1f))
         }
     }
+}
+
+/** A MiniStat whose number rolls up with the card's clock. */
+@Composable
+private fun RollingMiniStat(
+    target: Long,
+    suffix: String,
+    label: String,
+    roll: Float,
+    modifier: Modifier = Modifier
+) {
+    MiniStat("${CountUp.at(target, roll)}$suffix", label, modifier)
 }
 
 @Composable
@@ -437,6 +459,7 @@ private fun MiniStat(value: String, label: String, modifier: Modifier = Modifier
 
 @Composable
 private fun MonthCard(month: MonthDigest) {
+    val roll = rememberRollProgress(month)
     Column(
         Modifier
             .fillMaxWidth()
@@ -447,7 +470,9 @@ private fun MonthCard(month: MonthDigest) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "${month.distinctTracks}곡 · ${month.plays}회 · ${Listening.durationLabel(month.totalMs)}",
+                "${CountUp.at(month.distinctTracks.toLong(), roll)}곡 · " +
+                    "${CountUp.at(month.plays.toLong(), roll)}회 · " +
+                    Listening.durationLabel(CountUp.at(month.totalMs, roll)),
                 style = MaterialTheme.typography.titleMedium,
                 color = Velo.Text,
                 modifier = Modifier.weight(1f)

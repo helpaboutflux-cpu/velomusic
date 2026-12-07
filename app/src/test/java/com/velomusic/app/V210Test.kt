@@ -168,7 +168,7 @@ class V210Test {
         assertEquals("통계", StickyTitle.of("Home", Route.Stats))
         assertEquals("TOP 100 차트", StickyTitle.of("Home", Route.Top100))
         assertEquals("좋아요", StickyTitle.of("Home", Route.SavedList("liked", "all")))
-        assertEquals("최근 재생", StickyTitle.of("Home", Route.SavedList("history", "all")))
+        assertEquals("최근 기록", StickyTitle.of("Home", Route.SavedList("history", "all")))
         assertEquals("빠르게 선택", StickyTitle.of("Home", Route.BrowseList("quick")))
     }
 

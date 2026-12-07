@@ -1,6 +1,7 @@
 package com.velomusic.app.player
 
 import android.content.Context
+import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.Track
 import com.velomusic.app.net.Lyrics
 import com.velomusic.app.net.LyricsRepository
@@ -46,6 +47,8 @@ object LyricsSync {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var started = false
+    /** The app context, for the per-song pin the library keeps. */
+    private var appContext: Context? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var loadJob: Job? = null
     private var prefetchJob: Job? = null
@@ -53,6 +56,7 @@ object LyricsSync {
     private var attempt = 0
 
     fun start(context: Context) {
+        appContext = context.applicationContext
         if (started) return
         started = true
         scope.launch {
@@ -86,9 +90,36 @@ object LyricsSync {
         )
     }
 
+    /**
+     * `출처 고정`: pins the provider that is on screen to this song, for good.
+     *
+     * The choice is written into the library, so the pin survives a restart: the next time
+     * the song plays its words open on the same provider, and a later answer cannot quietly
+     * replace them. Pressing again unpins the song (v2.2.0).
+     */
+    fun pinCurrent(): String? {
+        val state = _state.value
+        val trackId = state.trackId ?: return null
+        val source = state.lockedSource ?: state.lyrics?.source
+        if (source.isNullOrBlank()) return null
+        appContext?.let { LibraryStore.get(it).setLyricSource(trackId, source) }
+        _state.value = state.copy(lockedSource = source)
+        return source
+    }
+
+    /** Releases the pin and lets the app pick again. */
+    fun unpin(): String? {
+        val trackId = _state.value.trackId ?: return null
+        appContext?.let { LibraryStore.get(it).setLyricSource(trackId, null) }
+        val auto = LyricsRepository.auto(trackId) ?: _state.value.lyrics
+        _state.value = _state.value.copy(lyrics = auto, ready = auto != null, lockedSource = null)
+        return null
+    }
+
     /** "자동": back to whatever the app picks by itself (word timing first). */
     fun chooseAuto() {
         val trackId = _state.value.trackId ?: return
+        appContext?.let { LibraryStore.get(it).setLyricSource(trackId, null) }
         val auto = LyricsRepository.auto(trackId) ?: _state.value.lyrics
         _state.value = _state.value.copy(
             lyrics = auto,
@@ -109,15 +140,23 @@ object LyricsSync {
         }
         if (track.id == currentId) return
         currentId = track.id
+        val pinned = appContext?.let { LibraryStore.get(it).lyricSource(track.id) }
         val cached = LyricsRepository.cached(track.id)
+        val pinnedNow = pinned?.let { source ->
+            LyricsRepository.cached(track.id)
+                ?.takeIf { it.source == source }
+                ?: LyricsRepository.offerings(track.id).firstOrNull { it.source == source }
+        }
+        val shownAtStart = pinnedNow ?: cached
         // Reset first: the new song's words (or a clean loading state) replace the old ones
         // immediately, so a stale line or a stale offset never shows for the new track.
         _state.value = UiState(
             trackId = track.id,
-            lyrics = cached,
-            loading = cached == null,
+            lyrics = shownAtStart,
+            loading = shownAtStart == null,
             attempt = attempt,
-            ready = cached != null
+            ready = shownAtStart != null,
+            lockedSource = pinned
         )
         loadJob?.cancel()
         loadJob = scope.launch {
@@ -130,7 +169,19 @@ object LyricsSync {
                 runCatching { LyricsRepository.load(track, emptyList(), want) }.getOrNull()
             }
             if (currentId != track.id) return@launch
-            if (result != null) {
+            // A pinned song opens on its pinned provider, even when another answer
+            // arrived first: the listener chose this one for this song (v2.2.0).
+            val pinnedOffer = _state.value.lockedSource?.let { source ->
+                LyricsRepository.offerings(track.id).firstOrNull { it.source == source }
+            }
+            if (pinnedOffer != null) {
+                _state.value = _state.value.copy(
+                    lyrics = pinnedOffer,
+                    loading = false,
+                    ready = true,
+                    attempt = attempt
+                )
+            } else if (result != null) {
                 val shown = _state.value.lyrics
                 val locked = _state.value.lockedSource
                 // The words on screen stay put when: the listener picked a provider, or the
@@ -168,7 +219,17 @@ object LyricsSync {
             // may be the better answer: the app's own choice is re-made once the late
             // answers have landed, instead of staying on the first line file that replied.
             delay(1_200)
-            if (currentId != track.id || _state.value.lockedSource != null) return@launch
+            if (currentId != track.id) return@launch
+            // A pinned provider that answered late still wins: the song's pin is the last
+            // word on its lyrics, even when another source replied first (v2.2.0).
+            val pin = _state.value.lockedSource
+            if (pin != null) {
+                val offer = LyricsRepository.offerings(track.id).firstOrNull { it.source == pin }
+                if (offer != null && offer !== _state.value.lyrics) {
+                    _state.value = _state.value.copy(lyrics = offer, ready = true, loading = false)
+                }
+                return@launch
+            }
             val auto = runCatching { LyricsRepository.auto(track.id) }.getOrNull()
             if (auto != null && better(_state.value.lyrics, auto)) {
                 _state.value = _state.value.copy(lyrics = auto, ready = true)

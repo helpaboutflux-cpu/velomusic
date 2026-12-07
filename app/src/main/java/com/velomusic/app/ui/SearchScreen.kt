@@ -60,14 +60,18 @@ import com.velomusic.app.MainViewModel
 import com.velomusic.app.SearchMode
 import com.velomusic.app.UiState
 import com.velomusic.app.data.ChannelCard
+import com.velomusic.app.data.MoodPages
 import com.velomusic.app.data.PlaylistCard
 import com.velomusic.app.data.SearchResults
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
+import com.velomusic.app.net.MoodArt
 import com.velomusic.app.net.YouTubeSource
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.ui.theme.Velo
 import com.velomusic.app.util.formatDuration
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 
 /** Bumped when the search key is tapped again while search is already open. */
 object SearchFocus {
@@ -79,16 +83,6 @@ object SearchFocus {
     }
 }
 
-private data class Mood(val label: String, val query: String)
-
-private val Moods = listOf(
-    Mood("새로운 음악", "새로운 음악"),
-    Mood("오늘의 믹스", "오늘의 음악"),
-    Mood("K-POP 인기", "K-POP 인기"),
-    Mood("감성 집중", "감성 음악"),
-    Mood("포커스 모드", "집중 음악"),
-    Mood("색채의 온도", "조용한 감정 음악")
-)
 
 /**
  * Search in the magazine style: the huge title, an outlined white search bar, the two-column
@@ -103,7 +97,9 @@ fun SearchScreen(
     onOpenPlaylist: (PlaylistCard) -> Unit,
     onTrackMore: (Track) -> Unit,
     onOpenSettings: () -> Unit = {},
-    onOpenArtist: (String) -> Unit = {}
+    onOpenArtist: (String) -> Unit = {},
+    /** Opens the dedicated page a mood card stands for. */
+    onOpenMood: (String) -> Unit = {}
 ) {
     val query by vm.query.collectAsStateWithLifecycle()
     val musicSearch by vm.musicSearch.collectAsStateWithLifecycle()
@@ -133,10 +129,36 @@ fun SearchScreen(
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
 
     val sections = (home as? UiState.Ready)?.data.orEmpty()
-    val moodArt = remember(home) {
+    val fallbackMoodArt = remember(home) {
         val cards = sections.flatMap { it.cards }.mapNotNull { it.thumbnail }
         val tracks = sections.flatMap { it.tracks }.mapNotNull { it.thumbnail }
         (cards + tracks).distinct()
+    }
+    // A real cover per mood, asked of the catalogue for the mood's own words. The cards
+    // show the home's art for the first frame and settle on the matching cover when it
+    // arrives (v2.2.0).
+    val moodArts by androidx.compose.runtime.produceState<Map<String, String>>(
+        initialValue = emptyMap(),
+        home
+    ) {
+        val pages = MoodPages.all
+        val found = HashMap<String, String>()
+        pages.forEach { page -> MoodArt.cached(page.query)?.let { found[page.key] = it } }
+        value = found
+        kotlinx.coroutines.coroutineScope {
+            val jobs = pages.map { page ->
+                async(Dispatchers.IO) {
+                    page.key to MoodArt.resolve(page.query)
+                }
+            }
+            jobs.forEach { job ->
+                val pair = job.await()
+                if (pair.second != null) {
+                    found[pair.first] = pair.second!!
+                    value = HashMap(found)
+                }
+            }
+        }
     }
     val hotTracks = sections.firstOrNull { it.tracks.isNotEmpty() }?.tracks.orEmpty().distinctBy { it.id }
     val chartTerms by vm.popularTerms.collectAsStateWithLifecycle()
@@ -300,9 +322,9 @@ fun SearchScreen(
                 }
             } else when (val s = state) {
                 UiState.Idle -> {
-                    if (moodArt.isNotEmpty()) {
+                    if (fallbackMoodArt.isNotEmpty() || MoodPages.all.isNotEmpty()) {
                         item { SectionBar("둘러보기 & 분위기") }
-                        items(Moods.chunked(2)) { row ->
+                        items(MoodPages.all.chunked(2)) { row ->
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -310,15 +332,13 @@ fun SearchScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 row.forEach { mood ->
-                                    val index = Moods.indexOf(mood)
+                                    val index = MoodPages.all.indexOf(mood)
                                     MoodImageCard(
                                         mood = mood,
-                                        art = moodArt.getOrNull(index % moodArt.size),
+                                        art = moodArts[mood.key]
+                                            ?: fallbackMoodArt.getOrNull(index % fallbackMoodArt.size.coerceAtLeast(1)),
                                         modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            vm.onQueryChange(mood.query)
-                                            vm.submitSearch()
-                                        }
+                                        onClick = { onOpenMood(mood.key) }
                                     )
                                 }
                                 if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -389,7 +409,7 @@ fun SearchScreen(
                         }
                     }
 
-                    if (moodArt.isEmpty() && hotTracks.isEmpty()) {
+                    if (fallbackMoodArt.isEmpty() && hotTracks.isEmpty()) {
                         item {
                             EmptyBox(
                                 icon = VeloIcons.Mic,
@@ -653,7 +673,7 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
 /** A browse card with a real artwork behind the words, as the reference prints them. */
 @Composable
 private fun MoodImageCard(
-    mood: Mood,
+    mood: MoodPages.Page,
     art: String?,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -682,7 +702,7 @@ private fun MoodImageCard(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                mood.query,
+                mood.blurb,
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.72f),
                 maxLines = 1,

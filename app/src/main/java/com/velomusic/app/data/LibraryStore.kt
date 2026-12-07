@@ -20,6 +20,11 @@ data class LibraryState(
     val downloads: List<DownloadRecord> = emptyList(),
     /** Per-song lyric sync nudges in milliseconds, remembered across restarts. */
     val lyricOffsets: Map<String, Long> = emptyMap(),
+    /**
+     * The lyric provider the listener pinned for a song, remembered across restarts. A
+     * pinned song always opens on that provider instead of the app's own pick (v2.2.0).
+     */
+    val lyricSources: Map<String, String> = emptyMap(),
     /** When each liked song was liked, so a month can report the likes it collected. */
     val likedTimes: Map<String, Long> = emptyMap(),
     /** Every real listen, newest first. The source of the statistics and the recap. */
@@ -74,6 +79,7 @@ class LibraryStore private constructor(private val context: Context) {
                 recent = tracks(root.optJSONArray("recent")),
                 downloads = downloads(root.optJSONArray("downloads")),
                 lyricOffsets = offsets(root.optJSONObject("lyricOffsets")),
+                lyricSources = strings(root.optJSONObject("lyricSources")),
                 likedTimes = offsets(root.optJSONObject("likedTimes")),
                 playEvents = events(root.optJSONArray("playEvents")),
                 hiddenLikes = stringSet(root.optJSONArray("hiddenLikes")),
@@ -89,6 +95,17 @@ class LibraryStore private constructor(private val context: Context) {
         while (keys.hasNext()) {
             val key = keys.next()
             out[key] = obj.optLong(key)
+        }
+        return out
+    }
+
+    private fun strings(obj: JSONObject?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val out = HashMap<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            obj.optString(key).takeIf { it.isNotBlank() }?.let { out[key] = it }
         }
         return out
     }
@@ -192,6 +209,9 @@ class LibraryStore private constructor(private val context: Context) {
             )
             put("lyricOffsets", JSONObject().apply {
                 snapshot.lyricOffsets.forEach { (id, ms) -> put(id, ms) }
+            })
+            put("lyricSources", JSONObject().apply {
+                snapshot.lyricSources.forEach { (id, source) -> put(id, source) }
             })
             put("likedTimes", JSONObject().apply {
                 snapshot.likedTimes.forEach { (id, at) -> put(id, at) }
@@ -728,6 +748,18 @@ class LibraryStore private constructor(private val context: Context) {
             val next = st.lyricOffsets.toMutableMap()
             if (ms == 0L) next.remove(trackId) else next[trackId] = ms.coerceIn(-15_000L, 15_000L)
             st.copy(lyricOffsets = next)
+        }
+    }
+
+    /** The provider the listener pinned for this song, or null when it follows the app. */
+    fun lyricSource(trackId: String): String? = _state.value.lyricSources[trackId]
+
+    /** Pins one provider to a song (null unpins it and returns the song to the app's pick). */
+    fun setLyricSource(trackId: String, source: String?) {
+        mutate { st ->
+            val next = st.lyricSources.toMutableMap()
+            if (source.isNullOrBlank()) next.remove(trackId) else next[trackId] = source
+            st.copy(lyricSources = next)
         }
     }
 

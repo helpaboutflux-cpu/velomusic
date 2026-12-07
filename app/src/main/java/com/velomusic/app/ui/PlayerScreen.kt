@@ -1410,6 +1410,9 @@ private fun LyricsInfoPanel(
     onReset: () -> Unit,
     onRetry: () -> Unit
 ) {
+    // The pin is per song and survives a restart: it is the library's, not this panel's.
+    val syncState by LyricsSync.state.collectAsStateWithLifecycle()
+    val pinned = syncState.lockedSource.takeIf { syncState.trackId != null }
     Column(
         Modifier
             .fillMaxWidth()
@@ -1444,6 +1447,25 @@ private fun LyricsInfoPanel(
                     .background(Velo.PlayerInk.copy(alpha = 0.10f))
                     .clickable(enabled = !loading, onClick = onRetry)
                     .padding(horizontal = 13.dp, vertical = 8.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            // `출처 고정`: keeps the provider on screen for this song, today and after a
+            // restart. Pressed again, the song follows the app's own pick (v2.2.0).
+            Text(
+                if (pinned != null) "출처 고정됨" else "출처 고정",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (pinned != null) Velo.PlayerInk else Velo.PlayerInk.copy(alpha = 0.85f),
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (pinned != null) Velo.PlayerInk.copy(alpha = 0.20f)
+                        else Velo.PlayerInk.copy(alpha = 0.07f)
+                    )
+                    .clickable(enabled = lyrics != null || pinned != null) {
+                        if (pinned != null) LyricsSync.unpin() else LyricsSync.pinCurrent()
+                    }
+                    .padding(horizontal = 11.dp, vertical = 8.dp)
             )
         }
         if (sources.isNotEmpty()) {
@@ -1631,6 +1653,8 @@ private fun LyricsInfoStrip(
     onTranslate: (Boolean) -> Unit,
     onRetry: () -> Unit
 ) {
+    val syncState by LyricsSync.state.collectAsStateWithLifecycle()
+    val pinned = syncState.lockedSource.takeIf { syncState.trackId != null }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             source ?: "가사",
@@ -1641,6 +1665,10 @@ private fun LyricsInfoStrip(
             overflow = TextOverflow.Ellipsis
         )
         SyncStep(if (translateOn) "번역 ON" else "번역 OFF") { onTranslate(!translateOn) }
+        Spacer(Modifier.width(6.dp))
+        SyncStep(if (pinned != null) "고정됨" else "고정") {
+            if (pinned != null) LyricsSync.unpin() else LyricsSync.pinCurrent()
+        }
         Spacer(Modifier.width(6.dp))
         SyncStep("다시 찾기") { onRetry() }
     }

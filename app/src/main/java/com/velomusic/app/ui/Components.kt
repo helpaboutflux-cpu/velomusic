@@ -37,8 +37,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import kotlin.math.abs
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -725,6 +729,9 @@ fun MiniPlayer(
     val scope = rememberCoroutineScope()
     // The bar's own collapse follows the listener's pace, like the player it grows into.
     val flowSpeed = LocalFlowSpeed.current
+    // How far the bar has been pushed sideways: the finger's own distance while dragging,
+    // then a short flight out and in when the drag becomes a skip (v2.2.0).
+    val swipeOffset = remember { androidx.compose.animation.core.Animatable(0f) }
     // While the player is growing out of this bar (or shrinking back into it), the sheet
     // draws this same row inside its moving card. The bar keeps its glass and hides its own
     // words for those frames, so the two copies can never be seen sliding apart. The last
@@ -757,15 +764,59 @@ fun MiniPlayer(
                 .graphicsLayer {
                     val progress = expandProgress?.value ?: 0f
                     alpha = 1f - smoothstep01(progress / 0.10f)
+                    translationX = swipeOffset.value
                 }
                 .pointerInput(expandProgress, track.id) {
-                    if (expandProgress == null) return@pointerInput
-                    var dragging = false
-                    detectVerticalDragGestures(
-                        onDragStart = { dragging = true },
-                        onDragEnd = {
-                            dragging = false
-                            // A quarter of the way up is enough: the rest is the spring.
+                    // One gesture, two axes (v2.2.0). Up grows the player exactly as before;
+                    // left and right push the bar aside and start the previous or the next
+                    // song. The first axis to pass touch slop owns the drag, so a vertical
+                    // open is never mistaken for a skip while the finger wobbles sideways.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var axis = 0 // 0 undecided, 1 horizontal, 2 vertical
+                        var totalX = 0f
+                        var totalY = 0f
+                        var lastX = 0f
+                        val slop = viewConfiguration.touchSlop
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.changedToUp()) {
+                                break
+                            }
+                            val delta = change.positionChange()
+                            totalX += delta.x
+                            totalY += delta.y
+                            if (axis == 0 && (abs(totalX) > slop || abs(totalY) > slop)) {
+                                axis = if (abs(totalX) > abs(totalY)) 1 else 2
+                                if (axis == 2 && expandProgress == null) axis = 0
+                            }
+                            if (axis == 1) {
+                                lastX = totalX
+                                scope.launch { swipeOffset.snapTo(totalX * 0.9f) }
+                                change.consume()
+                            } else if (axis == 2 && expandProgress != null) {
+                                val step = if (size.height > 0) delta.y / size.height.toFloat() else 0f
+                                val next = (expandProgress.value - step).coerceIn(0f, 1f)
+                                scope.launch { expandProgress.snapTo(next) }
+                                change.consume()
+                            }
+                        }
+                        if (axis == 1) {
+                            val width = size.width.toFloat().coerceAtLeast(1f)
+                            val direction = SwipeSkip.direction(lastX, width)
+                            if (direction != 0) {
+                                scope.launch {
+                                    val out = SwipeSkip.exitOffset(direction, width)
+                                    swipeOffset.animateTo(out * 0.72f, tween(110))
+                                    if (direction < 0) PlaybackManager.previous() else PlaybackManager.next()
+                                    swipeOffset.snapTo(-out * 0.32f)
+                                    swipeOffset.animateTo(0f, spring(stiffness = 380f, dampingRatio = 0.86f))
+                                }
+                            } else {
+                                scope.launch { swipeOffset.animateTo(0f, spring(stiffness = 420f, dampingRatio = 0.9f)) }
+                            }
+                        } else if (axis == 2 && expandProgress != null) {
                             if (expandProgress.value > 0.22f) onOpen()
                             else scope.launch {
                                 expandProgress.animateTo(
@@ -776,24 +827,7 @@ fun MiniPlayer(
                                     )
                                 )
                             }
-                        },
-                        onDragCancel = {
-                            dragging = false
-                            scope.launch {
-                                expandProgress.animateTo(
-                                    0f,
-                                    spring(
-                                        dampingRatio = WaterFlow.PLAYER_DAMPING,
-                                        stiffness = WaterFlow.playerStiffness(flowSpeed)
-                                    )
-                                )
-                            }
                         }
-                    ) { change, dy ->
-                        change.consume()
-                        val step = if (size.height > 0) dy / size.height.toFloat() else 0f
-                        val next = (expandProgress.value - step).coerceIn(0f, 1f)
-                        scope.launch { expandProgress.snapTo(next) }
                     }
                 }
                 .pressScale(onClick = onOpen, scale = 0.985f),

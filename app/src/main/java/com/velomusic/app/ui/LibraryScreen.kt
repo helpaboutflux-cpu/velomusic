@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,6 +43,8 @@ import com.velomusic.app.MainViewModel
 import com.velomusic.app.UiState
 import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.Playlist
+import com.velomusic.app.data.SettingsStore
+import com.velomusic.app.data.libraryStartView
 import com.velomusic.app.data.PlaylistCard
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
@@ -65,6 +68,8 @@ private enum class LibraryView(val label: String) {
 @Composable
 fun LibraryScreen(
     vm: MainViewModel,
+    /** Bumped each time the library tab is entered, so the opening shelf can be applied. */
+    visit: Int = 0,
     onOpenPlaylist: (String) -> Unit,
     onCreatePlaylist: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -96,7 +101,20 @@ fun LibraryScreen(
     // The shelf the listener was on survives a playlist page: the library leaves the
     // composition while a detail page is open, so a plain `remember` dropped the choice and
     // every back returned to 전체 (v2.0.0). Saved state also keeps the scroll position.
-    var view by rememberSaveable { mutableStateOf(LibraryView.All) }
+    //
+    // The opening shelf itself is a setting (v2.2.0): 마지막 탭 유지 keeps the shelf that
+    // was saved here last, while 음악·전체 always start there.
+    val libraryContext = LocalContext.current
+    val settings = remember { SettingsStore.get(libraryContext) }
+    val startMode by settings.libraryStart.collectAsStateWithLifecycle()
+    var view by rememberSaveable(visit) {
+        mutableStateOf(
+            LibraryView.entries.firstOrNull {
+                it.name == libraryStartView(startMode, settings.lastLibraryView)
+            } ?: LibraryView.All
+        )
+    }
+    androidx.compose.runtime.LaunchedEffect(view) { settings.lastLibraryView = view.name }
     var downloadsOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var allPlaylists by rememberSaveable { mutableStateOf(false) }

@@ -61,4 +61,10 @@ sealed interface Route {
 
     /** Everything behind a library shelf's "모두 보기": liked songs, or the play history. */
     data class SavedList(val kind: String, val media: String) : Route
+
+    /**
+     * A mood of the search home, on its own page: its music and its playlists together
+     * (v2.2.0). The key is one of [com.velomusic.app.data.MoodPages.all].
+     */
+    data class Mood(val key: String) : Route
 }

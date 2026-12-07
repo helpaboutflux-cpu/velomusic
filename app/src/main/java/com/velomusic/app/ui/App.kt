@@ -95,6 +95,7 @@ import com.velomusic.app.SearchMode
 import com.velomusic.app.AppIntents
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.ListenSource
+import com.velomusic.app.data.MoodPages
 import com.velomusic.app.data.VeloSync
 import com.velomusic.app.data.Playlist
 import com.velomusic.app.data.Track
@@ -165,6 +166,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(Tab.Music) }
     var detail by remember { mutableStateOf<Route?>(null) }
+    // Counts library entries: a new visit applies the chosen opening shelf, while coming
+    // back from a playlist page inside the library leaves the shelf where it was.
+    var libraryVisit by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(tab) {
+        if (tab == Tab.Library) libraryVisit++
+    }
     // The card a playlist or an album grows out of, and how far it has grown.
     val navMorph = rememberNavMorph()
     val flowPace = LocalFlowSpeed.current
@@ -656,6 +663,18 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         onPlay = { list, index -> playTracks(list, index, "TOP 100 차트", source = ListenSource.Top100) },
                         onTrackMore = { actionTrack = it }
                     )
+                    route is Route.Mood -> MoodScreen(
+                        vm = vm,
+                        key = route.key,
+                        onBack = { detail = null },
+                        onPlay = { list, index ->
+                            playTracks(list, index, "분위기", single = false, source = ListenSource.Search)
+                        },
+                        onOpenPlaylist = { playlist ->
+                            detail = Route.YtPlaylist(playlist.url, playlist.title, playlist.thumbnail)
+                        },
+                        onTrackMore = { actionTrack = it }
+                    )
                     route != null -> {
                         val morphKey = morphKeyOf(route)
                         val page: @Composable () -> Unit = {
@@ -666,9 +685,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                                 onPlay = { list, index -> playTracks(list, index, "재생", source = ListenSource.Playlist) },
                                 onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
                                 onTrackMore = {
-                                    actionContext = if (route is Route.LocalPlaylist) {
-                                        SheetContext.Playlist(route.id)
-                                    } else SheetContext.Shelf
+                                    actionContext = when {
+                                        route is Route.LocalPlaylist -> SheetContext.Playlist(route.id)
+                                        route is Route.SavedList && route.kind == "history" -> SheetContext.History
+                                        else -> SheetContext.Shelf
+                                    }
                                     actionTrack = it
                                 }
                             )
@@ -765,7 +786,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             onOpenChannel = { channel -> detail = Route.YtChannel(channel.url, channel.name) },
                             onOpenPlaylist = { playlist -> detail = Route.YtPlaylist(playlist.url, playlist.title, playlist.thumbnail) },
                             onTrackMore = { actionTrack = it },
-                            onOpenSettings = { detail = Route.Settings }
+                            onOpenSettings = { detail = Route.Settings },
+                            onOpenMood = { detail = Route.Mood(it) }
                         )
                         Tab.Me -> MeScreen(
                             vm = vm,
@@ -780,6 +802,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         )
                         Tab.Library -> LibraryScreen(
                             vm = vm,
+                            visit = libraryVisit,
                             onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
                             onCreatePlaylist = { createPlaylistOpen = true },
                             onOpenSettings = { detail = Route.Settings },
@@ -1751,7 +1774,8 @@ internal object StickyTitle {
             is Route.Artists -> "아티스트"
             is Route.Top100 -> "TOP 100 차트"
             is Route.Playlists -> "재생목록"
-            is Route.SavedList -> if (route.kind == "liked") "좋아요" else "최근 재생"
+            is Route.SavedList -> savedListTitle(route.kind, route.media)
+            is Route.Mood -> MoodPages.of(route.key)?.label ?: "분위기"
             is Route.LocalPlaylist -> playlistName(route.id)?.ifBlank { null } ?: "재생목록"
             is Route.YtPlaylist -> route.title.ifBlank { "재생목록" }
             is Route.MusicBrowse -> route.title.ifBlank { "재생목록" }

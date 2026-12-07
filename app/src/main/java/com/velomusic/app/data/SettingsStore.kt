@@ -46,6 +46,47 @@ enum class MusicSearch(val label: String, val detail: String) {
 }
 
 /**
+ * How a playlist page fills the field under its cover.
+ *
+ * Blurred is the page the app has drawn until now: the cover itself, hugely scaled and
+ * blurred, with the page's colour fading over its lower half. Mono is the alternative the
+ * listener asked for: one colour of the artwork, laid down as a single-hue gradient, so the
+ * page reads as a colour wash instead of a picture (v2.2.0).
+ */
+enum class PlaylistBackdrop(val label: String, val detail: String) {
+    Blurred("상단 블러", "커버를 크게 흐린 그림으로 페이지를 채웁니다"),
+    MonoGradient("단색 그라데이션", "커버에서 뽑은 한 가지 색만 이어지게 채웁니다");
+
+    companion object {
+        fun of(name: String?): PlaylistBackdrop = entries.firstOrNull { it.name == name } ?: Blurred
+    }
+}
+
+/**
+ * Which shelf the library opens on.
+ *
+ * Last keeps the tab the listener left it on, which is what the app did before; Music and
+ * All always open the library on that shelf, for a listener who mostly keeps music there
+ * (v2.2.0).
+ */
+enum class LibraryStart(val label: String, val detail: String) {
+    Last("마지막 탭 유지", "보관함을 마지막에 보던 탭으로 엽니다"),
+    Music("음악 탭", "보관함을 열면 음악 탭이 먼저 보입니다"),
+    All("전체 탭", "보관함을 열면 전체 탭이 먼저 보입니다");
+
+    companion object {
+        fun of(name: String?): LibraryStart = entries.firstOrNull { it.name == name } ?: Last
+    }
+}
+
+/** The shelf a library visit starts on, from the saved choice and the last tab used. */
+fun libraryStartView(start: LibraryStart, last: String?): String = when (start) {
+    LibraryStart.Music -> "Music"
+    LibraryStart.All -> "All"
+    LibraryStart.Last -> last?.takeIf { it in setOf("All", "Music", "YouTube") } ?: "All"
+}
+
+/**
  * Small preference store for the app's own switch settings: the theme, how music is
  * searched, and when the app last looked for a newer build. Kept in SharedPreferences so it
  * survives restarts.
@@ -202,6 +243,42 @@ class SettingsStore private constructor(context: Context) {
         prefs.edit().putString("home_banner", HomeBanner.encode(HomeBanner.default)).apply()
         _homeBanner.value = HomeBanner.default
     }
+
+    // ---- v2.2.0: playlist pages and the library's opening shelf ------
+
+    private val _playlistBackdrop = MutableStateFlow(
+        PlaylistBackdrop.of(prefs.getString("playlist_backdrop", null))
+    )
+
+    /** How a playlist page fills the field under its cover: the blurred cover, or one colour. */
+    val playlistBackdrop: StateFlow<PlaylistBackdrop> = _playlistBackdrop.asStateFlow()
+
+    fun setPlaylistBackdrop(mode: PlaylistBackdrop) {
+        prefs.edit().putString("playlist_backdrop", mode.name).apply()
+        _playlistBackdrop.value = mode
+    }
+
+    private val _libraryStart = MutableStateFlow(
+        LibraryStart.of(prefs.getString("library_start", null))
+    )
+
+    /** The shelf the library opens on. */
+    val libraryStart: StateFlow<LibraryStart> = _libraryStart.asStateFlow()
+
+    fun setLibraryStart(mode: LibraryStart) {
+        prefs.edit().putString("library_start", mode.name).apply()
+        _libraryStart.value = mode
+    }
+
+    /** The shelf the library was last left on, for "마지막 탭 유지". */
+    var lastLibraryView: String
+        get() = prefs.getString("library_last_view", "All").orEmpty()
+        set(value) {
+            prefs.edit().putString("library_last_view", value).apply()
+        }
+
+    /** The shelf a visit opens on, read once when the library is composed. */
+    fun libraryOpeningView(): String = libraryStartView(_libraryStart.value, lastLibraryView)
 
     // ---- equaliser -------------------------------------------------------
 
