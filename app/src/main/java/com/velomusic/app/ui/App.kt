@@ -727,6 +727,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             },
                             onPlayList = { list, index, title ->
                                 playTracks(list, index, title, single = false, source = ListenSource.Top100)
+                            },
+                            onPlayNow = { list, index, title ->
+                                playTracks(list, index, title, single = false, source = ListenSource.Home)
                             }
                         )
                         Tab.YouTube -> YouTubeScreen(

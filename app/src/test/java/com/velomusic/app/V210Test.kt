@@ -146,7 +146,12 @@ class V210Test {
         val deck = heroSlides(
             ids = listOf("playlists"),
             mix = null,
-            playlists = listOf(mix, playlist("p1", "내 목록", emptyList()))
+            playlists = listOf(
+                mix,
+                playlist("p1", "내 목록", listOf(track("b1", "한 곡", "가수"))),
+                // A list with nothing in it cannot play, so it is not a banner card.
+                playlist("p2", "빈 목록", emptyList())
+            )
         )
         assertEquals(1, deck.size)
         assertEquals("p1", deck[0].id.removePrefix("pl:"))

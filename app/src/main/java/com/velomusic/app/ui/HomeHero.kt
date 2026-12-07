@@ -75,7 +75,7 @@ internal fun heroSlides(
             }
 
             HomeBanner.PLAYLISTS -> playlists
-                .filter { !DailyMix.isMix(it.id) }
+                .filter { !DailyMix.isMix(it.id) && it.tracks.isNotEmpty() }
                 .sortedByDescending { it.updatedAt }
                 .take(HomeBanner.capacity(HomeBanner.PLAYLISTS))
                 .forEach { playlist ->

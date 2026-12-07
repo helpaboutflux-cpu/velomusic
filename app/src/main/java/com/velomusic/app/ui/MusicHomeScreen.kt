@@ -122,7 +122,9 @@ fun MusicHomeScreen(
     onOpenArtist: (String) -> Unit = {},
     onPlay: (List<Track>, Int, String) -> Unit,
     /** The chart is a list: a tap plays the row after it, never a recommendation queue. */
-    onPlayList: (List<Track>, Int, String) -> Unit = onPlay
+    onPlayList: (List<Track>, Int, String) -> Unit = onPlay,
+    /** The banner's 지금 듣기: the card's own list, in its order, from the home. */
+    onPlayNow: (List<Track>, Int, String) -> Unit = onPlayList
 ) {
     val context = LocalContext.current
     val settings = remember { SettingsStore.get(context) }
@@ -299,7 +301,7 @@ fun MusicHomeScreen(
                                         // song (v2.1.0).
                                         onPlayNow = { slide ->
                                             if (slide.playable) {
-                                                onPlayList(slide.tracks, 0, slide.title)
+                                                onPlayNow(slide.tracks, 0, slide.title)
                                             } else {
                                                 onOpenCard(
                                                     BrowseCard(
