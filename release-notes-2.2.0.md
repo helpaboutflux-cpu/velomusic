@@ -4,7 +4,7 @@
 
 - 단위 테스트 **386개 / 33개 클래스** (이번에 12개 추가, 전부 통과)
 - 서명 APK `VeloMusic-v2.2.0.apk` (기존 키 `CN=VeloMusic`, `apksigner verify` 통과)
-- SHA-256 `ec2c5278e27b24ae7d0b6ccdbec9b666916e8cf41fb05bdd4362b7d6468bd0d6`
+- SHA-256 `04cd1d266b32202c23196536dde4bf65b73e1ef5954d7b13c67b6dd7a0fab9da`
 
 ## 1. 좋아요·최근 기록·TOP 100을 플레이리스트 디자인으로
 

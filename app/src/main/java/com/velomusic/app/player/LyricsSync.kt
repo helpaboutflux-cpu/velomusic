@@ -186,7 +186,10 @@ object LyricsSync {
                 val locked = _state.value.lockedSource
                 // The words on screen stay put when: the listener picked a provider, or the
                 // sweep is running and this answer has no word timing to add.
-                val stays = (locked != null && result.source != locked) ||
+                // A pin keeps the words already on screen, but never leaves the page
+                // blank while the pinned provider is still answering: the first answer
+                // stands in and is replaced the moment the pin arrives (v2.2.0).
+                val stays = (locked != null && result.source != locked && shown != null) ||
                     (carriesWords(shown) && !carriesWords(result))
                 if (!stays) {
                     _state.value = _state.value.copy(
