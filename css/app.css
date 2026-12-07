@@ -688,8 +688,9 @@ html[data-theme="dark"] .pl-wash::after{background:linear-gradient(180deg,rgba(1
 @media(min-width:1024px){.story .st-shell{max-width:620px;padding-top:26px}.st-cover{width:min(46vh,360px)}}
 
 /* ---------- Velo Connect ---------- */
-/* The other device's card, above everything on the home screen. Monochrome like the
-   rest of the app: a hairline frame, the album's own cover, round keys. */
+/* 1.4.0: the other device is no longer a card on the home screen. A dot-and-name chip
+   rides the right end of the mini player, and the panel it opens (above the bar) holds
+   the cover, keys and queue. Monochrome like the rest of the app: a hairline, round keys. */
 .connect{margin-top:6px;padding:16px 18px 6px;border:1px solid var(--line);border-radius:22px;background:var(--surface-2)}
 .connect .cc-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:13px}
 .connect .cc-mark{display:inline-flex;align-items:center;gap:8px;font-size:10.5px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
@@ -741,3 +742,59 @@ html[data-theme="dark"] .pl-wash::after{background:linear-gradient(180deg,rgba(1
   .connect .cc-key.main{width:42px;height:42px}
   .connect .cc-main{gap:11px}
 }
+
+/* the chip on the right end of the mini player */
+.mini .mcbtn{position:relative;display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 11px 0 10px;border-radius:999px;flex:none;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:11.5px;font-weight:700;letter-spacing:-.01em;white-space:nowrap;transition:background .15s,transform .12s var(--ease)}
+.mini .mcbtn:hover{background:var(--inset)}
+.mini .mcbtn:active{transform:scale(.96)}
+.mini .mcbtn .mc-dot{width:6px;height:6px;border-radius:50%;background:var(--muted-2);flex:none;margin-left:1px;transition:background .2s}
+.mini .mcbtn.live .mc-dot{background:var(--ink);animation:ccpulse 1.8s var(--ease) infinite}
+.mini .mcbtn .mc-glyph{display:grid;place-items:center;color:var(--muted);flex:none}
+.mini .mcbtn.live .mc-glyph{color:var(--ink)}
+.mini .mc-name{max-width:136px;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:1023px){
+  .mini .mc-name{display:none}
+  .mini .mcbtn{width:32px;height:32px;padding:0;justify-content:center;gap:0}
+  .mini .mcbtn .mc-glyph{display:grid}
+  .mini .mcbtn .mc-dot{position:absolute;top:5px;right:6px;width:5px;height:5px;box-shadow:0 0 0 2px var(--surface)}
+}
+
+/* the bar when it is the other device's, not this browser's */
+.mini.remote .martist{display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(min-width:1024px){
+  .mini.remote .mmain{flex:1;width:auto;min-width:0}
+}
+@media(max-width:1023px){
+  .mini.remote .rv-label,.mini.remote .rv-state{display:none}
+}
+.mc-live-dot{width:6px;height:6px;border-radius:50%;background:var(--muted-2);flex:none}
+.mc-live-dot.on{background:var(--ink);animation:ccpulse 1.8s var(--ease) infinite}
+
+/* the panel above the bar */
+.cp-wrap{position:fixed;inset:0;z-index:76}
+.cp-wrap[hidden]{display:none!important}
+.cp-scrim{position:absolute;inset:0;background:transparent}
+.cp-card{position:absolute;margin:0;padding:15px 16px 6px;border:1px solid var(--line);border-radius:22px;background:var(--bg);box-shadow:0 24px 64px rgba(12,12,18,.22);overflow-y:auto;overscroll-behavior:contain;animation:cpin .18s var(--ease)}
+@keyframes cpin{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+.cp-head{display:flex;align-items:center;gap:8px;margin-bottom:13px}
+.cp-dev{flex:1;min-width:0;font-size:11.5px;font-weight:600;color:var(--muted-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.cp-x{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:var(--muted);flex:none;transition:background .15s,color .15s}
+.cp-x:hover{background:var(--inset);color:var(--ink)}
+.cp-x svg{width:16px;height:16px}
+.cp-body{display:flex;align-items:center;gap:13px}
+.cp-card .cc-art{width:56px;height:56px;border-radius:12px;overflow:hidden;flex:none;background:var(--inset);display:grid;place-items:center;color:var(--muted-2)}
+.cp-card .cc-art img{width:100%;height:100%;object-fit:cover}
+.cp-card .cc-art svg{width:21px;height:21px}
+.cp-meta{flex:1;min-width:0}
+.cp-title{font-size:15px;font-weight:720;letter-spacing:-.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-sub{font-size:12.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-time{font-size:11.5px;color:var(--muted-2);margin-top:5px;font-variant-numeric:tabular-nums}
+.cp-line{height:3px;border-radius:3px;background:var(--inset);margin:13px 0 12px;overflow:hidden}
+.cp-line i{display:block;height:100%;background:var(--ink);opacity:.7;transition:width .5s linear}
+.cp-keys{display:flex;align-items:center;justify-content:center;gap:12px;padding:2px 0 4px}
+.cp-card .cc-fold{margin-top:8px}
+@media(max-width:1023px){
+  .cp-scrim{background:rgba(12,12,18,.22);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+  .cp-card{border-radius:20px;padding:14px 15px 4px}
+}
+@media(prefers-reduced-motion:reduce){.cp-card{animation:none}}

@@ -61,11 +61,31 @@
   function renderMini() {
     const box = document.getElementById('mini');
     const t = Player.current();
-    if (!t) { box.hidden = true; box.innerHTML = ''; miniSig = ''; return; }
+    const Cx = window.Connect;
+    // No song of this browser's own, but another device is playing: the bar becomes the
+    // other device's bar (Velo Connect), so the remote is reachable from any screen.
+    const remote = !t && Cx && Cx.barVisible && Cx.barVisible();
+    if (!t && !remote) {
+      if (!box.hidden) { box.hidden = true; box.innerHTML = ''; }
+      box.classList.remove('remote');
+      miniSig = '';
+      return;
+    }
+    if (remote) {
+      const sig = 'r|' + Cx.barSig();
+      if (sig !== miniSig) {
+        miniSig = sig;
+        box.hidden = false;
+        box.classList.add('remote');
+        box.innerHTML = Cx.barHtml();
+      }
+      return;
+    }
     const sig = [t.id, Player.playing ? 1 : 0, t.title, Player.mode, window.Store.isLiked(t.id) ? 1 : 0, Player.ad ? 1 : 0, Player.hold ? 1 : 0].join('|');
     if (sig !== miniSig) {
       miniSig = sig;
       box.hidden = false;
+      box.classList.remove('remote');
       const liked = window.Store.isLiked(t.id);
       box.innerHTML = `
         <button data-act="open-player" aria-label="플레이어 열기" style="display:contents">
@@ -111,8 +131,12 @@
     const mc = box.querySelector('#mc'), md = box.querySelector('#md');
     if (mc) mc.textContent = U.time(Player.position);
     if (md) md.textContent = U.time(Player.duration || (t.duration || 0));
+    // Its innerHTML was rebuilt above only when something changed: the Velo Connect chip
+    // goes back on the right end either way (it is a no-op when it is already there).
+    if (Cx && Cx.decorateMini) Cx.decorateMini(box);
   }
 
+  App.renderMini = renderMini;
   App.renderShell = () => { renderRail(); renderTabs(); renderMini(); };
 
   // ---------- router ----------
@@ -163,6 +187,7 @@
 
   App.render = async () => {
     App.route = parseHash();
+    if (window.Connect) window.Connect.closePanel();
     const view = document.getElementById('view');
     if (view && view._momentStop) { try { view._momentStop(); } catch {} view._momentStop = null; }
     const fn = VIEWS()[App.route.name] || VIEWS().home;
@@ -269,10 +294,19 @@
       case 'close-moment': { const v = document.getElementById('view'); if (v && v._momentStop) { v._momentStop(); v._momentStop = null; } if (history.length > 1) history.back(); else App.go('#/me'); return; }
       case 'open-queue': App.go('#/queue'); return;
       // ---- Velo Connect: keys pressed for the device that owns the sound ----
+      case 'connect-chip': window.Connect && window.Connect.openPanel(); return;
+      case 'connect-open': window.Connect && window.Connect.openPanel(true); return;
+      case 'connect-close': window.Connect && window.Connect.closePanel(); return;
+      case 'connect-settings': window.Connect && window.Connect.closePanel(); App.go('#/settings'); return;
       case 'connect-toggle': window.Connect && window.Connect.toggle(); return;
       case 'connect-next': window.Connect && window.Connect.next(); return;
       case 'connect-prev': window.Connect && window.Connect.prev(); return;
-      case 'connect-queue': window.Connect && window.Connect.toggleQueue(); return;
+      case 'connect-queue': {
+        if (!window.Connect) return;
+        if (!window.Connect.ui.panelOpen) window.Connect.openPanel(true, { queue: true });
+        else window.Connect.toggleQueue();
+        return;
+      }
       case 'connect-jump': window.Connect && window.Connect.jump(Number(a.dataset.i)); return;
       case 'close-queue': { if (history.length > 1) history.back(); else App.go('#/home'); return; }
       case 'shuffle-mini': Player.shuffle = !Player.shuffle; U.toast(Player.shuffle ? '셔플을 켰습니다' : '셔플을 껐습니다'); renderMini(); return;

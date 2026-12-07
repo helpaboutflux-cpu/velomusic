@@ -81,7 +81,7 @@
         <div class="rows">
           <button class="row" data-act="go" data-to="#/settings"><span class="ract" style="opacity:1">${window.Icon('settings')}</span><span class="rmain"><span class="rtitle">테마 및 화면</span><span class="rsub">라이트 · 다크 · 시스템</span></span><span class="rtime">${window.Icon('chevron')}</span></button>
           <button class="row" data-act="go" data-to="#/settings"><span class="ract" style="opacity:1">${window.Icon('waveform')}</span><span class="rmain"><span class="rtitle">재생 및 가사</span><span class="rsub">자동 재생 · 단어별 가사 · 번역</span></span><span class="rtime">${window.Icon('chevron')}</span></button>
-          <button class="row" data-act="go" data-to="#/settings"><span class="ract" style="opacity:1">${window.Icon('sync')}</span><span class="rmain"><span class="rtitle">Velo Connect</span><span class="rsub">다른 기기 재생 · 홈 카드 ${window.Settings.get().connect !== false ? '켜짐' : '꺼짐'}</span></span><span class="rtime">${window.Icon('chevron')}</span></button>
+          <button class="row" data-act="go" data-to="#/settings"><span class="ract" style="opacity:1">${window.Icon('sync')}</span><span class="rmain"><span class="rtitle">Velo Connect</span><span class="rsub">다른 기기 재생 · 미니 플레이어 ${window.Settings.get().connect !== false ? '켜짐' : '꺼짐'}</span></span><span class="rtime">${window.Icon('chevron')}</span></button>
           <button class="row" data-act="go" data-to="#/settings"><span class="ract" style="opacity:1">${window.Icon('trash')}</span><span class="rmain"><span class="rtitle">데이터 관리</span><span class="rsub">재생 기록·좋아요 지우기</span></span><span class="rtime">${window.Icon('chevron')}</span></button>
         </div>
       </section>
@@ -468,7 +468,7 @@
       <section class="sec" id="connect"><div class="sec-head"><h2 class="h2">Velo Connect</h2></div>
         <div class="rows">
           ${toggleRow('Velo Connect', '같은 LK 계정의 폰·태블릿과 재생을 서로 보고 조종합니다', 'connect', s.connect)}
-          ${toggleRow('홈 화면 카드', '다른 기기에서 재생 중일 때 홈 맨 위에 Velo Connect 카드를 띄웁니다', 'connectHome', s.connectHome)}
+          ${toggleRow('미니 플레이어 표시', '다른 기기에서 재생 중일 때 하단 미니 플레이어 오른쪽에 Velo Connect를 붙입니다', 'connectHome', s.connectHome)}
         </div>
         ${connectStatus()}
       </section>
@@ -487,7 +487,7 @@
       </section>
 
       <section class="sec"><div class="sec-head"><h2 class="h2">앱 정보</h2></div>
-        <div class="kv"><span>버전</span><b>1.3.0 (web)</b></div>
+        <div class="kv"><span>버전</span><b>1.4.0 (web)</b></div>
         <div class="kv"><span>음원</span><b>iTunes 검색 · 유튜브 재생</b></div>
         <div class="kv"><span>가사</span><b>KuGou · Apple Music · NetEase · LRCLIB · lyrics.ovh</b></div>
         <div class="kv"><span>저작권</span><b>개인용</b></div>
@@ -512,7 +512,7 @@
     return `<div class="kv"><span>이 기기</span><b>${U.esc(cy.deviceName())}${self ? ` · ${self.playing ? '재생 중' : '일시정지'}` : ' · 대기'}</b></div>
       <div class="kv"><span>다른 기기</span><b>${peer ? U.esc(peer.device || '다른 기기') + (peer.playing ? ' · 재생 중' : ' · 일시정지') : '없음'}</b></div>
       <div class="section-note">${s.signedIn
-        ? '폰이나 태블릿에서 재생을 시작하면 홈 맨 위에 카드가 뜨고, 카드에서 재생·일시정지·이전·다음 곡과 재생 대기열을 바로 다룰 수 있습니다. 이 브라우저에서 트는 곡도 다른 기기에 보입니다.'
+        ? '폰이나 태블릿에서 재생을 시작하면 하단 미니 플레이어 오른쪽에 Velo Connect가 붙고, 누르면 열리는 패널에서 재생·일시정지·이전·다음 곡과 재생 대기열을 바로 다룰 수 있습니다. 이 브라우저가 아무것도 트지 않을 때는 미니 플레이어 자체가 그 기기의 재생 바가 됩니다. 이 브라우저에서 트는 곡도 다른 기기에 보입니다.'
         : 'Velo Connect는 LK 계정으로 로그인해야 동작합니다. 계정 화면에서 로그인하면 폰·태블릿과 이어집니다.'}</div>`;
   }
 })();

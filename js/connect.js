@@ -7,9 +7,14 @@
  *   velomusic:cmd:<device>   the last key pressed for that device
  *
  * Each device writes only its own keys, so two devices never overwrite one another's
- * state, and the phone reads the web's row exactly as it reads the tablet's. The card
- * the home screen shows is built from the other device's row: cover, title, artist,
- * play/pause, previous/next, and the queue it is holding — folded away by default.
+ * state, and the phone reads the web's row exactly as it reads the tablet's.
+ *
+ * 1.4.0 — the card no longer takes the top of the home screen. The bottom mini player
+ * carries a small chip on its right: a dot that pulses while the other device plays and
+ * the device's name. Pressing it opens a panel above the bar with the cover, title,
+ * artist, position, previous / play·pause / next and the queue; nothing the old card did
+ * is gone, it just lives in the panel. When this browser has no song of its own the bar
+ * itself becomes the other device's bar, so the remote is still reachable from anywhere.
  */
 (function () {
   const U = window.U;
@@ -34,7 +39,7 @@
     lastPublish: 0,
     lastCmdId: null,
     published: [],     // the rows of the last published queue, for a jump aimed at us
-    ui: { queueOpen: false },
+    ui: { queueOpen: false, panelOpen: false },
     listeners: new Set(),
   };
 
@@ -43,6 +48,8 @@
   let dirty = false;
   let dirtyTimer = null;
   let lastSig = '';
+  let lastChipSig = '';
+  let remoteMode = null;   // whether the bottom bar is the other device's bar
 
   const cfg = () => (window.Settings ? window.Settings.get() : {});
   const enabled = () => cfg().connect !== false;
@@ -309,6 +316,7 @@
 
   C.init = () => {
     C.ui.queueOpen = false;
+    C.ui.panelOpen = false;
     if (window.Player && window.Player.on) {
       window.Player.on(() => {
         if (!loop) return;
@@ -318,20 +326,27 @@
       });
     }
     C.start();
-    // The other device's bar is drawn every second from its last position and clock,
-    // so it moves smoothly even though the row itself is written every 12 seconds.
+    // The panel's bar and clock are drawn every second from the last published position,
+    // so they move smoothly even though the row itself is written every 12 seconds.
     setInterval(() => { if (C.peer && C.visible()) paint(); }, 1000);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && C.ui.panelOpen) C.openPanel(false); });
+    window.addEventListener('resize', () => { if (C.ui.panelOpen) place(); });
   };
 
-  /** Settings changed: start or stop quietly, and redraw the home card at once. */
+  /** Settings changed: start or stop quietly, and redraw the bar at once. */
   C.applySettings = () => {
     if (!enabled()) { C.peer = null; C.peers = []; lastSig = ''; }
     else tick();
     emit();
   };
 
-  // ---------- the card ----------
+  // ---------- where it shows ----------
+  /** Another device is live and the account asked for the bar to show it. */
   C.visible = () => !!C.peer && enabled() && cfg().connectHome !== false;
+  /** The small chip on the right of the mini bar, next to this browser's own song. */
+  C.chipVisible = () => C.visible() && !!window.Player.current();
+  /** No song of this browser's own: the bar itself is the other device's. */
+  C.barVisible = () => C.visible() && !window.Player.current();
 
   const seconds = (ms) => Math.round((Number(ms) || 0) / 1000);
   // The row publishes every 12 seconds; between two publishes the other device's bar
@@ -354,7 +369,106 @@
     return Math.max(0, Math.min(100, (livePos(p) / 1000) / dur * 100));
   };
 
-  C.cardHtml = () => {
+  C.barSig = () => {
+    const p = C.peer;
+    return p ? [p.deviceId, p.device, p.title, p.artist, p.thumbnail, p.playing ? 1 : 0, p.queueIndex, (p.queueList || []).length].join('|') : '';
+  };
+
+  /**
+   * The other device's bar, used when this browser is not playing anything itself: the
+   * mini player keeps its place at the bottom and shows what the phone or tablet is on.
+   */
+  C.barHtml = () => {
+    const p = C.peer;
+    if (!p) return '';
+    const pct = Math.max(0, positionPct(p));
+    const rows = Array.isArray(p.queueList) ? p.queueList : [];
+    return `
+      <button data-act="connect-open" aria-label="Velo Connect" style="display:contents">
+        ${p.thumbnail
+          ? `<img class="mcover" src="${U.attr(p.thumbnail)}" alt="" onerror="__artFail(this)">`
+          : `<span class="mcover art fallback">${window.Icon('music')}</span>`}
+      </button>
+      <button class="mmain" data-act="connect-open">
+        <span class="mtitle">${U.esc(p.title || '재생 중인 곡')}</span>
+        <span class="martist"><span class="mc-live-dot${p.playing ? ' on' : ''}"></span><span class="rv-label">Velo Connect · </span>${U.esc(p.device || '다른 기기')}<span class="rv-state"> · ${p.playing ? '재생 중' : '일시정지'}</span></span>
+      </button>
+      <button class="mbtn" data-act="connect-prev" aria-label="이전 곡">${window.Icon('prev', 20)}</button>
+      <button class="mbtn play" data-act="connect-toggle" aria-label="${p.playing ? '일시정지' : '재생'}">${window.Icon(p.playing ? 'pause' : 'play', 22)}</button>
+      <button class="mbtn" data-act="connect-next" aria-label="다음 곡">${window.Icon('next', 20)}</button>
+      <button class="mbtn mqueue" data-act="connect-queue" aria-label="재생 대기열 (${Number(p.queue) || rows.length}곡)">${window.Icon('queue', 20)}</button>
+      <div class="mprogress"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+  };
+
+  // ---------- the chip on the mini player ----------
+  function syncChip(force) {
+    const bar = document.getElementById('mini');
+    if (!bar) return;
+    let chip = bar.querySelector('.mcbtn');
+    if (!C.chipVisible()) {
+      if (chip) chip.remove();
+      lastChipSig = '';
+      return;
+    }
+    if (!chip) {
+      chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'mcbtn';
+      chip.dataset.act = 'connect-chip';
+      chip.innerHTML = `<span class="mc-glyph">${window.Icon('devices', 15)}</span><span class="mc-name"></span><span class="mc-dot"></span>`;
+      bar.appendChild(chip);
+      lastChipSig = '';
+    }
+    const p = C.peer;
+    const sig = `${p.device || ''}|${p.playing ? 1 : 0}|${C.ui.panelOpen ? 1 : 0}`;
+    if (!force && sig === lastChipSig) return;
+    lastChipSig = sig;
+    chip.classList.toggle('live', !!p.playing);
+    chip.setAttribute('aria-expanded', C.ui.panelOpen ? 'true' : 'false');
+    chip.setAttribute('aria-label', `Velo Connect — ${p.device || '다른 기기'} ${p.playing ? '재생 중' : '일시정지'}`);
+    chip.title = `Velo Connect · ${p.device || '다른 기기'}`;
+    const name = chip.querySelector('.mc-name');
+    if (name) name.textContent = p.device || '다른 기기';
+  }
+
+  // ---------- the panel above the bar ----------
+  function panelEl() {
+    let wrap = document.getElementById('connect-panel');
+    if (wrap) return wrap;
+    wrap = document.createElement('div');
+    wrap.id = 'connect-panel';
+    wrap.className = 'cp-wrap';
+    wrap.hidden = true;
+    wrap.innerHTML = `<div class="cp-scrim" data-act="connect-close" aria-hidden="true"></div>
+      <div class="cp-card connect live" role="dialog" aria-label="Velo Connect"><div class="cp-in"></div></div>`;
+    const layers = document.getElementById('layers') || document.body;
+    layers.appendChild(wrap);
+    return wrap;
+  }
+
+  function place() {
+    const wrap = panelEl();
+    const card = wrap.querySelector('.cp-card');
+    const bar = document.getElementById('mini');
+    if (!bar || !card) return;
+    const r = bar.getBoundingClientRect();
+    const chip = bar.querySelector('.mcbtn') || bar.querySelector('.mqueue');
+    const cr = chip && chip.getBoundingClientRect ? chip.getBoundingClientRect() : r;
+    const bottom = Math.max(12, Math.round(window.innerHeight - r.top + 10));
+    card.style.bottom = bottom + 'px';
+    card.style.maxHeight = `calc(${Math.max(220, Math.round(window.innerHeight - bottom - 16))}px)`;
+    if (window.innerWidth >= 1024) {
+      card.style.left = 'auto';
+      card.style.right = Math.max(12, Math.round(window.innerWidth - Math.max(cr.right, r.right - 22))) + 'px';
+      card.style.width = '356px';
+    } else {
+      card.style.right = '10px';
+      card.style.left = '10px';
+      card.style.width = 'auto';
+    }
+  }
+
+  C.panelHtml = () => {
     const p = C.peer;
     if (!p) return '';
     const rows = Array.isArray(p.queueList) ? p.queueList : [];
@@ -365,25 +479,27 @@
     const count = Number(p.queue) || rows.length;
     const cur = Number(p.queueIndex);
     return `
-      <div class="cc-top">
+      <div class="cp-head">
         <span class="cc-mark"><i></i>Velo Connect</span>
-        <span class="cc-dev">${U.esc(p.device || '다른 기기')} · ${p.playing ? '재생 중' : '일시정지'}</span>
+        <span class="cp-dev">${U.esc(p.device || '다른 기기')} · ${p.playing ? '재생 중' : '일시정지'}</span>
+        <button class="cp-x" data-act="connect-settings" aria-label="Velo Connect 설정">${window.Icon('settings', 16)}</button>
+        <button class="cp-x" data-act="connect-close" aria-label="닫기">${window.Icon('close', 17)}</button>
       </div>
-      <div class="cc-main">
+      <div class="cp-body">
         <div class="cc-art">${p.thumbnail
           ? `<img src="${U.attr(p.thumbnail)}" alt="" loading="lazy" onerror="__artFail(this)">`
           : window.Icon('music', 22)}</div>
-        <div class="cc-meta">
-          <div class="cc-title">${U.esc(p.title || '재생 중인 곡')}</div>
-          <div class="cc-sub">${U.esc(p.artist || '')}</div>
-          ${pct >= 0 ? `<div class="cc-line"><i style="width:${pct.toFixed(1)}%"></i></div>` : ''}
-          <div class="cc-time">${U.time(seconds(livePos(p)))}${dur ? ' / ' + U.time(dur) : ''}</div>
+        <div class="cp-meta">
+          <div class="cp-title">${U.esc(p.title || '재생 중인 곡')}</div>
+          <div class="cp-sub">${U.esc(p.artist || '')}</div>
+          <div class="cp-time">${U.time(seconds(livePos(p)))}${dur ? ' / ' + U.time(dur) : ''}</div>
         </div>
-        <div class="cc-keys">
-          <button class="cc-key" data-act="connect-prev" aria-label="이전 곡">${window.Icon('prev', 18)}</button>
-          <button class="cc-key main" data-act="connect-toggle" aria-label="${p.playing ? '일시정지' : '재생'}">${window.Icon(p.playing ? 'pause' : 'play', 20)}</button>
-          <button class="cc-key" data-act="connect-next" aria-label="다음 곡">${window.Icon('next', 18)}</button>
-        </div>
+      </div>
+      <div class="cp-line"><i style="width:${pct >= 0 ? pct.toFixed(1) : 0}%"></i></div>
+      <div class="cp-keys">
+        <button class="cc-key" data-act="connect-prev" aria-label="이전 곡">${window.Icon('prev', 18)}</button>
+        <button class="cc-key main" data-act="connect-toggle" aria-label="${p.playing ? '일시정지' : '재생'}">${window.Icon(p.playing ? 'pause' : 'play', 20)}</button>
+        <button class="cc-key" data-act="connect-next" aria-label="다음 곡">${window.Icon('next', 18)}</button>
       </div>
       ${rows.length ? `<button class="cc-fold" data-act="connect-queue" aria-expanded="${open ? 'true' : 'false'}">
         <span class="cc-fold-l">${window.Icon('queue', 15)}재생 대기열</span>
@@ -400,44 +516,83 @@
     `;
   };
 
-  function paint(force) {
-    const el = C.el;
-    if (!el || !el.isConnected) return;
-    const page = el.querySelector('.page');
-    if (!page) return;
-    let node = page.querySelector('#connect-card');
-    if (!C.visible()) {
-      if (node) node.remove();
-      lastSig = '';
-      return;
-    }
-    if (!node) {
-      node = document.createElement('section');
-      node.id = 'connect-card';
-      node.className = 'connect';
-      node.setAttribute('aria-label', 'Velo Connect');
-      page.insertBefore(node, page.firstChild);
-      lastSig = '';
-    }
+  function paintPanel(force) {
+    const wrap = document.getElementById('connect-panel');
+    if (!wrap || wrap.hidden) return;
+    const card = wrap.querySelector('.cp-card');
+    const box = wrap.querySelector('.cp-in');
+    if (!card || !box) return;
     const p = C.peer;
+    if (!p) { C.openPanel(false); return; }
     const sig = JSON.stringify([sigOf(p), C.ui.queueOpen, C.sending]);
     if (force || sig !== lastSig) {
-      node.innerHTML = C.cardHtml();
+      box.innerHTML = C.panelHtml();
       lastSig = sig;
     }
-    const bar = node.querySelector('.cc-line i');
+    card.classList.toggle('live', !!p.playing);
+    const bar = box.querySelector('.cp-line i');
     const pct = positionPct(p);
-    if (bar && pct >= 0) bar.style.width = pct.toFixed(1) + '%';
-    const time = node.querySelector('.cc-time');
+    if (bar) bar.style.width = (pct >= 0 ? pct : 0).toFixed(1) + '%';
+    const time = box.querySelector('.cp-time');
     if (time) {
       const row = currentRow(p);
       const dur = row ? Number(row.dur) || 0 : 0;
       time.textContent = `${U.time(seconds(livePos(p)))}${dur ? ' / ' + U.time(dur) : ''}`;
     }
-    node.classList.toggle('live', !!p.playing);
   }
 
-  C.mount = (el) => { C.el = el; paint(true); };
+  C.openPanel = (open, opts) => {
+    const next = open == null ? !C.ui.panelOpen : !!open;
+    if (next && !C.visible()) return;
+    if (next && opts && opts.queue) C.ui.queueOpen = true;
+    if (!next) C.ui.queueOpen = false;
+    C.ui.panelOpen = next;
+    const wrap = panelEl();
+    if (!next) {
+      wrap.hidden = true;
+      lastSig = '';
+      lastChipSig = '';
+      syncChip(true);
+      return;
+    }
+    if (!C.ui.queueOpen) C.ui.queueOpen = false;
+    wrap.hidden = false;
+    place();
+    lastSig = '';
+    paintPanel(true);
+    lastChipSig = '';
+    syncChip(true);
+  };
+  C.closePanel = () => C.openPanel(false);
+
+  // ---------- paint ----------
+  function paint(force) {
+    if (!C.visible() && C.ui.panelOpen) C.openPanel(false);
+    const remote = C.barVisible();
+    if (remote !== remoteMode) {
+      remoteMode = remote;
+      if (window.App && window.App.renderMini) window.App.renderMini();
+      if (C.ui.panelOpen) place();
+    } else if (remote && window.App && window.App.renderMini) {
+      // the bar's text follows the other device: title, artist, play state
+      window.App.renderMini();
+    }
+    if (remote) {
+      if (C.ui.panelOpen) paintPanel(force);
+      return;
+    }
+    syncChip(force);
+    if (C.ui.panelOpen) paintPanel(force);
+  }
+
+  /** The bar was just (re)built by the shell: put the chip back at its right end. */
+  C.decorateMini = (box) => {
+    if (box) box.classList.remove('remote');
+    syncChip(true);
+  };
+
+  // Kept for older callers: the card now lives in the mini player, not on the page.
+  C.mount = () => {};
 
   window.Connect = C;
 })();

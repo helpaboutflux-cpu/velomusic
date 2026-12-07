@@ -49,6 +49,7 @@
     external: '<path d="M14 4h6v6"/><path d="m20 4-9 9"/><path d="M18 14v5.4H4.6V6H10"/>',
     eye: '<path d="M2.8 12S6 6.4 12 6.4 21.2 12 21.2 12 18 17.6 12 17.6 2.8 12 2.8 12z"/><circle cx="12" cy="12" r="2.8"/>',
     waveform: '<path d="M3 10v4M6.5 7.5v9M10 4.5v15M13.5 8.5v7M17 6v12M20.5 9.5v5"/>',
+    devices: '<rect x="2.8" y="4.8" width="12.6" height="9" rx="1.7"/><path d="M2.8 17.2h12.6"/><rect x="17.2" y="8.2" width="4" height="10.6" rx="1.3"/><path d="M18.6 16.6h1.2"/>',
   };
   window.Icon = function (name, size) {
     const p = P[name] || P.music;
