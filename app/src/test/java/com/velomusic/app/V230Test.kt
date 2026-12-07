@@ -11,6 +11,7 @@ import com.velomusic.app.data.TrackKind
 import com.velomusic.app.net.Charts
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.player.QueuePlan
+import com.velomusic.app.player.VeloMediaSourceFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -311,5 +312,14 @@ class V230Test {
             "content://media/external/audio/media/7",
             item.localConfiguration?.uri?.toString()
         )
+    }
+
+    @Test
+    fun onlyTheFileSchemesBypassTheStreamResolver() {
+        assertTrue(VeloMediaSourceFactory.isLocal(android.net.Uri.parse("content://media/external/audio/media/7")))
+        assertTrue(VeloMediaSourceFactory.isLocal(android.net.Uri.parse("file:///storage/emulated/0/Download/a.mp3")))
+        assertTrue(!VeloMediaSourceFactory.isLocal(android.net.Uri.parse("velo://audio/abcdefghijk")))
+        assertTrue(!VeloMediaSourceFactory.isLocal(android.net.Uri.parse("https://googlevideo.example/a")))
+        assertTrue(!VeloMediaSourceFactory.isLocal(null))
     }
 }
