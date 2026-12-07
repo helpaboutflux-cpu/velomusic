@@ -199,13 +199,18 @@ object VeloIcons {
         )
     }
 
+    /**
+     * The library: two rounded album covers, the back one showing behind the front one.
+     *
+     * 2.0.1 drew two upright bars and a slanted pair that crossed into an X, which read as
+     * "||X" in the tab bar rather than as a shelf of music. A stack of albums is the shape
+     * every player uses for it, and it is legible at 22dp (v2.0.2).
+     */
     val Library by lazy {
         strokeIcon(
             "library",
-            "M4 4v16",
-            "M8 4v16",
-            "M12.5 4l7 15",
-            "M20 4l-7 15"
+            "M5.5 7.5h9a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-9a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2z",
+            "M9.5 3.5h9a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2"
         )
     }
 
@@ -278,11 +283,27 @@ object VeloIcons {
         strokeIcon("clock", CIRCLE, "M12 7.5V12l3 2")
     }
 
+    /**
+     * The settings cog: a ring, a hole and six rounded teeth, the familiar Material shape.
+     *
+     * 2.0.1's outline was a thin ten-pointed star with a 1.8dp pen, which at 18dp looked
+     * like a smudge of lines rather than a gear. Six thick, round-ended teeth read at the
+     * size the buttons use (v2.0.2).
+     */
     val Settings by lazy {
         strokeIcon(
             "settings",
-            "M12 2.6l1.4 2.3 2.7 -0.4 0.4 2.7 2.3 1.4 -1.3 2.4 1.3 2.4 -2.3 1.4 -0.4 2.7 -2.7 -0.4L12 21.4l-1.4 -2.3 -2.7 0.4 -0.4 -2.7 -2.3 -1.4 1.3 -2.4 -1.3 -2.4 2.3 -1.4 0.4 -2.7 2.7 0.4z",
-            "M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0 -6"
+            // The body, then the hole.
+            "M12 6.4a5.6 5.6 0 1 0 0 11.2 5.6 5.6 0 1 0 0 -11.2",
+            "M12 9.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 1 0 0 -4.4",
+            // Six teeth, each a short round-ended spoke that grows out of the ring.
+            "M17.6 12h2.8",
+            "M14.8 16.85L16.2 19.27",
+            "M9.2 16.85L7.8 19.27",
+            "M6.4 12L3.6 12",
+            "M9.2 7.15L7.8 4.73",
+            "M14.8 7.15L16.2 4.73",
+            width = 2.6f
         )
     }
 

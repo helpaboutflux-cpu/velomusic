@@ -817,7 +817,12 @@ object ITunes {
         // a fancam or a concert cut matches the title exactly (the stage words are even
         // stripped from the normalized title), which is how one of them used to be played
         // instead of the recording. It is now pushed far below every official upload.
-        score += OfficialAudio.score(candidate.title, candidate.artist, song.title)
+        score += OfficialAudio.score(
+            candidate.title,
+            candidate.sourceChannel ?: candidate.artist,
+            song.title,
+            song.artist
+        )
         // A lyric video, a cover or a reaction is the same song but not the recording the
         // catalogue row describes; they were winning on a title match alone.
         if (candidate.title.contains("가사", true) || candidate.title.contains("lyrics", true)) score -= 18
@@ -844,13 +849,27 @@ object ITunes {
             .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
             // A stage recording is never the song: when the only uploads of it are stages,
             // the row is left unmatched and the queue moves on rather than playing a fan
-            // recording of the song. The same goes for a backing track: a karaoke or an
-            // instrumental version matches the title perfectly and has no voice in it.
-            .filter { !OfficialAudio.isStage(it.title, it.artist, song.title) }
-            .filter { !OfficialAudio.isInstrumental(it.title, it.artist, song.title) }
+            // recording of the song. The same goes for a backing track and, since 2.0.2,
+            // for anything the app cannot vouch for at all - a cover, a re-upload, a clip
+            // about the song. "유튜브에서 공식 음원만" is a filter, not a ranking: a live
+            // stage used to be the fallback whenever the official audio was missing or
+            // second in the list.
+            .filter {
+                OfficialAudio.isOfficialMusic(
+                    it.title,
+                    it.sourceChannel ?: it.artist,
+                    song.artist,
+                    song.title
+                )
+            }
             .map { it to matchScore(song, it) }
             .filter { it.second >= 26 }
-            .sortedByDescending { it.second }
+            // The plain recording before its music video, then by the score.
+            .sortedWith(
+                compareByDescending<Pair<Track, Int>> {
+                    OfficialAudio.isOfficialAudio(it.first.title, it.first.sourceChannel ?: it.first.artist, song.title)
+                }.thenByDescending { it.second }
+            )
         val best = scored.firstOrNull() ?: return null
         val chosen = best.first
         // Keep the catalogue's own cover and length: those are exact. Only the id has to
@@ -921,12 +940,16 @@ object ITunes {
         found
     }
 
-    /** One phrase asked of YouTube: the web search first, the extractor only when empty. */
-    private suspend fun searchPhrase(phrase: String): List<Track> {
-        val fast = runCatching { InnerTube.webSearch(phrase, limit = 12) }.getOrDefault(emptyList())
-        if (fast.isNotEmpty()) return fast
-        return runCatching { YouTubeSource.videoCandidates(phrase, limit = 12) }.getOrDefault(emptyList())
-    }
+    /**
+     * One phrase asked of YouTube, official catalogue first.
+     *
+     * YouTube Music only ever answers with released songs, so its `SONGS` search is the
+     * first place the recording of a title can be; the general YouTube search is the second
+     * chance, and the extractor the third. The general search is also where the stages and
+     * the fancams live, which is why [pick] no longer accepts them as an answer (v2.0.2).
+     */
+    private suspend fun searchPhrase(phrase: String): List<Track> =
+        InnerTube.officialSongSearch(phrase, limit = 12) { YouTubeSource.videoCandidates(phrase, limit = 12) }
 
     /**
      * Every phrase worth asking YouTube for this row, most specific first.

@@ -97,7 +97,9 @@ object OfficialSources {
 
     private const val PREFS = "velo_official_sources"
     private const val KEY_MAP = "map_v1"
-    private const val KEY_MIGRATED = "migrated_v2"
+    // v3: the pass runs again after 2.0.2, because the gate is strict now - a row saved
+    // with a live stage's id (2.0.1 and earlier) is re-matched to the label's recording.
+    private const val KEY_MIGRATED = "migrated_v3"
 
     /** One official upload: only the fields a playable row needs. */
     data class Entry(
@@ -163,9 +165,22 @@ object OfficialSources {
         }
     }
 
-    fun get(key: String): Entry? = map[key]
+    /**
+     * One remembered upload, unless what was remembered is a performance of the song.
+     *
+     * 2.0.1 could settle a song on a stage when the official audio was missing from the
+     * answer; such an entry is dropped here, so the row is looked up again instead of
+     * being played from the bad id for ever (v2.0.2).
+     */
+    fun get(key: String): Entry? = map[key]?.takeIf { entry ->
+        // An artist's Topic channel is the label's audio whatever the title says; anything
+        // else that reads as a stage or a backing track was a bad answer and is dropped.
+        OfficialAudio.isTopicChannel(entry.artist) ||
+            (!OfficialAudio.isStage(entry.title, entry.artist) &&
+                !OfficialAudio.isInstrumental(entry.title, entry.artist))
+    }
 
-    fun entryFor(track: Track): Entry? = SongIdentity.keysOf(track).firstNotNullOfOrNull { map[it] }
+    fun entryFor(track: Track): Entry? = SongIdentity.keysOf(track).firstNotNullOfOrNull { get(it) }
 
     fun isMigrated(): Boolean = prefs?.getBoolean(KEY_MIGRATED, false) ?: false
 
@@ -215,13 +230,18 @@ object OfficialSources {
      */
     fun isOfficial(track: Track): Boolean {
         if (track.isLocal || track.id.length != 11) return false
-        if (OfficialAudio.isStage(track.title, track.artist, track.title)) return false
-        if (OfficialAudio.isInstrumental(track.title, track.artist, track.title)) return false
-        if (OfficialAudio.isTopicChannel(track.artist)) return true
-        if (OfficialAudio.isRework(track.title, track.artist, track.title)) return false
+        // The uploader, when the source knew it, is what the gate judges; a saved row that
+        // does not carry one is judged by its own title and channel-shaped artist name.
+        val channel = track.sourceChannel ?: track.artist
+        if (OfficialAudio.isTopicChannel(channel)) return true
+        if (OfficialAudio.isStage(track.title, channel)) return false
+        if (OfficialAudio.isInstrumental(track.title, channel)) return false
+        if (OfficialAudio.isRework(track.title, channel)) return false
+        if (OfficialAudio.isNonMusic(track.title)) return false
         val t = track.title.lowercase()
         return t.contains("official audio") || t.contains("audio only") ||
-            t.contains("lyric video") || t.contains("official music")
+            t.contains("official music") || t.contains("official video") ||
+            t.contains("music video") || t.contains("official mv")
     }
 
     private fun persist() {
@@ -244,11 +264,24 @@ object OfficialSources {
         val scored = candidates
             .asSequence()
             .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
-            .filter { !OfficialAudio.isStage(it.title, it.artist, song.title) }
-            .filter { !OfficialAudio.isInstrumental(it.title, it.artist, song.title) }
+            // The recording itself, or nothing: a stage, a cover, an instrumental and a
+            // re-upload the app cannot vouch for are never the answer (v2.0.2).
+            .filter {
+                OfficialAudio.isOfficialMusic(
+                    it.title,
+                    it.sourceChannel ?: it.artist,
+                    song.artist,
+                    song.title
+                )
+            }
             .map { it to ITunes.matchScore(song, it) }
             .filter { it.second >= 40 }
-            .sortedByDescending { it.second }
+            // The label's audio itself comes before its music video.
+            .sortedWith(
+                compareByDescending<Pair<Track, Int>> {
+                    OfficialAudio.isOfficialAudio(it.first.title, it.first.sourceChannel ?: it.first.artist, song.title)
+                }.thenByDescending { it.second }
+            )
             .toList()
         val best = scored.firstOrNull() ?: return null
         val chosen = best.first

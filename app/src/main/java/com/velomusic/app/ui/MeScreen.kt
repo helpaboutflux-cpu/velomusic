@@ -87,16 +87,20 @@ fun MeScreen(
     // Three blocks, in this order, and nothing else: the account, the Moment banner, the
     // number of listens. Every other row lives in 설정, which is pinned at the bottom with
     // Velo Connect above it - the two doors the listener asked to keep within reach.
-    Box(Modifier.fillMaxSize()) {
+    //
+    // The page is a column, not a list under a floating foot: the scroll area takes what is
+    // left above the two pinned keys, so the Moment banner and the statistics are never
+    // covered by them - the 168dp the list used to leave under itself was shorter than the
+    // foot it had to clear, and the banner was cut in half (v2.0.2).
+    Column(Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 168.dp)
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(bottom = 12.dp)
         ) {
-            item {
-                MagazineTitle(title = "나") {
-                    HeaderCircleButton(VeloIcons.Settings, "설정", onOpenSettings)
-                }
-            }
+            // The title carries no gear of its own any more: the black 설정 button at the
+            // foot is the one door to the settings, and a second one in the corner was the
+            // same door drawn twice (v2.0.2).
+            item { MagazineTitle(title = "나") }
 
             // ① LK 계정
             item {
@@ -155,30 +159,15 @@ fun MeScreen(
             }
         }
 
-        // The foot of the page: a scrim that lets the list fade under the two pinned keys,
-        // then Velo Connect and 설정 themselves.
+        // The foot of the page, in the column rather than over it: Velo Connect and 설정
+        // keep the place the listener asked for, and the list ends above them.
         Column(
             Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .background(Velo.Bg)
+                .padding(horizontal = ScreenPad)
+                .padding(top = 4.dp, bottom = NavStackInset)
         ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(26.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Velo.Bg.copy(alpha = 0f), Velo.Bg)
-                        )
-                    )
-            )
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Velo.Bg)
-                    .padding(horizontal = ScreenPad)
-                    .padding(bottom = NavStackInset)
-            ) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -243,7 +232,6 @@ fun MeScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-            }
         }
     }
 

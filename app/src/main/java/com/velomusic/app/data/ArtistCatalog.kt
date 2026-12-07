@@ -23,6 +23,9 @@ object ArtistCatalog {
         val out = ArrayList<Track>()
         fun add(rows: List<Track>) {
             rows.forEach { row ->
+                // A row saved from a music show is a performance of the artist's song, not
+                // the song: the discography does not list it (v2.0.2).
+                if (com.velomusic.app.net.OfficialAudio.isBroadcastUpload(row)) return@forEach
                 if (row.artist.isNotBlank() && names.any { ArtistNames.matches(it, row.artist) }) {
                     val key = ArtistNames.songKey(row.title, row.artist)
                     if (seen.add(key) && row.title.isNotBlank()) out.add(row)

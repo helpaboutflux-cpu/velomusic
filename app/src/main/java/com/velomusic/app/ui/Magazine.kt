@@ -360,15 +360,18 @@ fun ArtPlayButton(
     onClick: () -> Unit,
     size: Dp = 40.dp
 ) {
+    // The same quiet glass as the banner's own keys: a thin white veil over the cover,
+    // no rim and no opaque disc. The 0.95 white circle read as a button pasted on the
+    // artwork; on a light cover it was also the brightest thing on the page (v2.0.2).
     Box(
         Modifier
             .size(size)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.95f))
+            .background(Color.White.copy(alpha = 0.20f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(VeloIcons.Play, "재생", tint = Color(0xFF101014), modifier = Modifier.size(size * 0.42f))
+        Icon(VeloIcons.Play, "재생", tint = Color.White, modifier = Modifier.size(size * 0.42f))
     }
 }
 

@@ -33,7 +33,18 @@ data class Track(
      * the original spelling stays here as a second search key, so the stream and the lyrics
      * are found under either name.
      */
-    val alias: String? = null
+    val alias: String? = null,
+    /**
+     * The YouTube channel this row was uploaded by, when the source could tell it apart
+     * from the artist name.
+     *
+     * A YouTube Music catalogue row has no channel: its id is a released song and the
+     * `artist` column is the artist. A row from YouTube's own search holds the uploader in
+     * `artist`, which for a stage cut is the broadcaster, not the singer. The official-audio
+     * gate needs that difference to tell "the artist's own upload" from "a channel that
+     * happened to match the name" (v2.0.2).
+     */
+    val sourceChannel: String? = null
 ) {
     val isLocal: Boolean get() = !localPath.isNullOrEmpty()
 
@@ -52,6 +63,7 @@ data class Track(
         put("explicit", explicit)
         if (match != null) put("match", match)
         if (alias != null) put("alias", alias)
+        if (sourceChannel != null) put("ch", sourceChannel)
     }
 
     companion object {
@@ -66,7 +78,8 @@ data class Track(
             localPath = o.optString("local").takeIf { it.isNotEmpty() },
             explicit = o.optBoolean("explicit"),
             match = o.optString("match").takeIf { it.isNotEmpty() },
-            alias = o.optString("alias").takeIf { it.isNotEmpty() }
+            alias = o.optString("alias").takeIf { it.isNotEmpty() },
+            sourceChannel = o.optString("ch").takeIf { it.isNotEmpty() }
         )
     }
 }

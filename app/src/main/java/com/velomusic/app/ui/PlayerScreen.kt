@@ -376,6 +376,16 @@ fun PlayerOverlay(
                     clipPath(rounded) { this@drawWithContent.drawContent() }
                 }
         ) {
+            // The bar's own surface, under the glass: the card comes back down as the
+            // light mini player it started as, not as a grey sheet that turns white on the
+            // last frame (v2.0.2).
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = WaterFlow.miniSurfaceAlpha(animated.value) }
+                    .background(Velo.Surface)
+            )
+
             // The bar's own glass, for the first moments of the move: the card the finger
             // touched is still a glass bar until the artwork has taken over.
             Box(
@@ -3111,8 +3121,8 @@ private fun RecommendedPane(
 // 1.9.0 — the phone player's four views, and the cover's own flight
 // ===========================================================================
 
-/** The four screens of the phone player. */
-private enum class PhoneView { Player, Info, Lyrics, Queue, Artist }
+// The phone player's pages and their order live in PlayerPages.kt: the player, 가사,
+// 다음 재생, 아티스트 정보, then 자세히 last, and the row wraps both ways (v2.0.2).
 
 /** What the four-view pager needs to draw a page, gathered so the call stays readable. */
 private class PhoneCallbacks(
@@ -3273,6 +3283,9 @@ private fun FlyingWords(
     val to = fullParts[MorphPart.TEXT] ?: return
     val textRect = MorphSpec.partRect(MorphPart.TEXT, miniParts, fullParts, f) ?: return
     val scale = lerpF(0.58f, 1f, MorphSpec.coverTravel(f))
+    // On the bar the words are the mini player's own: dark ink on the light card. They
+    // take the player's white as the card grows (v2.0.2).
+    val ink = androidx.compose.ui.graphics.lerp(Velo.PlayerInk, Velo.Text, WaterFlow.miniInk(f))
     Column(
         Modifier
             .offset { IntOffset(textRect.left.roundToInt(), textRect.top.roundToInt()) }
@@ -3287,15 +3300,18 @@ private fun FlyingWords(
         Text(
             track.title,
             style = MaterialTheme.typography.headlineSmall.copy(fontSize = 25.sp, lineHeight = 30.sp),
-            color = Velo.PlayerInk,
+            color = ink,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            track.artist,
+            // The bar's line is "artist — album"; the page's is the artist alone. The
+            // string is the same on both ends so the hand-over has nothing to swap.
+            listOfNotNull(track.artist.takeIf { it.isNotBlank() }, track.album)
+                .joinToString(" — "),
             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
-            color = Velo.PlayerInk.copy(alpha = 0.72f),
+            color = ink.copy(alpha = 0.72f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -3314,6 +3330,12 @@ private fun FlyingKeys(
     val show by remember { androidx.compose.runtime.derivedStateOf { flow.value < 0.5f } }
     if (!show) return
     val f = flow.value
+    // On the bar the keys are the mini player's: dark glyphs, no chip behind them, and no
+    // previous key. The chip and the white ink belong to the flight, so they leave with it
+    // (v2.0.2).
+    val chip = WaterFlow.keyChipAlpha(f)
+    val ink = androidx.compose.ui.graphics.lerp(Velo.PlayerInk, Velo.Text, WaterFlow.miniInk(f))
+    val previousAlpha = WaterFlow.previousKeyAlpha(f)
     listOf(
         MorphPart.PREVIOUS to VeloIcons.Previous,
         MorphPart.PLAY to if (playing) VeloIcons.Pause else VeloIcons.Play,
@@ -3325,18 +3347,19 @@ private fun FlyingKeys(
                 .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
                 .size(with(androidx.compose.ui.platform.LocalDensity.current) { rect.width.toDp() })
                 .graphicsLayer {
-                    alpha = MorphSpec.partAlpha(f)
+                    alpha = MorphSpec.partAlpha(f) *
+                        if (part == MorphPart.PREVIOUS) previousAlpha else 1f
                     scaleX = if (part == MorphPart.PLAY) MorphSpec.partGrow(f) else 1f
                     scaleY = scaleX
                 }
                 .clip(CircleShape)
-                .background(Velo.PlayerChip),
+                .background(Velo.PlayerChip.copy(alpha = chip)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 icon,
                 null,
-                tint = Velo.PlayerInk,
+                tint = ink,
                 modifier = Modifier.size(with(androidx.compose.ui.platform.LocalDensity.current) { (rect.width * 0.4f).toDp() })
             )
         }
@@ -3457,8 +3480,6 @@ private fun PhonePlayer(
         immersed = true
     }
 
-    val order = listOf(PhoneView.Player, PhoneView.Info, PhoneView.Lyrics, PhoneView.Queue, PhoneView.Artist)
-    val at = order.indexOf(view).coerceAtLeast(0)
     val scope = rememberCoroutineScope()
     var hDrag by remember { mutableFloatStateOf(0f) }
 
@@ -3472,9 +3493,11 @@ private fun PhonePlayer(
                 detectHorizontalDragGestures(
                     onDragStart = { hDrag = 0f },
                     onDragEnd = {
+                        // A sideways swipe never meets a wall: past the last page it comes
+                        // round to the first, and back the other way to the last (v2.0.2).
                         when {
-                            hDrag < -70f && at < order.lastIndex -> callbacks.onView(modeOf(order[at + 1]))
-                            hDrag > 70f && at > 0 -> callbacks.onView(modeOf(order[at - 1]))
+                            hDrag < -70f -> callbacks.onView(modeOf(PlayerPages.next(view)))
+                            hDrag > 70f -> callbacks.onView(modeOf(PlayerPages.previous(view)))
                         }
                         hDrag = 0f
                     },
@@ -3668,7 +3691,10 @@ private fun PhonePlayer(
                         AnimatedContent(
                             targetState = view,
                             transitionSpec = {
-                                val forward = targetState.ordinal >= initialState.ordinal
+                                // The shorter way round decides the direction, so the wrap
+                                // from the player back to 자세히 slides in from the left
+                                // rather than from the far end of the tour (v2.0.2).
+                                val forward = PlayerPages.isForward(initialState, targetState)
                                 (
                                     slideInHorizontally(
                                         animationSpec = tween(340, easing = FastOutSlowInEasing)
@@ -3776,26 +3802,24 @@ private fun PhonePlayer(
                     Spacer(Modifier.height(14.dp))
                     PlayerTransport(state, track)
                     Spacer(Modifier.height(12.dp))
-                    val hint = hintFor(view)
-                    ViewHintPill(
-                        hint = hint,
-                        onOpen = { callbacks.onView(modeOf(hint.target)) }
+                    val target = PlayerPages.next(view)
+                    PlayerHintPill(
+                        target = target,
+                        track = track,
+                        lyrics = lyrics,
+                        lyricsLoading = lyricsLoading,
+                        positionMs = effective,
+                        nextTrack = state.queue.getOrNull(state.index + 1),
+                        plays = track?.let { t -> library.playEvents.count { it.trackId == t.id } } ?: 0,
+                        onOpen = { callbacks.onView(modeOf(target)) }
                     )
-                    Spacer(Modifier.height(4.dp))
+                    // The extra room under the pill lifts the seek line and the three
+                    // keys by the same amount, away from the tab capsule.
+                    Spacer(Modifier.height(18.dp))
                 }
             }
         }
     }
-}
-
-/** The page the tour goes to next from [view]: a word and the destination. */
-private data class ViewHint(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val target: PhoneView)
-
-private fun hintFor(view: PhoneView): ViewHint = when (view) {
-    PhoneView.Player, PhoneView.Info -> ViewHint("가사", VeloIcons.Lyrics, PhoneView.Lyrics)
-    PhoneView.Lyrics -> ViewHint("다음 재생", VeloIcons.Queue, PhoneView.Queue)
-    PhoneView.Queue -> ViewHint("아티스트 정보", VeloIcons.Person, PhoneView.Artist)
-    PhoneView.Artist -> ViewHint("기본 플레이어", VeloIcons.ChevronDown, PhoneView.Player)
 }
 
 private fun modeOf(view: PhoneView): PlayerMode = when (view) {
@@ -3806,32 +3830,158 @@ private fun modeOf(view: PhoneView): PlayerMode = when (view) {
     PhoneView.Artist -> PlayerMode.Artist
 }
 
-/** The hint the player's foot shows: the next page's name, and a tap that walks there. */
+/**
+ * The hint the player's foot shows: the next page, and what is waiting on it.
+ *
+ * The label is no longer only the page's name. The page is a step away, so the foot
+ * carries a piece of it: the line being sung (with its word-by-word sweep), the next song
+ * of the queue, the artist's name, how often this song has been played. When the page has
+ * nothing to say yet (the lyrics are still on their way) the name alone stands in for it.
+ * The bar slides its words sideways as the next page changes, and the lyric line changes
+ * slide up inside the bar (v2.0.2).
+ */
 @Composable
-private fun ViewHintPill(hint: ViewHint, onOpen: () -> Unit) {
+private fun PlayerHintPill(
+    target: PhoneView,
+    track: Track?,
+    lyrics: Lyrics?,
+    lyricsLoading: Boolean,
+    positionMs: Long,
+    nextTrack: Track?,
+    plays: Int,
+    onOpen: () -> Unit
+) {
+    val label = PlayerPages.label(target)
+    // The line under the words: what the next page would show, in one line.
+    val line = when (target) {
+        PhoneView.Queue -> nextTrack?.let {
+            listOf(it.title, it.artist).filter { part -> part.isNotBlank() }.joinToString(" · ")
+        }
+        PhoneView.Artist -> track?.artist?.takeIf { it.isNotBlank() && it != "YouTube Music" }
+        PhoneView.Info -> if (plays > 0) "내 재생 ${plays}회" else track?.album
+        else -> null
+    }
     Row(
         Modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
             .background(Velo.PlayerChip.copy(alpha = 0.45f))
-            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
             .clickable(onClick = onOpen)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        Icon(hint.icon, null, tint = Velo.PlayerInk.copy(alpha = 0.72f), modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(7.dp))
+        Icon(
+            PlayerPages.icon(target),
+            null,
+            tint = Velo.PlayerInk.copy(alpha = 0.72f),
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f, fill = false)) {
+            AnimatedContent(
+                targetState = target,
+                transitionSpec = {
+                    val forward = PlayerPages.isForward(initialState, targetState)
+                    (
+                        slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { w -> if (forward) w / 2 else -w / 2 } +
+                            fadeIn(tween(220))
+                        ).togetherWith(
+                        slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { w -> if (forward) -w / 2 else w / 2 } +
+                            fadeOut(tween(180))
+                    )
+                },
+                label = "hintPage"
+            ) { page ->
+                if (page == PhoneView.Lyrics) {
+                    LyricsHintLine(
+                        lyrics = lyrics,
+                        loading = lyricsLoading,
+                        positionMs = positionMs,
+                        fallback = label
+                    )
+                } else {
+                    Text(
+                        listOf(label, line.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                        color = Velo.PlayerInk.copy(alpha = 0.86f),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            VeloIcons.ChevronRight,
+            null,
+            tint = Velo.PlayerInk.copy(alpha = 0.45f),
+            modifier = Modifier.size(14.dp)
+        )
+    }
+}
+
+/**
+ * The line being sung, in the foot's own bar.
+ *
+ * The word-by-word sweep is the same one the lyrics page draws - [buildSweep] over the
+ * active line - so the bar lights up with the song at the same moment the page does. A new
+ * line rises into place from below; the name "가사" stands in only while there is nothing
+ * to show (no lyrics, or they are still on their way).
+ */
+@Composable
+private fun LyricsHintLine(
+    lyrics: Lyrics?,
+    loading: Boolean,
+    positionMs: Long,
+    fallback: String
+) {
+    val lines = lyrics?.lines.orEmpty()
+    val index = if (lines.isEmpty()) -1 else Lrc.activeIndex(lines, positionMs)
+    val current = lines.getOrNull(index)
+    if (current == null) {
         Text(
-            hint.label,
+            if (loading) "가사 불러오는 중…" else fallback,
             style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-            color = Velo.PlayerInk.copy(alpha = 0.86f),
-            fontWeight = FontWeight.SemiBold,
+            color = Velo.PlayerInk.copy(alpha = 0.62f),
             maxLines = 1
         )
-        Spacer(Modifier.width(4.dp))
-        Icon(VeloIcons.ChevronRight, null, tint = Velo.PlayerInk.copy(alpha = 0.45f), modifier = Modifier.size(14.dp))
+        return
+    }
+    AnimatedContent(
+        targetState = index,
+        transitionSpec = {
+            val forward = targetState >= initialState
+            (
+                slideInVertically(tween(280, easing = FastOutSlowInEasing)) { h -> if (forward) h else -h } +
+                    fadeIn(tween(220))
+                ).togetherWith(
+                slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { h -> if (forward) -h else h } +
+                    fadeOut(tween(160))
+            )
+        },
+        label = "hintLyric"
+    ) { lineIndex ->
+        val line = lines.getOrNull(lineIndex)
+        if (line == null) {
+            Text(fallback, style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp))
+        } else {
+            // The sweep when the source timed the words, the plain line otherwise.
+            val annotated = if (line.words.size >= 2) {
+                buildSweep(line, positionMs, Velo.PlayerInk)
+            } else null
+            Text(
+                annotated ?: androidx.compose.ui.text.AnnotatedString(line.text),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                color = Velo.PlayerInk.copy(alpha = 0.9f),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

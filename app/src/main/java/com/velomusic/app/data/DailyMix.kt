@@ -102,6 +102,9 @@ object DailyMix {
                 if (out.size >= limit || added >= max) return
                 if (track.id.isBlank() || track.kind != TrackKind.MUSIC) continue
                 if (track.isLocal) continue
+                // A row saved from a broadcaster's stage is not the recording the mix is
+                // made of (v2.0.2).
+                if (com.velomusic.app.net.OfficialAudio.isBroadcastUpload(track)) continue
                 if (blocked.blocks(track)) continue
                 if (!seen.add(track.id)) continue
                 out.add(track)

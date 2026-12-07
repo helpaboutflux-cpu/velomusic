@@ -547,14 +547,16 @@ private fun HeroCarousel(
                             .hazeChild(
                                 state = chrome,
                                 shape = CircleShape,
+                                // Quieter than 2.0.1's: a 12dp blur under a 0.09 veil and
+                                // no rim, so the badge sits in the photograph instead of
+                                // punching a frosted hole in it (v2.0.2).
                                 style = HazeStyle(
                                     backgroundColor = Color.Transparent,
-                                    tints = listOf(HazeTint(Color.White.copy(alpha = 0.16f))),
-                                    blurRadius = 18.dp,
-                                    noiseFactor = 0.02f
+                                    tints = listOf(HazeTint(Color.White.copy(alpha = 0.09f))),
+                                    blurRadius = 12.dp,
+                                    noiseFactor = 0.015f
                                 )
                             )
-                            .border(0.8.dp, Color.White.copy(alpha = 0.34f), CircleShape)
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                     Spacer(Modifier.height(12.dp))
@@ -577,12 +579,11 @@ private fun HeroCarousel(
                             shape = CircleShape,
                             style = HazeStyle(
                                 backgroundColor = Color.Transparent,
-                                tints = listOf(HazeTint(Color.White.copy(alpha = 0.26f))),
-                                blurRadius = 20.dp,
-                                noiseFactor = 0.02f
+                                tints = listOf(HazeTint(Color.White.copy(alpha = 0.14f))),
+                                blurRadius = 13.dp,
+                                noiseFactor = 0.015f
                             )
                         )
-                        .border(0.8.dp, Color.White.copy(alpha = 0.42f), CircleShape)
                         .clickable { onOpen(card) }
                         .padding(horizontal = 17.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically

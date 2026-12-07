@@ -145,21 +145,37 @@ object YouTubeSource {
     }
 
     /**
-     * The 유튜브 본체 search mode: a YouTube video search narrowed to what people think of
-     * as a song — official audio, Topic channels, music videos — with the vertical clips,
-     * hour-long compilations and reaction videos left out.
+     * The 유튜브 본체 search mode: the official recording of a song, and nothing else.
+     *
+     * It used to be a general YouTube search ranked by [musicScore], which only made a
+     * stage or a fancam score lower - so when the catalogue had no official audio for the
+     * title (or it sat third), the live stage was still in the list and still playable.
+     * Now every row has to pass [OfficialAudio.isOfficialMusic] (the artist's `- Topic`
+     * channel, the label's own upload, the artist's channel), and when the web search has
+     * no such row the YouTube Music catalogue is asked instead (v2.0.2).
      */
     suspend fun musicSearch(query: String, limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
         init()
         val q = query.trim()
         if (q.isEmpty()) return@withContext emptyList()
-        val base = searchInternal(q, listOf("videos"))
-        base.videos
+        val official = searchInternal("$q official audio", listOf("videos")).videos
             .filter { it.id.length == 11 }
             .filter { it.kind != TrackKind.SHORT }
             .filter { it.durationSec == 0L || it.durationSec in 30..3600 }
+            .filter {
+                OfficialAudio.isOfficialMusic(
+                    it.title,
+                    it.sourceChannel ?: it.artist,
+                    "",
+                    q
+                )
+            }
             .distinctBy { it.id }
             .sortedByDescending { musicScore(it) }
+        if (official.isNotEmpty()) return@withContext official.take(limit)
+        InnerTube.officialSongSearch(q, limit) { videoCandidates(q, limit) }
+            .filter { it.kind != TrackKind.SHORT }
+            .distinctBy { it.id }
             .take(limit)
     }
 
@@ -177,6 +193,11 @@ object YouTubeSource {
     /** Higher means "more like the song the listener typed", not more popular. */
     fun musicScore(track: Track): Int {
         var score = 0
+        // Nothing the app cannot vouch for is a song result: this is a filter expressed as
+        // a number, so the official rows are always ahead of anything else (v2.0.2).
+        if (!OfficialAudio.isOfficialMusic(track.title, track.sourceChannel ?: track.artist, track.artist, "")) {
+            score -= 80
+        }
         val uploader = track.artist.lowercase()
         val title = track.title.lowercase()
         if (uploader.endsWith(" - topic")) score += 40
@@ -383,7 +404,8 @@ object YouTubeSource {
         artist = item.uploaderName.orEmpty(),
         thumbnail = largest(item.thumbnails)?.let { InnerTube.normalizeImage(it) },
         durationSec = item.duration,
-        kind = if (isShort(item)) TrackKind.SHORT else TrackKind.VIDEO
+        kind = if (isShort(item)) TrackKind.SHORT else TrackKind.VIDEO,
+        sourceChannel = item.uploaderName.orEmpty().takeIf { it.isNotBlank() }
     )
 
     /**

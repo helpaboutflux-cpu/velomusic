@@ -11,6 +11,15 @@ import com.velomusic.app.data.Track
  * plain text match used to hand the live stage to the player - and the listener asked for
  * the song, not for that night's broadcast.
  *
+ * Two gates live here:
+ *
+ *  - [isStage] / [isInstrumental] / [isRework] say what an upload is *not*: a performance,
+ *    a backing track, a re-arrangement, a cover.
+ *  - [isOfficialMusic] is the positive test the app now searches by: the uploaded recording
+ *    itself - a YouTube Music catalogue row, an artist's `- Topic` channel, the label's own
+ *    official audio/video upload, or the artist's channel - and nothing else. A row that no
+ *    source can vouch for is not played at all, because the alternative is a live stage.
+ *
  * The words below are the ones those uploads carry in their title or in the channel name.
  * A live album is a different matter and is not caught here: the markers are the ones that
  * only appear on a stage recording.
@@ -25,7 +34,9 @@ object OfficialAudio {
         "라이브", "무대", "직캠", "콘서트", "페스티벌", "음악방송", "엠카운트다운",
         "뮤직뱅크", "인기가요", "음악중심", "쇼! 음악중심", "열린음악회", "스케치북",
         "킬링보이스", "리허설", "합동무대", "교차편집", "무대영상", "라이브클립", "본방",
-        "컴백무대", "데뷔무대", "특집무대", "풀캠", "세로직캠", "4k직캠", "공연",
+        "컴백무대", "데뷔무대", "특집무대", "풀캠", "세로직캠", "4k직캠", "공연", "앵콜",
+        "열창", "현장", "생방송", "무대풀버전", "라이브영상", "라이브버전", "라이브 무대",
+        "리무진서비스", "더 시즌즈", "유희열", "이무진", "딘딘", "밴드라이브",
         // English
         "live", "live stage", "live clip", "live performance", "stage", "stages",
         "fancam", "fan cam", "full cam", "concert", "in concert", "performance",
@@ -33,7 +44,9 @@ object OfficialAudio {
         "studio choom", "killing voice", "it's live", "its live", "sketchbook",
         "festival", "tour", "world tour", "rehearsal", "soundcheck", "sound check",
         "comeback stage", "special stage", "stage mix", "dance practice",
-        "choreography", "band live", "acoustic live", "live ver", "live version"
+        "choreography", "band live", "acoustic live", "live ver", "live version",
+        "live at", "live from", "live in", "encore", "on stage", "mr removed",
+        "tiny desk", "the seasons", "npr", "1thek live", "live session", "session"
     )
 
     /** Channels that only ever post stage or broadcast footage. */
@@ -44,11 +57,50 @@ object OfficialAudio {
     )
 
     /**
+     * Names of shows whose whole upload is a performance, matched inside a longer channel
+     * name ("MBCkpop", "KBS Kpop", "NPR Music", "리무진서비스"). Long enough not to be a
+     * fragment of an artist's name.
+     */
+    private val stageChannelFragments = listOf(
+        "killingvoice", "itslive", "studiochoom", "dingomusic", "리무진서비스",
+        "theseasons", "더시즌즈", "tinydesk", "nprmusic", "mcountdown", "musicbank",
+        "inkigayo", "musiccore", "sketchbook", "열린음악회"
+    )
+
+    /**
      * Words of the official audio upload: the same song, without the stage around it.
      */
     private val audioWords = listOf(
         "official audio", "audio only", "official music", "audio", "topic",
         "1thek", "official", "lyric"
+    )
+
+    /** Words a label's own upload of a song carries: the audio, or the music video. */
+    private val officialTitleWords = listOf(
+        "official audio", "audio only", "official video", "official music video",
+        "official mv", "official m/v", "music video", "official lyric video",
+        "lyric video", "audio", "official"
+    )
+
+    /**
+     * Channels that publish the labels' own uploads: the Korean distributors and the big
+     * agencies. An upload from one of them is the release, not a fan's copy.
+     */
+    private val officialChannels = listOf(
+        "1thek", "원더케이", "hybe labels", "bighit", "smtown", "sm entertainment",
+        "jyp entertainment", "yg entertainment", "stone music", "stonemusic",
+        "kakao entertainment", "kakaom", "genie music", "geniemusic", "melon",
+        "vlending", "starship", "cube entertainment", "fnc entertainment", "pledis",
+        "ador", "source music", "kq entertainment", "wm entertainment", "rbw",
+        "jellyfish entertainment", "woollim", "dsp media", "브랜뉴뮤직", "rbw inc"
+    )
+
+    /** Words that say the upload is not a song at all: a clip about the song. */
+    private val nonMusicWords = listOf(
+        "reaction", "리액션", "reacts", "teaser", "티저", "예고", "vlog", "브이로그",
+        "interview", "인터뷰", "behind", "비하인드", "making film", "메이킹",
+        "talk", "토크", "예능", "news", "뉴스", "review", "리뷰", "해설", "commentary",
+        "unboxing", "언박싱", "tutorial", "강의", "lesson", "how to play", "악보"
     )
 
     /**
@@ -92,6 +144,14 @@ object OfficialAudio {
         return Regex("(?<![a-z0-9])$escaped(?![a-z0-9])").findAll(haystack).count()
     }
 
+    /** True when a channel is one of the broadcaster or music-show channels. */
+    fun isStageChannel(channel: String): Boolean {
+        val c = channel.lowercase().replace(" ", "")
+        if (c.isEmpty()) return false
+        if (stageChannels.any { c == it.replace(" ", "") }) return true
+        return stageChannelFragments.any { c.contains(it) }
+    }
+
     /**
      * True when this upload is a stage, a broadcast cut or a fan recording.
      *
@@ -107,10 +167,7 @@ object OfficialAudio {
         // "Live Forever" keeps its official audio, while "Live Forever (Live at Wembley)"
         // is still a stage.
         if (stageWords.any { countWord(t, it) > countWord(own, it) }) return true
-        // A channel counts only when it is a broadcaster or a music show itself, never as a
-        // fragment of another name, so a band called "Mnetal" is not thrown away with it.
-        val c = channel.lowercase().replace(" ", "")
-        return stageChannels.any { c == it.replace(" ", "") }
+        return isStageChannel(channel)
     }
 
     /**
@@ -125,7 +182,8 @@ object OfficialAudio {
         "instrumental", "instrumentals", "inst", "inst.", "off vocal", "offvocal",
         "no vocal", "no vocals", "backing track", "backing-track", "karaoke", "minus one",
         "mr", "m/r", "acapella", "a cappella", "nightcore", "sped up", "speed up",
-        "slowed", "reverb", "8d audio", "8d", "bass boosted", "1hour", "1 hour", "loop"
+        "slowed", "reverb", "8d audio", "8d", "bass boosted", "1hour", "1 hour", "1시간",
+        "loop", "연속듣기", "연속재생"
     )
 
     /** Channels that only ever upload backing tracks or karaoke files. */
@@ -153,14 +211,14 @@ object OfficialAudio {
         "remix", "리믹스", "mashup", "매시업", "edit", "acoustic", "어쿠스틱",
         "piano version", "piano ver", "오케스트라", "orchestral", "rearranged",
         "nightcore", "sped up", "slowed", "8d", "inst", "instrumental", "mr",
-        "karaoke", "노래방", "반주", "cover", "커버", "1시간", "1 hour", "loop"
+        "karaoke", "노래방", "반주", "cover", "커버", "리메이크", "1시간", "1 hour", "loop"
     )
 
     /**
      * True when this upload is the song arranged as something else: a remix, an acoustic or
-     * piano version, a nightcore edit. It still matches the title (sometimes exactly), so a
-     * plain title match happily plays it - which is what a listener means by "that is not
-     * the song".
+     * piano version, a nightcore edit, a cover. It still matches the title (sometimes
+     * exactly), so a plain title match happily plays it - which is what a listener means by
+     * "that is not the song".
      */
     fun isRework(title: String, channel: String = "", songTitle: String = ""): Boolean {
         val t = title.lowercase()
@@ -169,11 +227,89 @@ object OfficialAudio {
     }
 
     /**
+     * True when the upload is a clip about the song rather than the song: a reaction, a
+     * teaser, an interview, a vlog. These match a title exactly as often as a stage does.
+     */
+    fun isNonMusic(title: String, songTitle: String = ""): Boolean {
+        val t = title.lowercase()
+        val own = songTitle.lowercase()
+        return nonMusicWords.any { countWord(t, it) > countWord(own, it) }
+    }
+
+    /** True when this channel is the artist's own: "IU", "BTS", "아야츠노 유니 AYATSUNO YUNI". */
+    private fun channelIsArtist(channel: String, artist: String): Boolean {
+        fun norm(value: String): String = value.lowercase()
+            .replace(Regex("\\([^)]*\\)|\\[[^]]*]|【[^】]*】"), " ")
+            .replace(Regex("\\s+-\\s*topic$"), " ")
+            .replace(Regex("[^0-9a-z가-힣]"), "")
+        val c = norm(channel).removeSuffix("official").removeSuffix("topic")
+        val a = norm(artist)
+        if (c.length < 2 || a.length < 2) return false
+        return c.contains(a) || a.contains(c)
+    }
+
+    /**
+     * The upload is the official recording of the song: a YouTube Music catalogue row (no
+     * channel), an artist's `- Topic` channel, the label's own official audio or music video,
+     * a distributor's upload, or the artist's own channel.
+     *
+     * A stage, a broadcast cut, a fancam, a cover, a remix, a backing track and a reaction
+     * are always false. A row nobody can vouch for is false too: the app would rather leave
+     * a song unmatched than play a performance of it.
+     *
+     * [channel] is the uploader when the source knows it (YouTube's own search) and blank
+     * when the row came from the YouTube Music catalogue, whose ids are released songs.
+     * [artist] is who the song is by, so the artist's own channel can be recognised.
+     */
+    fun isOfficialMusic(
+        title: String,
+        channel: String,
+        artist: String = "",
+        songTitle: String = ""
+    ): Boolean {
+        // A Topic channel is the label's audio whatever the title says ("Live Forever").
+        if (isTopicChannel(channel)) return true
+        if (isStage(title, channel, songTitle)) return false
+        if (isInstrumental(title, channel, songTitle)) return false
+        if (isRework(title, channel, songTitle)) return false
+        if (isNonMusic(title, songTitle)) return false
+        // No channel: a YouTube Music catalogue row, which only ever holds released songs.
+        if (channel.isBlank()) return true
+        val t = title.lowercase()
+        if (officialTitleWords.any { hasWord(t, it) }) return true
+        val c = channel.lowercase().replace(" ", "")
+        if (c.contains("vevo")) return true
+        if (officialChannels.any { c.contains(it.replace(" ", "")) }) return true
+        return channelIsArtist(channel, artist)
+    }
+
+    /** The recording itself, for a row that carries its uploader in [Track.sourceChannel]. */
+    fun isOfficialRecording(track: Track, songTitle: String = ""): Boolean =
+        isOfficialMusic(track.title, track.sourceChannel.orEmpty(), track.artist, songTitle)
+
+    /** The strictest answer: the label's audio itself, not a music video. */
+    fun isOfficialAudio(title: String, channel: String, songTitle: String = ""): Boolean {
+        if (isTopicChannel(channel)) return true
+        if (isStage(title, channel, songTitle)) return false
+        if (isInstrumental(title, channel, songTitle)) return false
+        if (isRework(title, channel, songTitle)) return false
+        if (isNonMusic(title, songTitle)) return false
+        val t = title.lowercase()
+        return hasWord(t, "official audio") || hasWord(t, "audio only") ||
+            hasWord(t, "topic") || hasWord(t, "audio")
+    }
+
+    /**
      * What this upload's title and channel are worth on top of a title match: a large
      * penalty for a stage or a rework, a bonus for the channels that carry the official
-     * audio.
+     * audio. Anything that is not the recording is pushed below every official row.
      */
-    fun score(title: String, channel: String = "", songTitle: String = ""): Int {
+    fun score(
+        title: String,
+        channel: String = "",
+        songTitle: String = "",
+        artist: String = ""
+    ): Int {
         if (isStage(title, channel, songTitle)) return -90
         if (isInstrumental(title, channel, songTitle)) return -95
         val t = title.lowercase()
@@ -185,10 +321,33 @@ object OfficialAudio {
         // A remix or an acoustic version is the right song with the wrong arrangement:
         // playable, but never ahead of the recording the catalogue row describes.
         if (isRework(title, channel, songTitle)) score -= 22
+        // Nothing the app cannot vouch for is a candidate: a re-upload, a lyric clip from
+        // a fan, a video about the song. This is the penalty that used to be a small one,
+        // which let a live stage win whenever the official audio was absent (v2.0.2).
+        if (!isOfficialMusic(title, channel, artist, songTitle)) score -= 70
         return score
     }
 
     /** Convenience for a candidate row of [song]. */
     fun trackScore(track: Track, song: Track? = null): Int =
-        score(track.title, track.artist, song?.title.orEmpty())
+        score(
+            track.title,
+            track.sourceChannel ?: track.artist,
+            song?.title.orEmpty(),
+            song?.artist.orEmpty()
+        )
+
+    /**
+     * True when the row itself came from a broadcaster or a music show: a saved stage cut.
+     *
+     * Used where a list has no song to compare against (a library shelf, the day's mix), so
+     * the channel is the only evidence there is. A song whose own name carries a stage word
+     * ("Live Forever") is not thrown away by this: only the channel decides.
+     */
+    fun isBroadcastUpload(track: Track): Boolean =
+        isStageChannel(track.sourceChannel ?: track.artist)
+
+    /** Rows that are a performance, a cover or a backing track, dropped from a list. */
+    fun withoutStages(rows: List<Track>, songTitle: String = ""): List<Track> =
+        rows.filter { !isStage(it.title, it.sourceChannel ?: it.artist, songTitle) }
 }

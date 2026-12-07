@@ -114,7 +114,7 @@ object LyricsRepository {
     data class SourceOffer(val name: String, val lyrics: Lyrics?, val state: String)
 
     val providerOrder = listOf(
-        "LRCLIB", "Netease", "Kugou", "lyrics.ovh",
+        "LRCLIB", "Netease", "Kugou", "QQ Music", "lyrics.ovh",
         "Apple Music", "YouTube 자막", "YouTube 뮤직"
     )
 
@@ -255,6 +255,7 @@ object LyricsRepository {
         ask("LRCLIB") { lrclib(track, want) }
         ask("Netease") { Netease.lyrics(track) }
         ask("Kugou") { LyricsSources.kugou(track) }
+        ask("QQ Music") { QqMusic.lyrics(track) }
         ask("lyrics.ovh") { LyricsSources.ovh(track) }
         // Apple Music's syllable-level TTML, when the public service has it cached. Its
         // answer also says whether a key would be needed, for the source panel.

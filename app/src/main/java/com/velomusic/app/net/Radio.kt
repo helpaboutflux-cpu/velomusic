@@ -47,8 +47,13 @@ object Radio {
         val mood = com.velomusic.app.data.Moods.of(track)
         val moodRows = if (mood == null) emptyList() else runCatching {
             InnerTube.musicSearch(mood.search, InnerTube.SONGS)
-        }.getOrDefault(emptyList()).filter { com.velomusic.app.data.Moods.of(it) == mood }
+        }.getOrDefault(emptyList())
+            .filter { com.velomusic.app.data.Moods.of(it) == mood }
+            .filter { OfficialAudio.isOfficialRecording(it, track.title) }
         val music = runCatching { InnerTube.musicRelated(track.id) }.getOrDefault(emptyList())
+            // The radio shelf can offer a live version of the song that is playing; it is
+            // the same title and a different recording, so it is not next (v2.0.2).
+            .filter { OfficialAudio.isOfficialRecording(it, track.title) }
         val out = LinkedHashSet<Track>()
         // Mood first, then the seed's own radio, then the rest of its artist.
         for (song in moodRows) {
@@ -57,6 +62,7 @@ object Radio {
                 if (song.needsMatch) ITunes.match(song) else song
             }.getOrNull() ?: continue
             if (playable.needsMatch || playable.id == track.id) continue
+            if (!OfficialAudio.isOfficialRecording(playable, track.title)) continue
             if (RadioFilter.isSameSong(playable, track)) continue
             if (blocked.blocks(playable)) continue
             if (out.any { RadioFilter.isSameSong(playable, it) }) continue
@@ -161,7 +167,7 @@ object Radio {
             if (blocked.blocks(playable)) continue
             if (!QueuePolicy.accepts(playable.id, queueIds, recentIds, seed.id)) continue
             if (queue.any { RadioFilter.isSameSong(it, playable) }) continue
-            if (OfficialAudio.isStage(playable.title, playable.artist, playable.title)) continue
+            if (!OfficialAudio.isOfficialRecording(playable, seed.title)) continue
             if (!RadioFilter.keeps(playable, seed)) continue
             // The mood of the song that is playing leads: the listener's taste may only
             // nudge candidates that already belong to the same genre. A song of the same
@@ -206,6 +212,7 @@ object Radio {
                 if (song.needsMatch) ITunes.match(song) else song
             }.getOrNull() ?: continue
             if (playable.needsMatch || !RadioFilter.keeps(playable, current)) continue
+            if (!OfficialAudio.isOfficialRecording(playable, current.title)) continue
             if (!com.velomusic.app.data.Genres.compatible(current, playable)) continue
             if (out.any { RadioFilter.isSameSong(playable, it) }) continue
             out.add(playable)

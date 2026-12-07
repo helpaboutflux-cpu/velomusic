@@ -278,6 +278,27 @@ object WaterFlow {
     /** The mini player's words ride the growing card, then hand over to the player's. */
     fun miniLayerAlpha(t: Float): Float = 1f - smoothstep(0.42f, 0.66f, t)
 
+    /**
+     * The bar's own solid surface under the glass, as the card comes down.
+     *
+     * The blurred artwork and the glass are for the flight, but the card has to land as the
+     * mini player the listener knows - a light card with dark words - or the last frames
+     * read as a grey box over the home that suddenly turns white (v2.0.2).
+     */
+    fun miniSurfaceAlpha(t: Float): Float = 1f - smoothstep(0.02f, 0.30f, t)
+
+    /** How far the flying words and keys have taken the mini player's own ink. */
+    fun miniInk(t: Float): Float = 1f - smoothstep(0f, 0.26f, t)
+
+    /** The glass chips behind the keys are the flight's; the bar's keys have none. */
+    fun keyChipAlpha(t: Float): Float = smoothstep(0.10f, 0.38f, t)
+
+    /**
+     * The previous key is the page's alone: the bar has play and next, so the third key
+     * leaves early instead of arriving as a button the bar does not have (v2.0.2).
+     */
+    fun previousKeyAlpha(t: Float): Float = smoothstep(0.10f, 0.34f, t)
+
     /** The player's own title, seek and transport: they arrive with the full page. */
     fun fullLayerAlpha(t: Float): Float = smoothstep(0.50f, 0.90f, t)
 

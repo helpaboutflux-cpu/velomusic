@@ -339,7 +339,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             .map { com.velomusic.app.data.OfficialSources.canonical(it) }
         val queueStart = if (single) 0 else start
         val selected = queue[queueStart]
-        if (selected.needsMatch) {
+        // A music row the app has no official upload for yet is resolved before it plays:
+        // a saved stage cut, a row from an older build, or a catalogue row. A YouTube video
+        // tapped in the YouTube tab is that video and is left alone (v2.0.2).
+        val needsOfficial = selected.needsMatch ||
+            (selected.kind == com.velomusic.app.data.TrackKind.MUSIC && !com.velomusic.app.data.OfficialSources.isOfficial(selected))
+        if (needsOfficial) {
             // A catalogue song: show it at once, then find its YouTube stream.
             PlaybackManager.showPending(queue, queueStart, title, video = false, source = source)
             scope.launch {
@@ -845,6 +850,13 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         val floatingRowNeeded by remember(playerOpen, videoOpen, shorts) {
             derivedStateOf { !videoOpen && shorts == null && (!playerOpen || playerExpand.value < 0.999f) }
         }
+        // The player's own card carries the bar's cover, words and keys while it grows and
+        // shrinks. The real mini player is put away for that whole move, so the two copies
+        // of the title and the transport can never be seen at once - it is the bar's slot
+        // that stays, empty, so the tab capsule does not jump (v2.0.2).
+        val miniHidden by remember(playerOpen) {
+            derivedStateOf { playerOpen || playerExpand.value > 0.002f }
+        }
         if (!tablet && floatingRowNeeded) {
             Column(
                 modifier = Modifier
@@ -867,16 +879,22 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         modifier = Modifier.padding(bottom = if (state.current != null) 9.dp else 0.dp)
                     )
                     if (state.current != null) {
-                        MiniPlayer(
-                            state = state,
-                            onOpen = {
-                                queueOnOpen = false
-                                playerOpen = true
-                            },
-                            onPlayPause = { PlaybackManager.playPause(context) },
-                            onNext = { PlaybackManager.next() },
-                            expandProgress = playerExpand
-                        )
+                        if (miniHidden) {
+                            // The bar's own slot, kept for the height it takes so the tab
+                            // capsule underneath does not move during the move.
+                            Spacer(Modifier.height(62.dp))
+                        } else {
+                            MiniPlayer(
+                                state = state,
+                                onOpen = {
+                                    queueOnOpen = false
+                                    playerOpen = true
+                                },
+                                onPlayPause = { PlaybackManager.playPause(context) },
+                                onNext = { PlaybackManager.next() },
+                                expandProgress = playerExpand
+                            )
+                        }
                         Spacer(Modifier.height(9.dp))
                     }
                     FloatingNavBar(current = tab) { t ->

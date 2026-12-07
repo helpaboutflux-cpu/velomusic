@@ -117,10 +117,11 @@ object RadioFilter {
         if (!candidate.isLocal && candidate.id.length != 11) return false
         if (!durationFits(candidate.durationSec)) return false
         if (isLongFormTitle(candidate.title)) return false
-        // A live stage or a fancam is the same song, but not the recording: a music queue
-        // never continues with one.
+        // A live stage, a fancam, a cover, a remix or a backing track is the same song, but
+        // not the recording: a music queue never continues with one. Every music row has to
+        // be the official recording of its own song (v2.0.2).
         if (candidate.kind == com.velomusic.app.data.TrackKind.MUSIC &&
-            OfficialAudio.isStage(candidate.title, candidate.artist, current.title)
+            !OfficialAudio.isOfficialRecording(candidate, current.title)
         ) return false
         if (isSameSong(candidate, current)) return false
         return true

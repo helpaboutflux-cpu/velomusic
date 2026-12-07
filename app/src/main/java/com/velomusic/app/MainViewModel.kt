@@ -689,6 +689,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 (moodRows + initial.music).distinctBy { it.title.lowercase().trim() + "|" + it.artist.lowercase().trim() }
                             )
                         }
+                            // A store's own live album ("… (Live)") is a real release, but it
+                            // is not what the listener typed unless they typed "live" too: a
+                            // search is answered with the studio recording (v2.0.2).
+                            .filter {
+                                !com.velomusic.app.net.OfficialAudio.isStage(it.title, it.artist, q) &&
+                                    !com.velomusic.app.net.OfficialAudio.isInstrumental(it.title, it.artist, q)
+                            }
                         initial.copy(music = merged, playlists = people.await())
                     }
                 } else {
@@ -903,8 +910,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return matched
         }
         return runCatching {
+            // The official catalogue first, the general YouTube search only as the second
+            // place to look - and even there only the rows the gate vouches for (v2.0.2).
             OfficialSources.resolve(row) { phrase ->
-                InnerTube.webSearch(phrase, limit = 12)
+                InnerTube.officialSongSearch(phrase, limit = 12)
             }
         }.getOrNull()
     }

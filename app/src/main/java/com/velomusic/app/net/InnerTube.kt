@@ -631,6 +631,14 @@ object InnerTube {
             proxy = musicProxyBase
         )
 
+    /**
+     * A song search of the YouTube Music catalogue.
+     *
+     * The rows are released songs, and one whose title carries a stage marker the query
+     * does not ("체포하겠어 (Live)" for a search of "체포하겠어") is dropped here: the music
+     * catalogue holds live albums too, and a search is not the place to be surprised by
+     * one (v2.0.2).
+     */
     suspend fun musicSearch(query: String, filter: String = SONGS): List<Track> = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("query", query)
@@ -640,6 +648,51 @@ object InnerTube {
         val items = ArrayList<JSONObject>()
         collect(json.optJSONObject("contents"), "musicResponsiveListItemRenderer", items)
         items.mapNotNull { musicItemToTrack(it) }
+            .filter { !OfficialAudio.isStage(it.title, it.artist, query) }
+    }
+
+    /**
+     * The official recording of a song for [query], as a list of candidates.
+     *
+     * YouTube Music's `SONGS` search first: every id it answers with is a released song.
+     * Only when that answers nothing usable does the general YouTube search run, and every
+     * row of it has to pass [OfficialAudio.isOfficialMusic] - an artist's `- Topic` channel,
+     * the label's own upload, the artist's channel - so a stage, a fancam, a cover and a
+     * re-upload never enter. [fallback] is the extractor, used when neither answers.
+     */
+    suspend fun officialSongSearch(
+        query: String,
+        limit: Int = 12,
+        fallback: suspend () -> List<Track> = { emptyList() }
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty()) return@withContext emptyList()
+        val songs = runCatching { musicSearch(q, SONGS) }.getOrDefault(emptyList())
+            .filter { it.id.length == 11 }
+            .distinctBy { it.id }
+        if (songs.isNotEmpty()) return@withContext songs.take(limit)
+        val web = runCatching { webSearch(q, limit = limit * 2) }.getOrDefault(emptyList())
+            .filter { it.id.length == 11 }
+            .filter {
+                OfficialAudio.isOfficialMusic(
+                    it.title,
+                    it.sourceChannel ?: it.artist,
+                    "",
+                    q
+                )
+            }
+            .distinctBy { it.id }
+        if (web.isNotEmpty()) return@withContext web.take(limit)
+        runCatching { fallback() }.getOrDefault(emptyList())
+            .filter {
+                OfficialAudio.isOfficialMusic(
+                    it.title,
+                    it.sourceChannel ?: it.artist,
+                    "",
+                    q
+                )
+            }
+            .take(limit)
     }
 
     suspend fun musicHome(signedIn: Boolean = false): List<MusicSection> = withContext(Dispatchers.IO) {
@@ -1333,7 +1386,10 @@ object InnerTube {
             artist = owner,
             thumbnail = thumb,
             durationSec = parseDuration(length),
-            kind = TrackKind.VIDEO
+            kind = TrackKind.VIDEO,
+            // The uploader, kept beside the artist name: a search row can be a
+            // broadcaster's stage cut, and the official-audio gate has to see that.
+            sourceChannel = owner.takeIf { it.isNotBlank() }
         )
     }
 
@@ -1448,7 +1504,8 @@ object InnerTube {
             artist = channelName.ifBlank { views.orEmpty() },
             thumbnail = thumbnail ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg",
             durationSec = duration,
-            kind = TrackKind.VIDEO
+            kind = TrackKind.VIDEO,
+            sourceChannel = channelName.takeIf { it.isNotBlank() }
         )
     }
 
