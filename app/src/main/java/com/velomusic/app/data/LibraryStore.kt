@@ -208,6 +208,44 @@ class LibraryStore private constructor(private val context: Context) {
         }
     }
 
+    /**
+     * Rewrites every saved copy of a row through [transform], one pass, one write.
+     *
+     * The official-source migration uses this: a liked song, the same song in three
+     * playlists and the same song in the history all move to the one official upload at
+     * once, so opening any of them afterwards plays the same recording.
+     */
+    fun rewriteTracks(transform: (Track) -> Track) {
+        mutate { st ->
+            fun rows(list: List<Track>): List<Track> {
+                var changed = false
+                val out = list.map { row ->
+                    val next = transform(row)
+                    if (next !== row) changed = true
+                    next
+                }
+                return if (changed) out else list
+            }
+            val favorites = rows(st.favorites)
+            val recent = rows(st.recent)
+            val playlists = st.playlists.map { playlist ->
+                val tracks = rows(playlist.tracks).distinctBy { if (it.isLocal) "local:" + it.localPath else it.id }
+                if (tracks === playlist.tracks) playlist
+                else playlist.copy(tracks = tracks, updatedAt = System.currentTimeMillis())
+            }
+            val downloads = st.downloads.map { record ->
+                val track = transform(record.track)
+                if (track === record.track) record else record.copy(track = track)
+            }
+            st.copy(
+                favorites = favorites,
+                recent = recent,
+                playlists = playlists,
+                downloads = downloads
+            )
+        }
+    }
+
     private fun mutate(block: (LibraryState) -> LibraryState) {
         val next = synchronized(lock) {
             block(_state.value).also { _state.value = it }

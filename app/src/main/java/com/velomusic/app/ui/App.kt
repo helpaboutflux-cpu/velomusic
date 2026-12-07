@@ -122,7 +122,7 @@ import androidx.compose.ui.layout.boundsInRoot
 /** The page a browse card opens: an artist, a real YouTube playlist, or a catalogue page. */
 private fun cardRoute(card: com.velomusic.app.data.BrowseCard): Route = when {
     card.id.startsWith("artist:") -> Route.Artist(card.title)
-    card.id.startsWith("ytpl:") -> Route.YtPlaylist(card.id.removePrefix("ytpl:"))
+    card.id.startsWith("ytpl:") -> Route.YtPlaylist(card.id.removePrefix("ytpl:"), card.title, card.thumbnail)
     else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
 }
 
@@ -300,7 +300,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
 
     /** Resolves the other catalogue rows of a queue in the background after it starts. */
     fun resolveQueue(list: List<Track>, played: Track) {
-        val rows = list.filter { it.needsMatch && it.id != played.id }.take(12)
+        val rows = list.filter { it.id != played.id }
+            .filter { it.needsMatch || com.velomusic.app.data.OfficialSources.entryFor(it) == null }
+            .take(6)
         if (rows.isEmpty()) return
         scope.launch {
             rows.forEach { row ->
@@ -308,7 +310,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 // close the app: the queue keeps that row unresolved and plays on.
                 val resolved = runCatching { vm.resolveForPlayback(row) }.getOrNull()
                     ?: return@forEach
-                if (!resolved.needsMatch) {
+                if (!resolved.needsMatch && resolved.id != row.id) {
                     runCatching { PlaybackManager.replaceTrack(row.id, resolved) }
                 }
             }
@@ -324,15 +326,19 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     ) {
         if (list.isEmpty()) return
         val start = index.coerceIn(0, list.size - 1)
-        val selected = list[start]
         videoOpen = false
         queueOnOpen = false
         playerOpen = true
         // A single song tapped in a search or on the home screen starts its own queue: the
         // recommendations for it become what plays next, not the rest of the list it was
         // found in. A playlist keeps its own order.
-        val queue = if (single) listOf(selected) else list
+        // Every row is first moved to the one official upload the app knows for its song,
+        // so a title opened from the search and the same title opened from the library are
+        // the same recording and the same length (v2.0.0).
+        val queue = (if (single) listOf(list[start]) else list)
+            .map { com.velomusic.app.data.OfficialSources.canonical(it) }
         val queueStart = if (single) 0 else start
+        val selected = queue[queueStart]
         if (selected.needsMatch) {
             // A catalogue song: show it at once, then find its YouTube stream.
             PlaybackManager.showPending(queue, queueStart, title, video = false, source = source)
@@ -437,6 +443,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     // transform here would put the header's measured corner and the flying mark in two
     // different coordinate spaces, and the logo would land next to the mark instead of on it.
     val intro = rememberIntro()
+    // The home's header mark waits for the flying mark: it holds its place empty until the
+    // flight has landed, so the logo never appears twice at once (v2.0.0).
+    CompositionLocalProvider(LocalIntro provides intro) {
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -685,7 +694,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                                     card.id.startsWith("artist:") -> Route.Artist(card.title)
                                     // The day's own mix is a real playlist, opened like one.
                                     card.id.startsWith("mix:") -> Route.LocalPlaylist(card.id.removePrefix("mix:"))
-                                    card.id.startsWith("ytpl:") -> Route.YtPlaylist(card.id.removePrefix("ytpl:"))
+                                    card.id.startsWith("ytpl:") ->
+                                        Route.YtPlaylist(card.id.removePrefix("ytpl:"), card.title, card.thumbnail)
                                     else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
                                 }
                             },
@@ -732,7 +742,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             },
                             onPlayVideo = { list, index -> playVideos(list, index) },
                             onOpenChannel = { channel -> detail = Route.YtChannel(channel.url, channel.name) },
-                            onOpenPlaylist = { playlist -> detail = Route.YtPlaylist(playlist.url) },
+                            onOpenPlaylist = { playlist -> detail = Route.YtPlaylist(playlist.url, playlist.title, playlist.thumbnail) },
                             onTrackMore = { actionTrack = it },
                             onOpenSettings = { detail = Route.Settings }
                         )
@@ -988,6 +998,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // The curtain is drawn last so it is over every sheet and bar of the first frame;
         // by the time it is gone the home is loaded behind it.
         IntroCurtain(intro = intro)
+    }
     }
     }
 }

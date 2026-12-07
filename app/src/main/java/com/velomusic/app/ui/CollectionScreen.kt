@@ -138,9 +138,17 @@ fun CollectionScreen(
                                     ?.playlists?.firstOrNull { InnerTube.playlistIdOf(it.url) == id }
                                 Collection(
                                     id = id,
-                                    title = known?.title?.ifBlank { "재생목록" } ?: "재생목록",
+                                    // A curated card already knows the playlist's real
+                                    // name even before the account's library has answered;
+                                    // without this the page was headed "재생목록" for a
+                                    // playlist whose card said its name (v2.0.0).
+                                    title = known?.title?.takeIf { it.isNotBlank() }
+                                        ?: route.title.takeIf { it.isNotBlank() }
+                                        ?: "재생목록",
                                     subtitle = "${rows.size}곡",
-                                    thumbnail = rows.firstOrNull()?.thumbnail ?: known?.thumbnail,
+                                    thumbnail = rows.firstOrNull()?.thumbnail
+                                        ?: known?.thumbnail
+                                        ?: route.thumbnail,
                                     tracks = rows
                                 )
                             }
@@ -191,12 +199,16 @@ fun CollectionScreen(
     val fallbackTitle = when (route) {
         is Route.MusicBrowse -> route.title
         is Route.YtChannel -> route.name
-        is Route.YtPlaylist -> "재생목록"
+        is Route.YtPlaylist -> route.title.ifBlank { "재생목록" }
         is Route.LocalPlaylist -> local?.name ?: "재생목록"
         else -> ""
     }
     val fallbackSubtitle = (route as? Route.MusicBrowse)?.subtitle.orEmpty()
-    val fallbackThumb = (route as? Route.MusicBrowse)?.thumbnail
+    val fallbackThumb = when (route) {
+        is Route.MusicBrowse -> route.thumbnail
+        is Route.YtPlaylist -> route.thumbnail
+        else -> null
+    }
 
     val collection = async?.getOrNull()
     val title = collection?.title?.ifEmpty { fallbackTitle } ?: fallbackTitle

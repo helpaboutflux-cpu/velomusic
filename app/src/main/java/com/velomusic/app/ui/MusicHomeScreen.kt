@@ -128,7 +128,11 @@ fun MusicHomeScreen(
     val blocked by remember { com.velomusic.app.data.BlockStore.get(context).state }.collectAsStateWithLifecycle()
     val stats = remember(library.playEvents) { Listening.aggregate(library.playEvents) }
     val chartTracks = (top100State as? UiState.Ready)?.data.orEmpty()
-    val artists = remember(stats, library) { artistRows(library, stats) }
+    // The official channel portrait of each artist, filled in the background as the row is
+    // drawn; a song's own cover is only the fallback (v2.0.0).
+    val artistPhotos by vm.artistPhotos.collectAsStateWithLifecycle()
+    val artists = remember(stats, library, artistPhotos) { artistRows(library, stats, artistPhotos) }
+    LaunchedEffect(artists.map { it.name }) { vm.warmArtistPhotos(artists.map { it.name }) }
     val similar = remember(library, sections, chartTracks, blocked) {
         blocked.filter(similarTracks(library, sections, chartTracks))
     }
@@ -615,7 +619,16 @@ private data class ArtistRow(val name: String, val image: String?, val detail: S
 
 private fun hasHangul(text: String): Boolean = text.any { it in '가'..'힣' }
 
-private fun artistRows(library: LibraryState, stats: com.velomusic.app.data.ListeningStats): List<ArtistRow> {
+private fun artistRows(
+    library: LibraryState,
+    stats: com.velomusic.app.data.ListeningStats,
+    photos: Map<String, String> = emptyMap()
+): List<ArtistRow> {
+    fun portrait(name: String, cover: String?): String? {
+        val key = com.velomusic.app.data.ArtistPhotos.key(name)
+        val known = photos[key]
+        return Thumbs.highRes(known?.takeIf { it.isNotBlank() } ?: cover)
+    }
     val followed = library.followedArtists
     val fromStats = stats.topArtists.take(10)
     val merged = LinkedHashMap<String, ListenCount>()
@@ -648,8 +661,11 @@ private fun artistRows(library: LibraryState, stats: com.velomusic.app.data.List
     val rows = merged.values.sortedByDescending { it.ms }.map { row ->
         ArtistRow(
             name = row.name,
-            image = row.thumbnail
-                ?: library.recent.firstOrNull { it.artist.equals(row.name, true) }?.thumbnail,
+            image = portrait(
+                row.name,
+                row.thumbnail
+                    ?: library.recent.firstOrNull { it.artist.equals(row.name, true) }?.thumbnail
+            ),
             detail = if (row.count > 0) "재생 ${row.count}회" else "아티스트"
         )
     }
@@ -658,7 +674,10 @@ private fun artistRows(library: LibraryState, stats: com.velomusic.app.data.List
         rows.firstOrNull { it.name.equals(name, true) }
             ?: ArtistRow(
                 name = name,
-                image = library.recent.firstOrNull { it.artist.equals(name, true) }?.thumbnail,
+                image = portrait(
+                    name,
+                    library.recent.firstOrNull { it.artist.equals(name, true) }?.thumbnail
+                ),
                 detail = "팔로잉"
             )
     }

@@ -148,6 +148,23 @@ class SettingsStore private constructor(context: Context) {
             prefs.edit().putBoolean("lyrics_translate", value).apply()
         }
 
+    // ---- v2.0.0 ----------------------------------------------------------
+
+    private val _wordLyrics = MutableStateFlow(prefs.getBoolean("lyrics_words", true))
+
+    /**
+     * 단어별 가사: the line being sung is coloured a word at a time.
+     *
+     * On by default whenever the source carries word timings; the switch in the lyrics
+     * screen keeps a listener who prefers whole lines from being pulled along word by word.
+     */
+    val wordLyrics: StateFlow<Boolean> = _wordLyrics.asStateFlow()
+
+    fun setWordLyrics(on: Boolean) {
+        prefs.edit().putBoolean("lyrics_words", on).apply()
+        _wordLyrics.value = on
+    }
+
     // ---- home layout -----------------------------------------------------
 
     /**

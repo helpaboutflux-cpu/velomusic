@@ -13,6 +13,8 @@ import com.velomusic.app.data.Taste
 import com.velomusic.app.data.TasteCenter
 import com.velomusic.app.data.MusicSearch
 import com.velomusic.app.data.MusicSection
+import com.velomusic.app.data.OfficialSources
+import com.velomusic.app.data.SongIdentity
 import com.velomusic.app.data.PlaylistCard
 import com.velomusic.app.data.SearchResults
 import com.velomusic.app.data.TrackKind
@@ -33,6 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,6 +65,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val context: Application = app
     val library = LibraryStore.get(app)
     val settings = SettingsStore.get(app)
+
+    init {
+        // The official-source map, and one quiet pass over everything already saved. It
+        // runs in the background: the app is usable while it walks the library, and a pass
+        // that is interrupted is simply run again next launch.
+        OfficialSources.attach(app)
+        maintainLibrary()
+    }
 
     /** Which catalogue the 음악 search uses; mirrors the setting for the search screen. */
     val musicSearch: StateFlow<MusicSearch> = settings.musicSearch
@@ -625,6 +636,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (mode == SearchMode.MUSIC && method == MusicSearch.ITUNES_MATCH && payload.music.isNotEmpty()) {
                     startMatching(q, payload.music)
                 }
+                // A YouTube answer carries the upload's English title; show the Korean one
+                // when the store knows this recording, a few rows at a time (v2.0.0).
+                if (payload.music.any { needsKorean(it.title) }) {
+                    localizeSearchRows(q, payload.music)
+                }
             }.onFailure {
                 _search.value = UiState.Failed(it.message ?: "검색에 실패했습니다")
             }
@@ -710,18 +726,67 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var localizeJob: Job? = null
 
+    private var localizeSearchJob: Job? = null
+
+    /**
+     * Puts the Korean name on search rows that came in English.
+     *
+     * A YouTube search answers under the upload's spelling; the Korean store knows the same
+     * recording's Korean name. Only a row that is really the same artist and length is
+     * retitled, so a cover version's Korean upload never replaces the song the listener
+     * searched for.
+     */
+    private fun localizeSearchRows(query: String, rows: List<Track>) {
+        localizeSearchJob?.cancel()
+        localizeSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            val targets = rows.filter { needsKorean(it.title) }.take(10)
+            if (targets.isEmpty()) return@launch
+            val renamed = HashMap<String, Track>()
+            targets.forEach { row ->
+                val korean = runCatching { ITunes.koreanFor(row) }.getOrNull()
+                if (korean != null && korean.title != row.title) {
+                    renamed[row.id] = row.copy(
+                        title = korean.title,
+                        artist = korean.artist,
+                        album = korean.album ?: row.album,
+                        thumbnail = row.thumbnail ?: korean.thumbnail,
+                        // The English title stays as the second search key for the stream.
+                        alias = row.alias ?: listOf(row.title, row.artist)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" "),
+                        // The store's row does not carry the YouTube id: keep it.
+                        id = row.id,
+                        match = row.match
+                    )
+                    OfficialSources.remember(korean)
+                }
+                delay(120)
+            }
+            if (renamed.isEmpty() || query != _query.value.trim()) return@launch
+            val current = _search.value
+            if (current is UiState.Ready) {
+                _search.value = UiState.Ready(
+                    current.data.copy(
+                        music = current.data.music.map { renamed[it.id] ?: it }
+                    )
+                )
+            }
+        }
+    }
+
     /** Resolves one catalogue row right before it plays, if the background matcher missed it. */
     suspend fun resolveForPlayback(track: Track): Track {
+        if (track.isLocal) return track
         // A row saved while the US store's English spelling was all there was is corrected
         // here: the Korean store knows the same recording, and the saved copies (likes,
-        // playlists, history) are rewritten with it before the song starts.
-        val korean = if (track.id.startsWith("itunes:")) {
-            runCatching { ITunes.koreanVersion(track) }.getOrNull()
-        } else {
-            null
-        }
+        // playlists, history) are rewritten with it before the song starts. Any row now,
+        // not only a catalogue id one: a YouTube search answer carries the upload's English
+        // title too.
+        val korean = runCatching { ITunes.koreanFor(track) }.getOrNull()
         val current = if (korean != null) {
-            runCatching { library.retitle(track.id, korean.title, korean.artist, korean.album, korean.thumbnail) }
+            runCatching {
+                library.retitle(track.id, korean.title, korean.artist, korean.album, korean.thumbnail)
+            }
             track.copy(
                 title = korean.title,
                 artist = korean.artist,
@@ -739,12 +804,123 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             track
         }
-        return if (current.needsMatch) {
+        // One song, one recording: whatever shelf this row came from, it plays the upload
+        // the app has already settled on for this song; if there is none yet, the official
+        // one is found now and remembered for every other shelf (v2.0.0).
+        val official = officialFor(current, allowNetwork = true)
+        return official ?: if (current.needsMatch) {
             // A tap on a row is an explicit request: a "nothing found" from before is
             // asked about again, so a minute of bad network does not make the song dead.
             (ITunes.match(current, ignoreNegative = true) ?: current.copy(match = null, id = current.id))
-        } else {
-            current
+        } else current
+    }
+
+    /**
+     * The official recording of [row]: from the remembered map, from the row itself when it
+     * already is the label's audio, or - when [allowNetwork] - from a search.
+     */
+    private suspend fun officialFor(row: Track, allowNetwork: Boolean): Track? {
+        if (row.isLocal) return row
+        OfficialSources.entryFor(row)?.let { return it.toTrack(row) }
+        if (OfficialSources.isOfficial(row)) {
+            OfficialSources.remember(row)
+            return row
+        }
+        if (!allowNetwork) return null
+        val matched = if (row.needsMatch) {
+            runCatching { ITunes.match(row, ignoreNegative = true) }.getOrNull()
+        } else null
+        if (matched != null && !matched.needsMatch) {
+            OfficialSources.remember(matched)
+            return matched
+        }
+        return runCatching {
+            OfficialSources.resolve(row) { phrase ->
+                InnerTube.webSearch(phrase, limit = 12)
+            }
+        }.getOrNull()
+    }
+
+    private var officialJob: Job? = null
+
+    /**
+     * One quiet pass over the library: Korean titles, then the one official upload of each
+     * song, rewriting every saved copy (likes, history, playlists, downloads) in place.
+     *
+     * Rows already settled are only mapped in memory; a bounded number of unknown rows are
+     * looked up on the network, a few at a time, so a first launch after this update does
+     * not storm the stores. The pass is remembered as done only when it completes, so an
+     * interrupted one simply continues next time - the work is idempotent.
+     */
+    private fun maintainLibrary() {
+        if (officialJob?.isActive == true) return
+        if (OfficialSources.isMigrated()) return
+        officialJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val st = library.state.value
+                val rows = (st.favorites + st.recent +
+                    st.playlists.flatMap { it.tracks } + st.downloads.map { it.track })
+                    .filter { !it.isLocal && it.title.isNotBlank() && it.kind == TrackKind.MUSIC }
+                    .distinctBy { SongIdentity.key(it.title, it.artist) }
+                var lookups = 0
+                // Keyed by the song, not by the row's id: the same song can sit in four
+                // lists under four different videos, and one answer settles all of them.
+                val settled = HashMap<String, Track>()
+                for (row in rows) {
+                    var current = row
+                    if (needsKorean(current.title)) {
+                        runCatching { ITunes.koreanFor(current) }.getOrNull()?.let { korean ->
+                            runCatching {
+                                library.retitle(
+                                    current.id,
+                                    korean.title,
+                                    korean.artist,
+                                    korean.album,
+                                    korean.thumbnail
+                                )
+                            }
+                            current = current.copy(
+                                title = korean.title,
+                                artist = korean.artist,
+                                album = korean.album ?: current.album,
+                                thumbnail = current.thumbnail ?: korean.thumbnail,
+                                durationSec = if (current.durationSec > 0) current.durationSec else korean.durationSec,
+                                alias = current.alias ?: listOf(current.title, current.artist)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" ")
+                            )
+                        }
+                    }
+                    val allowed = lookups < MAX_OFFICIAL_LOOKUPS
+                    val official = runCatching { officialFor(current, allowNetwork = allowed) }.getOrNull()
+                    if (allowed && official != null && !OfficialSources.isOfficial(current)) lookups++
+                    val next = official ?: current
+                    if (next.id != row.id || next.title != row.title || next.durationSec != row.durationSec) {
+                        val key = SongIdentity.key(row.title, row.artist)
+                        val previous = settled[key]
+                        // A row that is really the label's own audio is the better answer
+                        // than one that only had a search result.
+                        if (previous == null || OfficialSources.isOfficial(next)) {
+                            settled[key] = next
+                        }
+                    }
+                    delay(90)
+                }
+                if (settled.isNotEmpty()) {
+                    library.rewriteTracks { existing ->
+                        val hit = settled[SongIdentity.key(existing.title, existing.artist)]
+                        if (hit == null) existing
+                        else hit.copy(
+                            // Keep a local copy's own path; this pass is for streams.
+                            localPath = existing.localPath
+                        )
+                    }
+                }
+                OfficialSources.markMigrated()
+                // The rest of the library (rows this pass did not reach) gets the same
+                // Korean-title pass the app already ran at start-up.
+                localizeSavedTitles()
+            }
         }
     }
 
@@ -911,6 +1087,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val artistCache = HashMap<String, ArtistPage>()
     private var artistJob: Job? = null
 
+    /** The portraits the home's artist row uses when a song carries no cover. */
+    val artistPhotos: StateFlow<Map<String, String>> = com.velomusic.app.data.ArtistPhotos.images
+
+    private var photoJob: Job? = null
+
+    /**
+     * Looks up the official channel portrait for the artists the home is about to draw.
+     *
+     * One request per unknown name, never repeated in a session, and never on the main
+     * thread - the row draws at once with whatever cover it has and the circles fill in as
+     * the answers arrive. This is what keeps a face from appearing on the artist page and
+     * not on the home for the same artist (v2.0.0).
+     */
+    fun warmArtistPhotos(names: List<String>) {
+        val wanted = names.map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { com.velomusic.app.data.ArtistPhotos.key(it) }
+            .filter { !com.velomusic.app.data.ArtistPhotos.wasAsked(it) }
+            .take(10)
+        if (wanted.isEmpty()) return
+        if (photoJob?.isActive == true) return
+        photoJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            wanted.forEach { name ->
+                com.velomusic.app.data.ArtistPhotos.markAsked(name)
+                if (com.velomusic.app.data.ArtistPhotos.get(name) != null) return@forEach
+                val url = runCatching {
+                    kotlinx.coroutines.withTimeout(7_000) {
+                        val channels = YouTubeSource.search(name, YouTubeSource.Filter.CHANNELS).channels
+                        val norm = com.velomusic.app.net.ArtistNames.normalize(name)
+                        (channels.firstOrNull { c ->
+                            com.velomusic.app.net.ArtistNames.matches(name, c.name) ||
+                                com.velomusic.app.net.ArtistNames.normalize(c.name).contains(norm)
+                        } ?: channels.maxByOrNull { it.subscribers })?.thumbnail
+                    }
+                }.getOrNull()
+                com.velomusic.app.data.ArtistPhotos.put(name, url)
+                kotlinx.coroutines.delay(120)
+            }
+        }
+    }
+
     /**
      * The artist page's content: the catalogue's songs and albums for the name, plus the
      * videos YouTube has for it. All three are asked at the same time and each is allowed
@@ -985,6 +1202,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 limit = 40,
                 alsoKnownAs = com.velomusic.app.net.ArtistNames.aliasesOf(key)
             )
+            // The page's own portrait is the home row's portrait from now on.
+            com.velomusic.app.data.ArtistPhotos.put(key, channelHit?.thumbnail)
             val page = ArtistPage(
                 name = key,
                 avatar = channelHit?.thumbnail ?: merged.firstOrNull()?.thumbnail,
@@ -1135,6 +1354,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         /** The account's playlists are re-read at most this often unless a refresh was asked. */
         private const val SYNC_INTERVAL_MS = 10L * 60 * 1000
+
+        /** How many unknown rows one maintenance pass may look up on the network. */
+        private const val MAX_OFFICIAL_LOOKUPS = 24
 
         /** How many rows one background pass may translate, so a huge library stays quiet. */
         const val MAX_LOCALIZE_PER_PASS = 80

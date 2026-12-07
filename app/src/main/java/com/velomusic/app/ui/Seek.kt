@@ -1,7 +1,13 @@
 package com.velomusic.app.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -11,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,7 +36,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -132,6 +142,164 @@ fun VeloSeekBar(
                         .size(thumbSize)
                         .clip(CircleShape)
                         .background(activeColor)
+                )
+            }
+        }
+    }
+}
+
+/*
+ * The player's own progress bar, in the reference app's (Mochy Music) shape: a solid
+ * capsule with no knob sticking out of it, 6dp at rest and 12dp under the finger. What the
+ * eye follows instead of a handle is a small dot at the played edge with a soft halo that
+ * breathes - never a bright ring, just enough light to say where the music is.
+ *
+ * The numbers live here, apart from the drawing, so the breathing can be checked without a
+ * screen.
+ */
+object MochySeek {
+    const val REST_DP = 6f
+    const val HELD_DP = 12f
+    const val THUMB_DP = 7f
+    const val THUMB_HELD_DP = 8.5f
+    const val GLOW_DP = 16f
+    const val PULSE_MS = 2600
+
+    fun barHeightDp(held: Boolean): Float = if (held) HELD_DP else REST_DP
+
+    fun thumbDp(held: Boolean): Float = if (held) THUMB_HELD_DP else THUMB_DP
+
+    /** 0..1, a slow breath; the same phase every PULSE_MS. */
+    fun pulse(phase: Float): Float {
+        val x = phase - kotlin.math.floor(phase)
+        return 0.5f - 0.5f * kotlin.math.cos(x * 2f * Math.PI.toFloat())
+    }
+
+    /** The halo's alpha: faint at rest, a hair brighter at the top of the breath. */
+    fun glowAlpha(phase: Float, playing: Boolean): Float =
+        if (!playing) 0f else 0.10f + 0.08f * pulse(phase)
+
+    fun glowRadiusDp(phase: Float): Float = GLOW_DP * (1f + 0.10f * pulse(phase))
+
+    /** The played fraction a bar of [widthPx] and [barHeightPx] can travel, used by its dot. */
+    fun leadingX(widthPx: Float, barHeightPx: Float, fraction: Float): Float {
+        val inset = barHeightPx / 2f
+        val usable = (widthPx - barHeightPx).coerceAtLeast(0f)
+        return inset + usable * fraction.coerceIn(0f, 1f)
+    }
+}
+
+/**
+ * The player's capsule seek bar (Mochy Music's default track).
+ *
+ * No thumb knob: the bar itself swells under a finger, the played part is one colour, and
+ * the leading dot carries a faint breathing halo while the song plays. A drag seeks on
+ * release, exactly like [VeloSeekBar].
+ */
+@Composable
+fun MochySeekBar(
+    position: Long,
+    duration: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    activeColor: Color = Color.White.copy(alpha = 0.94f),
+    inactiveColor: Color = Color.White.copy(alpha = 0.22f),
+    playing: Boolean = true,
+    enabled: Boolean = true
+) {
+    val total = if (duration > 0) duration else 0L
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableLongStateOf(position) }
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    val haptics = LocalHapticFeedback.current
+    val seek by rememberUpdatedState(onSeek)
+
+    LaunchedEffect(dragging) {
+        if (!dragging) dragValue = position
+    }
+
+    val shown = if (dragging) dragValue else position
+    val fraction = if (total > 0) (shown.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val barHeight = animateDpAsState(
+        targetValue = MochySeek.barHeightDp(dragging).dp,
+        animationSpec = tween(if (dragging) 120 else 240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        label = "mochySeekHeight"
+    )
+    // The breath is read in the draw lambda, never in composition; while the song is
+    // paused the lambda returns 0 and the canvas is not redrawn.
+    val transition = rememberInfiniteTransition(label = "mochySeekGlow")
+    val phase = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(MochySeek.PULSE_MS, easing = LinearEasing), RepeatMode.Restart),
+        label = "mochySeekPhase"
+    )
+    val pulse: () -> Float = { if (playing && !dragging) phase.value else 0f }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .pointerInput(enabled, total) {
+                if (!enabled || total <= 0) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    widthPx = size.width.toFloat().coerceAtLeast(1f)
+                    dragging = true
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    dragValue = ((down.position.x / widthPx).coerceIn(0f, 1f) * total).toLong()
+                    var pointer = down
+                    while (pointer.pressed) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == pointer.id } ?: break
+                        pointer = change
+                        if (!change.pressed) break
+                        change.consume()
+                        dragValue = ((change.position.x / widthPx).coerceIn(0f, 1f) * total).toLong()
+                    }
+                    val landed = dragValue
+                    dragging = false
+                    if (landed != position) seek(landed)
+                }
+            }
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val h = barHeight.value.toPx()
+            val y = size.height / 2f
+            drawLine(
+                color = inactiveColor,
+                start = Offset(h / 2f, y),
+                end = Offset(size.width - h / 2f, y),
+                strokeWidth = h,
+                cap = StrokeCap.Round
+            )
+            if (fraction > 0f) {
+                val x = MochySeek.leadingX(size.width, h, fraction)
+                drawLine(
+                    color = activeColor,
+                    start = Offset(h / 2f, y),
+                    end = Offset(x, y),
+                    strokeWidth = h,
+                    cap = StrokeCap.Round
+                )
+                val phase = pulse()
+                val glow = MochySeek.glowAlpha(phase, playing && !dragging)
+                if (glow > 0.004f) {
+                    val radius = MochySeek.glowRadiusDp(phase) * density
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(activeColor.copy(alpha = glow), Color.Transparent),
+                            center = Offset(x, y),
+                            radius = radius
+                        ),
+                        radius = radius,
+                        center = Offset(x, y)
+                    )
+                }
+                drawCircle(
+                    color = activeColor,
+                    radius = MochySeek.thumbDp(dragging) * density / 2f,
+                    center = Offset(x, y)
                 )
             }
         }

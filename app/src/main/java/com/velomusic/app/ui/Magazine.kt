@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -133,9 +134,14 @@ fun MagazineTitle(
  */
 @Composable
 fun BrandMark(size: Dp = 38.dp, modifier: Modifier = Modifier) {
+    val intro = LocalIntro.current
     VeloMark(
         modifier = modifier
             .size(size)
+            // While the launch mark is still in the air this header holds the empty place
+            // it will land on: the rectangle is measured as usual, but nothing is drawn
+            // there, so the travelling mark never overlaps a second copy of itself.
+            .graphicsLayer { alpha = IntroHandover.headerAlpha(intro?.value ?: 1f) }
             .onGloballyPositioned { coordinates ->
                 val bounds = coordinates.boundsInRoot()
                 FlowBounds.headerLogo = WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)

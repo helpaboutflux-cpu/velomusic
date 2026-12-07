@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,10 +93,13 @@ fun LibraryScreen(
     val syncing by vm.ytSync.collectAsStateWithLifecycle()
     val notice by vm.libraryNotice.collectAsStateWithLifecycle()
     val signedIn by YouTubeAuth.signedIn.collectAsStateWithLifecycle()
-    var view by remember { mutableStateOf(LibraryView.All) }
-    var downloadsOpen by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var allPlaylists by remember { mutableStateOf(false) }
+    // The shelf the listener was on survives a playlist page: the library leaves the
+    // composition while a detail page is open, so a plain `remember` dropped the choice and
+    // every back returned to 전체 (v2.0.0). Saved state also keeps the scroll position.
+    var view by rememberSaveable { mutableStateOf(LibraryView.All) }
+    var downloadsOpen by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var allPlaylists by rememberSaveable { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     val q = query.trim()

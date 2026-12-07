@@ -17,7 +17,12 @@ sealed interface Route {
         val thumbnail: String?
     ) : Route
 
-    data class YtPlaylist(val url: String) : Route
+    data class YtPlaylist(
+        val url: String,
+        /** The title the card that opened it already knew ("플레리", "K-POP ESSENTIAL"). */
+        val title: String = "",
+        val thumbnail: String? = null
+    ) : Route
     data class YtChannel(val url: String, val name: String) : Route
     data class LocalPlaylist(val id: String) : Route
 

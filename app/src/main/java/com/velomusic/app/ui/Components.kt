@@ -727,8 +727,9 @@ fun MiniPlayer(
     val flowSpeed = LocalFlowSpeed.current
     // While the player is growing out of this bar (or shrinking back into it), the sheet
     // draws this same row inside its moving card. The bar keeps its glass and hides its own
-    // words for those frames, so the two copies can never be seen sliding apart.
-    val takenOver = (expandProgress?.value ?: 0f) > 0.02f
+    // words for those frames, so the two copies can never be seen sliding apart. The last
+    // tenth of a close crossfades the row back in instead of switching it on: read in the
+    // layer, so not one frame of the move recomposes this bar.
 
     Box(
         modifier = Modifier
@@ -753,7 +754,10 @@ fun MiniPlayer(
             onNext = onNext,
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { alpha = if (takenOver) 0f else 1f }
+                .graphicsLayer {
+                    val progress = expandProgress?.value ?: 0f
+                    alpha = 1f - smoothstep01(progress / 0.10f)
+                }
                 .pointerInput(expandProgress, track.id) {
                     if (expandProgress == null) return@pointerInput
                     var dragging = false

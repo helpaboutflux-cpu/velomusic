@@ -407,7 +407,10 @@ object Listening {
         val sources = sourceMs.entries
             .sortedByDescending { it.value }
             .map { SourceListen(it.key, it.value, sourcePlays[it.key] ?: 0) }
-        val streak = streaks(dayMs.keys)
+        // The streak is read against the same clock the window is built from; using the
+        // wall clock here made a statistics page computed for a past moment disagree with
+        // its own day list (and a test written on one day fail on the next).
+        val streak = streaks(dayMs.keys, localDayIndex(now))
 
         return ListeningStats(
             totalMs = valid.sumOf { it.listenedMs },

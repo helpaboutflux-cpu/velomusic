@@ -503,7 +503,12 @@ object PlaybackManager {
         // artwork, the recommendations - and any one of them refusing used to close the
         // app from the click itself. The tap now reports what failed instead.
         runCatching {
-        val plan = QueuePlan.of(list, startIndex)
+        // Every row is moved to the one upload the app has settled on for its song, so a
+        // list handed in by a radio, a restore or a widget plays the same recording as the
+        // search result and the library row for it (v2.0.0).
+        val rows = list.map { runCatching { com.velomusic.app.data.OfficialSources.canonical(it) }
+            .getOrDefault(it) }
+        val plan = QueuePlan.of(rows, startIndex)
         val track = plan.startTrack ?: return
         currentSource = source
         radioMode = radio

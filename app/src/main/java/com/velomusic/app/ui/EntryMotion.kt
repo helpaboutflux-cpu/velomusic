@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -47,6 +48,23 @@ object IntroState {
     fun reset() {
         played = false
     }
+}
+
+/**
+ * The launch move, handed down to the home so its own header mark can wait for it.
+ *
+ * The mark that flies is the only mark on screen: the header draws nothing until the
+ * flight has landed on it, then the two are the same node at the same rectangle and the
+ * swap cannot be seen. Read inside a graphics layer, never in composition, so the header
+ * does not recompose sixty times a second while the logo travels.
+ */
+val LocalIntro = staticCompositionLocalOf<Animatable<Float, AnimationVector1D>?> { null }
+
+/** When the header may draw its mark: only once the flying mark has arrived. */
+object IntroHandover {
+    const val LANDED = 0.995f
+
+    fun headerAlpha(progress: Float): Float = if (progress >= LANDED) 1f else 0f
 }
 
 /** The animation's own progress, 0..1, played once per launch. */

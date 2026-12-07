@@ -162,6 +162,19 @@ class NavMorphState {
         closing = false
     }
 
+    /**
+     * Takes the card's newest measured rectangle again, right before a close.
+     *
+     * The rectangle a page grows from is measured when it opens; by the time it closes the
+     * shelf may have been re-laid out (a rotation, a DeX window, a restored scroll), so the
+     * page would shrink towards where the card used to be. The home is composed under the
+     * exiting page for exactly this reason: one frame after the exit begins its cards have
+     * reported themselves, and this reads those numbers.
+     */
+    fun refreshOrigin() {
+        key?.let { k -> origins[k]?.let { origin = it } }
+    }
+
     suspend fun open(pace: Float) {
         if (origin == null) {
             progress.snapTo(1f)
@@ -179,6 +192,7 @@ class NavMorphState {
     /** Shrinks back into the card on the reference's clock, then hands back to the shell. */
     suspend fun close(then: () -> Unit) {
         closing = true
+        refreshOrigin()
         if (origin == null) {
             then()
             return
@@ -208,6 +222,12 @@ fun MorphPage(
     // own exit and shrinks into the card, with the home already drawing underneath.
     LaunchedEffect(leaving) {
         if (leaving) {
+            // The home draws under the exiting page from the first frame; one layout pass
+            // lets its cards report their real place (a shelf scrolled back, a rotated
+            // window) before the shrink picks its target, so the page lands on the card
+            // that was pressed instead of on an old rectangle.
+            androidx.compose.runtime.withFrameNanos { }
+            morph.refreshOrigin()
             morph.progress.animateTo(
                 0f,
                 tween(ContainerCloseMillis, easing = ContainerCloseEasing)

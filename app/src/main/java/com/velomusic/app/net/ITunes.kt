@@ -253,6 +253,41 @@ object ITunes {
         return if (localized.title != track.title || localized.artist != track.artist) localized else null
     }
 
+    private val hangul = Regex("[\\uAC00-\\uD7A3]")
+
+    /**
+     * The Korean spelling of [track], whichever shelf it came from.
+     *
+     * A YouTube search answer or a video from a recommendation carries the upload's English
+     * title; the Korean store knows the same recording under its Korean name. This asks the
+     * store by title and artist and keeps only a row that is the same artist and about the
+     * same length, so a cover band's Korean upload is not taken for the song.
+     */
+    suspend fun koreanFor(track: Track): Track? {
+        if (track.title.isBlank() || hangul.containsMatchIn(track.title)) return null
+        val term = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
+        val rows = runCatching { search(term, limit = 12) }.getOrDefault(emptyList())
+        if (rows.isEmpty()) return null
+        val mine = normalize(track.artist)
+        val sameArtist = rows.filter { row ->
+            val theirs = normalize(row.artist)
+            mine.isNotEmpty() && theirs.isNotEmpty() &&
+                (theirs.contains(mine) || mine.contains(theirs))
+        }
+        val korean = sameArtist.filter { hangul.containsMatchIn(it.title) }
+        if (korean.isEmpty()) return null
+        val best = korean.minByOrNull { row ->
+            when {
+                track.durationSec <= 0 || row.durationSec <= 0 -> 20L
+                else -> abs(track.durationSec - row.durationSec)
+            }
+        } ?: return null
+        if (track.durationSec > 0 && best.durationSec > 0 &&
+            abs(track.durationSec - best.durationSec) > 15
+        ) return null
+        return best
+    }
+
     private val MISSING = Track(id = "itunes:missing", title = "", artist = "")
 
     /** One store's answer: the rows, and whether the request came back at all. */
