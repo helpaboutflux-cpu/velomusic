@@ -112,7 +112,9 @@
   Views.playlist = async function (el, id) {
     const p = window.Store.playlistById(id);
     if (!p) { el.innerHTML = `<div class="page">${UI.empty('list', '재생목록을 찾을 수 없습니다', '삭제되었거나 주소가 잘못되었습니다.', { act: 'back', label: '뒤로' })}</div>`; return; }
-    const covers = p.tracks.map((t) => t.thumbnail).filter(Boolean).slice(0, 4);
+    const covers = p.cover ? [p.cover] : p.tracks.map((t) => t.thumbnail).filter(Boolean).slice(0, 4);
+    // A cover that fails to load leaves the plain tile behind, not a broken-image icon.
+    const hideIfBroken = p.cover ? ' onerror="this.style.visibility=&#39;hidden&#39;"' : '';
     const dur = p.tracks.reduce((s, t) => s + (t.duration || 0), 0);
     el._playlistId = p.id;
     el.innerHTML = `<div class="page has-wash">
@@ -121,7 +123,7 @@
       <div class="pl-hero">
         <div class="blurband"></div>
         <div class="pl-in">
-          <div class="cover4 ${covers.length ? '' : 'empty'}">${covers.length ? covers.map((c) => `<img src="${U.attr(c)}" alt="">`).join('') : `<span style="display:grid;place-items:center;height:100%;grid-column:span 2;grid-row:span 2;color:var(--muted-2)">${window.Icon('list', 40)}</span>`}</div>
+          <div class="cover4 ${covers.length ? '' : 'empty'}"${p.cover ? ' style="display:block"' : ''}>${covers.length ? covers.map((c) => `<img src="${U.attr(c)}" alt=""${hideIfBroken}>`).join('') : `<span style="display:grid;place-items:center;height:100%;grid-column:span 2;grid-row:span 2;color:var(--muted-2)">${window.Icon('list', 40)}</span>`}</div>
           <div class="pl-info">
             <div class="label">PLAYLIST</div>
             <h1>${U.esc(p.name)}</h1>

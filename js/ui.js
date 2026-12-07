@@ -76,20 +76,22 @@
   };
 
   UI.cover4 = (playlist, size) => {
+    const style = size ? `width:${size}px;height:${size}px` : '';
+    // A playlist can carry its own cover (one received from Cream ai Hub does): it wins
+    // over the four thumbnails, which are only a stand-in for a cover.
+    if (playlist.cover) return `<div class="cover4" style="${style}"><img src="${U.attr(playlist.cover)}" alt="" style="grid-column:span 2;grid-row:span 2" loading="lazy" onerror="this.style.visibility='hidden'"></div>`;
     const tracks = (playlist.tracks || []).slice(0, 4);
     const imgs = [];
     for (let i = 0; i < 4; i++) {
       if (i < tracks.length) imgs.push(`<img src="${U.attr(tracks[i].thumbnail || '')}" alt="" loading="lazy" onerror="this.style.display='none'">`);
     }
-    if (!imgs.length && playlist.cover) imgs.push(`<img src="${U.attr(playlist.cover)}" alt="" style="grid-column:span 2;grid-row:span 2">`);
-    const style = size ? `width:${size}px;height:${size}px` : '';
     return `<div class="cover4" style="${style}">${imgs.join('') || `<span style="grid-column:span 2;grid-row:span 2;display:grid;place-items:center;color:var(--muted-2)">${window.Icon('list')}</span>`}</div>`;
   };
 
   UI.tile = (p) => {
     const first = (p.tracks || []).find((t) => t.thumbnail);
     return `<button class="ptile" data-act="playlist" data-id="${U.attr(p.id)}">
-      <span class="wash" style="background-image:url('${U.attr(first ? first.thumbnail : '')}')"></span>
+      <span class="wash" style="background-image:url('${U.attr((first && first.thumbnail) || p.cover || '')}')"></span>
       ${UI.cover4(p)}
       <span class="p-main"><span class="p-title">${U.esc(p.name)}</span><span class="p-sub">${(p.tracks || []).length}곡</span></span>
     </button>`;

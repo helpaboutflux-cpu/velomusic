@@ -167,6 +167,7 @@
     player: (el) => window.Views.player(el),
     lyrics: (el) => window.Views.player(el, { tab: 'lyrics' }),
     queue: (el) => window.Views.queue(el),
+    import: (el, p) => window.Views.import(el, p),
     login: (el, p) => window.Views.login(el, p),
     settings: (el) => window.Views.settings(el),
     stats: (el) => window.Views.stats(el),

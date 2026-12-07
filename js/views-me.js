@@ -487,7 +487,7 @@
       </section>
 
       <section class="sec"><div class="sec-head"><h2 class="h2">앱 정보</h2></div>
-        <div class="kv"><span>버전</span><b>1.4.0 (web)</b></div>
+        <div class="kv"><span>버전</span><b>1.5.0 (web)</b></div>
         <div class="kv"><span>음원</span><b>iTunes 검색 · 유튜브 재생</b></div>
         <div class="kv"><span>가사</span><b>KuGou · Apple Music · NetEase · LRCLIB · lyrics.ovh</b></div>
         <div class="kv"><span>저작권</span><b>개인용</b></div>
