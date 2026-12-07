@@ -232,6 +232,21 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
+    // A playlist handed over by Cream ai Hub (`velomusic://import?d=…`). The link is turned
+    // into a real playlist of this library, and the app lands on it; a link that cannot be
+    // read says why in the library's notice line and changes nothing (v2.3.0).
+    val creamRequest by AppIntents.creamImport.collectAsStateWithLifecycle()
+    LaunchedEffect(creamRequest) {
+        val request = creamRequest ?: return@LaunchedEffect
+        val playlist = runCatching { vm.importCream(request.payload) }.getOrNull()
+        if (playlist != null) {
+            playerOpen = false
+            videoOpen = false
+            tab = Tab.Library
+            detail = Route.LocalPlaylist(playlist.id)
+        }
+    }
+
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -308,7 +323,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     /** Resolves the other catalogue rows of a queue in the background after it starts. */
     fun resolveQueue(list: List<Track>, played: Track) {
         val rows = list.filter { it.id != played.id }
-            .filter { it.needsMatch || com.velomusic.app.data.OfficialSources.entryFor(it) == null }
+            .filter { !it.isLocal && (it.needsMatch || com.velomusic.app.data.OfficialSources.entryFor(it) == null) }
             .take(6)
         if (rows.isEmpty()) return
         scope.launch {
@@ -349,8 +364,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // A music row the app has no official upload for yet is resolved before it plays:
         // a saved stage cut, a row from an older build, or a catalogue row. A YouTube video
         // tapped in the YouTube tab is that video and is left alone (v2.0.2).
-        val needsOfficial = selected.needsMatch ||
-            (selected.kind == com.velomusic.app.data.TrackKind.MUSIC && !com.velomusic.app.data.OfficialSources.isOfficial(selected))
+        val needsOfficial = !selected.isLocal &&
+            (selected.needsMatch ||
+                (selected.kind == com.velomusic.app.data.TrackKind.MUSIC && !com.velomusic.app.data.OfficialSources.isOfficial(selected)))
         if (needsOfficial) {
             // A catalogue song: show it at once, then find its YouTube stream.
             PlaybackManager.showPending(queue, queueStart, title, video = false, source = source)
@@ -609,6 +625,23 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     // branch stays as the one thing that would open here if that changed -
                     // an empty page, never a story under the tab bar.
                     route is Route.Moment -> Box(Modifier.fillMaxSize())
+                    route is Route.TimeMachine -> TimeMachineScreen(
+                        vm = vm,
+                        onBack = { detail = null },
+                        onPlay = { list, index, title ->
+                            playTracks(list, index, title, single = false, source = ListenSource.Library)
+                        },
+                        onTrackMore = { actionTrack = it },
+                        onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) }
+                    )
+                    route is Route.LocalFiles -> LocalFilesScreen(
+                        vm = vm,
+                        onBack = { detail = null },
+                        onPlay = { list, index ->
+                            playTracks(list, index, "로컬 파일", single = false, source = ListenSource.Library)
+                        },
+                        onTrackMore = { actionTrack = it }
+                    )
                     route is Route.SavedList -> SavedListScreen(
                         vm = vm,
                         kind = route.kind,
@@ -793,6 +826,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             vm = vm,
                             onOpenStats = { detail = Route.Stats },
                             onOpenRecap = { detail = Route.Moment },
+                            onOpenTimeMachine = { detail = Route.TimeMachine },
                             onOpenSettings = { detail = Route.Settings },
                             onOpenYouTubeLogin = {
                                 loginFromSettings = false
@@ -822,6 +856,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                                 actionTrack = it
                             },
                             onOpenAllPlaylists = { detail = Route.Playlists },
+                            onOpenLocalFiles = { detail = Route.LocalFiles },
                             onOpenSaved = { kind, media -> detail = Route.SavedList(kind, media) }
                         )
                     }
@@ -1337,13 +1372,17 @@ private fun TrackActionsSheet(
                     onPlayNext()
                     onDismiss()
                 }
-                SheetAction(
-                    VeloIcons.Download,
-                    if (saved) "오프라인 저장 삭제" else "오프라인 저장",
-                    if (saved) Velo.Teal else Velo.Text
-                ) {
-                    if (saved) vm.removeDownload(track.id) else vm.download(track)
-                    if (!saved) onDismiss()
+                // A row that is already a file on this device has nothing to save or export:
+                // it is the file (v2.3.0).
+                if (!track.isLocal) {
+                    SheetAction(
+                        VeloIcons.Download,
+                        if (saved) "오프라인 저장 삭제" else "오프라인 저장",
+                        if (saved) Velo.Teal else Velo.Text
+                    ) {
+                        if (saved) vm.removeDownload(track.id) else vm.download(track)
+                        if (!saved) onDismiss()
+                    }
                 }
                 if (track.kind != com.velomusic.app.data.TrackKind.MUSIC) {
                     SheetAction(VeloIcons.Video, "MP4로 기기 저장", Velo.Text) {
@@ -1357,9 +1396,11 @@ private fun TrackActionsSheet(
                         onDismiss()
                     }
                 }
-                SheetAction(VeloIcons.Music, "MP3로 기기 저장", Velo.Text) {
-                    exportTo(ExportFormat.MP3)
-                    onDismiss()
+                if (!track.isLocal) {
+                    SheetAction(VeloIcons.Music, "MP3로 기기 저장", Velo.Text) {
+                        exportTo(ExportFormat.MP3)
+                        onDismiss()
+                    }
                 }
                 // The queue that is playing can be kept as a playlist in one tap.
                 if (sheetContext is SheetContext.Queue || playback.queue.size > 1) {
@@ -1770,6 +1811,8 @@ internal object StickyTitle {
             is Route.Settings -> "설정"
             is Route.Stats -> "통계"
             is Route.Moment -> "Moment"
+            is Route.TimeMachine -> "타임머신"
+            is Route.LocalFiles -> "로컬 파일"
             is Route.Artist -> route.name.ifBlank { "아티스트" }
             is Route.Artists -> "아티스트"
             is Route.Top100 -> "TOP 100 차트"

@@ -35,6 +35,15 @@ sealed interface Route {
     /** The story-style playback of those numbers, now called Moment. */
     data object Moment : Route
 
+    /**
+     * The 나 탭's time machine: the songs that were heard a lot once and the chart of a
+     * finished year, both kept as playlists of this library (v2.3.0).
+     */
+    data object TimeMachine : Route
+
+    /** The music files already on this device, played from their own `content://` address. */
+    data object LocalFiles : Route
+
     /** The whole real TOP 100 chart, all hundred rows. */
     data object Top100 : Route
 

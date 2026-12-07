@@ -88,9 +88,12 @@ fun LibraryScreen(
      * Opens the whole liked list or the whole history, filtered the way its shelf is:
      * kind is "liked" or "history", media is "all", "music" or "video".
      */
-    onOpenSaved: (String, String) -> Unit = { _, _ -> }
+    onOpenSaved: (String, String) -> Unit = { _, _ -> },
+    /** The music files already on this phone (v2.3.0). */
+    onOpenLocalFiles: () -> Unit = {}
 ) {
     val library by vm.library.state.collectAsStateWithLifecycle()
+    val localAudio by vm.localAudio.collectAsStateWithLifecycle()
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
     val account by vm.ytLibrary.collectAsStateWithLifecycle()
     val accountPlaylists = (account as? UiState.Ready)?.data?.playlists.orEmpty()
@@ -183,6 +186,18 @@ fun LibraryScreen(
                 item {
                     Box(Modifier.padding(horizontal = pad.dp, vertical = 6.dp)) {
                         NoticeBar(notice.orEmpty()) { vm.dismissLibraryNotice() }
+                    }
+                }
+            }
+
+            if (!downloadsOpen) {
+                item {
+                    Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
+                        LocalFilesRow(
+                            count = (localAudio as? com.velomusic.app.data.LocalAudioState.Ready)
+                                ?.tracks?.size,
+                            onClick = onOpenLocalFiles
+                        )
                     }
                 }
             }
@@ -439,6 +454,51 @@ fun LibraryScreen(
 }
 
 private const val WATCH_LATER_ID = "WL"
+
+/**
+ * The door to the device's own music files, on the library itself.
+ *
+ * The count only appears once the page has read them: a number made up before a permission
+ * was even answered would be a lie the listener could check in one tap.
+ */
+@Composable
+private fun LocalFilesRow(count: Int?, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .magazineCard(radius = 18.dp)
+            .clickable(onClick = onClick)
+            .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Velo.Surface2),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(VeloIcons.Music, null, tint = Velo.Text, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "로컬 파일",
+                style = MaterialTheme.typography.titleMedium,
+                color = Velo.Text,
+                maxLines = 1
+            )
+            Text(
+                if (count == null) "이 기기에 저장된 음악" else "이 기기의 음악 ${count}곡",
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 12.sp,
+                color = Velo.Muted2,
+                maxLines = 1
+            )
+        }
+        Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(16.dp))
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Sections

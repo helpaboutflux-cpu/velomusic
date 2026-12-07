@@ -26,6 +26,17 @@ object Charts {
     private const val TTL_MS = 30L * 60 * 1000
 
     private const val MELON_URL = "https://www.melon.com/chart/index.htm"
+
+    /**
+     * Melon's 시대별 차트, the list fragment the page's own script loads into its table.
+     *
+     * The page itself is a column about the year; the ranked songs live behind this second
+     * request (`moved=Y`), which is the same table markup as the live TOP 100 and so is read
+     * by the same [parseMelon]. [genre] is `KPOP` for the Korean chart and `POP` for the
+     * overseas one.
+     */
+    private const val MELON_YEAR_URL =
+        "https://www.melon.com/chart/age/list.htm?idx=1&chartType=YE&chartGenre=%s&chartDate=%d&moved=Y"
     /** The desktop page answers in one request; the mobile host redirects and empties. */
     private const val DESKTOP_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
@@ -58,6 +69,43 @@ object Charts {
 
     /** Drops every cached chart: asked when the listener changes the chart source. */
     fun invalidate() = cache.clear()
+
+    /**
+     * A finished year's chart, from Melon's own 시대별 차트.
+     *
+     * The time machine asks for a year the listener picks (2014, 2015, …) and this is the
+     * only public path that still answers for it: Apple's feed and every TOP 100 endpoint are
+     * about today. The rows come back in the app's usual catalogue shape - a Melon song id and
+     * a `match` phrase - so the first tap resolves them to a playable stream like any chart
+     * row. A year is read once and kept for the session; Melon does not change a finished
+     * year.
+     */
+    suspend fun year(year: Int, genre: String = "KPOP", limit: Int = 100): List<Track> =
+        withContext(Dispatchers.IO) {
+            val key = "year:$genre:$year:$limit"
+            cache[key]?.let { return@withContext it.answer.tracks }
+            val html = runCatching {
+                kotlinx.coroutines.withTimeout(12_000) {
+                    Http.get(
+                        MELON_YEAR_URL.format(genre, year),
+                        mapOf(
+                            "Accept" to "text/html,application/xhtml+xml",
+                            "Accept-Language" to "ko-KR,ko;q=0.9",
+                            "Referer" to "https://www.melon.com/chart/age/index.htm"
+                        ),
+                        DESKTOP_AGENT
+                    ).use { resp -> if (!resp.isSuccessful) "" else resp.body?.string().orEmpty() }
+                }
+            }.getOrDefault("")
+            val rows = parseMelon(html, limit)
+            if (rows.isNotEmpty()) {
+                cache[key] = Cached(
+                    System.currentTimeMillis(),
+                    Answer(rows, ChartSource.Melon, false)
+                )
+            }
+            rows
+        }
 
     private suspend fun fetch(source: ChartSource, limit: Int): List<Track> = when (source) {
         ChartSource.Melon -> melon(limit)
@@ -121,11 +169,13 @@ object Charts {
     }
 
     private fun String.clean(): String = this
+        .replace("&nbsp;", " ")
         .replace("&amp;", "&")
         .replace("&#39;", "'")
         .replace("&quot;", "\"")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
+        .replace(Regex("\\s+"), " ")
         .trim()
 
     /**

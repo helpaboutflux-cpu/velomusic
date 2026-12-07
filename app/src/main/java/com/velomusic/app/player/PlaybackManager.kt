@@ -1059,7 +1059,12 @@ object PlaybackManager {
         // video called "itunes:1234". Callers hand over playable rows only; this is the
         // last line of defence.
         val uri: Uri = if (track.isLocal) {
-            Uri.parse("file://${track.localPath}")
+            // A local row is either a file this app saved (a plain path) or a song the device
+            // already holds, whose address is a `content://` media uri. Both play as they
+            // are: the content one is read through the system's media provider, never through
+            // the app's stream resolver (v2.3.0).
+            val path = track.localPath.orEmpty()
+            if (path.startsWith("content://")) Uri.parse(path) else Uri.parse("file://$path")
         } else if (!QueuePlan.isPlayable(track)) {
             Uri.EMPTY
         } else if (video) {

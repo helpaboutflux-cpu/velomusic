@@ -206,7 +206,9 @@ object LyricsSync {
             }
 
             // Then the video's own captions, only to add word timing to what is shown.
-            val refined = withContext(Dispatchers.IO) {
+            // A song from this device has no video behind it: its words come from the
+            // databases, matched by title and artist (v2.3.0).
+            val refined = if (track.isLocal) null else withContext(Dispatchers.IO) {
                 runCatching {
                     val captions = StreamResolver.captions(track.id)
                     if (captions.isEmpty()) null else LyricsRepository.load(track, captions, want)
@@ -269,11 +271,12 @@ object LyricsSync {
         }
     }
 
-    /** The next song in the queue, skipping rows that are not playable yet. */
+    /** The next song in the queue, skipping rows that are not playable yet. A song from this
+     *  device has words of its own to find, so it is asked like any other (v2.3.0). */
     fun nextLyricTarget(queue: List<Track>, index: Int): Track? {
         for (offset in 1..3) {
             val next = queue.getOrNull(index + offset) ?: return null
-            if (next.id.isBlank() || next.needsMatch || next.isLocal) continue
+            if (next.id.isBlank() || next.needsMatch) continue
             return next
         }
         return null

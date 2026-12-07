@@ -46,6 +46,24 @@ object AppIntents {
         starts += 1
         start.value = Start(kind, starts)
     }
+
+    /**
+     * A playlist handed over by Cream ai Hub: `velomusic://import?d=…`.
+     *
+     * The activity can receive the same link twice - once in `onCreate` for the launch, once
+     * in `onNewIntent` when the app is already open - so the request carries a counter and the
+     * view handles each one once. The payload is decoded where the library lives, not here.
+     */
+    data class Cream(val payload: String, val n: Int)
+
+    val creamImport = MutableStateFlow<Cream?>(null)
+    private var creams = 0
+
+    fun requestCreamImport(payload: String) {
+        if (payload.isBlank()) return
+        creams += 1
+        creamImport.value = Cream(payload, creams)
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -108,6 +126,13 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_START)?.let { kind ->
             intent.removeExtra(EXTRA_START)
             AppIntents.requestStart(kind)
+        }
+        // `velomusic://import?d=…` from Cream ai Hub: the playlist is read here, saved in the
+        // library, and the app lands on it. The link is only taken for this scheme and host,
+        // so a stray VIEW intent cannot ask the app for anything.
+        val data = intent.data
+        if (data != null && "velomusic".equals(data.scheme, true) && "import".equals(data.host, true)) {
+            data.getQueryParameter("d")?.let { AppIntents.requestCreamImport(it) }
         }
     }
 

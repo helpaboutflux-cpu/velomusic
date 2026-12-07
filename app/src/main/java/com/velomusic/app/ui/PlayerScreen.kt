@@ -2824,13 +2824,16 @@ private fun PlayerMorePane(
                             onClick = { onAddToPlaylist(track) }
                         )
                         RowDivider()
-                        MoreActionRow(
-                            VeloIcons.Download,
-                            "오프라인 저장",
-                            "기기에 저장해 데이터 없이 듣기",
-                            onClick = { onDownload(track) }
-                        )
-                        RowDivider()
+                        // A song already on this device has nothing to save (v2.3.0).
+                        if (!track.isLocal) {
+                            MoreActionRow(
+                                VeloIcons.Download,
+                                "오프라인 저장",
+                                "기기에 저장해 데이터 없이 듣기",
+                                onClick = { onDownload(track) }
+                            )
+                            RowDivider()
+                        }
                         MoreActionRow(
                             VeloIcons.More,
                             "곡 더보기",
@@ -4517,7 +4520,10 @@ private fun SongInfoSection(
             RowDivider()
             SectionAction(VeloIcons.Plus, "재생목록에 추가") { track?.let(onAddToPlaylist) }
             RowDivider()
-            SectionAction(VeloIcons.Download, "오프라인 저장") { track?.let(onDownload) }
+            if (track?.isLocal != true) {
+                SectionAction(VeloIcons.Download, "오프라인 저장") { track?.let(onDownload) }
+                RowDivider()
+            }
             if (track != null && !track.isLocal && QueuePlan.isPlayable(track)) {
                 RowDivider()
                 SectionAction(VeloIcons.Video, "영상으로 보기") { onOpenVideo() }

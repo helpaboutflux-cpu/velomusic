@@ -6,6 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.velomusic.app.data.ArtistPage
 import com.velomusic.app.data.BlockStore
 import com.velomusic.app.data.BrowseCard
+import com.velomusic.app.data.CreamDecode
+import com.velomusic.app.data.CreamImport
+import com.velomusic.app.data.LocalAudio
+import com.velomusic.app.data.LocalAudioState
+import com.velomusic.app.data.TimeMachine
 import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.ArtistHit
 import com.velomusic.app.data.LibraryStore
@@ -38,6 +43,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,6 +59,14 @@ sealed interface UiState<out T> {
 }
 
 enum class SearchMode { MUSIC, YOUTUBE, LYRICS }
+
+/** The chart of a finished year, as the time machine asks for it (v2.3.0). */
+sealed interface YearChartState {
+    data object Idle : YearChartState
+    data class Loading(val year: Int) : YearChartState
+    data class Ready(val year: Int, val tracks: List<Track>) : YearChartState
+    data class Failed(val year: Int, val message: String) : YearChartState
+}
 
 data class SearchPayload(
     val music: List<Track> = emptyList(),
@@ -1438,6 +1452,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun isFavorite(trackId: String): Boolean = library.state.value.isFavorite(trackId)
 
     fun download(track: Track) {
+        if (track.isLocal) {
+            _libraryNotice.value = "이미 기기에 있는 음악입니다"
+            return
+        }
         if (track.needsMatch) {
             viewModelScope.launch {
                 val resolved = resolveForPlayback(track)
@@ -1459,6 +1477,233 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val record = library.state.value.downloads.firstOrNull { it.track.id == trackId } ?: return
         runCatching { java.io.File(record.path).delete() }
         library.removeDownload(trackId)
+    }
+
+    // ------------------------------------------------------------------
+    // The device's own files (v2.3.0)
+    // ------------------------------------------------------------------
+
+    private val _localAudio = MutableStateFlow<LocalAudioState>(LocalAudioState.Idle)
+    val localAudio: StateFlow<LocalAudioState> = _localAudio.asStateFlow()
+    private var localJob: Job? = null
+
+    /**
+     * Reads the songs already on this phone.
+     *
+     * The permission is asked for by the screen, not here: this only reports which state the
+     * read is in, so a refusal is a page that explains itself rather than an empty shelf. A
+     * scan is not repeated on every visit once it answered; a new file is picked up by the
+     * page's own 다시 읽기.
+     */
+    fun loadLocalAudio(force: Boolean = false) {
+        if (localJob?.isActive == true && !force) return
+        val current = _localAudio.value
+        if (!force && current is LocalAudioState.Ready && current.tracks.isNotEmpty()) return
+        if (!LocalAudio.isGranted(context)) {
+            _localAudio.value = LocalAudioState.Permission
+            return
+        }
+        localJob = viewModelScope.launch(Dispatchers.IO) {
+            _localAudio.value = LocalAudioState.Loading
+            val result = runCatching { LocalAudio.scan(context) }
+            _localAudio.value = result.fold(
+                onSuccess = { LocalAudioState.Ready(it) },
+                onFailure = { LocalAudioState.Failed(it.message ?: "기기 음악을 읽지 못했습니다") }
+            )
+        }
+    }
+
+    /** The screen's permission answer: nothing has been read, and the page says how to allow. */
+    fun setLocalAudioPermission(denied: Boolean) {
+        _localAudio.value = if (denied) LocalAudioState.Permission else _localAudio.value
+    }
+
+    // ------------------------------------------------------------------
+    // Time machine (v2.3.0)
+    // ------------------------------------------------------------------
+
+    private val _timeMachine = MutableStateFlow<List<TimeMachine.Memory>>(emptyList())
+    val timeMachine: StateFlow<List<TimeMachine.Memory>> = _timeMachine.asStateFlow()
+
+    /** Re-reads the memories from the history; cheap, and always about what was played last. */
+    fun refreshTimeMachine() {
+        val state = library.state.value
+        _timeMachine.value = TimeMachine.memories(
+            events = state.playEvents,
+            known = knownRows(state),
+            now = System.currentTimeMillis()
+        )
+    }
+
+    /** Every row the library holds by id, so a memory plays the copy the rest of the app shows. */
+    private fun knownRows(state: com.velomusic.app.data.LibraryState): Map<String, Track> {
+        val out = HashMap<String, Track>()
+        (state.favorites + state.recent + state.downloads.map { it.track })
+            .forEach { out.putIfAbsent(it.id, it) }
+        state.playlists.forEach { playlist ->
+            playlist.tracks.forEach { out.putIfAbsent(it.id, it) }
+        }
+        return out
+    }
+
+    /**
+     * Puts a list into the library as a playlist of the listener's own.
+     *
+     * The same name and the same songs in the same order is the same playlist: asking twice
+     * returns the one that is already there instead of leaving a second copy beside it.
+     */
+    fun saveAsPlaylist(name: String, tracks: List<Track>, cover: String? = null): com.velomusic.app.data.Playlist? {
+        val rows = tracks.distinctBy { it.id }.filter { it.id.isNotBlank() }
+        if (rows.isEmpty()) return null
+        val clean = name.trim().ifEmpty { "새 재생목록" }
+        val existing = library.state.value.playlists.firstOrNull { playlist ->
+            playlist.name.trim() == clean && playlist.tracks.map { it.id } == rows.map { it.id }
+        }
+        if (existing != null) return existing
+        val playlist = library.createPlaylist(clean, rows.first())
+        library.addTracksToPlaylist(playlist.id, rows.drop(1))
+        if (cover != null && cover.startsWith("https://")) library.setPlaylistCover(playlist.id, cover)
+        return library.state.value.playlists.firstOrNull { it.id == playlist.id } ?: playlist
+    }
+
+    /** The time machine's own list, kept as a playlist named after the month it was saved. */
+    fun saveTimeMachine(): com.velomusic.app.data.Playlist? {
+        val rows = _timeMachine.value.map { it.track }
+        val playlist = saveAsPlaylist(TimeMachine.saveName(), rows)
+        _libraryNotice.value = if (playlist == null) {
+            "저장할 곡이 없습니다"
+        } else {
+            "'${playlist.name}' 재생목록으로 저장했습니다 · ${rows.size}곡"
+        }
+        return playlist
+    }
+
+    private val _yearChart = MutableStateFlow<YearChartState>(YearChartState.Idle)
+    val yearChart: StateFlow<YearChartState> = _yearChart.asStateFlow()
+    private var yearJob: Job? = null
+
+    /**
+     * The chart of one finished year, for the time machine's picker. One request per year, and
+     * a year already on screen is not asked for again.
+     */
+    fun loadYearChart(year: Int, force: Boolean = false) {
+        val current = _yearChart.value
+        if (!force && current is YearChartState.Ready && current.year == year) return
+        if (yearJob?.isActive == true && !force) return
+        yearJob = viewModelScope.launch {
+            _yearChart.value = YearChartState.Loading(year)
+            val rows = runCatching { Charts.year(year, limit = 60) }.getOrDefault(emptyList())
+            _yearChart.value = if (rows.isEmpty()) {
+                YearChartState.Failed(year, "${year}년 차트를 불러오지 못했습니다")
+            } else {
+                YearChartState.Ready(year, rows)
+            }
+        }
+    }
+
+    /** Saves the year on screen as "2015년 차트", and says how many songs went in. */
+    fun saveYearChart(): com.velomusic.app.data.Playlist? {
+        val ready = _yearChart.value as? YearChartState.Ready ?: return null
+        val playlist = saveAsPlaylist(TimeMachine.chartName(ready.year), ready.tracks)
+        _libraryNotice.value = if (playlist == null) {
+            "저장할 곡이 없습니다"
+        } else {
+            "'${playlist.name}' 재생목록으로 저장했습니다 · ${ready.tracks.size}곡"
+        }
+        return playlist
+    }
+
+    // ------------------------------------------------------------------
+    // A playlist handed over by Cream ai Hub (v2.3.0)
+    // ------------------------------------------------------------------
+
+    /** Payloads already handled in this session, so a re-delivered intent is not saved twice. */
+    private val creamHandled = HashSet<String>()
+    private val _creamImporting = MutableStateFlow(false)
+    val creamImporting: StateFlow<Boolean> = _creamImporting.asStateFlow()
+
+    /**
+     * Turns a `velomusic://import` link into a real playlist of this app.
+     *
+     * The hub sends song names, never video ids, so each row is looked up in the app's own
+     * official-source search and the first released song becomes the row. A song the catalogue
+     * cannot find is counted, not invented, and the toast says so. Nothing is saved when the
+     * link is unreadable, of another version, from another sender, or empty.
+     *
+     * Returns the playlist to open, or null when nothing was saved.
+     */
+    suspend fun importCream(raw: String?): com.velomusic.app.data.Playlist? {
+        val decoded = CreamImport.decode(raw)
+        if (decoded is CreamDecode.Invalid) {
+            _libraryNotice.value = decoded.reason
+            return null
+        }
+        val payload = (decoded as CreamDecode.Ok).payload
+        if (!creamHandled.add(payload.key)) {
+            _libraryNotice.value = "이미 받은 플레이리스트입니다"
+            return null
+        }
+        _creamImporting.value = true
+        _libraryNotice.value = "플레이리스트를 보관함에 담는 중… (${payload.tracks.size}곡)"
+        val found = ArrayList<Track>()
+        var missed = 0
+        try {
+            withContext(Dispatchers.IO) {
+                payload.tracks.forEach { row ->
+                    val query = CreamImport.query(row)
+                    val hit = runCatching {
+                        withTimeout(9_000) { InnerTube.officialSongSearch(query, limit = 5) }
+                    }.getOrNull()?.firstOrNull { it.id.length == 11 }
+                    if (hit == null) {
+                        missed++
+                    } else {
+                        found.add(
+                            hit.copy(
+                                // The hub's own name wins when the two disagree: it is the
+                                // spelling the listener saved in their playlist.
+                                title = row.title.ifBlank { hit.title },
+                                artist = row.artist.ifBlank { hit.artist },
+                                durationSec = if (hit.durationSec > 0) hit.durationSec else row.durationSec,
+                                thumbnail = hit.thumbnail,
+                                kind = TrackKind.MUSIC,
+                                match = null,
+                                alias = listOf(hit.title, hit.artist)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" ")
+                                    .takeIf { it != query }
+                            )
+                        )
+                    }
+                    delay(120)
+                }
+            }
+        } finally {
+            _creamImporting.value = false
+        }
+        if (found.isEmpty()) {
+            // Nothing playable came back: this link may be tried again later.
+            creamHandled.remove(payload.key)
+            _libraryNotice.value = "재생할 수 있는 곡을 찾지 못했습니다"
+            return null
+        }
+        val existing = CreamImport.alreadySaved(
+            library.state.value.playlists,
+            payload.name,
+            found.map { it.id }
+        )
+        if (existing != null) {
+            _libraryNotice.value = "'${existing.name}' 재생목록이 이미 보관함에 있습니다"
+            return existing
+        }
+        val playlist = saveAsPlaylist(payload.name, found, payload.cover) ?: run {
+            creamHandled.remove(payload.key)
+            return null
+        }
+        _libraryNotice.value = buildString {
+            append("'${playlist.name}' 재생목록으로 저장했습니다 · ${found.size}곡")
+            if (missed > 0) append(" · ${missed}곡은 찾지 못했습니다")
+        }
+        return playlist
     }
 
     companion object {
