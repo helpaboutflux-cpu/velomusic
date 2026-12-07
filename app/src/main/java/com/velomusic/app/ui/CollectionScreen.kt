@@ -269,7 +269,15 @@ fun CollectionScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val coverSize = (maxWidth.value * 0.50f).coerceIn(178f, 232f).dp
         val topH = maxHeight * 0.36f + bleed
-        Box(Modifier.fillMaxSize().background(pageBg))
+        // The page's colour starts above the status bar too, or that strip would show the
+        // app's off-white canvas as a band over a white page.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(maxHeight + bleed)
+                .offset(y = -bleed)
+                .background(pageBg)
+        )
 
         // The blurred cover lives in the top 36% only, and the last third of that band is
         // a gradient to the page's colour: the picture has no edge anywhere on screen.
