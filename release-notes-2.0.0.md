@@ -4,7 +4,7 @@
 
 - 단위 테스트 **330개 / 29개 클래스 전부 통과**
 - 서명 APK `VeloMusic-v2.0.0.apk` (13,456,755 bytes, 기존 키·v2 서명)
-- SHA-256 `006884aefd4dd2eb2f9cf7f535c9a8b2a557eb2e70ab54085ea6a2ec23cafa10`
+- SHA-256 `9815e55252a26c4745f793176425ae3d44ff284d9e9f7e8bc2d9f3ed7011bdab`
 
 ## 1. 오프닝 로고 — 이제 화면에 하나뿐
 

@@ -3268,7 +3268,9 @@ private fun PhonePlayer(
 
     // Quiet words: three seconds without a touch on the lyrics and the seek line, the
     // transport and the pill under them slide away together; any touch brings them back.
-    var immersed by remember(track?.id) { mutableStateOf(false) }
+    // Keyed by the page too: coming back to the words is a fresh look, so the controls are
+    // there until the new quiet three seconds pass.
+    var immersed by remember(track?.id, view) { mutableStateOf(false) }
     var touchTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(view, immersed, touchTick, syncOpen) {
         if (view != PhoneView.Lyrics || immersed || syncOpen) return@LaunchedEffect
@@ -3414,13 +3416,16 @@ private fun PhonePlayer(
                             },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // The flying cover's own rectangle is 36dp from the screen's left
+                        // edge; this row starts 24dp in, so the tap area spans the cover and
+                        // the words still begin at the same place (102dp).
                         Box(
                             Modifier
-                                .size(60.dp)
+                                .size(72.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { callbacks.onView(PlayerMode.Cover) }
                         )
-                        Spacer(Modifier.width(18.dp))
+                        Spacer(Modifier.width(6.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 track?.title ?: "",
