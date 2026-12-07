@@ -51,6 +51,7 @@ fun Top100Screen(
 ) {
     val state by vm.top100.collectAsStateWithLifecycle()
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val chartSource by vm.chartSourceName.collectAsStateWithLifecycle()
     val songs = (state as? UiState.Ready)?.data.orEmpty()
 
     LaunchedEffect(Unit) { vm.loadTop100() }
@@ -98,7 +99,7 @@ fun Top100Screen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Apple Music 대한민국 차트 · 1위부터 100위까지",
+                    (chartSource.ifBlank { "차트" }) + " 대한민국 차트 · 1위부터 100위까지",
                     style = MaterialTheme.typography.labelMedium,
                     color = Velo.Muted2,
                     modifier = Modifier.weight(1f)

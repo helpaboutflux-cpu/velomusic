@@ -1,7 +1,10 @@
 package com.velomusic.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,6 +42,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +64,10 @@ import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.player.PlayerState
 import com.velomusic.app.ui.theme.Velo
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
 import androidx.compose.ui.platform.LocalContext
 import com.velomusic.app.data.TrackKind
 import kotlin.math.abs
@@ -109,10 +120,14 @@ fun MusicHomeScreen(
     val homeState by vm.home.collectAsStateWithLifecycle()
     val library by vm.library.state.collectAsStateWithLifecycle()
     val top100State by vm.top100.collectAsStateWithLifecycle()
+    val chartSourceName by vm.chartSourceName.collectAsStateWithLifecycle()
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
 
     var sectionsRaw by remember { mutableStateOf(settings.homeSections) }
     var editing by remember { mutableStateOf(false) }
+    // The Velo Connect card can be pushed away: the settings switch is turned off with it,
+    // so the card is gone from the next visit too rather than only from this frame.
+    var connectVisible by remember { mutableStateOf(true) }
 
     val sections = (homeState as? UiState.Ready)?.data.orEmpty()
     val hot = sections.firstOrNull { it.title == "빠르게 선택" } ?: sections.firstOrNull { it.tracks.isNotEmpty() }
@@ -191,13 +206,18 @@ fun MusicHomeScreen(
             // Velo Connect sits above everything: the account's other device, its song and
             // its keys, only while it is actually playing something. The switch that hides
             // it lives in the settings beside the one that turns the feature off.
-            if (settings.connectHomeCard && connect.enabled && connect.active) {
+            if (connectVisible && settings.connectHomeCard && connect.enabled && connect.active) {
                 item(key = "velo-connect") {
-                    Box(Modifier.padding(start = pad.dp, end = pad.dp, top = 10.dp, bottom = 2.dp)) {
-                        VeloConnectCard(
-                            remote = connect,
-                            onOpenSettings = onOpenSettings
-                        )
+                    SwipeAway(onDismiss = {
+                        connectVisible = false
+                        settings.connectHomeCard = false
+                    }) {
+                        Box(Modifier.padding(start = pad.dp, end = pad.dp, top = 10.dp, bottom = 2.dp)) {
+                            VeloConnectCard(
+                                remote = connect,
+                                onOpenSettings = onOpenSettings
+                            )
+                        }
                     }
                 }
             }
@@ -356,7 +376,8 @@ fun MusicHomeScreen(
                         item {
                             SectionBar(
                                 "TOP 100 차트",
-                                subtitle = "1위부터 100위까지",
+                                subtitle = if (chartSourceName.isBlank()) "1위부터 100위까지"
+                                else "$chartSourceName · 1위부터 100위까지",
                                 action = "전체 보기",
                                 onAction = onOpenTop100
                             )
@@ -488,6 +509,10 @@ private fun HeroCarousel(
             pageSpacing = 12.dp
         ) { index ->
             val card = cards[index]
+            // The two pieces of chrome on the card - the badge and 지금 듣기 - are glass:
+            // the card's own picture, blurred under a thin white rim, instead of a flat
+            // white pill that hid the photograph behind it (v2.0.1).
+            val chrome = remember(card.id) { HazeState() }
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -495,7 +520,12 @@ private fun HeroCarousel(
                     .clip(RoundedCornerShape(MagazineSpec.CARD_RADIUS_DP.dp))
                     .clickable { onOpen(card) }
             ) {
-                ArtImage(card.thumbnail, Modifier.fillMaxSize(), corner = MagazineSpec.CARD_RADIUS_DP.dp, iconSize = 44.dp)
+                ArtImage(
+                    card.thumbnail,
+                    Modifier.fillMaxSize().haze(chrome),
+                    corner = MagazineSpec.CARD_RADIUS_DP.dp,
+                    iconSize = 44.dp
+                )
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -514,8 +544,18 @@ private fun HeroCarousel(
                         color = Color.White,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.18f))
-                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                            .hazeChild(
+                                state = chrome,
+                                shape = CircleShape,
+                                style = HazeStyle(
+                                    backgroundColor = Color.Transparent,
+                                    tints = listOf(HazeTint(Color.White.copy(alpha = 0.16f))),
+                                    blurRadius = 18.dp,
+                                    noiseFactor = 0.02f
+                                )
+                            )
+                            .border(0.8.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -532,14 +572,24 @@ private fun HeroCarousel(
                         .align(Alignment.BottomStart)
                         .padding(18.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.92f))
+                        .hazeChild(
+                            state = chrome,
+                            shape = CircleShape,
+                            style = HazeStyle(
+                                backgroundColor = Color.Transparent,
+                                tints = listOf(HazeTint(Color.White.copy(alpha = 0.26f))),
+                                blurRadius = 20.dp,
+                                noiseFactor = 0.02f
+                            )
+                        )
+                        .border(0.8.dp, Color.White.copy(alpha = 0.42f), CircleShape)
                         .clickable { onOpen(card) }
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                        .padding(horizontal = 17.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("지금 듣기", style = MaterialTheme.typography.labelLarge, color = Color(0xFF101014))
+                    Text("지금 듣기", style = MaterialTheme.typography.labelLarge, color = Color.White)
                     Spacer(Modifier.width(6.dp))
-                    Icon(VeloIcons.Play, null, tint = Color(0xFF101014), modifier = Modifier.size(14.dp))
+                    Icon(VeloIcons.Play, null, tint = Color.White, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -607,6 +657,65 @@ private fun QuickSongTile(
             )
         }
         Icon(VeloIcons.Play, null, tint = Velo.Text.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
+    }
+}
+
+/** A card that can be pushed off the page to the left or right, with the finger. */
+@Composable
+private fun SwipeAway(
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    // The finger's own number while it is down, the spring's once it is up: a drag never
+    // launches a coroutine per pixel, so the card follows the finger without stutter.
+    var dragging by remember { mutableStateOf(false) }
+    var dragX by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val settle = remember { androidx.compose.animation.core.Animatable(0f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val x = if (dragging) dragX else settle.value
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                translationX = x
+                alpha = (1f - (kotlin.math.abs(x) / 900f)).coerceIn(0.25f, 1f)
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        dragX = settle.value
+                        dragging = true
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        scope.launch {
+                            if (kotlin.math.abs(dragX) > 140f) {
+                                settle.snapTo(dragX)
+                                settle.animateTo(
+                                    if (dragX > 0) 1200f else -1200f,
+                                    androidx.compose.animation.core.tween(200)
+                                )
+                                onDismiss()
+                            } else {
+                                settle.snapTo(dragX)
+                                settle.animateTo(0f, androidx.compose.animation.core.spring())
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        scope.launch {
+                            settle.snapTo(dragX)
+                            settle.animateTo(0f, androidx.compose.animation.core.spring())
+                        }
+                    }
+                ) { change, dx ->
+                    change.consume()
+                    dragX += dx
+                }
+            }
+    ) {
+        content()
     }
 }
 
@@ -754,8 +863,8 @@ internal fun similarTracks(
         val artist = track.artist.lowercase().replace(" ", "")
         val match = likedArtists.any { a -> artist.contains(a) || a.contains(artist) }
         val key = track.title.lowercase().trim() + "|" + track.artist.lowercase().trim()
-        match && track.id.isNotBlank() && track.id !in likedIds && key !in likedKeys &&
-            seen.add(track.id)
+        match && track.id.isNotBlank() && track.kind == TrackKind.MUSIC &&
+            track.id !in likedIds && key !in likedKeys && seen.add(track.id)
     }.distinctBy { it.id }
         .withIndex()
         .sortedWith(
@@ -926,16 +1035,31 @@ private fun HomeLayoutSheet(
                 style = MaterialTheme.typography.labelSmall,
                 color = Velo.Muted2
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "오른쪽 손잡이를 잡고 위아래로 끌어 순서를 바꾸세요",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2
+            )
+            Spacer(Modifier.height(10.dp))
+            // Drag to reorder: the row follows the finger and the rows it passes change
+            // places under it, so the order is the one on screen when the finger lifts.
+            val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
+            var dragIndex by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+            var dragOffset by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
             order.forEachIndexed { index, id ->
                 val spec = HOME_SECTION_SPECS.firstOrNull { it.id == id } ?: return@forEachIndexed
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .padding(vertical = 3.dp)
+                        .graphicsLayer {
+                            translationY = if (index == dragIndex) dragOffset else 0f
+                        }
+                        .zIndex(if (index == dragIndex) 1f else 0f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Velo.Surface2)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .background(if (index == dragIndex) Velo.Surface3 else Velo.Surface2)
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -955,32 +1079,54 @@ private fun HomeLayoutSheet(
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
-                    Text(
-                        "▲",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (index == 0) Velo.Muted2.copy(alpha = 0.4f) else Velo.Text,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(enabled = index > 0) {
-                                order = order.toMutableList().also {
-                                    val tmp = it[index]; it[index] = it[index - 1]; it[index - 1] = tmp
-                                }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
-                    Text(
-                        "▼",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (index == order.lastIndex) Velo.Muted2.copy(alpha = 0.4f) else Velo.Text,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(enabled = index < order.lastIndex) {
-                                order = order.toMutableList().also {
-                                    val tmp = it[index]; it[index] = it[index + 1]; it[index + 1] = tmp
-                                }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .pointerInput(index, order.size) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        dragIndex = index
+                                        dragOffset = 0f
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragOffset += amount.y
+                                        val at = order.indexOf(id)
+                                        if (at < 0) return@detectDragGestures
+                                        if (dragOffset > rowHeightPx / 2f && at < order.lastIndex) {
+                                            order = order.toMutableList().also {
+                                                val tmp = it[at]; it[at] = it[at + 1]; it[at + 1] = tmp
+                                            }
+                                            dragOffset -= rowHeightPx
+                                            dragIndex = at + 1
+                                        } else if (dragOffset < -rowHeightPx / 2f && at > 0) {
+                                            order = order.toMutableList().also {
+                                                val tmp = it[at]; it[at] = it[at - 1]; it[at - 1] = tmp
+                                            }
+                                            dragOffset += rowHeightPx
+                                            dragIndex = at - 1
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        dragIndex = -1
+                                        dragOffset = 0f
+                                    },
+                                    onDragCancel = {
+                                        dragIndex = -1
+                                        dragOffset = 0f
+                                    }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            VeloIcons.Menu,
+                            contentDescription = "끌어서 순서 바꾸기",
+                            tint = Velo.Muted2,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(14.dp))

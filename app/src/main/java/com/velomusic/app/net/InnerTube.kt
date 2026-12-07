@@ -46,6 +46,8 @@ data class PlayerData(
     val captions: List<CaptionTrack>,
     val playable: Boolean,
     val reason: String?,
+    /** The video's own public view count, as YouTube reports it (0 when it did not). */
+    val viewCount: Long = 0L,
     /** The user agent of the client that issued [audio]/progressive urls. googlevideo
      *  binds a url to the agent that asked for it, so playback has to reuse this one. */
     val userAgent: String = ""
@@ -574,6 +576,9 @@ object InnerTube {
         val thumbs = details?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
         val picture = thumbs?.let { arr -> if (arr.length() > 0) arr.optJSONObject(arr.length() - 1)?.optString("url") else null }
 
+        val views = details?.optLong("viewCount") ?: 0L
+        if (views > 0) viewCounts[videoId] = views
+
         return PlayerData(
             videoId = videoId,
             title = details?.optString("title").orEmpty(),
@@ -586,11 +591,30 @@ object InnerTube {
             captions = captions,
             playable = computePlayable(status, audio, progressive),
             reason = reason,
+            viewCount = details?.optLong("viewCount") ?: 0L,
             userAgent = client.userAgent
         )
     }
 
     suspend fun player(videoId: String): PlayerData = withContext(Dispatchers.IO) { playerBlocking(videoId) }
+
+    /** The view counts already learned from a player answer, per video id. */
+    private val viewCounts = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * The video's public view count ("조회수"), or 0 when YouTube did not say.
+     *
+     * A player answer carries it beside the title, so a song that has played this session
+     * already knows it; a song that has not costs one player request, the same one its
+     * stream needs anyway.
+     */
+    suspend fun viewCount(videoId: String): Long {
+        val id = videoId.trim()
+        if (id.isEmpty()) return 0L
+        viewCounts[id]?.let { return it }
+        return runCatching { player(id).viewCount }.getOrDefault(0L)
+            .also { if (it > 0) viewCounts[id] = it }
+    }
 
     // ------------------------------------------------------------------
     // YouTube Music

@@ -139,8 +139,13 @@ fun SearchScreen(
         (cards + tracks).distinct()
     }
     val hotTracks = sections.firstOrNull { it.tracks.isNotEmpty() }?.tracks.orEmpty().distinctBy { it.id }
-    val terms = remember(hotTracks) {
-        hotTracks.map { it.artist }.filter { it.isNotBlank() }.distinct().take(6)
+    val chartTerms by vm.popularTerms.collectAsStateWithLifecycle()
+    // 인기 검색어 is the chart's own words: the artists of the rows that are actually
+    // charting, then the song names, read from the same source the chart uses. Before the
+    // chart answers (or when it could not), the artists of today's shelf stand in.
+    val terms = remember(chartTerms, hotTracks) {
+        if (chartTerms.isNotEmpty()) chartTerms.take(6)
+        else hotTracks.map { it.artist }.filter { it.isNotBlank() }.distinct().take(6)
     }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -444,6 +449,46 @@ fun SearchScreen(
                                 }
                             }
                         }
+                        if (payload.playlists.isNotEmpty()) {
+                            // Playlists other people made: a mood, a decade or a whole
+                            // artist in one tap, opening like any playlist of the app.
+                            item { SectionBar("다른 사람이 만든 플레이리스트") }
+                            item {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = pad.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    items(payload.playlists.take(10), key = { "pl-" + it.url }) { card ->
+                                        Column(
+                                            Modifier
+                                                .width(146.dp)
+                                                .pressScale(onClick = { onOpenPlaylist(card) })
+                                        ) {
+                                            ArtImage(card.thumbnail, Modifier.size(146.dp), corner = 16.dp, iconSize = 34.dp)
+                                            Spacer(Modifier.height(8.dp))
+                                            Text(
+                                                card.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontSize = 13.5.sp,
+                                                color = Velo.Text,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                listOfNotNull(
+                                                    card.uploader?.takeIf { it.isNotBlank() },
+                                                    if (card.streamCount > 0) "${card.streamCount}곡" else null
+                                                ).joinToString(" · "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Velo.Muted2,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         item { CountLabel("곡 ${payload.music.size}개") }
                         val tracks = payload.music.distinctBy { it.id }
                         item {
@@ -495,6 +540,9 @@ fun SearchScreen(
     }
 }
 
+/** The last focus request already answered, so a return to the tab does not reopen the keys. */
+private var lastHandledFocus = 0
+
 /** The white search field: an outline and the magnifier on the left. */
 @Composable
 private fun MagazineSearchBar(
@@ -511,8 +559,12 @@ private fun MagazineSearchBar(
     val shape = CircleShape
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    // The tab's second tap asks for the keys through a counter. The counter keeps its last
+    // value, so coming back to the tab from another one re-ran this effect with the same
+    // number and the keyboard opened on its own (v2.0.1). Only a new number is an ask.
     LaunchedEffect(focusSignal) {
-        if (focusSignal > 0) {
+        if (focusSignal > lastHandledFocus) {
+            lastHandledFocus = focusSignal
             runCatching { focus.requestFocus() }
             keyboard?.show()
         }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -76,139 +77,246 @@ fun MeScreen(
     val library by vm.library.state.collectAsStateWithLifecycle()
     val sync by VeloSync.state.collectAsStateWithLifecycle()
     val lk by LkAuth.session.collectAsStateWithLifecycle()
+    val connect by com.velomusic.app.data.RemoteControl.state.collectAsStateWithLifecycle()
     val stats = remember(library.playEvents) { Listening.aggregate(library.playEvents) }
     val month = remember(library.playEvents, library.favorites, library.playlists, library.likedTimes) {
         Monthly.of(library)
     }
+    var connectOpen by remember { mutableStateOf(false) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = NavStackInset)
-    ) {
-        item {
-            MagazineTitle(title = "나") {
-                HeaderCircleButton(VeloIcons.Chart, "통계", onOpenStats, iconSize = 19.dp)
-                Spacer(Modifier.width(9.dp))
-                HeaderCircleButton(VeloIcons.Settings, "설정", onOpenSettings)
+    // Three blocks, in this order, and nothing else: the account, the Moment banner, the
+    // number of listens. Every other row lives in 설정, which is pinned at the bottom with
+    // Velo Connect above it - the two doors the listener asked to keep within reach.
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 168.dp)
+        ) {
+            item {
+                MagazineTitle(title = "나") {
+                    HeaderCircleButton(VeloIcons.Settings, "설정", onOpenSettings)
+                }
             }
-        }
 
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "LK 계정", hint = "기록·재생목록·좋아요·취향을 기기와 계정에 함께 저장합니다") {
-                    LkAccountCard(
-                        signedIn = lk != null,
-                        email = lk?.email.orEmpty(),
-                        name = lk?.name.orEmpty(),
-                        syncing = sync.syncing,
-                        lastAt = sync.lastAt,
-                        error = sync.error,
-                        message = sync.message,
-                        remoteEvents = sync.remoteEvents
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
-                    Spacer(Modifier.height(6.dp))
-                    InfoRow(
-                        icon = VeloIcons.YouTube,
-                        title = "유튜브 계정",
-                        subtitle = "구독·재생목록·좋아요를 이 앱으로 가져옵니다",
-                        onClick = onOpenYouTubeLogin
-                    )
-                    InfoRow(
-                        icon = VeloIcons.Close,
-                        title = "유튜브 연결 해제",
-                        subtitle = "앱의 좋아요와 재생목록은 그대로 남습니다",
-                        onClick = onSignOutYouTube,
-                        showDivider = false
+            // ① LK 계정
+            item {
+                Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
+                    SettingGroup(title = "LK 계정", hint = "기록·재생목록·좋아요·취향을 기기와 계정에 함께 저장합니다") {
+                        LkAccountCard(
+                            signedIn = lk != null,
+                            email = lk?.email.orEmpty(),
+                            name = lk?.name.orEmpty(),
+                            syncing = sync.syncing,
+                            lastAt = sync.lastAt,
+                            error = sync.error,
+                            message = sync.message,
+                            remoteEvents = sync.remoteEvents
+                        )
+                    }
+                }
+            }
+
+            // ② Moment 배너
+            item {
+                Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
+                    RecapMagazineCard(
+                        plays = stats.plays,
+                        artists = stats.topArtists.size,
+                        hours = String.format(Locale.KOREA, "%.1f", stats.totalMs / 3_600_000.0),
+                        period = month.label + " · 올해의 기록",
+                        artwork = library.favorites.firstOrNull()?.thumbnail
+                            ?: library.recent.firstOrNull()?.thumbnail,
+                        onOpen = onOpenRecap
                     )
                 }
             }
-        }
 
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "청취 기록") {
-                    StatsSummary(stats.totalMs, stats.plays, stats.trackCount, stats.currentStreak)
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        MePill("Moment 보기", filled = true) { onOpenRecap() }
-                        MePill("상세 통계", filled = false) { onOpenStats() }
+            // ③ 청취 통계
+            item {
+                Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
+                    SettingGroup(title = "청취 통계", hint = "이 기기에서 실제로 들은 기록") {
+                        StatsSummary(stats.totalMs, stats.plays, stats.trackCount, stats.currentStreak)
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            MePill("상세 통계", filled = true) { onOpenStats() }
+                            MePill("Moment 보기", filled = false) { onOpenRecap() }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "${month.label} 기록 · 처음 들은 곡 " +
+                                (month.firstListen?.title ?: "아직 없음") +
+                                " · 좋아요 ${month.liked.size}곡 · 새 재생목록 ${month.newPlaylists.size}개",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Velo.Muted2,
+                            maxLines = 3
+                        )
                     }
                 }
             }
         }
 
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "${month.label} 기록", hint = "이번 달에 실제로 남은 기록") {
-                    MonthSummary(month)
-                    Spacer(Modifier.height(12.dp))
+        // The foot of the page: a scrim that lets the list fade under the two pinned keys,
+        // then Velo Connect and 설정 themselves.
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Velo.Bg.copy(alpha = 0f), Velo.Bg)
+                        )
+                    )
+            )
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Velo.Bg)
+                    .padding(horizontal = ScreenPad)
+                    .padding(bottom = NavStackInset)
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Velo.Surface)
+                        .border(0.8.dp, Velo.Line, RoundedCornerShape(20.dp))
+                        .clickable { connectOpen = true }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Velo.Accent.copy(alpha = 0.10f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(VeloIcons.Wave, "Velo Connect", tint = Velo.Text, modifier = Modifier.size(19.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Velo Connect",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Velo.Text,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        Text(
+                            when {
+                                connect.peer?.hasTrack == true ->
+                                    "${connect.peer?.deviceName.orEmpty()} · ${connect.peer?.title.orEmpty()}"
+                                connect.enabled -> "다른 기기에서 이어 듣기·재생 제어"
+                                else -> "꺼져 있음 · 설정에서 켜기"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Velo.Muted2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(CircleShape)
+                        .background(Velo.Text)
+                        .clickable(onClick = onOpenSettings),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(VeloIcons.Settings, "설정", tint = Velo.Bg, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        "이번 달 처음 · 마지막 · 많이 들은 곡과 좋아요, 새 재생목록까지 상세 통계에서 볼 수 있습니다",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Velo.Muted2
+                        "설정",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 15.sp,
+                        color = Velo.Bg,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
         }
+    }
 
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "테마 및 화면") { ThemeSection() }
+    if (connectOpen) {
+        com.velomusic.app.ui.VeloConnectSheet(
+            remote = connect,
+            onClose = { connectOpen = false },
+            onOpenSettings = {
+                connectOpen = false
+                onOpenSettings()
             }
-        }
+        )
+    }
+}
 
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(
-                    title = "음악 검색 방식",
-                    hint = "한국 IP에서 VPN 없이 바로 동작하는 방식만 넣었습니다"
-                ) { MusicSearchSection() }
+/** Velo Connect in its own sheet, from the foot of the 나 tab. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun VeloConnectSheet(
+    remote: com.velomusic.app.data.RemoteView,
+    onClose: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Velo.Bg,
+        contentColor = Velo.Text,
+        dragHandle = { SheetHandle() }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp)
+                .navigationBarsPadding()
+        ) {
+            Text(
+                "Velo Connect",
+                style = MaterialTheme.typography.headlineSmall,
+                color = Velo.Text,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                "LK 계정의 다른 기기에서 재생 중인 곡을 이어 듣고, 재생을 제어합니다.",
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.Muted2
+            )
+            Spacer(Modifier.height(14.dp))
+            if (remote.peer?.hasTrack == true) {
+                VeloConnectCard(remote = remote, withLabel = false)
+                Spacer(Modifier.height(12.dp))
+            } else {
+                Text(
+                    if (remote.enabled) {
+                        "지금은 다른 기기에서 재생 중인 곡이 없습니다. 그 기기에서 곡을 재생하면 이 카드가 채워집니다."
+                    } else {
+                        "Velo Connect가 꺼져 있습니다. 설정에서 켜면 다른 기기의 재생을 이어받을 수 있습니다."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Velo.Muted,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
             }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "기기 연결과 홈 카드 표시는 설정에서 바꿀 수 있습니다.",
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.Muted2
+            )
+            Spacer(Modifier.height(10.dp))
+            MePill("Velo Connect 설정 열기", filled = true) { onOpenSettings() }
         }
-
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "고급 오디오 & 이퀄라이저") { EqualizerPanel() }
-            }
-        }
-
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "재생 및 저장") {
-                    CacheRow()
-                }
-            }
-        }
-
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "앱 정보") {
-                    InfoRow(
-                        icon = VeloIcons.Info,
-                        title = "버전",
-                        subtitle = "VeloMusic v" + UpdateChecker.currentVersion(),
-                        showDivider = true
-                    )
-                    UpdateCard(Modifier.padding(top = 2.dp))
-                    InfoRow(
-                        icon = VeloIcons.Settings,
-                        title = "모든 설정 열기",
-                        subtitle = "앱 정보·라이선스·개인정보 처리방침",
-                        onClick = onOpenSettings
-                    )
-                    InfoRow(
-                        icon = VeloIcons.Cloud,
-                        title = "동기화 상태",
-                        subtitle = syncLine(sync.signedIn, sync.lastAt, sync.remoteEvents),
-                        showDivider = false
-                    )
-                }
-            }
-        }
-
-        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 

@@ -563,7 +563,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             loginFromSettings = true
                             detail = Route.YoutubeLogin
                         },
-                        onSignOut = { vm.clearYouTubeAccount() }
+                        onSignOut = { vm.clearYouTubeAccount() },
+                        onChartSourceChanged = { vm.setChartSource(it) }
                     )
                     route is Route.YoutubeLogin -> YouTubeLoginScreen(
                         onBack = { detail = if (loginFromSettings) Route.Settings else null },

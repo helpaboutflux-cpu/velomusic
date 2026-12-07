@@ -3,6 +3,7 @@ package com.velomusic.app.ui
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,21 +28,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.net.UpdateChecker
 import com.velomusic.app.ui.theme.Velo
 
 /**
- * The one settings screen: everything that used to be scattered under the library now
- * lives in four cards, in the same magazine language as the rest of the app. Back arrow
- * and the system back gesture; no dialogs, no popups.
+ * The one settings screen, now sorted into named categories.
+ *
+ * Everything the listener can change is here and nowhere else: the 나 tab keeps only the
+ * account, the Moment banner and the numbers. Each card is one category - 계정, 재생,
+ * 음질·오디오, 가사, 화면·모션, 검색·차트, 홈·추천, 데이터·정보 - and the rows inside it
+ * belong to that one subject. Back arrow and the system back gesture; no dialogs, no popups.
  */
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
     onOpenLogin: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onChartSourceChanged: (SettingsStore.ChartSource) -> Unit = {}
 ) {
     var licensesOpen by remember { mutableStateOf(false) }
     var privacyOpen by remember { mutableStateOf(false) }
@@ -51,49 +61,54 @@ fun SettingsScreen(
     ) {
         item { SettingsHeader(onBack) }
 
+        // ---- 계정 ----------------------------------------------------------
+        item { SettingsSectionTitle("계정", Modifier.padding(horizontal = ScreenPad)) }
         item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "테마 및 화면") {
-                    ThemeSection()
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(
+                    title = "유튜브 계정",
+                    hint = "구독·재생목록·좋아요를 이 앱으로 가져옵니다"
+                ) {
+                    YouTubeAccountCard(onOpenLogin = onOpenLogin, onSignOut = onSignOut)
+                }
+            }
+        }
+
+        // ---- 재생 ----------------------------------------------------------
+        item { SettingsSectionTitle("재생", Modifier.padding(horizontal = ScreenPad)) }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "다음 곡", hint = "곡 사이의 쉼과 다음 곡의 출처") {
+                    PlaybackGapSection()
                     Spacer(Modifier.height(16.dp))
                     Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
                     Spacer(Modifier.height(14.dp))
-                    FlowSpeedSection()
+                    AutoPlaySection()
                 }
             }
         }
-
         item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(
-                    title = "개인화",
-                    hint = "앱 전체는 라이트로 두고 재생 화면만 어둡게 볼 수 있습니다"
-                ) {
-                    PersonalizationSection()
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "Velo Connect", hint = "LK 계정의 다른 기기와 이어 듣기") {
+                    RemotePlaybackSection()
                 }
             }
         }
-
         item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "음악 검색 방식",
-                    hint = "한국 IP에서 VPN 없이 바로 동작하는 방식만 넣었습니다"
-                ) {
-                    MusicSearchSection()
-                }
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "저장 공간") { CacheRow() }
             }
         }
 
+        // ---- 음질·오디오 ---------------------------------------------------
+        item { SettingsSectionTitle("음질 · 오디오", Modifier.padding(horizontal = ScreenPad)) }
         item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "고급 오디오 & 이퀄라이저") {
-                    EqualizerPanel()
-                }
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "고급 오디오 & 이퀄라이저") { EqualizerPanel() }
             }
         }
-
         item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
                     title = "실험실",
                     hint = "이 기기의 안드로이드 오디오 처리와 바로 연결됩니다"
@@ -103,16 +118,103 @@ fun SettingsScreen(
             }
         }
 
+        // ---- 가사 ----------------------------------------------------------
+        item { SettingsSectionTitle("가사", Modifier.padding(horizontal = ScreenPad)) }
         item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "유튜브 계정 및 앱 정보") {
-                    YouTubeAccountCard(onOpenLogin = onOpenLogin, onSignOut = onSignOut)
-                    Spacer(Modifier.height(12.dp))
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "가사 표시", hint = "가사 화면이 움직이고 읽히는 방식") {
+                    LyricStyleSection()
+                    Spacer(Modifier.height(16.dp))
                     Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
+                    WordLyricsSection()
+                }
+            }
+        }
+
+        // ---- 화면·모션 -----------------------------------------------------
+        item { SettingsSectionTitle("화면 · 모션", Modifier.padding(horizontal = ScreenPad)) }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "테마 및 화면") {
+                    ThemeSection()
+                    Spacer(Modifier.height(16.dp))
+                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+                    Spacer(Modifier.height(14.dp))
+                    FlowSpeedSection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(
+                    title = "개인화",
+                    hint = "앱 전체는 라이트로 두고 재생 화면만 어둡게 볼 수 있습니다"
+                ) {
+                    PersonalizationSection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "움직이는 재생 화면") {
+                    CanvasMotionSection()
+                    Spacer(Modifier.height(16.dp))
+                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+                    Spacer(Modifier.height(14.dp))
+                    CanvasVideoSection()
+                }
+            }
+        }
+
+        // ---- 검색·차트 -----------------------------------------------------
+        item { SettingsSectionTitle("검색 · 차트", Modifier.padding(horizontal = ScreenPad)) }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(
+                    title = "음악 검색 방식",
+                    hint = "한국 IP에서 VPN 없이 바로 동작하는 방식만 넣었습니다"
+                ) {
+                    MusicSearchSection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "차트") {
+                    ChartSourceSection(onChanged = onChartSourceChanged)
+                }
+            }
+        }
+
+        // ---- 홈·추천 -------------------------------------------------------
+        item { SettingsSectionTitle("홈 · 추천", Modifier.padding(horizontal = ScreenPad)) }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(
+                    title = "추천 제외",
+                    hint = "차단한 곡은 추천·자동 재생·오늘의 믹스에서 빠집니다"
+                ) {
+                    BlocklistSection()
+                }
+            }
+        }
+
+        // ---- 데이터·정보 ---------------------------------------------------
+        item { SettingsSectionTitle("데이터 · 정보", Modifier.padding(horizontal = ScreenPad)) }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "데이터 관리", hint = "지운 내용은 되돌릴 수 없습니다") {
+                    DataSection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "앱 정보") {
                     InfoRow(
                         icon = VeloIcons.Info,
-                        title = "앱 정보",
+                        title = "버전",
                         subtitle = "VeloMusic v" + UpdateChecker.currentVersion()
                     )
                     UpdateCard(Modifier.padding(top = 2.dp))
@@ -148,7 +250,7 @@ fun SettingsScreen(
                         Text(
                             "재생 기록, 좋아요, 재생목록, 설정은 이 기기 안에만 저장됩니다. " +
                                 "유튜브에 로그인한 경우에만 로그인 쿠키가 기기의 암호화된 저장소에 " +
-                                "보관되고, 음악 검색과 스트림 조회를 위해 유튜브·iTunes·LRCLIB에 " +
+                                "보관되고, 음악 검색과 스트림 조회를 위해 유튜브·iTunes·LRCLIB·멜론에 " +
                                 "요청이 나갑니다. 그 요청에는 곡 제목과 아티스트만 담기고, 계정 " +
                                 "정보나 재생 기록은 보내지 않습니다.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -163,45 +265,6 @@ fun SettingsScreen(
         }
 
         item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(
-                    title = "추천 제외",
-                    hint = "차단한 곡은 추천·자동 재생·오늘의 믹스에서 빠집니다"
-                ) {
-                    BlocklistSection()
-                }
-            }
-        }
-
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "데이터 관리", hint = "지운 내용은 되돌릴 수 없습니다") {
-                    DataSection()
-                }
-            }
-        }
-
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "재생") {
-                    CanvasMotionSection()
-                    Spacer(Modifier.height(14.dp))
-                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
-                    Spacer(Modifier.height(14.dp))
-                    RemotePlaybackSection()
-                    Spacer(Modifier.height(14.dp))
-                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
-                    Spacer(Modifier.height(14.dp))
-                    AutoPlaySection()
-                    Spacer(Modifier.height(14.dp))
-                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
-                    Spacer(Modifier.height(14.dp))
-                    CacheRow()
-                }
-            }
-        }
-
-        item {
             Text(
                 "설정은 이 기기에만 저장되고 계정과는 연결되지 않습니다.\n" +
                     "MP3 변환에는 LAME 기반 인코더(jump3r, LGPL)를 사용합니다.",
@@ -210,6 +273,44 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = ScreenPad, vertical = 20.dp)
+            )
+        }
+    }
+}
+
+/** 단어별 가사: the switch that keeps whole lines for a listener who prefers them. */
+@Composable
+private fun WordLyricsSection() {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val on by settings.wordLyrics.collectAsStateWithLifecycle()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("단어별 가사", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+            Text(
+                if (on) "부르는 줄이 단어 하나씩 색으로 차오릅니다."
+                else "줄 전체가 한 번에 밝아집니다.",
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.Muted2,
+                maxLines = 2
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .width(52.dp)
+                .height(30.dp)
+                .clip(CircleShape)
+                .background(if (on) Velo.Text else Velo.Surface3)
+                .clickable { settings.setWordLyrics(!on) }
+        ) {
+            Box(
+                Modifier
+                    .padding(3.dp)
+                    .offset(x = if (on) 22.dp else 0.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (on) Velo.Bg else Velo.Muted2)
             )
         }
     }

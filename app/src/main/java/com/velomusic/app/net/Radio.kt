@@ -40,8 +40,29 @@ object Radio {
 
         // Anything the listener blocked is not a recommendation, whatever the source says.
         val blocked = com.velomusic.app.data.BlockStore.currentOrEmpty()
+        // A song of a mood ("크리스마스") continues in that mood first: the same day's
+        // songs are the answer to the question the song asks, and the seed's own radio is
+        // only the second opinion. The mood rows are filtered again below, so nothing
+        // outside the mood can enter through this door.
+        val mood = com.velomusic.app.data.Moods.of(track)
+        val moodRows = if (mood == null) emptyList() else runCatching {
+            InnerTube.musicSearch(mood.search, InnerTube.SONGS)
+        }.getOrDefault(emptyList()).filter { com.velomusic.app.data.Moods.of(it) == mood }
         val music = runCatching { InnerTube.musicRelated(track.id) }.getOrDefault(emptyList())
-        val out = LinkedHashSet<Track>(RadioFilter.filter(music, track, limit))
+        val out = LinkedHashSet<Track>()
+        // Mood first, then the seed's own radio, then the rest of its artist.
+        for (song in moodRows) {
+            if (out.size >= (limit / 2).coerceAtLeast(4)) break
+            val playable = runCatching {
+                if (song.needsMatch) ITunes.match(song) else song
+            }.getOrNull() ?: continue
+            if (playable.needsMatch || playable.id == track.id) continue
+            if (RadioFilter.isSameSong(playable, track)) continue
+            if (blocked.blocks(playable)) continue
+            if (out.any { RadioFilter.isSameSong(playable, it) }) continue
+            out.add(playable)
+        }
+        out.addAll(RadioFilter.filter(music, track, limit))
         if (out.size >= limit) {
             val allowed = blocked.filter(out.toList())
             return if (taste) rank(TasteCenter.profile.value, allowed) else allowed
@@ -108,6 +129,14 @@ object Radio {
         val profile = if (taste) TasteCenter.profile.value else null
 
         val candidates = ArrayList<Track>()
+        // The mood of the song that is playing comes first when it has one: a Christmas
+        // song is followed by Christmas songs before the seed's own radio is asked.
+        val mood = com.velomusic.app.data.Moods.of(seed)
+        if (mood != null) {
+            candidates += runCatching { InnerTube.musicSearch(mood.search, InnerTube.SONGS) }
+                .getOrDefault(emptyList())
+                .filter { com.velomusic.app.data.Moods.of(it) == mood }
+        }
         candidates += runCatching { InnerTube.musicRelated(seed.id) }.getOrDefault(emptyList())
         val artist = seed.artist.trim()
         if (artist.length >= 2) {
@@ -135,8 +164,10 @@ object Radio {
             if (OfficialAudio.isStage(playable.title, playable.artist, playable.title)) continue
             if (!RadioFilter.keeps(playable, seed)) continue
             // The mood of the song that is playing leads: the listener's taste may only
-            // nudge candidates that already belong to the same genre.
-            if (!com.velomusic.app.data.Genres.compatible(seed, playable)) continue
+            // nudge candidates that already belong to the same genre. A song of the same
+            // mood is always compatible, whatever genre tag its title happens to carry.
+            val sameMood = mood != null && com.velomusic.app.data.Moods.of(playable) == mood
+            if (!sameMood && !com.velomusic.app.data.Genres.compatible(seed, playable)) continue
             queueIds.add(playable.id)
             out.add(playable)
         }

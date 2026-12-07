@@ -20,6 +20,7 @@ import com.velomusic.app.audio.AudioEffects
 import com.google.common.util.concurrent.ListenableFuture
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.ListenSource
+import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
 import com.velomusic.app.net.ITunes
@@ -105,6 +106,12 @@ object PlaybackManager {
 
     /** A seek's own re-buffer is not a stalled stream. */
     private const val SEEK_GRACE_MS = 4_500L
+
+    /** Why the player moved to its current item, to tell an automatic next from a press. */
+    @Volatile private var lastTransitionReason: Int = Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+    /** Counts every press on the transport, so a held gap never overrides a real pause. */
+    @Volatile private var pressCount: Int = 0
+    private var gapJob: Job? = null
 
     val isConnected: Boolean get() = controller != null
 
@@ -734,6 +741,8 @@ object PlaybackManager {
     }
 
     fun toggle() {
+        pressCount++
+        gapJob?.cancel()
         withController { c -> guarded("재생 상태를 바꾸지 못했습니다") { if (c.isPlaying) c.pause() else c.play() } }
     }
 
@@ -747,6 +756,8 @@ object PlaybackManager {
     }
 
     fun next() {
+        pressCount++
+        gapJob?.cancel()
         withController { c ->
             guarded("다음 곡으로 넘어가지 못했습니다") {
                 if (c.hasNextMediaItem()) c.seekToNextMediaItem()
@@ -756,6 +767,8 @@ object PlaybackManager {
     }
 
     fun previous() {
+        pressCount++
+        gapJob?.cancel()
         withController { c ->
             guarded("이전 곡으로 돌아가지 못했습니다") {
                 if (c.currentPosition > 4000) c.seekTo(0)
@@ -1224,6 +1237,33 @@ object PlaybackManager {
     /** A refill stops asking further pools once it has this many rows. */
     private val MIN_REFILL = 3
 
+    /**
+     * The silence the listener asked for between songs.
+     *
+     * Only an automatic move (the song ended on its own) is held back; a press on next
+     * jumps straight in. The next song is already prepared under the pause, so the gap is
+     * silence rather than a slow start, and the pause is released after the chosen
+     * seconds - unless a real press happened in between, in which case that press wins.
+     */
+    private fun holdForGap() {
+        val ctx = appContext ?: return
+        val gap = runCatching { SettingsStore.get(ctx).autoPlayGapSec }.getOrDefault(0)
+        if (gap <= 0) return
+        val player = controller ?: return
+        val pressedAt = pressCount
+        gapJob?.cancel()
+        runCatching { player.pause() }
+        gapJob = scope.launch {
+            delay(gap * 1000L)
+            if (pressedAt != pressCount) return@launch
+            withController { c ->
+                guarded("다음 곡을 이어가지 못했습니다") {
+                    if (!c.isPlaying) c.play()
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------
     // Listeners
     // ------------------------------------------------------------------
@@ -1248,6 +1288,12 @@ object PlaybackManager {
     }
 
     private val uiListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Recorded before the events arrive, so the gap below can tell a song that
+            // ended by itself from one the listener skipped to.
+            lastTransitionReason = reason
+        }
+
         override fun onEvents(player: Player, events: Player.Events) {
             // A listener on the player must never be the reason the app closes: one rejected
             // command or a released player would otherwise surface as a crash at the moment
@@ -1273,6 +1319,9 @@ object PlaybackManager {
                 }
                 maybeAutoRadio()
                 maybeRefill()
+                if (lastTransitionReason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    holdForGap()
+                }
             }
             if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) &&
                 player.playbackState == Player.STATE_ENDED &&

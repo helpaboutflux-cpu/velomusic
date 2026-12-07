@@ -6,6 +6,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -50,6 +51,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -214,7 +218,10 @@ fun CollectionScreen(
     val title = collection?.title?.ifEmpty { fallbackTitle } ?: fallbackTitle
     val subtitle = collection?.subtitle?.ifEmpty { fallbackSubtitle } ?: fallbackSubtitle
     val thumbnail = local?.cover ?: collection?.thumbnail ?: fallbackThumb
-    val allTracks = collection?.tracks.orEmpty()
+    // A playlist of this app is read from the library's own state, not from the snapshot
+    // the page loaded with: deleting a song or adding a recommendation has to show on the
+    // spot, without leaving the page and coming back (v2.0.1).
+    val allTracks = local?.tracks ?: collection?.tracks.orEmpty()
     val palette = rememberArtworkPalette(thumbnail)
     // The four covers of a playlist, and the colours inside them, for the page's own field.
     val heroThumbs = remember(local?.tracks, local?.cover) {
@@ -255,107 +262,76 @@ fun CollectionScreen(
     val savedMix = mix?.let { library.playlists.firstOrNull { p -> p.sourceId == it.id } }
 
     val bleed = statusBarBleed()
+    // The playlist page's own colour: the reference fades the blurred cover into pure
+    // white in light and near-black in dark. The canvas's off-white would leave a strip
+    // where the picture ended, which is the seam the listener kept seeing.
+    val pageBg = if (Velo.isDark) Color(0xFF0A0A0D) else Color.White
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // The page's own background starts above the first pixel of the screen: the app's
-        // content area is inset under the status bar, and a colour field that began there
-        // left the bar showing the plain canvas as a separate strip.
-        val pageHeight = maxHeight + bleed
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(pageHeight)
-                .offset(y = -bleed)
-        ) {
-        // --- one continuous colour field, top to bottom -------------------------
-        val deep = if (Velo.isDark) 0.50f else 0.28f
-        val fieldTop = lerp(Velo.Bg, palette.top, deep)
-        val fieldMid = lerp(Velo.Bg, palette.mid, deep * 0.8f)
-        val fieldLow = lerp(Velo.Bg, palette.accent, if (Velo.isDark) 0.12f else 0.20f)
-        if (local != null && heroThumbs.isNotEmpty()) {
-            // Each of the playlist's covers, enlarged and blurred, sits over a quarter of the
-            // screen: four pictures melt into one field of several colours instead of one
-            // flat tone. Older devices get the plain scaled pictures without the blur.
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val w = maxWidth
-                val h = maxHeight
-                heroThumbs.take(4).forEachIndexed { index, url ->
-                    AsyncImage(
-                        model = url,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
+        val coverSize = (maxWidth.value * 0.50f).coerceIn(178f, 232f).dp
+        val topH = maxHeight * 0.36f + bleed
+        Box(Modifier.fillMaxSize().background(pageBg))
+
+        // The blurred cover lives in the top 36% only, and the last third of that band is
+        // a gradient to the page's colour: the picture has no edge anywhere on screen.
+        if (local != null || thumbnail != null) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(topH)
+                    .offset(y = -bleed)
+                    .clipToBounds()
+            ) {
+                if (local != null) {
+                    PlaylistCover(
+                        playlist = local,
                         modifier = Modifier
-                            .size(w * 0.92f, h * 0.52f)
+                            .fillMaxSize()
                             .graphicsLayer {
-                                translationX = if (index % 2 == 0) -w.toPx() * 0.16f else w.toPx() * 0.34f
-                                translationY = if (index < 2) -h.toPx() * 0.04f else h.toPx() * 0.34f
-                                scaleX = 1.5f
-                                scaleY = 1.5f
-                                alpha = if (Velo.isDark) 0.30f else 0.42f
+                                scaleX = 1.35f
+                                scaleY = 1.35f
+                                translationY = -size.height * 0.06f
+                                alpha = if (Velo.isDark) 0.62f else 0.78f
                             }
-                            .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(110.dp) else Modifier)
+                            .then(
+                                if (Build.VERSION.SDK_INT >= 31) {
+                                    Modifier.blur(70.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
+                                } else Modifier
+                            ),
+                        corner = 0.dp,
+                        iconSize = 40.dp
+                    )
+                } else {
+                    ArtImage(
+                        thumbnail,
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = 1.3f
+                                scaleY = 1.3f
+                                alpha = if (Velo.isDark) 0.62f else 0.78f
+                            }
+                            .then(
+                                if (Build.VERSION.SDK_INT >= 31) {
+                                    Modifier.blur(70.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
+                                } else Modifier
+                            ),
+                        corner = 0.dp,
+                        iconSize = 40.dp
                     )
                 }
-            }
-        } else if (thumbnail != null) {
-            AsyncImage(
-                model = thumbnail,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = 1.45f
-                        scaleY = 1.45f
-                        alpha = if (Velo.isDark) 0.42f else 0.55f
-                    }
-                    .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(96.dp) else Modifier)
-            )
-        }
-
-        // Several colours, one under the next, from the top of the page to its last row:
-        // a gradient built from the covers themselves, not one hue stretched thin.
-        val stops = if (coverColors.isNotEmpty()) {
-            val n = coverColors.size
-            buildList {
-                coverColors.forEachIndexed { index, color ->
-                    add((index.toFloat() / (n + 1).toFloat() * 0.8f) to lerp(Velo.Bg, color, if (Velo.isDark) 0.36f else 0.24f))
-                }
-                add(0.92f to lerp(Velo.Bg, palette.accent, if (Velo.isDark) 0.14f else 0.18f))
-                add(1f to Velo.Bg.copy(alpha = if (Velo.isDark) 0.86f else 0.40f))
-            }.toTypedArray()
-        } else {
-            arrayOf(
-                0f to fieldTop,
-                0.35f to fieldMid,
-                0.72f to fieldLow,
-                1f to lerp(Velo.Bg, palette.accent, 0.08f)
-            )
-        }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(*stops)))
-        // A light scrim in light mode only, to keep the pastel readable without painting the
-        // colour out at the bottom.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        if (Velo.isDark) {
-                            listOf(
-                                Color.Black.copy(alpha = 0.10f),
-                                Color.Black.copy(alpha = 0.16f),
-                                Color.Black.copy(alpha = 0.30f)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to pageBg.copy(alpha = 0.08f),
+                                0.42f to pageBg.copy(alpha = 0.30f),
+                                0.72f to pageBg.copy(alpha = 0.86f),
+                                1f to pageBg
                             )
-                        } else {
-                            listOf(
-                                Color.White.copy(alpha = 0.10f),
-                                Color.White.copy(alpha = 0.24f),
-                                Color.White.copy(alpha = 0.30f)
-                            )
-                        }
-                    )
+                        )
                 )
-        )
-
+            }
         }
 
         LazyColumn(
@@ -363,235 +339,162 @@ fun CollectionScreen(
             contentPadding = PaddingValues(bottom = NavStackInset)
         ) {
             item {
-                Column(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // The two keys of the reference: a plain back arrow and a plain pencil,
+                    // no circles around them, so the blurred cover stays the frame.
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(start = 12.dp, end = 16.dp, top = 6.dp),
+                            .padding(start = 8.dp, end = 8.dp, top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             Modifier
-                                .size(42.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
-                                .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.16f else 0.82f))
-                                .border(0.8.dp, Velo.Line, CircleShape)
                                 .clickable(onClick = onBack),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(VeloIcons.Back, "뒤로", tint = ink, modifier = Modifier.size(20.dp))
+                            Icon(VeloIcons.Back, "뒤로", tint = ink, modifier = Modifier.size(24.dp))
                         }
                         Spacer(Modifier.weight(1f))
                         if (local != null && !selecting) {
                             Box(
                                 Modifier
-                                    .size(42.dp)
+                                    .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.16f else 0.82f))
-                                    .border(0.8.dp, Velo.Line, CircleShape)
                                     .clickable { editOpen = true },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(VeloIcons.Edit, "편집", tint = ink, modifier = Modifier.size(18.dp))
+                                Icon(VeloIcons.Edit, "편집", tint = ink, modifier = Modifier.size(22.dp))
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(if (local != null) 14.dp else 52.dp))
+                    Spacer(Modifier.height(4.dp))
 
-                    if (local != null) {
-                        // The playlist is the page: the colour its own covers make, blurred,
-                        // runs behind the header - and the cover sits in the middle of it as one
-                        // rounded square with a shallow shadow. Drawn edge to edge it read as a
-                        // wallpaper rather than a cover ("커버 이미지를 양쪽에 붙이지 말고
-                        // 정사각형으로, 그림자를 얕게").
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            // A square that never touches the sides: 180-208dp wide, and the
-                            // room under it for a three-line title and its two lines of text.
-                            val cover = (maxWidth.value * 0.54f).coerceIn(180f, 208f).dp
-                            val heroH = cover + 190.dp
-                            Box(Modifier.fillMaxWidth().height(heroH)) {
-                                // The blurred copy: the colour field the square floats on.
-                                PlaylistCover(
-                                    playlist = local,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = 1.22f
-                                            scaleY = 1.22f
-                                        }
-                                        .then(
-                                            if (Build.VERSION.SDK_INT >= 31) {
-                                                Modifier.blur(52.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
-                                            } else Modifier
-                                        ),
-                                    corner = 0.dp,
-                                    iconSize = 40.dp
-                                )
-                                // The cover itself: square, centred, and lifted off the blur by
-                                // a shadow shallow enough to stay a shadow.
-                                Box(
-                                    Modifier
-                                        .align(Alignment.TopCenter)
-                                        .padding(top = 8.dp)
-                                        .size(cover)
-                                        .shadow(
-                                            elevation = 14.dp,
-                                            shape = RoundedCornerShape(20.dp),
-                                            clip = false,
-                                            ambientColor = Color.Black.copy(alpha = 0.14f),
-                                            spotColor = Color.Black.copy(alpha = 0.20f)
-                                        )
-                                ) {
-                                    PlaylistCover(
-                                        playlist = local,
-                                        modifier = Modifier.fillMaxSize(),
-                                        corner = 20.dp,
-                                        iconSize = 34.dp
-                                    )
-                                }
-                                // Sharp -> blurred -> the page's colour field, with no seam:
-                                // the colour rises through the lower half of the cover.
-                                Box(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                0f to Color.Transparent,
-                                                0.30f to Color.Transparent,
-                                                0.50f to lerp(Velo.Bg, palette.mid, if (Velo.isDark) 0.34f else 0.24f).copy(alpha = 0.35f),
-                                                0.66f to lerp(Velo.Bg, palette.mid, if (Velo.isDark) 0.40f else 0.28f).copy(alpha = 0.86f),
-                                                0.80f to lerp(Velo.Bg, palette.accent, if (Velo.isDark) 0.30f else 0.22f).copy(alpha = 0.94f),
-                                                1f to Color.Transparent
-                                            )
-                                        )
-                                )
-                                // A quiet scrim at the very top keeps the back key readable
-                                // over a bright cover.
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .height(heroH * 0.22f)
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(Color.Black.copy(alpha = 0.34f), Color.Transparent)
-                                            )
-                                        )
-                                )
-                                Column(
-                                    Modifier
-                                        .align(Alignment.BottomStart)
-                                        .fillMaxWidth()
-                                        .padding(start = 22.dp, end = 22.dp, bottom = 10.dp)
-                                ) {
-                                    Text(
-                                        if (mix != null) "TODAY'S MIX" else "PLAYLIST",
-                                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.4.sp),
-                                        fontSize = 10.sp,
-                                        color = ink.copy(alpha = 0.62f)
-                                    )
-                                    Spacer(Modifier.height(5.dp))
-                                    Text(
-                                        title,
-                                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, letterSpacing = (-1.1).sp),
-                                        color = ink,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Spacer(Modifier.height(5.dp))
-                                    Text(
-                                        listOfNotNull(
-                                            if (allTracks.isNotEmpty()) "${allTracks.size}곡" else "비어 있음",
-                                            durationText(totalSec).takeIf { it.isNotBlank() }
-                                        ).joinToString(" · "),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = ink.copy(alpha = 0.66f)
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Column(Modifier.padding(horizontal = 22.dp)) {
-                            Text(
-                                title,
-                                style = MaterialTheme.typography.displaySmall.copy(fontSize = 34.sp),
-                                color = ink,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.Bold
+                    // The cover: one rounded square, the playlist's own four-up collage,
+                    // lifted by a shadow shallow enough to stay a shadow.
+                    Box(
+                        Modifier
+                            .size(coverSize)
+                            .shadow(
+                                elevation = 16.dp,
+                                shape = RoundedCornerShape(22.dp),
+                                clip = false,
+                                ambientColor = Color.Black.copy(alpha = 0.16f),
+                                spotColor = Color.Black.copy(alpha = 0.22f)
                             )
-                            if (subtitle.isNotBlank()) {
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    subtitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = ink.copy(alpha = 0.70f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                listOfNotNull(
-                                    if (allTracks.isNotEmpty()) "${allTracks.size}곡" else null,
-                                    durationText(totalSec).takeIf { it.isNotBlank() }
-                                ).joinToString(" · "),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ink.copy(alpha = 0.54f)
+                    ) {
+                        if (local != null) {
+                            PlaylistCover(
+                                playlist = local,
+                                modifier = Modifier.fillMaxSize(),
+                                corner = 22.dp,
+                                iconSize = 34.dp
+                            )
+                        } else {
+                            ArtImage(
+                                thumbnail,
+                                Modifier.fillMaxSize(),
+                                corner = 22.dp,
+                                iconSize = 40.dp
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(20.dp))
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = 32.sp,
+                            lineHeight = 38.sp,
+                            letterSpacing = (-1.1).sp
+                        ),
+                        color = ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 28.dp)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        listOfNotNull(
+                            if (allTracks.isNotEmpty()) "${allTracks.size}곡" else "비어 있음",
+                            durationText(totalSec).takeIf { it.isNotBlank() }
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 14.sp,
+                        color = ink.copy(alpha = 0.52f),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+
+                    Spacer(Modifier.height(20.dp))
 
                     if (selecting) {
-                        // The multi-selection bar: everything that can be done to many songs
-                        // at once, in one row above the list.
+                        // The multi-selection bar slides in where the keys were; the list
+                        // itself stays put, so a long-press does not throw the page away.
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = true,
+                            enter = androidx.compose.animation.fadeIn(tween(220)) +
+                                androidx.compose.animation.expandVertically(tween(280, easing = FastOutSlowInEasing)) +
+                                androidx.compose.animation.slideInVertically(tween(280)) { -it / 4 },
+                            exit = androidx.compose.animation.fadeOut(tween(160)) +
+                                androidx.compose.animation.shrinkVertically(tween(220))
+                        ) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.82f else 0.94f))
+                                    .border(0.8.dp, Velo.Line, RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "${selected.size}곡 선택",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = ink,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1
+                                )
+                                SelectionAction("이동", enabled = selected.isNotEmpty()) { moveOpen = true }
+                                SelectionAction("저장", enabled = selected.isNotEmpty()) {
+                                    val chosen = allTracks.filter { it.id in selected }
+                                    chosen.forEach { vm.download(it) }
+                                    selecting = false
+                                    selected = emptySet()
+                                    addedNotice = "오프라인 저장을 시작했습니다"
+                                }
+                                SelectionAction("삭제", danger = true, enabled = selected.isNotEmpty()) {
+                                    local?.let { vm.library.removeTracksFromPlaylist(it.id, selected) }
+                                    selecting = false
+                                    selected = emptySet()
+                                }
+                                SelectionAction("취소") {
+                                    selecting = false
+                                    selected = emptySet()
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    } else {
+                        // The reference's keys: a wide black pill, then two round keys.
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.82f else 0.94f))
-                                .border(0.8.dp, Velo.Line, RoundedCornerShape(16.dp))
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                "${selected.size}곡 선택",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = ink,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1
-                            )
-                            SelectionAction("이동", enabled = selected.isNotEmpty()) { moveOpen = true }
-                            SelectionAction("저장", enabled = selected.isNotEmpty()) {
-                                val chosen = allTracks.filter { it.id in selected }
-                                chosen.forEach { vm.download(it) }
-                                selecting = false
-                                selected = emptySet()
-                                addedNotice = "오프라인 저장을 시작했습니다"
-                            }
-                            SelectionAction("삭제", danger = true, enabled = selected.isNotEmpty()) {
-                                local?.let { vm.library.removeTracksFromPlaylist(it.id, selected) }
-                                selecting = false
-                                selected = emptySet()
-                            }
-                            SelectionAction("취소") {
-                                selecting = false
-                                selected = emptySet()
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                    } else {
-                        Row(
-                            Modifier.padding(horizontal = 20.dp),
+                                .padding(horizontal = 22.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
                                 Modifier
-                                    .height(48.dp)
+                                    .weight(1f)
+                                    .height(54.dp)
                                     .clip(CircleShape)
                                     .background(ink)
                                     .clickable {
@@ -600,46 +503,49 @@ fun CollectionScreen(
                                         else onPlay(allTracks, 0)
                                     }
                                     .padding(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     if (playingHere) VeloIcons.Pause else VeloIcons.Play,
                                     contentDescription = if (playingHere) "일시정지" else "재생",
                                     tint = Velo.Bg,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(9.dp))
                                 Text(
                                     if (playingHere) "일시정지" else "재생",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Velo.Bg
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontSize = 16.sp,
+                                    color = Velo.Bg,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                             Spacer(Modifier.width(10.dp))
                             Box(
                                 Modifier
-                                    .size(48.dp)
+                                    .size(54.dp)
                                     .clip(CircleShape)
-                                    .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.16f else 0.82f))
+                                    .background(Velo.Surface)
                                     .border(0.8.dp, Velo.Line, CircleShape)
                                     .clickable {
                                         if (allTracks.isNotEmpty()) onPlay(allTracks.shuffled(), 0)
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(VeloIcons.Shuffle, "셔플", tint = ink, modifier = Modifier.size(19.dp))
+                                Icon(VeloIcons.Shuffle, "셔플", tint = ink, modifier = Modifier.size(21.dp))
                             }
                             Spacer(Modifier.width(10.dp))
                             Box(
                                 Modifier
-                                    .size(48.dp)
+                                    .size(54.dp)
                                     .clip(CircleShape)
-                                    .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.16f else 0.82f))
+                                    .background(Velo.Surface)
                                     .border(0.8.dp, Velo.Line, CircleShape)
                                     .clickable { searchOpen = !searchOpen },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(VeloIcons.Search, "검색", tint = ink, modifier = Modifier.size(19.dp))
+                                Icon(VeloIcons.Search, "검색", tint = ink, modifier = Modifier.size(21.dp))
                             }
                         }
                     }
@@ -649,10 +555,9 @@ fun CollectionScreen(
                         // listener's ("오늘의 믹스 (12월 6일)"), which tomorrow's mix does not
                         // replace and the two-week prune does not touch. The same mix is
                         // only kept once; a second press opens the playlist it was kept as.
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(14.dp))
                         Row(
                             Modifier
-                                .padding(horizontal = 20.dp)
                                 .clip(CircleShape)
                                 .background(if (savedMix != null) Velo.Teal.copy(alpha = 0.16f) else Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.86f))
                                 .border(0.8.dp, if (savedMix != null) Velo.Teal.copy(alpha = 0.5f) else Velo.Line, CircleShape)
@@ -664,7 +569,7 @@ fun CollectionScreen(
                                     val kept = vm.library.saveMixAsPlaylist(mix) ?: return@clickable
                                     addedNotice = "'${kept.name}'으로 보관함에 저장됨 · ${kept.tracks.size}곡"
                                 }
-                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                                .padding(horizontal = 18.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -685,10 +590,9 @@ fun CollectionScreen(
                     }
 
                     if (curated) {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(14.dp))
                         Row(
                             Modifier
-                                .padding(horizontal = 20.dp)
                                 .clip(CircleShape)
                                 .background(if (alreadySaved) Velo.Teal.copy(alpha = 0.16f) else Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.86f))
                                 .border(0.8.dp, if (alreadySaved) Velo.Teal.copy(alpha = 0.5f) else Velo.Line, CircleShape)
@@ -700,7 +604,7 @@ fun CollectionScreen(
                                     if (curatedId.isNotBlank()) vm.library.markSource(created.id, curatedId)
                                     addedNotice = "'$name'을(를) 보관함에 추가했습니다 · ${allTracks.size}곡"
                                 }
-                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                                .padding(horizontal = 18.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -757,13 +661,14 @@ fun CollectionScreen(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .animateItem()
+                                .animateContentSize(tween(220, easing = FastOutSlowInEasing))
+                                .padding(horizontal = 16.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(
-                                    if (isSelected) Velo.Accent.copy(alpha = if (Velo.isDark) 0.22f else 0.14f)
-                                    else Velo.Surface.copy(alpha = if (Velo.isDark) 0.72f else 0.78f)
+                                    if (isSelected) Velo.Accent.copy(alpha = if (Velo.isDark) 0.22f else 0.10f)
+                                    else Color.Transparent
                                 )
-                                .border(0.8.dp, Velo.Line.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
                                 .combinedClickable(
                                     onClick = {
                                         if (selecting) {
@@ -781,10 +686,15 @@ fun CollectionScreen(
                                         }
                                     }
                                 )
-                                .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                .padding(start = 2.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (selecting) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = true,
+                                    enter = androidx.compose.animation.fadeIn(tween(160)) +
+                                        androidx.compose.animation.scaleIn(tween(200), initialScale = 0.6f)
+                                ) {
                                 Box(
                                     Modifier
                                         .size(22.dp)
@@ -797,48 +707,63 @@ fun CollectionScreen(
                                         Icon(VeloIcons.Check, null, tint = Velo.Bg, modifier = Modifier.size(13.dp))
                                     }
                                 }
+                                }
                                 Spacer(Modifier.width(10.dp))
                             }
                             Box {
-                                ArtImage(track.thumbnail, Modifier.size(48.dp), corner = 11.dp)
+                                ArtImage(track.thumbnail, Modifier.size(54.dp), corner = 12.dp)
                                 if (isCurrent) {
                                     NowPlayingOverlay(
                                         player.playing,
-                                        corner = 11.dp,
-                                        modifier = Modifier.size(48.dp)
+                                        corner = 12.dp,
+                                        modifier = Modifier.size(54.dp)
                                     )
                                 }
                             }
-                            Spacer(Modifier.width(11.dp))
+                            Spacer(Modifier.width(13.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     track.title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontSize = 14.5.sp,
-                                    color = ink,
-                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                                    fontSize = 16.sp,
+                                    color = if (isCurrent) Velo.Muted2 else ink,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     track.artist,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontSize = 12.sp,
-                                    color = ink.copy(alpha = 0.55f),
+                                    fontSize = 13.sp,
+                                    color = ink.copy(alpha = 0.45f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                             if (!selecting) {
+                                Text(
+                                    durationText(track.durationSec),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontSize = 13.sp,
+                                    color = ink.copy(alpha = 0.45f)
+                                )
+                                Spacer(Modifier.width(6.dp))
                                 IconAction(
                                     VeloIcons.More,
                                     "더보기",
                                     { onTrackMore(track) },
-                                    size = 17.dp,
-                                    tint = ink.copy(alpha = 0.5f)
+                                    size = 18.dp,
+                                    tint = ink.copy(alpha = 0.55f)
                                 )
                             }
                         }
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp + 54.dp + 13.dp, end = 16.dp)
+                                .height(0.8.dp)
+                                .background(Velo.Line.copy(alpha = 0.8f))
+                        )
                     }
                 }
             }
@@ -899,13 +824,13 @@ fun CollectionScreen(
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                             )
                         } else {
-                            suggestions.forEach { row ->
+                            suggestions.take(5).forEach { row ->
                                 SuggestedRow(
                                     track = row,
                                     ink = ink,
                                     onAdd = {
                                         vm.library.addToPlaylist(local.id, row)
-                                        vm.forgetSuggestion(local.id, row)
+                                        vm.forgetSuggestion(local.id, row, allTracks)
                                         addedNotice = "\"${row.title}\"을 ${local.name}에 추가했습니다"
                                     },
                                     onPlay = { onPlay(listOf(row), 0) }

@@ -323,6 +323,99 @@ class SettingsStore private constructor(context: Context) {
         _surround.value = on
     }
 
+    // ---- v2.0.1 ----------------------------------------------------------
+
+    /**
+     * The silence kept between one song and the next: 0, 1, 2 or 3 seconds.
+     *
+     * 0 is the old behaviour (the next song starts the moment the last one ends). A number
+     * above zero pauses right after a song finishes on its own - a manual next is never
+     * held back - so a playlist breathes between tracks.
+     */
+    var autoPlayGapSec: Int
+        get() = prefs.getInt("auto_gap", 0).coerceIn(0, 3)
+        set(value) {
+            prefs.edit().putInt("auto_gap", value.coerceIn(0, 3)).apply()
+        }
+
+    /**
+     * How the lyric page moves from one line to the next.
+     *
+     * Existing: the line that is singing grows and the rows under it rise into place.
+     * Flow: the whole column glides, the new line arrives from below and the one above
+     * leaves upwards - the "위 줄부터 차례대로 흐르는" style.
+     */
+    enum class LyricFlow(val label: String) {
+        Existing("기존"),
+        Flow("흐름");
+
+        companion object {
+            fun of(name: String?): LyricFlow = entries.firstOrNull { it.name == name } ?: Existing
+        }
+    }
+
+    private val _lyricFlow = MutableStateFlow(LyricFlow.of(prefs.getString("lyric_flow", null)))
+    val lyricFlow: StateFlow<LyricFlow> = _lyricFlow.asStateFlow()
+
+    fun setLyricFlow(value: LyricFlow) {
+        prefs.edit().putString("lyric_flow", value.name).apply()
+        _lyricFlow.value = value
+    }
+
+    /** Lyric line gap as a multiplier of the design's own 54dp (0.8 / 1.0 / 1.3). */
+    var lyricLineSpacing: Float
+        get() = prefs.getFloat("lyric_gap", 1f).coerceIn(0.75f, 1.45f)
+        set(value) {
+            prefs.edit().putFloat("lyric_gap", value.coerceIn(0.75f, 1.45f)).apply()
+        }
+
+    /** Lyric type size as a multiplier of the design's 27sp (0.85 / 1.0 / 1.2). */
+    var lyricTextScale: Float
+        get() = prefs.getFloat("lyric_size", 1f).coerceIn(0.8f, 1.3f)
+        set(value) {
+            prefs.edit().putFloat("lyric_size", value.coerceIn(0.8f, 1.3f)).apply()
+        }
+
+    /**
+     * Where the chart comes from: Melon's real-time TOP 100, or the Apple Music feed.
+     * Melon is the default the listener asked for; Apple answers instantly and is kept as
+     * the fallback when Melon refuses the request.
+     */
+    enum class ChartSource(val label: String, val detail: String) {
+        Melon("멜론", "멜론 실시간 TOP 100"),
+        AppleMusic("Apple Music", "Apple Music 인기 곡");
+
+        companion object {
+            fun of(name: String?): ChartSource = entries.firstOrNull { it.name == name } ?: Melon
+        }
+    }
+
+    private val _chartSource = MutableStateFlow(ChartSource.of(prefs.getString("chart_source", null)))
+    val chartSource: StateFlow<ChartSource> = _chartSource.asStateFlow()
+
+    fun setChartSource(source: ChartSource) {
+        prefs.edit().putString("chart_source", source.name).apply()
+        _chartSource.value = source
+    }
+
+    /**
+     * When no public Canvas loop exists for a song, the music video plays behind the player,
+     * muted and looping. On by default; the switch turns the video backdrop off and leaves
+     * the moving artwork.
+     */
+    var canvasVideoFallback: Boolean
+        get() = prefs.getBoolean("canvas_video", true)
+        set(value) {
+            prefs.edit().putBoolean("canvas_video", value).apply()
+        }
+
+    /** The first-run tour that teaches the swipe between the bottom pills, shown once. */
+    var tutorialSeen: Boolean
+        get() = prefs.getBoolean("tutorial_pills", false)
+        set(value) {
+            prefs.edit().putBoolean("tutorial_pills", value).apply()
+        }
+
     companion object {
         @Volatile private var instance: SettingsStore? = null
 

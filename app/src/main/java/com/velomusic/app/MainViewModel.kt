@@ -20,6 +20,7 @@ import com.velomusic.app.data.SearchResults
 import com.velomusic.app.data.TrackKind
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.Track
+import com.velomusic.app.net.Charts
 import com.velomusic.app.net.ITunes
 import com.velomusic.app.net.LyricHit
 import com.velomusic.app.net.PlaylistSuggester
@@ -57,7 +58,9 @@ data class SearchPayload(
     val music: List<Track> = emptyList(),
     val youtube: SearchResults = SearchResults(),
     /** Artists that matched the same query, shown as their own row above the songs. */
-    val artists: List<ArtistHit> = emptyList()
+    val artists: List<ArtistHit> = emptyList(),
+    /** Playlists other people made on YouTube, found by the same words (v2.0.1). */
+    val playlists: List<PlaylistCard> = emptyList()
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -193,7 +196,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // endpoint must not hold the whole page, and the genre rows are fetched in
         // parallel instead of one after another.
         val top = async {
-            runCatching { withTimeout(8_000) { ITunes.topSongs(30) } }.getOrDefault(emptyList())
+            runCatching {
+                withTimeout(12_000) { Charts.top(settings.chartSource.value, 30).tracks }
+            }.getOrDefault(emptyList())
         }
         val mixes = async {
             val genres = listOf(
@@ -294,7 +299,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         add(loved, 3)
         add(state.recent.filter { it.kind == TrackKind.MUSIC }, 3)
         if (out.size < 6) {
-            add(runCatching { withTimeout(7_000) { ITunes.topSongs(20) } }.getOrDefault(emptyList()), 8)
+            add(
+                runCatching {
+                    withTimeout(9_000) { Charts.top(settings.chartSource.value, 20).tracks }
+                }.getOrDefault(emptyList()),
+                8
+            )
         }
         out.take(8)
     }
@@ -472,17 +482,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (top100Loaded && !force) return
         top100Job = viewModelScope.launch {
             if (force || _top100.value !is UiState.Ready) _top100.value = UiState.Loading
-            runCatching { ITunes.topSongs(100) }
-                .onSuccess { songs ->
+            runCatching { Charts.top(settings.chartSource.value, 100, force) }
+                .onSuccess { answer ->
+                    val songs = answer.tracks
+                    chartSourceLabel.value = answer.source.label +
+                        if (answer.fallback) " (대체)" else ""
                     top100Loaded = songs.isNotEmpty()
                     _top100.value = if (songs.isEmpty()) {
                         UiState.Failed("차트를 불러오지 못했습니다")
                     } else {
                         UiState.Ready(songs)
                     }
+                    _popularTerms.value = Charts.popularTerms(songs)
                 }
                 .onFailure { _top100.value = UiState.Failed(it.message ?: "네트워크 오류") }
         }
+    }
+
+    /** Where the chart on screen really came from, for the settings and the chart header. */
+    private val chartSourceLabel = MutableStateFlow("")
+    val chartSourceName: StateFlow<String> = chartSourceLabel.asStateFlow()
+
+    private val _popularTerms = MutableStateFlow<List<String>>(emptyList())
+
+    /** 인기 검색어: the artists and songs of the chart that is actually shown. */
+    val popularTerms: StateFlow<List<String>> = _popularTerms.asStateFlow()
+
+    /** The listener chose another chart service: drop the old rows and read the new one. */
+    fun setChartSource(source: SettingsStore.ChartSource) {
+        if (settings.chartSource.value == source) return
+        settings.setChartSource(source)
+        Charts.invalidate()
+        top100Loaded = false
+        _top100.value = UiState.Loading
+        loadTop100(force = true)
+        // The home's 지금 인기 and 빠르게 선택 fallback read the chart too.
+        _home.value = UiState.Loading
+        homeLoaded = false
+        loadHome(true)
     }
 
     fun loadTrending(force: Boolean = false) {
@@ -575,54 +612,84 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val method = settings.musicSearch.value
             runCatching {
                 if (mode == SearchMode.MUSIC) {
-                    // Artists are asked for in the same round as the songs, so the row
-                    // above the songs is already there when the answer arrives.
-                    val artists = runCatching {
-                        withTimeout(6_000) { ITunes.artistSearch(q, 6) }
-                    }.getOrDefault(emptyList())
-                    when (method) {
-                        MusicSearch.ITUNES_MATCH -> {
-                            // The song has to be found even when one store is having a bad
-                            // minute. The catalogue is asked first; a failure or an empty
-                            // answer is not the end of the search, it is the reason to ask
-                            // YouTube - which is where the song would be played from anyway.
-                            val store = runCatching { withTimeout(12_000) { ITunes.search(q) } }
-                            val fromStore = store.getOrNull().orEmpty()
-                            if (fromStore.isNotEmpty()) {
-                                SearchPayload(music = fromStore, artists = artists)
-                            } else {
-                                val fromYouTube = youtubeMusicSearch(q)
-                                when {
-                                    fromYouTube.isNotEmpty() -> {
-                                        if (store.isFailure) {
-                                            _searchNotice.value =
-                                                "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
+                    coroutineScope {
+                        // Artists are asked for in the same round as the songs, so the row
+                        // above the songs is already there when the answer arrives.
+                        val artists = runCatching {
+                            withTimeout(6_000) { ITunes.artistSearch(q, 6) }
+                        }.getOrDefault(emptyList())
+                        // Playlists other people made are searched beside the songs; a
+                        // playlist is a way into a whole mood in one tap.
+                        val people = async {
+                            runCatching {
+                                withTimeout(9_000) {
+                                    YouTubeSource.search(q, YouTubeSource.Filter.PLAYLISTS)
+                                }
+                            }.getOrNull()?.playlists.orEmpty()
+                        }
+                        val initial = when (method) {
+                            MusicSearch.ITUNES_MATCH -> {
+                                // The song has to be found even when one store is having a bad
+                                // minute. The catalogue is asked first; a failure or an empty
+                                // answer is not the end of the search, it is the reason to ask
+                                // YouTube - which is where the song would be played from anyway.
+                                val store = runCatching { withTimeout(12_000) { ITunes.search(q) } }
+                                val fromStore = store.getOrNull().orEmpty()
+                                if (fromStore.isNotEmpty()) {
+                                    SearchPayload(music = fromStore, artists = artists)
+                                } else {
+                                    val fromYouTube = youtubeMusicSearch(q)
+                                    when {
+                                        fromYouTube.isNotEmpty() -> {
+                                            if (store.isFailure) {
+                                                _searchNotice.value =
+                                                    "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
+                                            }
+                                            SearchPayload(music = fromYouTube, artists = artists)
                                         }
-                                        SearchPayload(music = fromYouTube, artists = artists)
+                                        // Neither source answered with a song: only now is the
+                                        // search itself a failure, and the store's own error is
+                                        // the one worth showing.
+                                        store.isFailure -> throw store.exceptionOrNull()
+                                            ?: IllegalStateException("검색에 실패했습니다")
+                                        else -> SearchPayload(music = emptyList(), artists = artists)
                                     }
-                                    // Neither source answered with a song: only now is the
-                                    // search itself a failure, and the store's own error is
-                                    // the one worth showing.
-                                    store.isFailure -> throw store.exceptionOrNull()
-                                        ?: IllegalStateException("검색에 실패했습니다")
-                                    else -> SearchPayload(music = emptyList(), artists = artists)
+                                }
+                            }
+                            MusicSearch.YOUTUBE_AUDIO ->
+                                SearchPayload(music = youtubeMusicSearch(q), artists = artists)
+                            MusicSearch.YOUTUBE_MUSIC -> {
+                                val fromMusic = runCatching {
+                                    withTimeout(14_000) { InnerTube.musicSearch(q) }
+                                }.getOrNull().orEmpty()
+                                if (fromMusic.isNotEmpty()) {
+                                    SearchPayload(music = fromMusic, artists = artists)
+                                } else {
+                                    _searchNotice.value =
+                                        "유튜브 뮤직 검색이 응답하지 않아 유튜브 검색으로 대신했습니다"
+                                    SearchPayload(music = youtubeMusicSearch(q), artists = artists)
                                 }
                             }
                         }
-                        MusicSearch.YOUTUBE_AUDIO ->
-                            SearchPayload(music = youtubeMusicSearch(q), artists = artists)
-                        MusicSearch.YOUTUBE_MUSIC -> {
-                            val fromMusic = runCatching {
-                                withTimeout(14_000) { InnerTube.musicSearch(q) }
-                            }.getOrNull().orEmpty()
-                            if (fromMusic.isNotEmpty()) {
-                                SearchPayload(music = fromMusic, artists = artists)
-                            } else {
-                                _searchNotice.value =
-                                    "유튜브 뮤직 검색이 응답하지 않아 유튜브 검색으로 대신했습니다"
-                                SearchPayload(music = youtubeMusicSearch(q), artists = artists)
-                            }
+                        // A query that names a mood ("크리스마스") is answered by the mood
+                        // first: songs of the day come before a literal title match, and a
+                        // few more of them are asked for when the literal answer is thin.
+                        val mood = com.velomusic.app.data.Moods.ofQuery(q)
+                        val moodRows = if (mood == null) emptyList() else {
+                            runCatching {
+                                withTimeout(10_000) { ITunes.search(mood.search, 15) }
+                            }.getOrDefault(emptyList())
                         }
+                        val merged = when {
+                            mood == null -> initial.music
+                            moodRows.isEmpty() && initial.music.isEmpty() -> emptyList()
+                            moodRows.isEmpty() -> com.velomusic.app.data.Moods.reorder(q, initial.music)
+                            else -> com.velomusic.app.data.Moods.reorder(
+                                q,
+                                (moodRows + initial.music).distinctBy { it.title.lowercase().trim() + "|" + it.artist.lowercase().trim() }
+                            )
+                        }
+                        initial.copy(music = merged, playlists = people.await())
                     }
                 } else {
                     val yt = youtubeSearch(q, _ytFilter.value)
@@ -630,6 +697,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }.onSuccess { payload ->
                 val empty = payload.music.isEmpty() && payload.artists.isEmpty() &&
+                    payload.playlists.isEmpty() &&
                     payload.youtube.videos.isEmpty() &&
                     payload.youtube.channels.isEmpty() && payload.youtube.playlists.isEmpty()
                 _search.value = if (empty) UiState.Failed("결과가 없습니다") else UiState.Ready(payload)
@@ -1247,18 +1315,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!force && _playlistSuggestions.value[playlistId].orEmpty().isNotEmpty()) return
         if (suggestJobs[playlistId]?.isActive == true && !force) return
         suggestJobs[playlistId] = viewModelScope.launch {
-            val rows = runCatching { PlaylistSuggester.suggest(seeds, 12) }.getOrDefault(emptyList())
+            // A pool, not a page: the page shows five and the rest wait behind them, so
+            // adding one fills the empty place in the same frame instead of leaving a gap
+            // until a request comes back (v2.0.1).
+            val rows = runCatching { PlaylistSuggester.suggest(seeds, 24) }.getOrDefault(emptyList())
             if (rows.isNotEmpty()) {
                 _playlistSuggestions.value = _playlistSuggestions.value + (playlistId to rows)
             }
         }
     }
 
-    /** After a suggestion was added, the row it came from is no longer a suggestion. */
-    fun forgetSuggestion(playlistId: String, added: Track) {
+    /**
+     * After a suggestion was added, the row it came from is no longer a suggestion.
+     *
+     * The five on screen are the head of a longer pool, so the next one takes the empty
+     * place immediately. When the pool itself runs low, more are asked for in the
+     * background, again without touching the five already on screen.
+     */
+    fun forgetSuggestion(playlistId: String, added: Track, seeds: List<Track> = emptyList()) {
         val rows = _playlistSuggestions.value[playlistId] ?: return
         val left = rows.filterNot { it.id == added.id || (it.title == added.title && it.artist == added.artist) }
         _playlistSuggestions.value = _playlistSuggestions.value + (playlistId to left)
+        if (left.size >= 6 || seeds.isEmpty()) return
+        if (suggestJobs[playlistId]?.isActive == true) return
+        suggestJobs[playlistId] = viewModelScope.launch {
+            val more = runCatching { PlaylistSuggester.suggest(seeds, 24) }.getOrDefault(emptyList())
+            val used = (seeds + left).mapTo(HashSet()) { it.id }
+            val fresh = more.filter { row ->
+                row.id !in used && left.none { it.title == row.title && it.artist == row.artist }
+            }
+            if (fresh.isNotEmpty()) {
+                _playlistSuggestions.value =
+                    _playlistSuggestions.value + (playlistId to (left + fresh).take(24))
+            }
+        }
     }
 
     // ------------------------------------------------------------------
