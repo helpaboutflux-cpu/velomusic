@@ -110,8 +110,15 @@ object LyricsRepository {
     /**
      * Every provider that was asked for a track, answered or not, so the source list can
      * show "단어별" / "줄별" / "동기화되지 않음" / "가사 없음" next to its name.
+     *
+     * [name] is the key the choice is made by; [label] is what the row reads on screen.
      */
-    data class SourceOffer(val name: String, val lyrics: Lyrics?, val state: String)
+    data class SourceOffer(
+        val name: String,
+        val lyrics: Lyrics?,
+        val state: String,
+        val label: String = name
+    )
 
     val providerOrder = listOf(
         "LRCLIB", "Netease", "Kugou", "QQ Music", "lyrics.ovh",
@@ -126,6 +133,23 @@ object LyricsRepository {
 
     const val NO_KEY_STATE = "키 필요"
 
+    /** The provider key of the video's own captions, and the one an ASR track is filed under. */
+    const val CAPTION = "YouTube 자막"
+    const val AUTO_CAPTION = "YouTube 자동 자막"
+
+    /**
+     * What a provider is called on screen.
+     *
+     * The keys stay as they are - they are what a chosen source is stored by - but the list
+     * says 유튜브, the way the rest of the app does (v2.4.0).
+     */
+    fun displayName(name: String?): String = when (name) {
+        CAPTION -> "유튜브 자막"
+        AUTO_CAPTION -> "유튜브 자동 자막"
+        "YouTube 뮤직" -> "유튜브 뮤직"
+        else -> name.orEmpty()
+    }
+
     fun stateOf(lyrics: Lyrics?): String = when {
         lyrics == null || lyrics.lines.isEmpty() -> "가사 없음"
         lyrics.hasWordTiming -> "단어별"
@@ -135,17 +159,35 @@ object LyricsRepository {
 
     private fun note(trackId: String, name: String, lyrics: Lyrics?, state: String? = null) {
         val bucket = sourceStates.getOrPut(trackId) { java.util.concurrent.ConcurrentHashMap() }
-        val next = SourceOffer(name, lyrics, state ?: stateOf(lyrics))
+        // An auto-generated caption track is named apart from a written one: the listener
+        // chose "유튜브 자동 자막" knowingly, and a click on it must land (v2.4.0).
+        val shown = if (name == CAPTION && lyrics?.asr == true) AUTO_CAPTION else name
+        val next = SourceOffer(name, lyrics, state ?: stateOf(lyrics), displayName(shown))
         val old = bucket[name]
         // A later answer replaces an earlier one, except that a real lyric is never
         // replaced by a miss.
         if (old == null || next.lyrics != null || old.lyrics == null) bucket[name] = next
+        // The auto track is listed under its own key as well, so both caption kinds can be
+        // seen - and picked - side by side.
+        if (shown == AUTO_CAPTION && lyrics != null) {
+            bucket[AUTO_CAPTION] = SourceOffer(AUTO_CAPTION, lyrics, stateOf(lyrics), displayName(AUTO_CAPTION))
+        }
     }
+
+    /** The lyrics a provider answer is remembered under, for a click on its row. */
+    fun offerOf(trackId: String, name: String): Lyrics? = sourceStates[trackId]?.get(name)?.lyrics
 
     /** The whole list for the info sheet, in a stable order. */
     fun sources(trackId: String): List<SourceOffer> {
         val bucket = sourceStates[trackId].orEmpty()
-        return providerOrder.map { name -> bucket[name] ?: SourceOffer(name, null, "가사 없음") }
+        val out = ArrayList<SourceOffer>(providerOrder.size + 1)
+        for (name in providerOrder) {
+            out += bucket[name] ?: SourceOffer(name, null, "가사 없음", displayName(name))
+            if (name == CAPTION) {
+                bucket[AUTO_CAPTION]?.let { out += it }
+            }
+        }
+        return out
     }
 
     /**

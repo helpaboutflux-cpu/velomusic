@@ -26,8 +26,8 @@ android {
         applicationId = "com.velomusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 31
-        versionName = "2.3.0"
+        versionCode = 32
+        versionName = "2.4.0"
     }
 
     signingConfigs {
@@ -130,6 +130,9 @@ dependencies {
     // Real backdrop blur for the floating glass bars (API 31+; older versions get the scrim).
     implementation("dev.chrisbanes.haze:haze:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // The 15-minute look for a newer release, and its notification (v2.4.0).
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
 

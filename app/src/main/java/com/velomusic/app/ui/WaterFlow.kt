@@ -11,7 +11,7 @@ import com.velomusic.app.data.FlowPace
  * writes it once, every move composed under it picks it up on its next frame, and the
  * player's opening, the mini bar's drag and the launch opening all follow the same number.
  */
-val LocalFlowSpeed = compositionLocalOf { FlowPace.NORMAL }
+val LocalFlowSpeed = compositionLocalOf { FlowPace.DEFAULT }
 
 /**
  * A rectangle in root pixels.

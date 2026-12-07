@@ -220,6 +220,9 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // The app was swiped away: its session is written before the service goes, so the
+        // next launch opens on the same song and the same place in it (v2.4.0).
+        runCatching { PlaybackManager.persistSession() }
         val p = player
         if (p == null || !p.playWhenReady || p.mediaItemCount == 0) {
             stopSelf()

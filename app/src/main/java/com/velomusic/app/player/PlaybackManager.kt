@@ -57,6 +57,15 @@ data class PlayerState(
 }
 
 /**
+ * What a home-screen widget can ask the player to do without the app on screen.
+ *
+ * The keys are the same four the notification and the player have - play/pause, next,
+ * previous and the heart - plus the two a widget can start by itself: the day's mix and one
+ * of the songs a list on the widget names.
+ */
+enum class WidgetCommand { TOGGLE, NEXT, PREVIOUS, LIKE }
+
+/**
  * Single owner of the playback queue. The service owns the ExoPlayer; the UI talks to it
  * through a MediaController. Both live in the same process, and this object is the one
  * place that maps media ids back to full [Track] records.
@@ -151,6 +160,7 @@ object PlaybackManager {
         player = exo
         this.exo = exo as? ExoPlayer
         _servicePlayer.value = exo
+        startSession(context.applicationContext)
         exo.addListener(serviceListener)
         runCatching { (exo as? ExoPlayer)?.let { AudioEffects.attach(context.applicationContext, it.audioSessionId) } }
         // The 실험실 surround effect follows the same session, and the panel's picture of
@@ -259,6 +269,9 @@ object PlaybackManager {
     }
 
     fun detach() {
+        // The session is written one last time before the player goes: the app may be swiped
+        // away while a song is paused, and the next launch still has to know it.
+        runCatching { persistSession() }
         player = null
         exo = null
         _servicePlayer.value = null
@@ -275,6 +288,7 @@ object PlaybackManager {
      */
     fun ensureController(context: Context) {
         appContext = context.applicationContext
+        startSession(context.applicationContext)
         if (controller != null || controllerFuture != null) return
         val ctx = appContext ?: return
         val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
@@ -504,7 +518,12 @@ object PlaybackManager {
         /** A single song tapped in a list: the rest of its queue becomes recommendations. */
         radio: Boolean = false,
         /** The screen the song was started from, for the statistics. */
-        source: ListenSource = ListenSource.Other
+        source: ListenSource = ListenSource.Other,
+        /**
+         * Where in the song to begin. Only a restored session uses it: every other way into
+         * the player starts at the top of the song the listener picked (v2.4.0).
+         */
+        startPositionMs: Long = 0L
     ) {
         // One tap starts a whole chain - a queue plan, media items, the controller, the
         // artwork, the recommendations - and any one of them refusing used to close the
@@ -569,7 +588,7 @@ object PlaybackManager {
         withController { c ->
             if (playerStart in items.indices) {
                 guarded("재생을 시작하지 못했습니다") {
-                    c.setMediaItems(items, playerStart, 0L)
+                    c.setMediaItems(items, playerStart, startPositionMs.coerceAtLeast(0L))
                     c.prepare()
                     c.play()
                 }
@@ -747,9 +766,15 @@ object PlaybackManager {
     }
 
     fun playPause(context: Context) {
+        // A cold process has no queue at all: the session on disk is read back first, so the
+        // mini player's key resumes the song where it was left instead of doing nothing.
+        restoreSession(context)
         if (controller == null) {
-            val t = _state.value.current ?: return
-            play(context, _state.value.queue.ifEmpty { listOf(t) }, _state.value.index)
+            val st = _state.value
+            val t = st.current ?: return
+            val resumeAt = savedPositionMs
+            savedPositionMs = 0L
+            play(context, st.queue.ifEmpty { listOf(t) }, st.index, st.queueTitle, startPositionMs = resumeAt)
             return
         }
         toggle()
@@ -776,6 +801,152 @@ object PlaybackManager {
                 else c.seekTo(0)
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // v2.4.0: the last session, and the widgets' keys
+    // ------------------------------------------------------------------
+
+    /** Where the song had got to when the session was read back from disk. */
+    @Volatile private var savedPositionMs: Long = 0L
+    private var sessionJob: Job? = null
+
+    /**
+     * Starts writing the session to disk, once per process.
+     *
+     * Every four seconds is enough for a playhead and cheap enough to run while a song
+     * plays; the write is atomic, so a process killed mid-save keeps the previous record.
+     */
+    fun startSession(context: Context) {
+        appContext = context.applicationContext
+        val ctx = appContext ?: return
+        if (sessionJob != null) return
+        sessionJob = scope.launch {
+            while (true) {
+                delay(4_000)
+                runCatching { persistSession() }
+            }
+        }
+    }
+
+    /** Writes what is playing, the queue and the playhead, for the next launch. */
+    fun persistSession() {
+        val ctx = appContext ?: return
+        val st = _state.value
+        val current = st.current ?: return
+        val queue = st.queue.ifEmpty { listOf(current) }
+        val index = st.index.coerceIn(0, queue.lastIndex)
+        val position = runCatching { controller?.currentPosition ?: st.positionMs }
+            .getOrDefault(st.positionMs)
+            .coerceAtLeast(0L)
+        SessionStore.save(
+            ctx,
+            SavedSession(
+                queue = queue,
+                index = index,
+                positionMs = position,
+                playing = st.playing,
+                queueTitle = st.queueTitle,
+                savedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    /**
+     * Reads the session that was left behind into the app's state, when this process has no
+     * player of its own.
+     *
+     * Nothing is started by this: the mini player appears with the song and its place, and
+     * the play key resumes it there. A live service is never overwritten with an older file.
+     */
+    fun restoreSession(context: Context): PlayerState {
+        appContext = context.applicationContext
+        val ctx = appContext ?: return _state.value
+        startSession(ctx)
+        if (_state.value.current != null) return _state.value
+        val live = runCatching { controller?.mediaItemCount ?: 0 }.getOrDefault(0)
+        if (live > 0) return _state.value
+        val saved = SessionStore.load(ctx) ?: return _state.value
+        val track = saved.current ?: return _state.value
+        saved.queue.forEach { tracksById[it.id] = it }
+        savedPositionMs = saved.positionMs
+        _state.value = _state.value.copy(
+            queue = saved.queue,
+            index = saved.index,
+            current = track,
+            queueTitle = saved.queueTitle,
+            playing = false,
+            buffering = false,
+            positionMs = saved.positionMs,
+            durationMs = (track.durationSec * 1000L).takeIf { it > 0L } ?: _state.value.durationMs,
+            error = null,
+            notice = null
+        )
+        return _state.value
+    }
+
+    /**
+     * A key pressed on a widget, with no app on screen.
+     *
+     * The widgets exist to control the music, not to open a screen: a press lands here
+     * through a broadcast, and this runs it through the same player the notice bar and the
+     * player itself use. A cold process first reads the session back, so "play" on a widget
+     * after the app was closed starts the song that was left playing instead of doing nothing.
+     */
+    fun widgetCommand(context: Context, command: WidgetCommand) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        startSession(ctx)
+        if (_state.value.current == null) restoreSession(ctx)
+        val st = _state.value
+        val current = st.current ?: return
+        val live = runCatching { controller?.mediaItemCount ?: 0 }.getOrDefault(0)
+        when (command) {
+            WidgetCommand.TOGGLE -> {
+                if (controller != null && live > 0) {
+                    toggle()
+                } else {
+                    val resumeAt = savedPositionMs
+                    savedPositionMs = 0L
+                    play(ctx, st.queue.ifEmpty { listOf(current) }, st.index, st.queueTitle, startPositionMs = resumeAt)
+                }
+            }
+            WidgetCommand.NEXT -> {
+                if (controller != null && live > 0) {
+                    next()
+                } else {
+                    val queue = st.queue.ifEmpty { listOf(current) }
+                    val index = if (queue.size > 1) (st.index + 1) % queue.size else 0
+                    play(ctx, queue, index, st.queueTitle)
+                }
+            }
+            WidgetCommand.PREVIOUS -> {
+                if (controller != null && live > 0) {
+                    previous()
+                } else {
+                    val queue = st.queue.ifEmpty { listOf(current) }
+                    val index = if (queue.size > 1) (st.index - 1 + queue.size) % queue.size else 0
+                    play(ctx, queue, index, st.queueTitle)
+                }
+            }
+            WidgetCommand.LIKE -> {
+                runCatching { LibraryStore.get(ctx).toggleFavorite(current) }
+            }
+        }
+    }
+
+    /** A widget's own list (today's mix, a recent song) started without opening the app. */
+    fun widgetPlay(context: Context, list: List<Track>, title: String) {
+        widgetPlayAt(context, list, 0, title)
+    }
+
+    /** The same, from a named row of the list the widget showed. */
+    fun widgetPlayAt(context: Context, list: List<Track>, index: Int, title: String) {
+        if (list.isEmpty()) return
+        val ctx = context.applicationContext
+        appContext = ctx
+        startSession(ctx)
+        play(ctx, list, index.coerceIn(0, list.lastIndex), title, source = ListenSource.Library)
     }
 
     /** [queueIndex] is the row on screen, not the index in the player timeline. */

@@ -70,11 +70,24 @@ object PlaybackRestore {
      * Where the playing item sits in the queue the app knows. By id, never by index: the
      * app's queue may hold catalogue rows that the player timeline skipped.
      */
+    /**
+     * Where the playing item sits in the queue the app knows. By id first, then by the same
+     * song under another upload.
+     *
+     * The title alone is not enough (v2.4.0): two different songs can share a title, and a
+     * queue row was being selected for the wrong one that way. A row is matched only when its
+     * title *and* artist agree.
+     */
     fun indexOf(queue: List<Track>, currentId: String?): Int {
         if (currentId.isNullOrBlank()) return -1
         val byId = queue.indexOfFirst { it.id == currentId }
         if (byId >= 0) return byId
-        return queue.indexOfFirst { it.title == currentId }
+        val same = queue.firstOrNull { it.title == currentId }
+        if (same == null) return -1
+        return queue.indexOfFirst {
+            it.title.equals(same.title, ignoreCase = true) &&
+                it.artist.equals(same.artist, ignoreCase = true)
+        }
     }
 
     /** True when the player's timeline and the app's queue describe the same songs. */

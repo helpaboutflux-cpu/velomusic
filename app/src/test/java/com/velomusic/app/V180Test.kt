@@ -47,10 +47,14 @@ class V180Test {
 
     @Test
     fun thePaceMultipliesEveryDuration() {
-        // The logo's own tween is time, so it is multiplied straight.
-        assertEquals(97, WaterFlow.openingHoldMs(FlowPace.SLOW))
-        assertEquals(660f * 0.65f, WaterFlow.openingFlightMs(FlowPace.SLOW).toFloat(), 2f)
-        assertEquals(660f * 1.5f, WaterFlow.openingFlightMs(FlowPace.FAST).toFloat(), 1.5f)
+        // The logo's own tween is time, so a faster pace is less of it (v2.4.0: a pace is a
+        // speed - 1.80x's flight is the 660ms one run sooner - which the old multiply got
+        // backwards).
+        assertEquals((150 / 0.65f).toInt(), WaterFlow.openingHoldMs(FlowPace.SLOW))
+        assertEquals(660f / 0.65f, WaterFlow.openingFlightMs(FlowPace.SLOW).toFloat(), 2f)
+        assertEquals(660f / 1.5f, WaterFlow.openingFlightMs(FlowPace.FAST).toFloat(), 1.5f)
+        assertTrue(WaterFlow.openingFlightMs(FlowPace.FAST) < WaterFlow.openingFlightMs(FlowPace.NORMAL))
+        assertTrue(WaterFlow.openingFlightMs(FlowPace.DEFAULT) < WaterFlow.openingFlightMs(FlowPace.NORMAL))
         // The player is a spring: its frequency is the square root of the stiffness, so the
         // settle time runs as 1 / pace, not pace.
         val normal = WaterFlow.openMs(FlowPace.NORMAL)
@@ -81,17 +85,20 @@ class V180Test {
     }
 
     @Test
-    fun theFivePresetsReadAsTheListenerNamedThem() {
-        assertEquals(5, FlowPace.options.size)
+    fun thePresetsReadAsTheListenerNamedThem() {
+        assertEquals(6, FlowPace.options.size)
         assertEquals(
-            listOf("0.65x", "0.80x", "1.00x", "1.20x", "1.50x"),
+            listOf("0.65x", "0.80x", "1.00x", "1.20x", "1.50x", "1.80x"),
             FlowPace.options.map { it.scale }
         )
         assertEquals(
-            listOf("여운", "물결", "감성", "부드럽게", "경쾌하게"),
+            listOf("여운", "물결", "감성", "부드럽게", "경쾌하게", "생동감"),
             FlowPace.options.map { it.label }
         )
-        assertEquals("감성", FlowPace.options.filter { it.isDefault }.single().label)
+        // v2.4.0 opens at 1.80x: the preset under the thumb on a fresh install.
+        assertEquals("생동감", FlowPace.options.filter { it.isDefault }.single().label)
+        assertEquals(1.80f, FlowPace.DEFAULT, 0.0001f)
+        assertEquals("생동감", FlowPace.label(1.8f))
         // A slider left on a preset says its name; between two, it says what it is.
         assertEquals("경쾌하게", FlowPace.label(1.5f))
         assertEquals("부드럽게", FlowPace.label(1.2f))

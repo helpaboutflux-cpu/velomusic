@@ -22,11 +22,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.velomusic.app.ui.theme.Velo
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 /**
@@ -44,9 +46,30 @@ object IntroState {
     /** Set once the opening has played in this process. */
     var played: Boolean = false
 
+    /**
+     * True from the moment the mark has landed in the header.
+     *
+     * The home's own work - the first fetch, the covers being decoded, the chart being
+     * parsed - waits for this (v2.4.0): all of it used to run during the 660ms flight and
+     * the frame it cost was the one the logo jumped on.
+     */
+    val landed = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /**
+     * Waits for the flight to land, or for [maxMs] when it will not play at all (a deep
+     * link straight into a page, a device that redrew the activity).
+     */
+    suspend fun awaitLanded(maxMs: Long = 2_500L) {
+        if (landed.value) return
+        kotlinx.coroutines.withTimeoutOrNull(maxMs) {
+            landed.first { it }
+        }
+    }
+
     /** For a test or a "replay the opening" menu item; the app itself never resets it. */
     fun reset() {
         played = false
+        landed.value = false
     }
 }
 
@@ -75,13 +98,18 @@ fun rememberIntro(): Animatable<Float, AnimationVector1D> {
     // value is read when the launch starts, which is the one time this runs.
     val speed = LocalFlowSpeed.current
     LaunchedEffect(Unit) {
-        if (IntroState.played) return@LaunchedEffect
+        if (IntroState.played) {
+            IntroState.landed.value = true
+            return@LaunchedEffect
+        }
         // A beat of the mark alone, then the flight. Both are the reference recording's own
         // clock: the mark rests for five of its frames (~150ms) and then crosses to the
         // header in 277ms on the curve the video draws, not on a spring.
         delay(WaterFlow.openingHoldMs(speed).toLong())
         anim.animateTo(1f, tween(WaterFlow.openingFlightMs(speed), easing = FlowLogoEase))
         IntroState.played = true
+        // Only now does the home's own loading start (see IntroState.landed).
+        IntroState.landed.value = true
     }
     return anim
 }
@@ -200,8 +228,13 @@ fun VeloMonoMark(modifier: Modifier = Modifier, tint: Color = Color.White) {
  */
 @Composable
 fun IntroCurtain(intro: Animatable<Float, AnimationVector1D>) {
-    val progress = intro.value
-    if (progress >= 0.999f) return
+    // Reading the flight's value in composition recomposed this whole overlay sixty times a
+    // second. It is read inside the layers below instead, and only the one fact that has to
+    // change the tree - that the move is over - is derived here, once (v2.4.0).
+    val finishedState = remember(intro) {
+        androidx.compose.runtime.derivedStateOf { intro.value >= 0.999f }
+    }
+    if (finishedState.value) return
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
@@ -222,20 +255,29 @@ fun IntroCurtain(intro: Animatable<Float, AnimationVector1D>) {
             height = headerSide
         )
 
-        val curtain = WaterFlow.curtainAlpha(progress)
-        if (curtain > 0.004f) {
-            Box(Modifier.fillMaxSize().background(Velo.Bg.copy(alpha = curtain)))
-        }
-
-        // The centre travels on the flight curve; the size shrinks geometrically on its own
-        // curve, so the mark reads as moving away from the eye instead of flattening.
-        val rect = WaterFlow.flightRect(from, header, progress)
-        val width = with(density) { rect.width.toDp() }
-        val height = with(density) { rect.height.toDp() }
+        // The curtain's own layer: its alpha is animated on the GPU as well.
         Box(
             Modifier
-                .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
-                .size(width, height)
+                .fillMaxSize()
+                .background(Velo.Bg)
+                .graphicsLayer { alpha = WaterFlow.curtainAlpha(intro.value) }
+        )
+
+        // The mark is measured exactly once, at the size it starts at. Every frame of the
+        // flight only moves the layer - translation and scale - so the layout is never
+        // re-run and the logo cannot cost the home a frame.
+        Box(
+            Modifier
+                .offset { IntOffset(from.left.roundToInt(), from.top.roundToInt()) }
+                .size(with(density) { from.width.toDp() }, with(density) { from.height.toDp() })
+                .graphicsLayer {
+                    val rect = WaterFlow.flightRect(from, header, intro.value)
+                    val scale = if (from.width > 0f) rect.width / from.width else 1f
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = rect.centerX - from.centerX
+                    translationY = rect.centerY - from.centerY
+                }
         ) {
             VeloMark(Modifier.fillMaxSize())
         }

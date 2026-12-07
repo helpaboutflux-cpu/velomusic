@@ -36,6 +36,7 @@ import com.velomusic.app.net.YouTubeSource
 import kotlin.math.PI
 import kotlin.math.sin
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.Orientation
@@ -238,6 +239,9 @@ fun PlayerOverlay(
             animated.animateTo(1f, playerSpring)
         } else {
             animated.animateTo(0f, playerSpring)
+            // The card is exactly the bar again: a drag or an interrupted close must not
+            // leave the player half-grown over the home with the bar hidden (v2.4.0).
+            runCatching { animated.snapTo(0f) }
             alive = false
         }
     }
@@ -1408,7 +1412,9 @@ private fun LyricsInfoPanel(
     onChooseAuto: () -> Unit = {},
     onOffset: (Long) -> Unit,
     onReset: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    /** Closes the panel and returns to the words. */
+    onClose: () -> Unit = {}
 ) {
     // The pin is per song and survives a restart: it is the library's, not this panel's.
     val syncState by LyricsSync.state.collectAsStateWithLifecycle()
@@ -1438,19 +1444,21 @@ private fun LyricsInfoPanel(
                     fontWeight = FontWeight.Bold
                 )
             }
-            Text(
-                if (loading) "찾는 중" else "가사 다시 찾기",
-                style = MaterialTheme.typography.labelLarge,
-                color = if (loading) Velo.PlayerInk.copy(alpha = 0.5f) else Velo.PlayerInk,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Velo.PlayerInk.copy(alpha = 0.10f))
-                    .clickable(enabled = !loading, onClick = onRetry)
-                    .padding(horizontal = 13.dp, vertical = 8.dp)
+            // A refresh key rather than the words: the row is small, and the icon is what
+            // "찾기" has always meant (v2.4.0).
+            RoundGlassButton(
+                VeloIcons.Refresh,
+                "가사 다시 찾기",
+                { if (!loading) onRetry() },
+                fill = Velo.PlayerInk.copy(alpha = if (loading) 0.05f else 0.10f),
+                tint = Velo.PlayerInk.copy(alpha = if (loading) 0.45f else 1f),
+                size = 32.dp,
+                iconSize = 15.dp
             )
             Spacer(Modifier.width(6.dp))
             // `출처 고정`: keeps the provider on screen for this song, today and after a
-            // restart. Pressed again, the song follows the app's own pick (v2.2.0).
+            // restart. Pressed again, the song follows the app's own pick (v2.2.0). The pin
+            // applies at once - there is no second confirmation to press.
             Text(
                 if (pinned != null) "출처 고정됨" else "출처 고정",
                 style = MaterialTheme.typography.labelLarge,
@@ -1467,6 +1475,16 @@ private fun LyricsInfoPanel(
                     }
                     .padding(horizontal = 11.dp, vertical = 8.dp)
             )
+            // The panel closes where it ends: an X on the right of the pin (v2.4.0).
+            Spacer(Modifier.width(6.dp))
+            RoundGlassButton(
+                VeloIcons.Close,
+                "가사 정보 닫기",
+                onClose,
+                fill = Velo.PlayerInk.copy(alpha = 0.07f),
+                size = 32.dp,
+                iconSize = 15.dp
+            )
         }
         if (sources.isNotEmpty()) {
             Spacer(Modifier.height(9.dp))
@@ -1482,7 +1500,8 @@ private fun LyricsInfoPanel(
             LyricsSourceRow(
                 // 자동 names the source its own pick came from ("자동 (KuGou)"), so the
                 // listener can see which provider answered without opening each one.
-                name = if (lockedSource == null && lyrics != null) "자동 (${lyrics.source})" else "자동",
+                name = if (lockedSource == null && lyrics != null)
+                    "자동 (${LyricsRepository.displayName(lyrics.source)})" else "자동",
                 state = if (lockedSource == null && lyrics != null) "사용 중" else "",
                 selected = lockedSource == null,
                 enabled = true,
@@ -1492,7 +1511,7 @@ private fun LyricsInfoPanel(
             val extra = sources.filter { it.name !in LyricsRepository.primaryProviders }
             primary.forEach { offer ->
                 LyricsSourceRow(
-                    name = offer.name,
+                    name = offer.label,
                     state = offer.state,
                     selected = lockedSource == offer.name,
                     enabled = offer.lyrics != null,
@@ -1524,7 +1543,7 @@ private fun LyricsInfoPanel(
                 if (extraOpen) {
                     extra.forEach { offer ->
                         LyricsSourceRow(
-                            name = offer.name,
+                            name = offer.label,
                             state = offer.state,
                             selected = lockedSource == offer.name,
                             enabled = offer.lyrics != null,
@@ -1570,9 +1589,9 @@ private fun LyricsInfoPanel(
                 color = Velo.PlayerInk.copy(alpha = 0.6f),
                 modifier = Modifier.padding(end = 8.dp)
             )
-            SyncStep("-0.5s") { onOffset(-500) }
+            SyncStep("-0.5s", repeat = true) { onOffset(-500) }
             Spacer(Modifier.width(6.dp))
-            SyncStep("+0.5s") { onOffset(500) }
+            SyncStep("+0.5s", repeat = true) { onOffset(500) }
             Spacer(Modifier.width(6.dp))
             SyncStep("초기화", filled = true) { onReset() }
         }
@@ -1632,7 +1651,28 @@ private fun LyricsSourceRow(
 }
 
 @Composable
-private fun SyncStep(label: String, filled: Boolean = false, onClick: () -> Unit) {
+private fun SyncStep(
+    label: String,
+    filled: Boolean = false,
+    /**
+     * A half-second nudge is a key held down, not a single shot: holding it keeps moving
+     * the words, one step at a time, until the finger is lifted (v2.4.0).
+     */
+    repeat: Boolean = false,
+    onClick: () -> Unit
+) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    LaunchedEffect(pressed, repeat) {
+        if (!pressed || !repeat) return@LaunchedEffect
+        // The first press already counted (the click below); a held key repeats after the
+        // system's own long-press wait, and then quickly enough to cross a line in a second.
+        delay(380)
+        while (true) {
+            onClick()
+            delay(150)
+        }
+    }
     Text(
         label,
         style = MaterialTheme.typography.labelMedium,
@@ -1640,7 +1680,11 @@ private fun SyncStep(label: String, filled: Boolean = false, onClick: () -> Unit
         modifier = Modifier
             .clip(CircleShape)
             .background(Velo.PlayerInk.copy(alpha = if (filled) 0.16f else 0.08f))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
             .padding(horizontal = 11.dp, vertical = 6.dp)
     )
 }
@@ -1788,7 +1832,8 @@ private fun LyricsPane(
                 onChooseAuto = onChooseAuto,
                 onOffset = onOffset,
                 onReset = onResetOffset,
-                onRetry = onRetry
+                onRetry = onRetry,
+                onClose = onSyncOpen
             )
         }
 
@@ -1870,6 +1915,7 @@ internal fun LyricsPaneBody(
     val context = LocalContext.current
     val lyricSettings = remember { SettingsStore.get(context) }
     val flowMode by lyricSettings.lyricFlow.collectAsStateWithLifecycle()
+    val riseMode by lyricSettings.lyricRise.collectAsStateWithLifecycle()
     val gapScale = lyricSettings.lyricLineSpacing
     val textScale = lyricSettings.lyricTextScale
     var translations by remember(track?.id) { mutableStateOf<Map<Int, String>>(emptyMap()) }
@@ -1989,7 +2035,9 @@ internal fun LyricsPaneBody(
                         onSeek = onSeekLine,
                         flowStyle = flowMode == SettingsStore.LyricFlow.Flow,
                         textScale = textScale,
-                        gapScale = gapScale
+                        gapScale = gapScale,
+                        riseDp = riseMode.travelDp,
+                        riseStaggerMs = riseMode.staggerMs
                     )
                     // The track's opening, before its first line: the instruments are
                     // playing, the words are not here yet.
@@ -2162,7 +2210,10 @@ private fun SyncedLyrics(
     /** 흐름: the column glides and each line arrives from below instead of the wave. */
     flowStyle: Boolean = false,
     textScale: Float = 1f,
-    gapScale: Float = 1f
+    gapScale: Float = 1f,
+    /** 기존 style's own detail: how far the rows under the line rise, and how fast in turn. */
+    riseDp: Float = 18f,
+    riseStaggerMs: Long = 55L
 ) {
     val active = Lrc.activeIndex(lyrics.lines, positionMs)
     val listState = rememberLazyListState()
@@ -2179,10 +2230,10 @@ private fun SyncedLyrics(
         val safeActive = active.coerceAtLeast(0)
         val density = LocalDensity.current
 
-        LaunchedEffect(safeActive, held, playing) {
+        LaunchedEffect(safeActive, held, playing, wordMode) {
             if (held) return@LaunchedEffect
-            // A paused song never pulls the list back: the listener may be reading ahead
-            // or looking at an earlier verse, and nothing on screen is moving anyway.
+            // A song that is paused does not pull the list back: the listener may be reading
+            // ahead or looking at an earlier verse, and nothing on screen is moving anyway.
             if (!playing) return@LaunchedEffect
             val wait = holdUntil - android.os.SystemClock.uptimeMillis()
             if (wait > 0) {
@@ -2248,10 +2299,9 @@ private fun SyncedLyrics(
                     label = "lyricAlpha"
                 )
                 val scale by animateFloatAsState(
-                    // 흐름 does not grow the line: the whole page moves, and the line that
-                    // is singing only lifts a touch, so the eye follows a flowing column
-                    // rather than a zooming word.
-                    targetValue = if (isActive && !flowStyle) LyricsSpec.ACTIVE_SCALE else if (isActive) 1.04f else 1f,
+                    // Both styles grow the line that is singing: the eye needs the same cue
+                    // in 흐름 as in 기존 (v2.4.0 - 흐름 only lifted it a hair before).
+                    targetValue = if (isActive) LyricsSpec.ACTIVE_SCALE else 1f,
                     animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
                     label = "lyricScale"
                 )
@@ -2267,13 +2317,15 @@ private fun SyncedLyrics(
                         wave.snapTo(0f)
                         // 흐름 reads from the top down - the rows above the new line leave
                         // one after another; the classic style raises the rows below it.
-                        delay((((if (flowStyle) active - index else index - active).coerceAtMost(9) * 55L) / staggerPace).toLong())
+                        delay((((if (flowStyle) active - index else index - active).coerceAtMost(9) * riseStaggerMs) / staggerPace).toLong())
                         wave.animateTo(1f, spring(dampingRatio = 1f, stiffness = 160f))
                     } else {
                         wave.snapTo(1f)
                     }
                 }
-                val waveY = if (flowStyle) -(1f - wave.value) * 16f else (1f - wave.value) * 18f
+                // 기존: the rows under the line rise into place, one after another, by the
+                // distance the listener chose; 흐름 keeps its own smaller lift.
+                val waveY = if (flowStyle) -(1f - wave.value) * 16f else (1f - wave.value) * riseDp
                 // The incoming line of 흐름 settles from a little below, the way the
                 // next card of a vertical story arrives.
                 val arrive = remember { Animatable(0f) }

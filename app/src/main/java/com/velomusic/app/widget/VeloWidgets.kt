@@ -52,14 +52,24 @@ enum class WidgetKind(
  *
  * Only RemoteViews are used, never Compose: a widget is drawn by the launcher's process,
  * which cannot host the app's own composables.
+ *
+ * Every key is a broadcast to [WidgetActions], never an activity: a press on the play key,
+ * the previous/next key or the heart must act on the music in the background, and only the
+ * cover and the words around the title open the app (v2.4.0).
  */
 object VeloWidgets {
 
     const val ACTION_TOGGLE = "com.velomusic.app.widget.TOGGLE"
     const val ACTION_NEXT = "com.velomusic.app.widget.NEXT"
     const val ACTION_PREV = "com.velomusic.app.widget.PREV"
+    const val ACTION_LIKE = "com.velomusic.app.widget.LIKE"
+    const val ACTION_PLAY_MIX = "com.velomusic.app.widget.PLAY_MIX"
+    const val ACTION_PLAY_TRACK = "com.velomusic.app.widget.PLAY_TRACK"
     const val ACTION_OPEN = "com.velomusic.app.widget.OPEN"
     const val ACTION_START = "com.velomusic.app.widget.START"
+
+    /** The song a list row names, handed to [WidgetActions] with the broadcast. */
+    const val EXTRA_TRACK_ID = "velo.widget.track_id"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val main = Handler(Looper.getMainLooper())
@@ -81,18 +91,23 @@ object VeloWidgets {
         val ctx = context.applicationContext
         scope.launch {
             runCatching {
-                val manager = AppWidgetManager.getInstance(ctx)
-                val player = PlaybackManager.state.value
                 val library = LibraryStore.get(ctx).state.value
-                val lyrics = LyricsSync.state.value
-                val now = System.currentTimeMillis()
-                for (kind in WidgetKind.entries) {
-                    val ids = idsOf(ctx, manager, kind)
-                    if (ids.isEmpty()) continue
-                    val views = build(ctx, kind, player, library.recent, library.favorites, lyrics, now)
-                    ids.forEach { id -> runCatching { manager.updateAppWidget(id, views) } }
-                }
+                VeloWidgets.redraw(ctx, library)
             }
+        }
+    }
+
+    /** Draws every widget that is on the home screen from the state it is given. */
+    suspend fun redraw(ctx: Context, library: com.velomusic.app.data.LibraryState) {
+        val manager = AppWidgetManager.getInstance(ctx)
+        val player = PlaybackManager.state.value
+        val lyrics = LyricsSync.state.value
+        val now = System.currentTimeMillis()
+        for (kind in WidgetKind.entries) {
+            val ids = idsOf(ctx, manager, kind)
+            if (ids.isEmpty()) continue
+            val views = build(ctx, kind, player, library, lyrics, now)
+            ids.forEach { id -> runCatching { manager.updateAppWidget(id, views) } }
         }
     }
 
@@ -113,8 +128,7 @@ object VeloWidgets {
         context: Context,
         kind: WidgetKind,
         player: com.velomusic.app.player.PlayerState,
-        recent: List<Track>,
-        favorites: List<Track>,
+        library: com.velomusic.app.data.LibraryState,
         lyrics: LyricsSync.UiState,
         now: Long
     ): RemoteViews {
@@ -126,21 +140,28 @@ object VeloWidgets {
         val toggle = broadcast(context, ACTION_TOGGLE, 1)
         val next = broadcast(context, ACTION_NEXT, 2)
         val prev = broadcast(context, ACTION_PREV, 3)
+        val like = broadcast(context, ACTION_LIKE, 4)
+        val liked = track != null && library.isFavorite(track.id)
 
         when (kind) {
+            // 3x1: the transport alone. Its whole surface is keys; nothing here opens the
+            // app, so a press can never turn into a screen.
             WidgetKind.PLAY -> {
-                views.setOnClickPendingIntent(R.id.widget_root, openIntent)
                 views.setOnClickPendingIntent(R.id.btn_play, toggle)
                 views.setOnClickPendingIntent(R.id.btn_next, next)
                 views.setOnClickPendingIntent(R.id.btn_prev, prev)
                 views.setImageViewResource(R.id.btn_play, if (playing) R.drawable.widget_pause else R.drawable.widget_play)
             }
 
+            // 4x2: the cover and the words open the app; the keys act on the music.
             WidgetKind.COVER -> {
-                views.setOnClickPendingIntent(R.id.widget_root, openIntent)
+                views.setOnClickPendingIntent(R.id.cover, openIntent)
+                views.setOnClickPendingIntent(R.id.title, openIntent)
+                views.setOnClickPendingIntent(R.id.artist, openIntent)
                 views.setOnClickPendingIntent(R.id.btn_play, toggle)
                 views.setOnClickPendingIntent(R.id.btn_next, next)
                 views.setOnClickPendingIntent(R.id.btn_prev, prev)
+                views.setOnClickPendingIntent(R.id.btn_like, like)
                 views.setTextViewText(R.id.title, track?.title ?: "VeloMusic")
                 views.setTextViewText(
                     R.id.artist,
@@ -153,10 +174,16 @@ object VeloWidgets {
                 if (cover != null) views.setImageViewBitmap(R.id.cover, cover)
                 else views.setImageViewResource(R.id.cover, R.drawable.ic_stat_velo)
                 views.setImageViewResource(R.id.btn_play, if (playing) R.drawable.widget_pause else R.drawable.widget_play)
+                views.setImageViewResource(
+                    R.id.btn_like,
+                    if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline
+                )
             }
 
+            // 4x1: the line being sung; the words open the app.
             WidgetKind.LYRICS -> {
-                views.setOnClickPendingIntent(R.id.widget_root, openIntent)
+                views.setOnClickPendingIntent(R.id.line, openIntent)
+                views.setOnClickPendingIntent(R.id.artist, openIntent)
                 val text = lyricLine(lyrics, track, player.positionMs)
                 views.setTextViewText(R.id.line, text ?: "가사를 보려면 VeloMusic에서 곡을 재생하세요")
                 views.setTextViewText(
@@ -165,16 +192,20 @@ object VeloWidgets {
                 )
             }
 
+            // 4x1: the day's mix. The cover and the words open it; the key plays it here.
             WidgetKind.MIX -> {
                 val settings = SettingsStore.get(context)
                 val key = DailyMix.key(now)
-                val playlist = LibraryStore.get(context).state.value.playlists
-                    .firstOrNull { it.id == DailyMix.playlistId(key) }
-                    ?: LibraryStore.get(context).state.value.playlists
-                        .filter { DailyMix.isMix(it.id) }
-                        .maxByOrNull { it.updatedAt }
-                views.setOnClickPendingIntent(R.id.widget_root, openIntent)
-                views.setOnClickPendingIntent(R.id.btn_play, openIntent)
+                val playlists = LibraryStore.get(context).state.value.playlists
+                val playlist = playlists.firstOrNull { it.id == DailyMix.playlistId(key) }
+                    ?: playlists.filter { DailyMix.isMix(it.id) }.maxByOrNull { it.updatedAt }
+                views.setOnClickPendingIntent(R.id.cover, openIntent)
+                views.setOnClickPendingIntent(R.id.title, openIntent)
+                views.setOnClickPendingIntent(R.id.subtitle, openIntent)
+                views.setOnClickPendingIntent(
+                    R.id.btn_play,
+                    broadcast(context, ACTION_PLAY_MIX, 5, "velo://widget/mix")
+                )
                 views.setTextViewText(R.id.title, playlist?.name ?: DailyMix.name(key))
                 views.setTextViewText(
                     R.id.subtitle,
@@ -189,13 +220,15 @@ object VeloWidgets {
                 else views.setImageViewResource(R.id.cover, R.drawable.ic_stat_velo)
             }
 
+            // 4x2: what was played last, or the likes. A row starts that song where it is;
+            // the header opens the list in the app.
             WidgetKind.RECENT -> {
-                views.setOnClickPendingIntent(R.id.widget_root, openIntent)
+                views.setOnClickPendingIntent(R.id.header, openIntent)
                 views.setOnClickPendingIntent(R.id.btn_next, next)
-                val rows = recent.filter { it.kind == com.velomusic.app.data.TrackKind.MUSIC }.take(3)
-                val liked = rows.isEmpty()
-                val list = if (liked) favorites.take(3) else rows
-                views.setTextViewText(R.id.header, if (liked) "좋아요한 곡" else "최근 재생")
+                val rows = library.recent.filter { it.kind == com.velomusic.app.data.TrackKind.MUSIC }.take(3)
+                val likedMode = rows.isEmpty()
+                val list = if (likedMode) library.favorites.take(3) else rows
+                views.setTextViewText(R.id.header, if (likedMode) "좋아요한 곡" else "최근 재생")
                 val ids = listOf(
                     Triple(R.id.n1, R.id.t1, R.id.a1),
                     Triple(R.id.n2, R.id.t2, R.id.a2),
@@ -206,6 +239,18 @@ object VeloWidgets {
                     views.setTextViewText(nId, (index + 1).toString())
                     views.setTextViewText(tId, row?.title ?: "—")
                     views.setTextViewText(aId, row?.artist.orEmpty())
+                    if (row != null) {
+                        val pi = broadcast(
+                            context,
+                            ACTION_PLAY_TRACK,
+                            6 + index,
+                            "velo://widget/track/" + row.id,
+                            row.id
+                        )
+                        views.setOnClickPendingIntent(tId, pi)
+                        views.setOnClickPendingIntent(aId, pi)
+                        views.setOnClickPendingIntent(nId, pi)
+                    }
                 }
             }
         }
@@ -264,8 +309,23 @@ object VeloWidgets {
         )
     }
 
-    private fun broadcast(context: Context, action: String, code: Int): PendingIntent {
+    /**
+     * A key the widget sends to its own receiver.
+     *
+     * [data] makes two keys that carry different songs two different PendingIntents (the
+     * platform ignores extras when it compares them), so a row of a list always plays the
+     * row it names.
+     */
+    private fun broadcast(
+        context: Context,
+        action: String,
+        code: Int,
+        data: String? = null,
+        trackId: String? = null
+    ): PendingIntent {
         val intent = Intent(context, WidgetActions::class.java).setAction(action)
+        if (data != null) intent.data = Uri.parse(data)
+        if (trackId != null) intent.putExtra(EXTRA_TRACK_ID, trackId)
         return PendingIntent.getBroadcast(
             context,
             code,

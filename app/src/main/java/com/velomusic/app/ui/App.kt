@@ -109,7 +109,9 @@ import com.velomusic.app.util.ExportCenter
 import com.velomusic.app.util.ExportFormat
 import com.velomusic.app.util.ExportState
 import com.velomusic.app.util.formatTime
+import com.velomusic.app.util.UpdateWatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.chrisbanes.haze.HazeState
@@ -184,6 +186,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     val playerExpand = remember { androidx.compose.animation.core.Animatable(0f) }
     var videoOpen by remember { mutableStateOf(false) }
     var actionTrack by remember { mutableStateOf<Track?>(null) }
+    // Which page the track sheet opens on: the menu, or the playlist picker behind it.
+    var actionPage by remember { mutableStateOf(0) }
     var createPlaylistOpen by remember { mutableStateOf(false) }
     var commentsTrack by remember { mutableStateOf<Track?>(null) }
     var actionContext by remember { mutableStateOf<SheetContext>(SheetContext.Shelf) }
@@ -201,22 +205,42 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
 
     PipFlags.videoVisible = videoOpen
 
-    LaunchedEffect(Unit) { vm.loadHome() }
+    LaunchedEffect(Unit) {
+        // The home's own first fetch - the caches, the chart, the covers - waits for the
+        // opening's flight to land (v2.4.0). It used to run during the 660ms move, and the
+        // frames it ate were the ones the logo jumped on (the screen recording the listener
+        // sent). A door that opens straight onto a page lands late by at most a frame.
+        IntroState.awaitLanded()
+        runCatching { vm.loadHome() }
+    }
     // The player service may have moved on while the app was closed: read it back before
     // the first frame, and keep the account sync and the lyrics finder running.
     LaunchedEffect(Unit) {
         // Nothing that talks to the player, the account or the network may take the
         // first screen down with it: each start-up step stands on its own.
+        // The song and the queue the app was closed with are read back first (v2.4.0), so
+        // the mini player is there on the first frame and its play key resumes the song
+        // where it was left, even when the process that played it is long gone.
+        runCatching { PlaybackManager.restoreSession(context) }
         runCatching { PlaybackManager.ensureController(context) }
         runCatching { PlaybackManager.refreshNow() }
         runCatching { LyricsSync.start(context) }
         runCatching { VeloSync.start(context) }
     }
-    LaunchedEffect(Unit) { runCatching { UpdateCenter.autoCheck(context) } }
+    LaunchedEffect(Unit) {
+        // A newer build is looked for as soon as the opening has landed: the network call,
+        // the JSON and the notification never compete with the flight (v2.4.0).
+        IntroState.awaitLanded()
+        runCatching { UpdateWatcher.checkNow(context) }
+    }
     // Saved rows that are still in their English spelling are corrected in the background,
     // once per launch, so the library reads in Korean before a song is played.
-    LaunchedEffect(Unit) { runCatching { vm.localizeSavedTitles() } }
     LaunchedEffect(Unit) {
+        IntroState.awaitLanded()
+        runCatching { vm.localizeSavedTitles() }
+    }
+    LaunchedEffect(Unit) {
+        IntroState.awaitLanded()
         runCatching {
             YouTubeAuth.init(context)
             if (YouTubeAuth.isSignedIn()) vm.loadYouTubeLibrary()
@@ -229,6 +253,33 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             playerOpen = false
             videoOpen = false
             detail = Route.Settings
+        }
+    }
+
+    // The update notification was tapped: look once, and start the download of the build it
+    // announced. The banner that follows carries the install; a build that is already
+    // downloaded goes straight to the installer's own screen.
+    val openUpdateSignal by AppIntents.openUpdate.collectAsStateWithLifecycle()
+    LaunchedEffect(openUpdateSignal) {
+        if (openUpdateSignal <= 0) return@LaunchedEffect
+        if (UpdateCenter.state.value is UpdateState.Available ||
+            UpdateCenter.state.value is UpdateState.Ready ||
+            UpdateCenter.state.value is UpdateState.NeedsPermission
+        ) {
+            UpdateCenter.update(context)
+            return@LaunchedEffect
+        }
+        UpdateCenter.check(context)
+        repeat(30) {
+            delay(500)
+            when (UpdateCenter.state.value) {
+                is UpdateState.Available -> {
+                    UpdateCenter.download(context)
+                    return@LaunchedEffect
+                }
+                is UpdateState.UpToDate, is UpdateState.Failed -> return@LaunchedEffect
+                else -> Unit
+            }
         }
     }
 
@@ -265,6 +316,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     // Every entry into the app re-reads the shelf that changes on the
                     // outside; a cached home from the last visit is not the same home.
                     runCatching { vm.onForeground() }
+                    // A release that went up while the app was in the background is found
+                    // the moment the listener comes back, not on the next 15-minute tick
+                    // (v2.4.0; the watcher's own rate limit keeps this quiet).
+                    scope.launch { runCatching { UpdateWatcher.checkNow(context) } }
                 }
                 else -> Unit
             }
@@ -938,7 +993,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // of the title and the transport can never be seen at once - it is the bar's slot
         // that stays, empty, so the tab capsule does not jump (v2.0.2).
         val miniHidden by remember(playerOpen) {
-            derivedStateOf { playerOpen || playerExpand.value > 0.002f }
+            // Only the open flag hides the bar. It used to hide whenever the player had
+            // grown even a little, so a move that was interrupted left the home with no
+            // bar and no player - the player "disappearing" (v2.4.0).
+            derivedStateOf { playerOpen }
         }
         if (!tablet && floatingRowNeeded) {
             Column(
@@ -1003,11 +1061,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 videoOpen = true
             },
             onTrackMore = {
+                actionPage = 0
                 actionContext = SheetContext.Queue
                 actionTrack = it
             },
             onAddToPlaylist = {
+                // The player's 더보기 has a row of its own: it must open the playlist
+                // picker, not the same menu it was pressed in (v2.4.0).
                 actionContext = SheetContext.Queue
+                actionPage = 1
                 actionTrack = it
             },
             onDownload = { vm.download(it) },
@@ -1021,6 +1083,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             },
             onMoreSheet = {
                 actionContext = SheetContext.Queue
+                actionPage = 0
                 actionTrack = it
             },
             expand = playerExpand,
@@ -1069,7 +1132,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             TrackActionsSheet(
                 track = track,
                 vm = vm,
-                onDismiss = { actionTrack = null },
+                onDismiss = { actionTrack = null; actionPage = 0 },
+                startPage = actionPage,
                 onPlayNext = { PlaybackManager.enqueue(track) },
                 onOpenComments = { commentsTrack = it },
                 // 아티스트 정보 from the player's ⋮ used to sit behind the player, which
@@ -1205,14 +1269,16 @@ private fun TrackActionsSheet(
     /** Opens this song's video; the player's own sheet carries it too. */
     onOpenVideo: (Track) -> Unit = {},
     /** Where the sheet was opened: a playlist row, the history, the queue, or a shelf. */
-    sheetContext: SheetContext = SheetContext.Shelf
+    sheetContext: SheetContext = SheetContext.Shelf,
+    /** 0 is the menu; 1 is the playlist picker behind it. */
+    startPage: Int = 0
 ) {
     val context = LocalContext.current
     val library by vm.library.state.collectAsStateWithLifecycle()
     val exportState by ExportCenter.state.collectAsStateWithLifecycle()
     val playback by PlaybackManager.state.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var page by remember { mutableStateOf(0) }
+    var page by remember { mutableStateOf(startPage) }
     var newName by remember { mutableStateOf("" ) }
     var pendingFormat by remember { mutableStateOf<ExportFormat?>(null) }
     val fav = library.isFavorite(track.id)

@@ -30,6 +30,13 @@ object FlowPace {
     /** 1.00x: the measured motion's own clock. */
     const val NORMAL = 1.0f
 
+    /**
+     * The pace a fresh install opens with, and the one v2.4.0 applies to every existing
+     * listener once: 1.80x. The moves are the measured ones, sooner - the listener asked for
+     * the app to feel this alive by default and the slider still takes it anywhere.
+     */
+    const val DEFAULT = 1.80f
+
     /** The slow preset's pace, named for the test and the settings line. */
     const val SLOW = 0.65f
 
@@ -37,7 +44,7 @@ object FlowPace {
 
     data class Option(val value: Float, val label: String, val scale: String) {
         /** The one the app opens with. */
-        val isDefault: Boolean get() = abs(value - NORMAL) < 0.001f
+        val isDefault: Boolean get() = abs(value - DEFAULT) < 0.001f
     }
 
     /**
@@ -52,7 +59,9 @@ object FlowPace {
         Option(0.80f, "물결", "0.80x"),
         Option(1.00f, "감성", "1.00x"),
         Option(1.20f, "부드럽게", "1.20x"),
-        Option(1.50f, "경쾌하게", "1.50x")
+        Option(1.50f, "경쾌하게", "1.50x"),
+        // v2.4.0's default: the same measured moves, at the pace the app now opens with.
+        Option(DEFAULT, "생동감", "1.80x")
     )
 
     /** The preset nearest [value], when the value is close enough to be called that preset. */
@@ -70,7 +79,7 @@ object FlowPace {
      */
     fun snap(value: Float): Float {
         val clamped = when {
-            value.isNaN() -> NORMAL
+            value.isNaN() -> DEFAULT
             else -> value.coerceIn(MIN, MAX)
         }
         val steps = (clamped / STEP).roundToInt()
@@ -86,7 +95,13 @@ object FlowPace {
     /** The preset's name, or "직접 설정" once the slider has left them. */
     fun label(value: Float): String = presetOf(value)?.label ?: "직접 설정"
 
-    /** The time one move takes at this pace, for a tween's duration. */
+    /**
+     * The time one move takes at this pace, for a tween's duration.
+     *
+     * A pace above 1.00x is a hurry: the same move covers the same distance in *less* time,
+     * which is what the slider's name promises. (Until v2.4.0 this multiplied the clock,
+     * so a fast setting made the launch's own flight crawl while every spring ran sooner.)
+     */
     fun duration(ms: Int, speed: Float): Int =
-        (ms * normalize(speed)).toInt().coerceAtLeast(40)
+        (ms / normalize(speed)).toInt().coerceAtLeast(40)
 }

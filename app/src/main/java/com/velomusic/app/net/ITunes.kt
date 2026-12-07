@@ -194,10 +194,23 @@ object ITunes {
      */
     val artistAliases = ConcurrentHashMap<String, String>()
 
+    /**
+     * The other direction of [artistAliases]: the spelling an artist's Korean name is saved
+     * under. A row named "코코" and a channel named "COCO" are the same artist, and both
+     * directions are needed for a row to be recognised on either side (v2.4.0).
+     */
+    val artistLatin = ConcurrentHashMap<String, String>()
+
     /** The Korean spelling of an artist name, when one was learned. */
     fun koreanArtist(name: String): String {
         val key = name.trim().lowercase().replace(Regex("\\s+"), " ")
         return artistAliases[key] ?: name
+    }
+
+    /** The Latin spelling an artist's Korean name was learned with, when there is one. */
+    fun latinArtist(name: String): String {
+        val key = name.trim().lowercase().replace(Regex("\\s+"), " ")
+        return artistLatin[key] ?: name
     }
 
     fun numericId(track: Track): String? {
@@ -257,6 +270,7 @@ object ITunes {
             if (hit != null && hit !== MISSING) {
                 if (hit.artist.isNotBlank() && !hit.artist.equals(track.artist, true)) {
                     artistAliases[track.artist.trim().lowercase().replace(Regex("\\s+"), " ")] = hit.artist
+                    artistLatin[hit.artist.trim().lowercase().replace(Regex("\\s+"), " ")] = track.artist.trim()
                 }
                 track.copy(
                     title = hit.title,

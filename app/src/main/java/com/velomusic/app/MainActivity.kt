@@ -35,6 +35,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object AppIntents {
     val openSettings = MutableStateFlow(0)
 
+    /**
+     * The update notification was tapped: the app checks again and starts the download of
+     * the build it names, so one tap is the whole errand (v2.4.0).
+     */
+    val openUpdate = MutableStateFlow(0)
+
     /** A request from a widget: "mix", "recent" or "liked". */
     data class Start(val kind: String, val n: Int)
 
@@ -84,7 +90,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val mode by (settings?.theme ?: MutableStateFlow(ThemeMode.Light)).collectAsStateWithLifecycle()
             // 설정 > 애니메이션 속도: one value, provided once, read by every water flow move.
-            val speedFallback = remember { MutableStateFlow(1f) }
+            val speedFallback = remember { MutableStateFlow(com.velomusic.app.data.FlowPace.DEFAULT) }
             val flowSpeed by (settings?.flowSpeed ?: speedFallback)
                 .collectAsStateWithLifecycle()
             val dark = when (mode) {
@@ -121,6 +127,10 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_OPEN_SETTINGS)
             AppIntents.openSettings.value = AppIntents.openSettings.value + 1
         }
+        if (intent.getBooleanExtra(EXTRA_OPEN_UPDATE, false)) {
+            intent.removeExtra(EXTRA_OPEN_UPDATE)
+            AppIntents.openUpdate.value = AppIntents.openUpdate.value + 1
+        }
         // A widget's play key opens the app on the shelf it names; the app is in the
         // foreground then, so starting the song is allowed.
         intent.getStringExtra(EXTRA_START)?.let { kind ->
@@ -156,6 +166,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_SETTINGS = "open_settings"
+        const val EXTRA_OPEN_UPDATE = "open_update"
         const val EXTRA_START = "velo_start"
     }
 }

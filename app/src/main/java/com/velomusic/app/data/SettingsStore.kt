@@ -376,7 +376,7 @@ class SettingsStore private constructor(context: Context) {
     // ---- v1.8.0 ----------------------------------------------------------
 
     private val _flowSpeed = MutableStateFlow(
-        FlowPace.normalize(prefs.getFloat("flow_speed", 1f))
+        FlowPace.normalize(migrateFlowSpeed())
     )
 
     /**
@@ -396,6 +396,23 @@ class SettingsStore private constructor(context: Context) {
 
     /** The value without a flow, for code that runs outside composition. */
     val flowSpeedValue: Float get() = _flowSpeed.value
+
+    /**
+     * v2.4.0: the app opens at 1.80x, and an existing listener's own value is replaced by
+     * it exactly once on the first launch of the update. The flag is written with the value,
+     * so a choice made afterwards is kept for good.
+     */
+    private fun migrateFlowSpeed(): Float {
+        val key = "flow_speed_v240"
+        if (!prefs.getBoolean(key, false)) {
+            prefs.edit()
+                .putFloat("flow_speed", FlowPace.DEFAULT)
+                .putBoolean(key, true)
+                .apply()
+            return FlowPace.DEFAULT
+        }
+        return prefs.getFloat("flow_speed", FlowPace.DEFAULT)
+    }
 
     private val _spatial = MutableStateFlow(prefs.getBoolean("lab_spatial", false))
     private val _mono = MutableStateFlow(prefs.getBoolean("lab_mono", false))
@@ -462,6 +479,30 @@ class SettingsStore private constructor(context: Context) {
     fun setLyricFlow(value: LyricFlow) {
         prefs.edit().putString("lyric_flow", value.name).apply()
         _lyricFlow.value = value
+    }
+
+    /**
+     * 기존 style's detail: how far the rows under the singing line rise into place, and how
+     * long they wait, one after another.
+     *
+     * 뚜렷하게 is the default from v2.4.0: the listener asked for the upward wave to be
+     * clearly seen, not a few dips of drift.
+     */
+    enum class LyricRise(val label: String, val travelDp: Float, val staggerMs: Long) {
+        Soft("은은하게", 18f, 55L),
+        Strong("뚜렷하게", 34f, 70L);
+
+        companion object {
+            fun of(name: String?): LyricRise = entries.firstOrNull { it.name == name } ?: Strong
+        }
+    }
+
+    private val _lyricRise = MutableStateFlow(LyricRise.of(prefs.getString("lyric_rise", null)))
+    val lyricRise: StateFlow<LyricRise> = _lyricRise.asStateFlow()
+
+    fun setLyricRise(value: LyricRise) {
+        prefs.edit().putString("lyric_rise", value.name).apply()
+        _lyricRise.value = value
     }
 
     /** Lyric line gap as a multiplier of the design's own 54dp (0.8 / 1.0 / 1.3). */

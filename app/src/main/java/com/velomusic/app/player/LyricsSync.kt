@@ -81,7 +81,12 @@ object LyricsSync {
      */
     fun choose(source: String) {
         val trackId = _state.value.trackId ?: return
-        val pick = LyricsRepository.offerings(trackId).firstOrNull { it.source == source } ?: return
+        // A caption answer is filed under the provider the row names, and its own
+        // `source` can be the auto track's name: both are looked up, so a click on either
+        // caption row lands (v2.4.0).
+        val pick = LyricsRepository.offerings(trackId).firstOrNull { it.source == source }
+            ?: LyricsRepository.offerOf(trackId, source)
+            ?: return
         _state.value = _state.value.copy(
             lyrics = pick,
             ready = true,

@@ -69,6 +69,23 @@ object PlaybackCache {
     }
 
     /**
+     * Drops what the device cached for one video id.
+     *
+     * A song that was saved as a live stage and is now played from the label's own upload
+     * leaves the stage's audio behind in the cache: it would never be heard again (the row
+     * names another id now), and on a full cache it is the official recording that would be
+     * evicted instead. The migration drops it (v2.4.0).
+     */
+    fun forget(context: Context, videoId: String) {
+        if (videoId.length != 11) return
+        runCatching {
+            val c = cache(context)
+            val key = StreamResolver.audioUri(videoId)
+            c.removeResource(key)
+        }
+    }
+
+    /**
      * Fills the start of a track into the cache ahead of time. Safe to call for a track
      * that is already cached or already being fetched: it returns at once.
      */

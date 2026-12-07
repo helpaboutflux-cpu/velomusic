@@ -245,7 +245,15 @@ object OfficialAudio {
         val c = norm(channel).removeSuffix("official").removeSuffix("topic")
         val a = norm(artist)
         if (c.length < 2 || a.length < 2) return false
-        return c.contains(a) || a.contains(c)
+        if (c.contains(a) || a.contains(c)) return true
+        // The same artist under the other script: the Korean store taught "COCO" as
+        // "코코", so a Korean channel and a Latin name meet here - and the other way
+        // round (v2.4.0).
+        val korean = norm(com.velomusic.app.net.ITunes.koreanArtist(artist))
+        if (korean.length >= 2 && (c.contains(korean) || korean.contains(c))) return true
+        val latin = norm(com.velomusic.app.net.ITunes.latinArtist(artist))
+        if (latin.length >= 2 && (c.contains(latin) || latin.contains(c))) return true
+        return false
     }
 
     /**

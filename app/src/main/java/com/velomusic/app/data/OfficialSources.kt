@@ -27,6 +27,15 @@ object SongIdentity {
         RegexOption.IGNORE_CASE
     )
 
+    /** A guest credit - "(feat. X)", "feat. X" - names somebody else, not the song. */
+    private val feature = Regex(
+        "\\s*(feat\\.?|ft\\.?|featuring)\\s+[^,;]+$",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** The tail a store puts on a single: "- Single", "- EP". */
+    private val releaseTail = Regex("\\s*[-–—]\\s*(single|ep|album)$", RegexOption.IGNORE_CASE)
+
     /**
      * The song's name as a key: lowercase, without bracket remarks, without the words that
      * only describe the upload, without punctuation or spacing. "All I Want for Christmas Is
@@ -34,6 +43,8 @@ object SongIdentity {
      */
     fun titleKey(title: String): String {
         var t = remarks.replace(title, " ")
+        t = feature.replace(t, " ")
+        t = releaseTail.replace(t, " ")
         t = noise.replace(t, " ")
         t = t.lowercase()
             .replace(Regex("[\\[\\](){}'\"`,.!~·\\-–—:/+]"), " ")
@@ -52,8 +63,11 @@ object SongIdentity {
         if (trimmed.isEmpty()) return ""
         val learned = ITunes.koreanArtist(trimmed)
         var a = remarks.replace(learned, " ")
+        a = feature.replace(a, " ")
         // An artist's YouTube channel is named "Artist - Topic"; the person is the artist.
         a = a.replace(Regex("\\s+-\\s*topic$", RegexOption.IGNORE_CASE), " ")
+        // "Artist Official", "Artist Music": the channel's decoration, not the name.
+        a = a.replace(Regex("\\s+(official|music|vevo)$", RegexOption.IGNORE_CASE), " ")
         a = a.lowercase()
             .replace(Regex("[\\[\\](){}'\"`,.!~·\\-–—:/+]"), " ")
             .replace(Regex("\\s+"), " ")
@@ -97,9 +111,10 @@ object OfficialSources {
 
     private const val PREFS = "velo_official_sources"
     private const val KEY_MAP = "map_v1"
-    // v3: the pass runs again after 2.0.2, because the gate is strict now - a row saved
-    // with a live stage's id (2.0.1 and earlier) is re-matched to the label's recording.
-    private const val KEY_MIGRATED = "migrated_v3"
+    // v4: the pass runs again at 2.4.0, because the identity of a song was widened (a guest
+    // credit, a "- Single" tail, an artist's channel decoration) and a row saved as a live
+    // stage has to be re-matched to the label's recording and its cached audio dropped.
+    private const val KEY_MIGRATED = "migrated_v4"
 
     /** One official upload: only the fields a playable row needs. */
     data class Entry(
@@ -275,7 +290,11 @@ object OfficialSources {
                 )
             }
             .map { it to ITunes.matchScore(song, it) }
-            .filter { it.second >= 40 }
+            // The gate above is what decides "is this the recording"; the score only ranks
+            // the candidates that passed it. It used to be cut at 40 here, which dropped
+            // a real upload whose title is a shorter form of the song's ("무인도" for
+            // "웃소의 무인도": about 34) and left the song unplayable anywhere (v2.4.0).
+            .filter { it.second >= 26 }
             // The label's audio itself comes before its music video.
             .sortedWith(
                 compareByDescending<Pair<Track, Int>> {
@@ -283,7 +302,24 @@ object OfficialSources {
                 }.thenByDescending { it.second }
             )
             .toList()
-        val best = scored.firstOrNull() ?: return null
+        val best = scored.firstOrNull()
+            // Nothing cleared the bar but the gate vouched for a row: a title in the
+            // listener's own words (a Korean upload named differently from the store) is
+            // still the song, and silence is the worse answer.
+            ?: candidates.asSequence()
+                .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
+                .filter {
+                    OfficialAudio.isOfficialMusic(
+                        it.title,
+                        it.sourceChannel ?: it.artist,
+                        song.artist,
+                        song.title
+                    )
+                }
+                .map { it to ITunes.matchScore(song, it) }
+                .filter { it.second >= 14 }
+                .maxByOrNull { it.second }
+            ?: return null
         val chosen = best.first
         return Track(
             id = chosen.id,

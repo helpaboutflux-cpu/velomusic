@@ -80,6 +80,17 @@
                 android:background="@drawable/widget_btn_bg"
                 android:src="@drawable/widget_next"
                 android:contentDescription="다음 곡" />
+
+            <!-- The heart: the same like the player and the notification make. -->
+            <ImageView
+                android:id="@+id/btn_like"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="6dp"
+                android:padding="8dp"
+                android:background="@drawable/widget_btn_bg"
+                android:src="@drawable/ic_heart_outline"
+                android:contentDescription="좋아요" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

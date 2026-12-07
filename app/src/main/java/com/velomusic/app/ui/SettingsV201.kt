@@ -185,6 +185,7 @@ fun LyricStyleSection(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val settings = remember { SettingsStore.get(context) }
     val flow by settings.lyricFlow.collectAsStateWithLifecycle()
+    val rise by settings.lyricRise.collectAsStateWithLifecycle()
     val gap = settings.lyricLineSpacing
     val scale = settings.lyricTextScale
     var chosenGap by remember { androidx.compose.runtime.mutableFloatStateOf(gap) }
@@ -210,6 +211,23 @@ fun LyricStyleSection(modifier: Modifier = Modifier) {
                     selected = option == flow,
                     modifier = Modifier.weight(1f)
                 ) { settings.setLyricFlow(option) }
+            }
+        }
+
+        // 기존's own detail: how the rows under the singing line come up, and how quickly
+        // they follow one another. It is shown only for the style it belongs to (v2.4.0).
+        if (flow == SettingsStore.LyricFlow.Existing) {
+            Spacer(Modifier.height(12.dp))
+            Text("상승 효과", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SettingsStore.LyricRise.entries.forEach { option ->
+                    ChoicePill(
+                        label = option.label,
+                        selected = option == rise,
+                        modifier = Modifier.weight(1f)
+                    ) { settings.setLyricRise(option) }
+                }
             }
         }
 

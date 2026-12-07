@@ -36,6 +36,7 @@ import com.velomusic.app.net.YouTubeSource
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import com.velomusic.app.data.YouTubeLibrary
+import com.velomusic.app.player.PlaybackCache
 import com.velomusic.app.util.DownloadService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -954,6 +955,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .filter { !it.isLocal && it.title.isNotBlank() && it.kind == TrackKind.MUSIC }
                     .distinctBy { SongIdentity.key(it.title, it.artist) }
                 var lookups = 0
+                // Rows that were moved to another upload: their old id's cached audio is
+                // dropped, so the device does not keep a live stage it will never play.
+                val replacedIds = ArrayList<String>()
                 // Keyed by the song, not by the row's id: the same song can sit in four
                 // lists under four different videos, and one answer settles all of them.
                 val settled = HashMap<String, Track>()
@@ -986,6 +990,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val official = runCatching { officialFor(current, allowNetwork = allowed) }.getOrNull()
                     if (allowed && official != null && !OfficialSources.isOfficial(current)) lookups++
                     val next = official ?: current
+                    if (next.id != row.id) replacedIds += row.id
                     if (next.id != row.id || next.title != row.title || next.durationSec != row.durationSec) {
                         val key = SongIdentity.key(row.title, row.artist)
                         val previous = settled[key]
@@ -1005,6 +1010,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             // Keep a local copy's own path; this pass is for streams.
                             localPath = existing.localPath
                         )
+                    }
+                }
+                // The audio the device kept for the replaced uploads is not the song any
+                // more: dropping it is what turns a cached live stage into the official
+                // recording on the next play (v2.4.0).
+                if (replacedIds.isNotEmpty()) {
+                    val app = getApplication<Application>()
+                    replacedIds.distinct().forEach { old ->
+                        runCatching { PlaybackCache.forget(app, old) }
                     }
                 }
                 OfficialSources.markMigrated()
@@ -1721,13 +1735,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         private val hangul = Regex("[\\uAC00-\\uD7A3]")
         private val latin = Regex("[A-Za-z]")
+        // Kana and the CJK block: a Japanese release's title.
+        private val cjk = Regex("[\\u3040-\\u30FF\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF]")
 
         /**
-         * True when a saved title is still the English spelling of a song: it has letters
-         * of the Latin alphabet and not one Hangul syllable, and is not the empty or
-         * punctuation-only title some rows carry.
+         * True when a saved title is not the Korean spelling of a song: it has no Hangul,
+         * and it does have Latin letters or a Japanese title. Both are looked up in the
+         * Korean store, so a row saved as "夜に駆ける" or "Remember Me" reads in Korean
+         * after the pass (v2.4.0 - the Japanese ones used to be skipped).
          */
-        fun needsKorean(title: String): Boolean =
-            title.isNotBlank() && latin.containsMatchIn(title) && !hangul.containsMatchIn(title)
+        fun needsKorean(title: String): Boolean {
+            if (title.isBlank()) return false
+            if (hangul.containsMatchIn(title)) return false
+            return latin.containsMatchIn(title) || cjk.containsMatchIn(title)
+        }
     }
 }

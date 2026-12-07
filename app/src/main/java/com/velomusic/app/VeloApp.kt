@@ -38,6 +38,9 @@ class VeloApp : Application() {
         // request, otherwise the home feed loads as an anonymous visitor once.
         runCatching { YouTubeAuth.init(this) }
         runCatching { UpdateNotifier.ensureChannel(this) }
+        // The release watch: a 15-minute periodic job that posts a notification when a new
+        // build is up, even while the app is closed (v2.4.0).
+        runCatching { com.velomusic.app.util.UpdateWatcher.schedule(this) }
         // The LK account, its background sync and the automatic lyric finder all live in
         // the process, not in a screen: they keep working while the player is closed.
         runCatching { LkAuth.init(this) }
