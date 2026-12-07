@@ -206,6 +206,13 @@ fun MusicHomeScreen(
     )
     val heroNow = heroDeck.getOrNull(heroPager.currentPage.coerceIn(0, (heroDeck.size - 1).coerceAtLeast(0)))
     val heroPalette = rememberArtworkPalette(heroNow?.thumbnail)
+    // Turning cards off in the settings can leave the pager past the new last card: it
+    // comes back to the last one instead of drawing a page that no longer exists.
+    LaunchedEffect(heroDeck.size) {
+        if (heroDeck.isNotEmpty() && heroPager.currentPage > heroDeck.lastIndex) {
+            heroPager.scrollToPage(heroDeck.lastIndex)
+        }
+    }
     val currentId = player.current?.id
     // The account's other devices, read once per home frame: the card at the top only
     // exists while another device is really playing.
