@@ -54,7 +54,7 @@
 
 - `:app:testDebugUnitTest` **374개 / 32개 클래스 전부 통과**(실패 0). 이 빌드 환경의 명령 시간 제한 때문에 네 묶음(`V1*` 18개 클래스 · `V2*` 4개 · 핵심 6개 · `Live*` 4개)으로 나눠 실행했고, 각 묶음이 통과했습니다.
 - 이번에 추가한 `V210Test`(17개)는 배너 파싱·토글·6장 상한, 배너 카드 조립(믹스/플레이리스트/통계/큐레이션), 스티키 제목 이름, 최신 음악 정렬·발매일 파싱, 공식 음원 필터, 비슷한 아티스트 랭킹, 아티스트 믹스 구성, 설정 8개 카테고리, 저장된 곡의 발매일 보존을 확인합니다.
-- `assembleRelease` · `apksigner verify` 통과. 인증서 `CN=VeloMusic`, 인증서 SHA-256 `d1aa01e6…ba73`(기존 키와 동일), `versionCode 29`, `versionName 2.1.0`, APK 13,571,447 bytes, APK SHA-256 `28126b4a8e5e7011796e58d35b55b24c3f139a2b84f30cc173cd212cb8ba15ff`.
+- `assembleRelease` · `apksigner verify` 통과. 인증서 `CN=VeloMusic`, 인증서 SHA-256 `d1aa01e6…ba73`(기존 키와 동일), `versionCode 29`, `versionName 2.1.0`, APK 13,571,447 bytes, APK SHA-256 `0870c0921ba1b5ffa619756df9bcbebcc19e93b376021dbe4a874b28eaa47d3a`.
 
 ## 실기기에서 확인이 필요한 것
 

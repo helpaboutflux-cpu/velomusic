@@ -278,14 +278,18 @@ fun MusicHomeScreen(
                     "hero" -> {
                         if (heroDeck.isNotEmpty()) {
                             item {
-                                Box(Modifier.fillMaxWidth()) {
+                                // The page keeps the cards' own height plus the soft end of
+                                // the colour field: a glow that pushed the section taller
+                                // would read as a gap under the banner.
+                                val heroBox = (if (width >= 600f) 300.dp else 236.dp) + 44.dp
+                                Box(Modifier.fillMaxWidth().height(heroBox)) {
                                     // The banner's own colour, long and soft, behind the
                                     // cards: it takes the current card's picture and moves
                                     // gently while a song plays (v2.1.0).
                                     HeroGlow(
                                         palette = heroPalette,
                                         playing = player.playing,
-                                        height = if (width >= 600f) 430.dp else 360.dp
+                                        height = heroBox
                                     )
                                     HeroCarousel(
                                         slides = heroDeck,
