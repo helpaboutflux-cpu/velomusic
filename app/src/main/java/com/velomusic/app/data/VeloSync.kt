@@ -275,12 +275,16 @@ object TasteCenter {
         job = scope.launch {
             store.state.collect { state ->
                 _profile.value = Taste.compute(state.playEvents)
+                // The hour and the last two hours move with the same history, so the radio
+                // answers the session the listener is actually in (v2.6.0).
+                FlowCenter.refresh(state.playEvents)
             }
         }
     }
 
     fun refresh(events: List<PlayEvent>) {
         _profile.value = Taste.compute(events)
+        FlowCenter.refresh(events)
     }
 
     fun mergeRemote(remote: TasteProfile?) {

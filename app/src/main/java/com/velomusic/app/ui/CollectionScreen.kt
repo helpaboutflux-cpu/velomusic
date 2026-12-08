@@ -1446,3 +1446,39 @@ private fun SuggestedRow(
         }
     }
 }
+
+/**
+ * The stops of the playlist page's own fade, per theme (v2.6.0).
+ *
+ * The blurred cover fades into the page's colour over the top 36% of the screen. Four
+ * stops left a faint band where one met the next; these seven follow an ease so the picture
+ * dissolves instead of stepping, and the dark theme starts a little more veiled so the
+ * title stays legible over a bright cover. Pure, so the tests can hold the shape.
+ */
+internal fun playlistFadeStops(dark: Boolean): List<Pair<Float, Float>> = if (dark) {
+    listOf(
+        0f to 0.10f,
+        0.16f to 0.15f,
+        0.32f to 0.29f,
+        0.50f to 0.52f,
+        0.68f to 0.76f,
+        0.84f to 0.93f,
+        1f to 0.97f
+    )
+} else {
+    listOf(
+        0f to 0.06f,
+        0.16f to 0.10f,
+        0.32f to 0.22f,
+        0.50f to 0.46f,
+        0.68f to 0.72f,
+        0.84f to 0.90f,
+        1f to 0.97f
+    )
+}
+
+/** Every stop's offset lies between 0 and 1 and neither the offset nor the fade goes back. */
+internal fun fadeStopsAreMonotonic(stops: List<Pair<Float, Float>>): Boolean =
+    stops.isNotEmpty() &&
+        stops.all { (at, alpha) -> at in 0f..1f && alpha in 0f..1f } &&
+        stops.zipWithNext().all { (a, b) -> b.first > a.first && b.second >= a.second }

@@ -1,5 +1,7 @@
 package com.velomusic.app.net
 
+import com.velomusic.app.data.FlowCenter
+import com.velomusic.app.data.ListenFlow
 import com.velomusic.app.data.Taste
 import com.velomusic.app.data.TasteCenter
 import com.velomusic.app.data.TasteProfile
@@ -103,16 +105,7 @@ object Radio {
      * take over the queue.
      */
     fun rank(profile: TasteProfile?, list: List<Track>): List<Track> {
-        if (profile == null || profile.isEmpty || list.size < 2) return list
-        val best = list.maxOf { profile.trackScore(it) }
-        if (best <= 0.0) return list
-        return list.withIndex()
-            .sortedWith(
-                compareByDescending<IndexedValue<Track>> {
-                    profile.trackScore(it.value) / best + 1.6 / (it.index + 2.0)
-                }.thenBy { it.index }
-            )
-            .map { it.value }
+        return ListenFlow.rank(profile, list, FlowCenter.current())
     }
 
 

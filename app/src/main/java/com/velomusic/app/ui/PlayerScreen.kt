@@ -391,12 +391,21 @@ fun PlayerOverlay(
         ) {
             // The bar's own surface, under the glass: the card comes back down as the
             // light mini player it started as, not as a grey sheet that turns white on the
-            // last frame (v2.0.2).
+            // last frame (v2.0.2). The colour itself is blended from the player's own base
+            // to the app's surface, so a dark player over a light app dissolves instead of
+            // cutting on the last frames (v2.6.0).
+            val playerBase = if (playerOwnsDark) Color(0xFF0A0A0D) else Velo.Bg
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = WaterFlow.miniSurfaceAlpha(animated.value) }
-                    .background(Velo.Surface)
+                    .background(
+                        androidx.compose.ui.graphics.lerp(
+                            Velo.Surface,
+                            playerBase,
+                            WaterFlow.playerSurfaceBlend(animated.value)
+                        )
+                    )
             )
 
             // The bar's own glass, for the first moments of the move: the card the finger
@@ -449,18 +458,14 @@ fun PlayerOverlay(
                     pauseScale = pauseScale,
                     density = d
                 )
-                FlyingWords(
+                // The words and keys are no longer dragged to the bar (v2.6.0): the page's
+                // own controls fade out by 0.45, and the bar's own row appears inside the
+                // landing card below, already laid out as the bar lays it out.
+                SheetBarRow(
+                    state = state,
                     track = track,
+                    card = cardFrom,
                     flow = animated,
-                    miniParts = miniParts,
-                    fullParts = fullParts,
-                    density = d
-                )
-                FlyingKeys(
-                    playing = playing,
-                    flow = animated,
-                    miniParts = miniParts,
-                    fullParts = fullParts,
                     density = d
                 )
             }
@@ -1037,6 +1042,18 @@ private fun PlayerCoverArt(
                 scaleX = settle
                 scaleY = settle
             }
+            // A soft shadow under the cover, so it sits on the page instead of being
+            // pasted onto it (v2.6.0). Drawn outside the clip, in the theme's own colours,
+            // so light does not get a grey box and dark does not get a hole.
+            .shadow(
+                elevation = 22.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = if (Velo.isDark) Color.Black.copy(alpha = 0.55f)
+                else Color(0xFF2A2438).copy(alpha = 0.16f),
+                spotColor = if (Velo.isDark) Color.Black.copy(alpha = 0.65f)
+                else Color(0xFF2A2438).copy(alpha = 0.22f)
+            )
             .clip(shape)
             .then(dragModifier)
     ) {
@@ -3630,6 +3647,48 @@ private fun FlyingKeys(
                 modifier = Modifier.size(with(androidx.compose.ui.platform.LocalDensity.current) { (rect.width * 0.4f).toDp() })
             )
         }
+    }
+}
+
+/**
+ * The bar's own row, drawn inside the card that is landing (v2.6.0).
+ *
+ * It is laid out exactly where the real mini player's row is - the card at rest is that
+ * bar's rectangle - and only appears over the last stretch of the close, when the full
+ * page's controls have already let go. So a collapse is: the page's controls fade, the
+ * cover keeps travelling, and the bar grows back underneath it. Nothing is stretched from
+ * one layout into the other.
+ */
+@Composable
+private fun SheetBarRow(
+    state: PlayerState,
+    track: Track,
+    card: WfRect,
+    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    density: Float
+) {
+    val context = LocalContext.current
+    val row = WaterFlow.miniRowAlpha(flow.value)
+    if (row <= 0.001f) return
+    Box(
+        Modifier
+            .offset {
+                androidx.compose.ui.unit.IntOffset(
+                    card.left.roundToInt(),
+                    (card.top + (1f - row) * 7f * density).roundToInt()
+                )
+            }
+            .width((card.width / density).dp)
+            .height((card.height / density).dp)
+            .graphicsLayer { alpha = row }
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        MiniPlayerRow(
+            state = state,
+            track = track,
+            onPlayPause = { PlaybackManager.playPause(context) },
+            onNext = { PlaybackManager.next() }
+        )
     }
 }
 

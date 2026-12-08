@@ -393,6 +393,26 @@ object VeloIcons {
         )
     }
 
+    /** A framed picture, for Moment's "이미지로 저장". */
+    val Image by lazy {
+        strokeIcon(
+            "image",
+            "M4 5.5h16v13H4z",
+            "M4 15l4.5 -4.5 5 5",
+            "M14 13.5l2.5 -2.5L20 14.5",
+            "M15.5 9.2a1.3 1.3 0 1 0 0 -2.6 1.3 1.3 0 1 0 0 2.6"
+        )
+    }
+
+    /** A chain link, for Moment's "링크 복사". */
+    val Link by lazy {
+        strokeIcon(
+            "link",
+            "M10.5 13.5a4 4 0 0 0 5.7 0l2.3 -2.3a4 4 0 1 0 -5.7 -5.7l-1.1 1.1",
+            "M13.5 10.5a4 4 0 0 0 -5.7 0l-2.3 2.3a4 4 0 1 0 5.7 5.7l1.1 -1.1"
+        )
+    }
+
     /** The four-point sparkle of the Moment pages, rounded. */
     val Sparkle by lazy {
         strokeIcon(

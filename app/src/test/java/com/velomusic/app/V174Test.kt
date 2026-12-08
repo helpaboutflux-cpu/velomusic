@@ -136,8 +136,10 @@ class V174Test {
         assertEquals(0f, WaterFlow.miniLayerAlpha(1f), 0.001f)
         assertEquals(0f, WaterFlow.fullLayerAlpha(0f), 0.001f)
         assertEquals(1f, WaterFlow.fullLayerAlpha(1f), 0.001f)
-        // They cross rather than both being half-drawn for long.
-        assertEquals(0f, WaterFlow.fullLayerAlpha(0.5f), 0.001f)
+        // The page's own controls have let go by 0.45 and are whole by 0.75 (v2.6.0).
+        assertEquals(0f, WaterFlow.fullLayerAlpha(0.45f), 0.001f)
+        assertEquals(0f, WaterFlow.fullLayerAlpha(0.30f), 0.001f)
+        assertTrue(WaterFlow.fullLayerAlpha(0.80f) > 0.95f)
     }
 
     @Test

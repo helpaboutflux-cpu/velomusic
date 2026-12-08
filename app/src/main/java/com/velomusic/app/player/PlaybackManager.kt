@@ -762,41 +762,75 @@ object PlaybackManager {
     /** A pause is a short fade: the music lets go instead of stopping dead (v2.5.0). */
     private var fadeJob: Job? = null
 
+    /** The volume a fade starts from, restored the moment the music continues. */
+    private var lastVolume: Float = 1f
+
+    /**
+     * A volume the player will accept: NaN and anything outside 0..1 are dropped here
+     * rather than handed to MediaController, which throws on them (v2.6.0).
+     */
+    fun sanitizeVolume(value: Float, fallback: Float = lastVolume): Float {
+        val f = if (fallback.isNaN()) 1f else fallback.coerceIn(0f, 1f)
+        if (value.isNaN()) return f
+        return value.coerceIn(0f, 1f)
+    }
+
+    /**
+     * The play/pause key.
+     *
+     * A pause fades half a second first. Every step is guarded and re-checks that it is
+     * still the same controller: the service can unbind mid-fade (the app went away, the
+     * device moved), and a set on a released controller used to close the app from a key
+     * press. If no controller has connected yet the key waits for it instead of doing
+     * nothing, so the first tap after a cold start is never swallowed (v2.6.0).
+     */
     fun toggle() {
         pressCount++
         gapJob?.cancel()
         val c = controller
-        if (c == null) return
-        if (c.isPlaying) {
-            // Half a second of falling volume, then the pause. A second tap during the
-            // fade starts the music again from full volume, so the key never feels stuck.
+        if (c == null) {
+            withController { player ->
+                guarded("재생 상태를 바꾸지 못했습니다") {
+                    if (player.isPlaying) player.pause() else player.play()
+                }
+            }
+            return
+        }
+        val playing = runCatching { c.isPlaying }.getOrDefault(false)
+        if (playing) {
             if (fadeJob?.isActive == true) return
-            val start = if (c.volume > 0.01f) c.volume else 1f
+            val start = sanitizeVolume(runCatching { c.volume }.getOrDefault(lastVolume))
             lastVolume = start
             fadeJob = scope.launch {
-                val steps = 10
-                for (i in 1..steps) {
-                    c.volume = start * (1f - i / steps.toFloat())
-                    delay(48)
+                runCatching {
+                    val steps = 10
+                    for (i in 1..steps) {
+                        if (controller !== c) return@runCatching
+                        c.volume = sanitizeVolume(start * (1f - i / steps.toFloat()), start)
+                        delay(48)
+                    }
+                    if (controller !== c) return@runCatching
+                    guarded("재생 상태를 바꾸지 못했습니다") { c.pause() }
                 }
-                guarded("재생 상태를 바꾸지 못했습니다") { c.pause() }
-                c.volume = start
+                runCatching { if (controller === c) c.volume = start }
             }
         } else {
             fadeJob?.cancel()
-            c.volume = lastVolume
-            withController { player -> guarded("재생 상태를 바꾸지 못했습니다") { player.play() } }
+            runCatching { c.volume = sanitizeVolume(lastVolume) }
+            withController { player ->
+                guarded("재생 상태를 바꾸지 못했습니다") { player.play() }
+            }
         }
     }
 
-    /** The volume a fade starts from, restored the moment the music continues. */
-    private var lastVolume: Float = 1f
-
     /** The player's own volume, 0..1, from the audio sheet's 음량 설정. */
-    fun volume(): Float = runCatching { controller?.volume ?: lastVolume }.getOrDefault(lastVolume)
+    fun volume(): Float = sanitizeVolume(
+        runCatching { controller?.volume ?: lastVolume }.getOrDefault(lastVolume),
+        1f
+    )
 
     fun setVolume(value: Float) {
-        val v = value.coerceIn(0f, 1f)
+        val v = sanitizeVolume(value, lastVolume)
         lastVolume = v
         runCatching { controller?.volume = v }
         appContext?.let { ctx ->

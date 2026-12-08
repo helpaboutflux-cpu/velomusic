@@ -748,11 +748,13 @@ fun MiniPlayer(
             .glass(
                 shape = VeloShapes.Bar,
                 fill = Velo.Glass,
-                borderAlpha = 0.18f,
-                borderWidth = 0.9.dp,
+                borderAlpha = 0.14f,
+                borderWidth = 0.8.dp,
                 blurRadius = 36.dp
             )
-            .padding(start = 10.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)
+            // The same room on both sides, above and below: the cover used to sit nearer
+            // the right edge than the left, which read as a leaning bar (v2.6.0).
+            .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
         MiniPlayerRow(
             state = state,
@@ -866,7 +868,7 @@ fun MiniPlayerRow(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
         cover()
-        Spacer(Modifier.width(11.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 track.title,

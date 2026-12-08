@@ -66,19 +66,37 @@ class V250Test {
     }
 
     @Test
-    fun theFlyingWordsAreTheComplementOfThePageAndGoneAtTheBar() {
-        // At the page the page's own title is whole and the flying one is not; halfway the
-        // two cross; at the bar the bar's own row has taken over.
-        assertEquals(0f, WaterFlow.partAlpha(1f), 0.0001f)
-        assertEquals(0f, WaterFlow.partAlpha(0.9f), 0.001f)
-        assertTrue(WaterFlow.partAlpha(0.7f) in 0.4f..0.6f)
-        assertTrue(WaterFlow.partAlpha(0.4f) > 0.95f)
-        assertEquals(0f, WaterFlow.partAlpha(0f), 0.0001f)
-        // No jump: the biggest step between two adjacent frames stays small.
-        var previous = WaterFlow.partAlpha(0f)
+    fun theControlsHandOverWithoutBeingDraggedToTheBar() {
+        // v2.6.0: the page's own controls fade out early in a collapse, and the bar's own
+        // row is drawn in over the last stretch. Nothing is stretched from one layout to
+        // the other, which is what made the old hand-over look broken.
+        assertEquals(0f, WaterFlow.fullLayerAlpha(0.45f), 0.001f)
+        assertTrue(WaterFlow.fullLayerAlpha(0.75f) > 0.99f)
+        assertEquals(0f, WaterFlow.miniRowAlpha(0.20f), 0.001f)
+        assertTrue(WaterFlow.miniRowAlpha(0.02f) > 0.9f)
+        // A quiet middle: the page's controls are gone before the bar's appear.
+        assertTrue(WaterFlow.miniRowAlpha(0.45f) == 0f)
+        assertEquals(1f, WaterFlow.miniRowAlpha(0f), 0.02f)
+        // No jump in either curve.
+        var previous = WaterFlow.miniRowAlpha(0f)
         for (i in 1..200) {
-            val value = WaterFlow.partAlpha(i / 200f)
+            val value = WaterFlow.miniRowAlpha(i / 200f)
             assertTrue("a step of ${value - previous} at $i", kotlin.math.abs(value - previous) < 0.08f)
+            previous = value
+        }
+    }
+
+    @Test
+    fun aDarkPlayerOverALightAppTurnsLightAsItLands() {
+        // The card's own fill: the player's base at the top of the move, the app's surface
+        // by the time it is the bar again (v2.6.0).
+        assertEquals(0f, WaterFlow.playerSurfaceBlend(0.36f), 0.001f)
+        assertEquals(1f, WaterFlow.playerSurfaceBlend(0.10f), 0.001f)
+        assertTrue(WaterFlow.playerSurfaceBlend(0.27f) in 0.2f..0.8f)
+        var previous = WaterFlow.playerSurfaceBlend(0f)
+        for (i in 1..200) {
+            val value = WaterFlow.playerSurfaceBlend(i / 200f)
+            assertTrue(value <= previous + 0.001f)
             previous = value
         }
     }

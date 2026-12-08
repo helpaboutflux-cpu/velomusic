@@ -72,9 +72,7 @@ fun MeScreen(
     onOpenRecap: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenYouTubeLogin: () -> Unit,
-    onSignOutYouTube: () -> Unit,
-    /** The time machine: songs from before, and the chart of a finished year (v2.3.0). */
-    onOpenTimeMachine: () -> Unit = {}
+    onSignOutYouTube: () -> Unit
 ) {
     val library by vm.library.state.collectAsStateWithLifecycle()
     val sync by VeloSync.state.collectAsStateWithLifecycle()
@@ -85,10 +83,6 @@ fun MeScreen(
         Monthly.of(library)
     }
     var connectOpen by remember { mutableStateOf(false) }
-
-    // The time machine's count on the card is read from the same history the page uses, so
-    // opening 나 after listening shows the truth without opening the page first (v2.3.0).
-    LaunchedEffect(library.playEvents) { vm.refreshTimeMachine() }
 
     // One scroll, like every other tab: the account, the Moment banner, the numbers, then
     // Velo Connect and settings, all the way to the bottom of the page. The two keys used
@@ -126,71 +120,26 @@ fun MeScreen(
             }
         }
 
-        // ② Moment 배너
+        // ② Moment 배너: the listener's own covers flow through it (v2.6.0).
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                RecapMagazineCard(
+                MomentFlowBanner(
                     plays = stats.plays,
                     artists = stats.topArtists.size,
                     hours = String.format(Locale.KOREA, "%.1f", stats.totalMs / 3_600_000.0),
                     period = month.label + " · 올해의 기록",
-                    artwork = library.favorites.firstOrNull()?.thumbnail
-                        ?: library.recent.firstOrNull()?.thumbnail,
-                    onOpen = onOpenRecap
+                    covers = remember(library) {
+                        (library.recent.mapNotNull { it.thumbnail } + library.favorites.mapNotNull { it.thumbnail })
+                            .distinct()
+                            .take(6)
+                    },
+                    onOpen = onOpenRecap,
+                    onOpenStats = onOpenStats
                 )
             }
         }
 
-        // ③ 타임머신: the songs that were heard a lot once, and a year's chart.
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                val gone = vm.timeMachine.collectAsStateWithLifecycle().value.size
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Velo.Surface)
-                        .border(0.8.dp, Velo.Line, RoundedCornerShape(20.dp))
-                        .clickable(onClick = onOpenTimeMachine)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Velo.Accent.copy(alpha = 0.10f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(VeloIcons.Clock, "타임머신", tint = Velo.Text, modifier = Modifier.size(19.dp))
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "타임머신",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Velo.Text,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                        Text(
-                            if (gone > 0) {
-                                "그때 많이 듣던 노래 ${gone}곡 · 연도별 차트"
-                            } else {
-                                "그때 많이 듣던 노래 · 연도별 차트"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Velo.Muted2,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-
-        // ④ 청취 통계
+        // ③ 청취 통계
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                 SettingGroup(title = "청취 통계", hint = "이 기기에서 실제로 들은 기록") {
@@ -213,7 +162,7 @@ fun MeScreen(
             }
         }
 
-        // ⑤ Velo Connect: another device of the account, and the sheet that explains it.
+        // ④ Velo Connect: another device of the account, and the sheet that explains it.
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                 Row(
@@ -262,7 +211,7 @@ fun MeScreen(
             }
         }
 
-        // ⑥ 설정: the last row of the page, one tap and no gear in any corner of the app.
+        // ⑤ 설정: the last row of the page, one tap and no gear in any corner of the app.
         item {
             Box(Modifier.padding(horizontal = ScreenPad).padding(top = 4.dp, bottom = 10.dp)) {
                 Row(

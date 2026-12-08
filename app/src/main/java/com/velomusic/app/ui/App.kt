@@ -300,6 +300,17 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
+    // `velomusic://moment`: the link the Moment page copies opens Moment's own home, on a
+    // second device of the account or on this one (v2.6.0).
+    val momentRequest by AppIntents.openMoment.collectAsStateWithLifecycle()
+    LaunchedEffect(momentRequest) {
+        if (momentRequest > 0) {
+            playerOpen = false
+            videoOpen = false
+            detail = Route.MomentHome
+        }
+    }
+
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -697,7 +708,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     route is Route.Stats -> StatsScreen(
                         vm = vm,
                         onBack = { detail = null },
-                        onOpenRecap = { detail = Route.Moment }
+                        onOpenRecap = { detail = Route.MomentHome }
                     )
                     // Moment never reaches this screen: it is its own branch at the top of
                     // the shell (see the early return above), so the pager, the mini player
@@ -705,6 +716,27 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     // branch stays as the one thing that would open here if that changed -
                     // an empty page, never a story under the tab bar.
                     route is Route.Moment -> Box(Modifier.fillMaxSize())
+                    route is Route.MomentHome -> com.velomusic.app.moment.MomentHomeScreen(
+                        vm = vm,
+                        onBack = { detail = null },
+                        onOpenStory = { detail = Route.Moment },
+                        onOpenShelf = { range, sort ->
+                            detail = Route.MomentShelfPage(range.name, sort.name)
+                        },
+                        onOpenTimeMachine = { detail = Route.TimeMachine },
+                        onPlay = { list, index, title ->
+                            playTracks(list, index, title, single = false, source = ListenSource.Moment)
+                        }
+                    )
+                    route is Route.MomentShelfPage -> com.velomusic.app.moment.MomentShelfScreen(
+                        vm = vm,
+                        rangeName = route.range,
+                        sortName = route.sort,
+                        onBack = { detail = Route.MomentHome },
+                        onPlay = { list, index, title ->
+                            playTracks(list, index, title, single = false, source = ListenSource.Moment)
+                        }
+                    )
                     route is Route.TimeMachine -> TimeMachineScreen(
                         vm = vm,
                         onBack = { detail = null },
@@ -932,8 +964,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         Tab.Me -> MeScreen(
                             vm = vm,
                             onOpenStats = { detail = Route.Stats },
-                            onOpenRecap = { detail = Route.Moment },
-                            onOpenTimeMachine = { detail = Route.TimeMachine },
+                            onOpenRecap = { detail = Route.MomentHome },
                             onOpenSettings = { detail = Route.Settings },
                             onOpenYouTubeLogin = {
                                 loginFromSettings = false
@@ -956,7 +987,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             onPlayVideo = { list, index -> playVideos(list, index) },
                             onTrackMore = { actionTrack = it },
                             onOpenStats = { detail = Route.Stats },
-                            onOpenRecap = { detail = Route.Moment },
+                            onOpenRecap = { detail = Route.MomentHome },
                             // A history row's menu carries "재생 기록에서 삭제", a saved row's does not.
                             onTrackMoreInHistory = {
                                 actionContext = SheetContext.History
@@ -1952,6 +1983,8 @@ internal object StickyTitle {
             is Route.Settings -> "설정"
             is Route.Stats -> "통계"
             is Route.Moment -> "Moment"
+            is Route.MomentHome -> "Moment"
+            is Route.MomentShelfPage -> "Moment Shelf"
             is Route.TimeMachine -> "타임머신"
             is Route.LocalFiles -> "로컬 파일"
             is Route.Artist -> route.name.ifBlank { "아티스트" }

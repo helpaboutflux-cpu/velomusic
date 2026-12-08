@@ -47,6 +47,9 @@ object AppIntents {
     val start = MutableStateFlow<Start?>(null)
     private var starts = 0
 
+    /** A `velomusic://moment` link: open Moment's home (v2.6.0). */
+    val openMoment = MutableStateFlow(0)
+
     fun requestStart(kind: String) {
         if (kind.isBlank()) return
         starts += 1
@@ -143,6 +146,11 @@ class MainActivity : ComponentActivity() {
         val data = intent.data
         if (data != null && "velomusic".equals(data.scheme, true) && "import".equals(data.host, true)) {
             data.getQueryParameter("d")?.let { AppIntents.requestCreamImport(it) }
+        }
+        // `velomusic://moment`: the link Moment's copy key leaves behind. It opens Moment's
+        // home on whichever device has the app (v2.6.0).
+        if (data != null && "velomusic".equals(data.scheme, true) && "moment".equals(data.host, true)) {
+            AppIntents.openMoment.value = AppIntents.openMoment.value + 1
         }
     }
 

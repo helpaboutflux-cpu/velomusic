@@ -279,6 +279,23 @@ object WaterFlow {
     fun miniLayerAlpha(t: Float): Float = 1f - smoothstep(0.42f, 0.66f, t)
 
     /**
+     * How much of the player's own dark base the card still carries (v2.6.0).
+     *
+     * 1 is the player's surface, 0 the app's. The card's fill blends between them on the
+     * same clock as everything else, so a light app with a dark player dissolves from dark
+     * to light instead of switching on the last frame (the collapse the listener kept
+     * seeing as a cut).
+     */
+    fun playerSurfaceBlend(t: Float): Float = 1f - smoothstep(0.18f, 0.36f, t)
+
+    /**
+     * The bar's own row inside the landing card: gone until the card is nearly the bar,
+     * then drawn in over the last stretch. The full page's keys have already left by 0.45,
+     * so the two rows never share the screen.
+     */
+    fun miniRowAlpha(t: Float): Float = 1f - smoothstep(0.04f, 0.20f, t)
+
+    /**
      * The bar's own solid surface under the glass, as the card comes down.
      *
      * The blurred artwork and the glass are for the flight, but the card has to land as the
@@ -299,8 +316,15 @@ object WaterFlow {
      */
     fun previousKeyAlpha(t: Float): Float = smoothstep(0.10f, 0.34f, t)
 
-    /** The player's own title, seek and transport: they arrive with the full page. */
-    fun fullLayerAlpha(t: Float): Float = smoothstep(0.50f, 0.90f, t)
+    /**
+     * The player's own title, seek, transport and keys (v2.6.0).
+     *
+     * They arrive with the page as it opens and let go early as it comes down: by 0.45 the
+     * card is on its way and the full controls have faded, which leaves the middle of the
+     * move to the cover alone. The bar's own row then appears underneath it - nothing is
+     * ever dragged from one layout to the other.
+     */
+    fun fullLayerAlpha(t: Float): Float = smoothstep(0.45f, 0.75f, t)
 
     /**
      * How far the words and the keys have travelled from the page to the bar.

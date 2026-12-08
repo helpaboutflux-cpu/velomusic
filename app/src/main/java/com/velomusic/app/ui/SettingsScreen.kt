@@ -2,6 +2,7 @@ package com.velomusic.app.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -55,6 +57,16 @@ fun SettingsScreen(
 ) {
     var licensesOpen by remember { mutableStateOf(false) }
     var privacyOpen by remember { mutableStateOf(false) }
+    // The page's own search and category filter (v2.6.0): the long page can be read by
+    // subject instead of by scrolling.
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var onlyCategory by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableIntStateOf(-1)
+    }
+    val show: (Int) -> Boolean = { category ->
+        (onlyCategory < 0 || onlyCategory == category) &&
+            (query.isBlank() || SettingsSearch.matches(category, query) > 0)
+    }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     TrackTopBlur(listState)
@@ -66,7 +78,99 @@ fun SettingsScreen(
     ) {
         item { SettingsHeader(onBack) }
 
+        // ---- the page's search and its eight subjects ----------------------
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 4.dp)) {
+                SearchPill(
+                    value = query,
+                    placeholder = "설정 찾기 · 예: 가사 번역, 보관함 탭",
+                    onValueChange = { query = it },
+                    onSubmit = {},
+                    trailing = {
+                        if (query.isNotEmpty()) {
+                            Box(
+                                Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .clickable { query = "" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                androidx.compose.material3.Icon(
+                                    VeloIcons.Close,
+                                    contentDescription = "지우기",
+                                    tint = Velo.Muted,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+                )
+            }
+        }
+        item {
+            androidx.compose.foundation.lazy.LazyRow(
+                contentPadding = PaddingValues(horizontal = ScreenPad),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+            ) {
+                item(key = "cat-all") {
+                    SettingsCategoryChip(
+                        label = "전체",
+                        count = SettingsSearch.search(query).size,
+                        active = onlyCategory < 0,
+                        onClick = { onlyCategory = -1 }
+                    )
+                }
+                itemsIndexed(
+                    SettingsSpec.categories,
+                    key = { index, _ -> "cat-$index" }
+                ) { index, name ->
+                    val count = SettingsSearch.matches(index, query)
+                    SettingsCategoryChip(
+                        label = name,
+                        count = count,
+                        active = onlyCategory == index,
+                        onClick = { onlyCategory = if (onlyCategory == index) -1 else index }
+                    )
+                }
+            }
+        }
+        if (query.isNotBlank()) {
+            item {
+                val found = SettingsSearch.search(query)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ScreenPad, vertical = 8.dp)
+                ) {
+                    Text(
+                        if (found.isEmpty()) {
+                            "‘$query’와 맞는 설정이 없습니다. 다른 말로 찾아보세요."
+                        } else {
+                            "‘$query’ 관련 설정 ${found.size}개 · " +
+                                SettingsSearch.categoryCount(query) + "개 카테고리"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Velo.Muted2
+                    )
+                    if (found.isNotEmpty()) {
+                        Text(
+                            found.take(4).joinToString(" · ") { entry ->
+                                SettingsSpec.categories.getOrElse(entry.category) { "" } +
+                                    " › " + entry.group
+                            } + if (found.size > 4) " 외 ${found.size - 4}곳" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Velo.Muted2.copy(alpha = 0.8f),
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
         // ---- 계정 ----------------------------------------------------------
+        if (show(0)) {
         item { SettingsCategoryHeader(SettingsSpec.categories[0], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
@@ -79,7 +183,10 @@ fun SettingsScreen(
             }
         }
 
+        }
+
         // ---- 재생 ----------------------------------------------------------
+        if (show(1)) {
         item { SettingsCategoryHeader(SettingsSpec.categories[1], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
@@ -105,7 +212,10 @@ fun SettingsScreen(
             }
         }
 
+        }
+
         // ---- 음질·오디오 ---------------------------------------------------
+        if (show(2)) {
         item { SettingsCategoryHeader(SettingsSpec.categories[2], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
@@ -123,7 +233,10 @@ fun SettingsScreen(
             }
         }
 
+        }
+
         // ---- 가사 ----------------------------------------------------------
+        if (show(3)) {
         item { SettingsCategoryHeader(SettingsSpec.categories[3], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
@@ -137,7 +250,10 @@ fun SettingsScreen(
             }
         }
 
+        }
+
         // ---- 화면·모션 -----------------------------------------------------
+        if (show(4)) {
         item { SettingsCategoryHeader(SettingsSpec.categories[4], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
@@ -186,7 +302,10 @@ fun SettingsScreen(
             }
         }
 
+        }
+
         // ---- 검색·차트 -----------------------------------------------------
+        if (show(5)) {
         item { SettingsCategoryHeader(SettingsSpec.categories[5], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
@@ -209,7 +328,10 @@ fun SettingsScreen(
             }
         }
 
+        }
+
         // ---- 홈·추천 -------------------------------------------------------
+        if (show(6)) {
         item { SettingsCategoryHeader(SettingsSpec.categories[6], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
@@ -229,7 +351,10 @@ fun SettingsScreen(
             }
         }
 
+        }
+
         // ---- 데이터·정보 ---------------------------------------------------
+        if (show(7)) {
         item { SettingsCategoryHeader(SettingsSpec.categories[7], Modifier.padding(horizontal = ScreenPad)) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
@@ -291,6 +416,8 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
         }
 
         item {
@@ -374,6 +501,36 @@ private fun SettingsHeader(onBack: () -> Unit) {
                 "설정",
                 style = MaterialTheme.typography.headlineLarge.copy(fontSize = 38.sp, letterSpacing = (-1.3).sp),
                 color = Velo.Text
+            )
+        }
+    }
+}
+
+/** One of the eight subjects, as a chip: its name and how many settings it holds. */
+@Composable
+private fun SettingsCategoryChip(label: String, count: Int, active: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(if (active) Velo.Text else Velo.Surface)
+            .border(0.8.dp, if (active) Velo.Text else Velo.Line, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (active) Velo.Bg else Velo.Muted,
+            maxLines = 1
+        )
+        if (count > 0) {
+            Spacer(Modifier.width(5.dp))
+            Text(
+                count.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (active) Velo.Bg.copy(alpha = 0.7f) else Velo.Muted2,
+                maxLines = 1
             )
         }
     }

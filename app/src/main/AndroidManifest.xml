@@ -53,6 +53,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="velomusic" android:host="import" />
             </intent-filter>
+            <!-- `velomusic://moment` - the link Moment's copy key hands out; it opens
+                 Moment's home on any device of the account (v2.6.0). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="velomusic" android:host="moment" />
+            </intent-filter>
         </activity>
 
         <service

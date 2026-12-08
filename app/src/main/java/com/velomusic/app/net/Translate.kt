@@ -29,6 +29,10 @@ object Translate {
     private const val BATCH_CHARS = 1300
     private const val BATCH_LINES = 12
 
+    /** A context page: whole verses at once, with the lines around each other in view. */
+    private const val BATCH_PAGE_LINES = 18
+    private const val BATCH_PAGE_CHARS = 1200
+
     private val memory = ConcurrentHashMap<String, String>()
     private var file: File? = null
     private var loaded = false
@@ -102,6 +106,84 @@ object Translate {
             if (text.isNotEmpty()) sb.append(text)
         }
         return sb.toString().trim().ifEmpty { null }
+    }
+
+    /**
+     * The same answer split back into the lines that were sent (v2.6.0).
+     *
+     * When `q` holds newlines the bridge answers with one chunk per line, each keeping its
+     * own `\n`; that is what lets a whole verse be translated in one request with the
+     * sentence before it as context instead of a line at a time. The list is only usable
+     * when its size matches what was sent - a merged or split line is detected by the
+     * caller and the line-by-line path takes over.
+     */
+    fun parseLines(json: String): List<String>? {
+        val root = runCatching { JSONArray(json) }.getOrNull() ?: return null
+        val chunks = root.optJSONArray(0) ?: return null
+        val out = ArrayList<String>()
+        for (i in 0 until chunks.length()) {
+            val part = chunks.optJSONArray(i) ?: continue
+            val text = part.optString(0)
+            if (text.isEmpty()) continue
+            val pieces = text.split('\n')
+            if (pieces.size == 1) {
+                val only = clean(text)
+                if (only.isNotEmpty()) out.add(only)
+            } else {
+                for (piece in pieces) {
+                    val value = clean(piece)
+                    if (value.isEmpty()) {
+                        // A blank piece is a blank line that was sent: keep the slot so the
+                        // result still lines up with the input.
+                        out.add("")
+                    } else {
+                        out.add(value)
+                    }
+                }
+                // The bridge ends every line with the newline it was given; its split leaves
+                // one empty tail that was not a line of the song.
+                if (out.isNotEmpty() && out.last().isEmpty()) out.removeAt(out.lastIndex)
+            }
+        }
+        return out.ifEmpty { null }
+    }
+
+    /**
+     * A translated line as it is shown: no surrounding space, no doubled spaces, no stray
+     * leading dash or bullet the translator echoed from the source's layout (v2.6.0).
+     */
+    fun clean(text: String): String {
+        var value = text.replace("\u00A0", " ").trim()
+        value = value.replace(Regex("[ \\t]{2,}"), " ")
+        value = value.removePrefix("- ").removePrefix("• ")
+        return value.trim()
+    }
+
+    /**
+     * The batches a page is sent in: at most [maxLines] lines or [maxChars] characters, in
+     * order, so no request is too long for the bridge and no line is lost.
+     */
+    fun batchesOf(
+        indices: List<Int>,
+        textOf: (Int) -> String,
+        maxLines: Int = BATCH_PAGE_LINES,
+        maxChars: Int = BATCH_PAGE_CHARS
+    ): List<List<Int>> {
+        val out = ArrayList<MutableList<Int>>()
+        var current = ArrayList<Int>()
+        var chars = 0
+        for (i in indices) {
+            val length = key(textOf(i)).length + 3
+            if (current.isNotEmpty() && (chars + length > maxChars || current.size >= maxLines)) {
+                out.add(current)
+                current = ArrayList()
+                chars = 0
+            }
+            current.add(i)
+            chars += length
+        }
+        if (current.isNotEmpty()) out.add(current)
+        return out
     }
 
     fun parseMyMemory(json: String): String? {
@@ -211,11 +293,39 @@ object Translate {
         }
         if (todo.isEmpty()) return@withContext out
 
+        val pendingStore = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        // First the page: whole verses in one request, each line with the lines around it
+        // for context (v2.6.0). A verse that comes back with the wrong number of lines is
+        // left for the line-by-line path below rather than shifted onto another line.
+        val pages = batchesOf(todo, textOf = { input[it] })
+        for (page in pages) {
+            val texts = page.map { key(input[it]) }
+            val translated = runCatching {
+                Http.get(endpoint(texts.joinToString("\n"))).use { resp ->
+                    if (!resp.isSuccessful) null else parseLines(resp.body?.string().orEmpty())
+                }
+            }.getOrNull()
+            if (translated == null || translated.size != page.size) continue
+            page.forEachIndexed { position, index ->
+                val value = translated[position]
+                if (value.isNotBlank() && !value.equals(texts[position], true)) {
+                    out[index] = value
+                    pendingStore[texts[position]] = value
+                }
+            }
+        }
+        val left = todo.filter { it !in out }
+        if (left.isEmpty()) {
+            storeMany(pendingStore)
+            return@withContext out
+        }
+
         // Batch by request size so no url grows past what the bridge accepts.
         val batches = ArrayList<MutableList<Int>>()
         var current = ArrayList<Int>()
         var chars = 0
-        for (i in todo) {
+        for (i in left) {
             val length = key(input[i]).length + 3
             if (current.isNotEmpty() && (chars + length > BATCH_CHARS || current.size >= BATCH_LINES)) {
                 batches.add(current)
@@ -227,7 +337,6 @@ object Translate {
         }
         if (current.isNotEmpty()) batches.add(current)
 
-        val pendingStore = java.util.concurrent.ConcurrentHashMap<String, String>()
         coroutineScope {
             batches.map { batch ->
                 async {
@@ -240,7 +349,7 @@ object Translate {
                     if (translated != null && translated.size == batch.size) {
                         synchronized(out) {
                             batch.forEachIndexed { position, index ->
-                                val value = translated[position]
+                                val value = clean(translated[position])
                                 if (value.isNotBlank() && !value.equals(texts[position], true)) {
                                     out[index] = value
                                     pendingStore[texts[position]] = value

@@ -36,6 +36,15 @@ sealed interface Route {
     data object Moment : Route
 
     /**
+     * Moment's own home: the year's card, the period's shelf and the time machine on one
+     * page (v2.6.0). The story itself stays on [Moment].
+     */
+    data object MomentHome : Route
+
+    /** Every cover of the Moment shelf, behind its 더 보기 (v2.6.0). */
+    data class MomentShelfPage(val range: String, val sort: String) : Route
+
+    /**
      * The 나 탭's time machine: the songs that were heard a lot once and the chart of a
      * finished year, both kept as playlists of this library (v2.3.0).
      */

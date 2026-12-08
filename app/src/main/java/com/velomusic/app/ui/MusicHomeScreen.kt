@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -55,7 +56,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -141,8 +145,11 @@ fun MusicHomeScreen(
 
     var sectionsRaw by remember { mutableStateOf(settings.homeSections) }
     var editing by remember { mutableStateOf(false) }
-    // The Velo Connect card can be pushed away: the settings switch is turned off with it,
-    // so the card is gone from the next visit too rather than only from this frame.
+    // The Velo Connect card is behind a pull now (v2.6.0): it is never on the home at the
+    // moment it opens, and a downward pull at the top of the page lets it out.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val pullThreshold = remember(density) { with(density) { 64.dp.toPx() } }
+    val pull = remember(pullThreshold) { PullReveal(pullThreshold) }
     var connectVisible by remember { mutableStateOf(true) }
     // Long-press selection on the home: the songs of 빠르게 선택 can be handled together
     // (v2.5.0).
@@ -224,10 +231,35 @@ fun MusicHomeScreen(
         }
     }
     val currentId = player.current?.id
-    // The account's other devices, read once per home frame: the card at the top only
-    // exists while another device is really playing.
+    // The account's other devices, read once per home frame: the card behind the pull
+    // only exists while another device is really playing.
     val connect by com.velomusic.app.data.RemoteControl.state.collectAsStateWithLifecycle()
+    val connectAllowed = connectVisible && settings.connectHomeCard && connect.enabled && connect.active
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // A downward pull at the very top of the page is read here, in the Initial pass and
+    // without consuming anything, so the list still scrolls exactly as it did. Only when
+    // the finger leaves past the threshold is the card let out.
+    val pullGesture = Modifier.pointerInput(connectAllowed, listState) {
+        if (!connectAllowed) return@pointerInput
+        awaitPointerEventScope {
+            while (true) {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                pull.start()
+                var lastY = down.position.y
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    val dy = change.position.y - lastY
+                    lastY = change.position.y
+                    val atTop = listState.firstVisibleItemIndex == 0 &&
+                        listState.firstVisibleItemScrollOffset == 0
+                    pull.drag(dy, atTop)
+                    if (change.changedToUp()) break
+                }
+                pull.release()
+            }
+        }
+    }
     TrackTopBlur(listState)
 
     LaunchedEffect(Unit) {
@@ -242,6 +274,31 @@ fun MusicHomeScreen(
     val order = orderedSections(sectionsRaw)
     val heroFirst = order.firstOrNull()?.id == "hero"
 
+    // The opening's flight owns the first frames (v2.6.0). The home is a heavy tree - a
+    // blurred colour field, a pager of covers, a shelf of artwork - and measuring it while
+    // the mark was still in the air is what made a cold start stutter. It is mounted only
+    // once the mark has landed (or after a short grace when the opening will not play at
+    // all) and fades in instead of appearing.
+    val intro = LocalIntro.current
+    var mounted by remember { mutableStateOf(intro == null) }
+    val appear = remember { androidx.compose.animation.core.Animatable(if (mounted) 1f else 0f) }
+    LaunchedEffect(intro) {
+        if (intro != null && !mounted) {
+            kotlinx.coroutines.withTimeoutOrNull(2_000) {
+                androidx.compose.runtime.snapshotFlow { intro.value }
+                    .first { it >= 0.985f }
+            }
+            mounted = true
+        }
+        appear.animateTo(1f, androidx.compose.animation.core.tween(200))
+    }
+    if (!mounted) {
+        // The page's own colour while the mark travels: no list, no blur, no artwork.
+        Box(Modifier.fillMaxSize().background(Velo.Bg))
+        return
+    }
+
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = appear.value }) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth.value
         val pad = MagazineSpec.pad(width)
@@ -291,23 +348,43 @@ fun MusicHomeScreen(
         Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(pullGesture),
             contentPadding = PaddingValues(bottom = MagazineListInset)
         ) {
-            // Velo Connect sits above everything: the account's other device, its song and
-            // its keys, only while it is actually playing something. The switch that hides
-            // it lives in the settings beside the one that turns the feature off.
-            if (connectVisible && settings.connectHomeCard && connect.enabled && connect.active) {
+            // Velo Connect sits behind the page's own pull (v2.6.0): the account's other
+            // device, its song and its keys, only while it is actually playing something,
+            // and only after the listener has pulled the home down for it. The switch that
+            // allows it lives in the settings beside the one that turns the feature off.
+            val connectAllowed = connectVisible && settings.connectHomeCard && connect.enabled && connect.active
+            if (connectAllowed) {
                 item(key = "velo-connect") {
-                    SwipeAway(onDismiss = {
-                        connectVisible = false
-                        settings.connectHomeCard = false
-                    }) {
-                        Box(Modifier.padding(start = pad.dp, end = pad.dp, top = 10.dp, bottom = 2.dp)) {
-                            VeloConnectCard(
-                                remote = connect,
-                                onOpenSettings = onOpenSettings
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = pull.revealed,
+                        enter = androidx.compose.animation.expandVertically(
+                            animationSpec = androidx.compose.animation.core.spring(
+                                dampingRatio = 0.86f,
+                                stiffness = 320f
                             )
+                        ) + androidx.compose.animation.fadeIn(
+                            androidx.compose.animation.core.tween(220)
+                        ),
+                        exit = androidx.compose.animation.shrinkVertically(
+                            animationSpec = androidx.compose.animation.core.tween(200)
+                        ) + androidx.compose.animation.fadeOut(
+                            androidx.compose.animation.core.tween(160)
+                        )
+                    ) {
+                        SwipeAway(onDismiss = {
+                            pull.hide()
+                            connectVisible = false
+                            settings.connectHomeCard = false
+                        }) {
+                            Box(Modifier.padding(start = pad.dp, end = pad.dp, top = 10.dp, bottom = 2.dp)) {
+                                VeloConnectCard(
+                                    remote = connect,
+                                    onOpenSettings = onOpenSettings
+                                )
+                            }
                         }
                     }
                 }
@@ -651,6 +728,33 @@ fun MusicHomeScreen(
             }
         }
 
+        // While the home is being pulled down, a small capsule says what is behind it, so
+        // the gesture is discovered instead of guessed (v2.6.0).
+        if (connectAllowed && !pull.revealed && pull.progress > 0.02f) {
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 6.dp)
+                    .graphicsLayer {
+                        alpha = pull.progress
+                        translationY = (1f - pull.progress) * -10.dp.toPx()
+                    }
+                    .clip(CircleShape)
+                    .background(Velo.Glass)
+                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(VeloIcons.Wave, null, tint = Velo.Text, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Velo Connect · 더 당기기",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Velo.Text,
+                    maxLines = 1
+                )
+            }
+        }
+
         // The selection the quick tiles started, and the message a bulk add leaves.
         val picked = quickTracks.filter { it.id in selection.ids }
         SelectionBar(
@@ -699,6 +803,8 @@ fun MusicHomeScreen(
             onCreate = { pickerOpen = false },
             onDismiss = { pickerOpen = false }
         )
+    }
+
     }
 
     if (editing) {
