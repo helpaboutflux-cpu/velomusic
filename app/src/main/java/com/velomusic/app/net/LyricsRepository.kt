@@ -59,9 +59,13 @@ object LyricsRepository {
         if (captions.isNotEmpty()) {
             val base = lastGood[track.id] ?: cached(track.id)
             if (base != null) {
-                val merged = resolve(want, base, captionLyrics(track, captions)) ?: base
+                val captionAnswer = captionLyrics(track, captions)
+                val merged = resolve(want, base, captionAnswer) ?: base
                 cache[key] = merged
                 lastGood[track.id] = merged
+                // The caption track stays a provider of its own, even when the file's own
+                // words were the ones kept: the listener can still pick it (v2.5.0).
+                captionAnswer?.let { offer(track.id, it) }
                 return@withContext merged
             }
         }
@@ -294,6 +298,15 @@ object LyricsRepository {
                 }
             }
         }
+        // The video's own captions are a real answer, not only a timing aid. A written
+        // Korean caption track goes into the race at once, so a song the databases do not
+        // know under any of its names still shows its words instead of an empty page
+        // (v2.5.0). A machine-recognised track waits for the databases first.
+        val captionAnswer = captionLyrics(track, captions)
+        if (captionAnswer != null && !captionAnswer.asr) {
+            remember(key, track.id, captionAnswer)
+            answers.trySend(captionAnswer)
+        }
         ask("LRCLIB") { lrclib(track, want) }
         ask("Netease") { Netease.lyrics(track) }
         ask("Kugou") { LyricsSources.kugou(track) }
@@ -336,7 +349,9 @@ object LyricsRepository {
                         listOf(
                             { lrclib(alternate, want) },
                             { Netease.lyrics(alternate) },
-                            { LyricsSources.kugou(alternate) }
+                            { LyricsSources.kugou(alternate) },
+                            { QqMusic.lyrics(alternate) },
+                            { LyricsSources.ovh(alternate) }
                         )
                     )
                     if (found != null) {
@@ -350,8 +365,11 @@ object LyricsRepository {
 
         val first = withTimeoutOrNull(FIRST_ANSWER_WAIT_MS) { answers.receive() }
         if (first != null) {
-            val shown = resolve(want, first, captionLyrics(track, captions)) ?: first
+            val shown = resolve(want, first, captionAnswer) ?: first
             offer(track.id, shown)
+            // A caption track that is not the one shown is still a provider the listener
+            // can pick from the info panel.
+            captionAnswer?.let { offer(track.id, it) }
             return shown
         }
 
@@ -391,9 +409,15 @@ object LyricsRepository {
         return withTimeoutOrNull(timeoutMs) { answer.await() }
     }
 
-    /** A Korean title or artist: the databases may know the song only under its English name. */
+    /**
+     * A Korean title or artist, or a row the app renamed: the databases may know the song
+     * only under its original (English, Japanese) name, which the row now carries in
+     * [Track.alias] (v2.5.0).
+     */
     fun asksAlternates(track: Track): Boolean =
-        hangul.containsMatchIn(track.title) || hangul.containsMatchIn(track.artist)
+        hangul.containsMatchIn(track.title) ||
+            hangul.containsMatchIn(track.artist) ||
+            !track.originalTitle.isNullOrBlank()
 
     /** A source that answered after the screen gave up still fills the cache for the retry. */
     private fun remember(key: String, trackId: String, lyrics: Lyrics) {
@@ -689,6 +713,25 @@ object LyricsRepository {
 
     private suspend fun musicPlain(track: Track): Lyrics? {
         val text = InnerTube.musicLyrics(track.id)
+            // The upload the app plays may carry no lyrics of its own (an official audio
+            // upload with the words turned off). The same song's other upload does, and
+            // YouTube Music answers with it under either of the row's names (v2.5.0).
+            ?: runCatching {
+                val names = buildList {
+                    add(track.title)
+                    track.originalTitle?.let { add(it) }
+                }.filter { it.isNotBlank() }.distinct()
+                var found: String? = null
+                for (name in names.take(2)) {
+                    val query = listOf(name, track.artist).filter { it.isNotBlank() }.joinToString(" ")
+                    val hit = InnerTube.musicSearch(query, InnerTube.SONGS)
+                        .firstOrNull { it.id != track.id && it.id.length == 11 }
+                        ?: continue
+                    found = InnerTube.musicLyrics(hit.id)
+                    if (found != null) break
+                }
+                found
+            }.getOrNull()
         val lines = if (text == null) emptyList() else Lrc.plain(text)
         if (lines.isEmpty()) {
             note(track.id, "YouTube 뮤직", null)
@@ -764,6 +807,15 @@ object LyricsRepository {
                     add(cleanTitle(inner), artistClean)
                 }
             }
+        }
+        // The name this row had before the app localised it: the databases often hold the
+        // song under that spelling only, so it is offered as its own title and with the
+        // artist's original name (v2.5.0).
+        track.originalTitle?.takeIf { it.length >= 2 }?.let { old ->
+            val by = track.originalArtist ?: artistClean
+            add(old, by)
+            add(old, "")
+            add(bareTitle(old), by)
         }
         if (out.isEmpty()) add(raw, artistClean)
         return out.toList()

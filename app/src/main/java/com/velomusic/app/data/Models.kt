@@ -57,6 +57,35 @@ data class Track(
 ) {
     val isLocal: Boolean get() = !localPath.isNullOrEmpty()
 
+    /**
+     * The title this row was known by before it was localised, read off [alias].
+     *
+     * The alias is written "original title original artist", so the artist's own spelling
+     * is cut off the end when it is still there; when the artist was localised too, the
+     * whole phrase stands in. It is the second key every lookup uses when the Korean name
+     * finds nothing - the stream, the artist, and now the lyrics (v2.5.0).
+     */
+    val originalTitle: String?
+        get() {
+            val phrase = alias?.trim().orEmpty()
+            if (phrase.isEmpty()) return null
+            val by = artist.trim()
+            if (by.isNotEmpty() && phrase.endsWith(by, ignoreCase = true)) {
+                val cut = phrase.dropLast(by.length).trim().trimEnd('-', '–', '—', '·').trim()
+                if (cut.isNotEmpty()) return cut
+            }
+            return phrase.takeIf { !it.equals(title, ignoreCase = true) }
+        }
+
+    /** The artist's original spelling, when [alias] still ends with it. */
+    val originalArtist: String?
+        get() {
+            val phrase = alias?.trim().orEmpty()
+            val by = artist.trim()
+            if (phrase.isEmpty() || by.isEmpty()) return null
+            return by.takeIf { phrase.endsWith(it, ignoreCase = true) }
+        }
+
     /** A catalogue song whose stream has not been located on YouTube yet. */
     val needsMatch: Boolean get() = !match.isNullOrBlank()
 

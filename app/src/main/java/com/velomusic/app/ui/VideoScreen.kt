@@ -428,7 +428,7 @@ fun VideoScreen(
 }
 
 @Composable
-private fun VideoSurface(player: androidx.media3.common.Player?, modifier: Modifier = Modifier) {
+internal fun VideoSurface(player: androidx.media3.common.Player?, modifier: Modifier = Modifier) {
     if (player != null) {
         AndroidView(
             factory = { ctx ->

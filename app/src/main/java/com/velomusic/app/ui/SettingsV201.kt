@@ -113,26 +113,60 @@ fun PlaybackGapSection(modifier: Modifier = Modifier) {
     }
 }
 
-/** 차트 소스: Melon's real-time chart or Apple's Korean most-played feed. */
+/** 차트 소스: the ranked TOP 100 and 지금 인기 read their own service (v2.5.0). */
 @Composable
 fun ChartSourceSection(
     modifier: Modifier = Modifier,
-    onChanged: (SettingsStore.ChartSource) -> Unit = {}
+    onChanged: (SettingsStore.ChartSource) -> Unit = {},
+    onHotChanged: (SettingsStore.ChartSource) -> Unit = {}
 ) {
     val context = LocalContext.current
     val settings = remember { SettingsStore.get(context) }
     val source by settings.chartSource.collectAsStateWithLifecycle()
-    var chosen by remember(source) { androidx.compose.runtime.mutableStateOf(source) }
+    val hot by settings.hotSource.collectAsStateWithLifecycle()
 
     Column(modifier.fillMaxWidth()) {
-        Text("차트 소스", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+        // The two rows answer different questions, so each one picks its own service.
+        ChartSourceRow(
+            title = "TOP 100 차트",
+            hint = "순위가 매겨진 차트",
+            chosen = source
+        ) { option ->
+            settings.setChartSource(option)
+            onChanged(option)
+        }
+        Spacer(Modifier.height(14.dp))
+        ChartSourceRow(
+            title = "지금 인기",
+            hint = "요즘 가장 많이 틀어 놓는 곡",
+            chosen = hot
+        ) { option ->
+            settings.setHotSource(option)
+            onHotChanged(option)
+        }
+        Spacer(Modifier.height(8.dp))
         Text(
-            "홈의 TOP 100과 지금 인기, 인기 검색어가 이 차트를 따릅니다.",
-            style = MaterialTheme.typography.labelMedium,
-            color = Velo.Muted2,
-            maxLines = 2
+            "한 서비스가 응답하지 않으면 다른 차트로 자동 대체합니다.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.Muted2
         )
-        Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun ChartSourceRow(
+    title: String,
+    hint: String,
+    chosen: SettingsStore.ChartSource,
+    onChoose: (SettingsStore.ChartSource) -> Unit
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+            Spacer(Modifier.width(8.dp))
+            Text(hint, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
+        }
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {
             SettingsStore.ChartSource.entries.forEach { option ->
                 val selected = option == chosen
@@ -146,10 +180,7 @@ fun ChartSourceSection(
                             color = if (selected) Velo.Text else Velo.Line,
                             shape = RoundedCornerShape(14.dp)
                         )
-                        .clickable(enabled = !selected) {
-                            chosen = option
-                            onChanged(option)
-                        }
+                        .clickable(enabled = !selected) { onChoose(option) }
                         .padding(horizontal = 10.dp, vertical = 11.dp)
                 ) {
                     Text(
@@ -170,12 +201,6 @@ fun ChartSourceSection(
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "Melon이 응답하지 않으면 Apple Music 차트로 자동 대체합니다.",
-            style = MaterialTheme.typography.labelSmall,
-            color = Velo.Muted2
-        )
     }
 }
 

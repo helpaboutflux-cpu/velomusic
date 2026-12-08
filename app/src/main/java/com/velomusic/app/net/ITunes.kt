@@ -813,6 +813,12 @@ object ITunes {
      */
     fun alternateNames(original: Track, storeRows: List<Track>): List<Pair<String, String>> {
         val out = LinkedHashSet<Pair<String, String>>()
+        // The row's own earlier spelling comes first: it was this song's name before the
+        // app localised it, so a lyric database is likelier to hold it than the store's
+        // other-language title (v2.5.0).
+        original.originalTitle?.takeIf { it.length >= 2 }?.let { old ->
+            out.add(old to (original.originalArtist ?: original.artist))
+        }
         storeRows.forEach { song -> addAlternate(out, original, song) }
         return out.toList().take(4)
     }

@@ -3,6 +3,9 @@ package com.velomusic.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -548,19 +551,61 @@ fun CardSongRow(
     subtitle: String? = null,
     current: Boolean = false,
     playing: Boolean = false,
-    showDivider: Boolean = true
+    showDivider: Boolean = true,
+    /** Long-press selection mode: a tick on the cover, and the tap toggles the row. */
+    selected: Boolean = false,
+    selecting: Boolean = false,
+    onLongClick: (() -> Unit)? = null
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .pressScale(onClick = onClick, scale = 0.99f)
+                .then(
+                    if (onLongClick != null) {
+                        Modifier.pointerInput(track.id, selecting) {
+                            detectTapGestures(
+                                onTap = { onClick() },
+                                onLongPress = { onLongClick() }
+                            )
+                        }
+                    } else {
+                        Modifier.pressScale(onClick = onClick, scale = 0.99f)
+                    }
+                )
+                .graphicsLayer { alpha = if (selecting && !selected) 0.55f else 1f }
                 .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box {
                 ArtImage(track.thumbnail, Modifier.size(48.dp), corner = 11.dp, iconSize = 18.dp)
                 if (current) NowPlayingOverlay(playing, corner = 11.dp, modifier = Modifier.size(48.dp))
+                if (selecting) {
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(11.dp))
+                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (selected) 0.35f else 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(20.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(if (selected) Velo.Text else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.30f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                androidx.compose.material3.Icon(
+                                    VeloIcons.Check,
+                                    "선택됨",
+                                    tint = Velo.Bg,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

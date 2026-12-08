@@ -168,10 +168,20 @@ object LyricsSync {
             delay(120)
             val want = PlaybackManager.state.value.durationMs.takeIf { it > 0 }
                 ?: (track.durationSec * 1000)
-            // The databases first, on their own: the caption lookup is a full player
-            // request and the words must not wait behind it.
+            // The video's own captions are asked for beside the databases, not after them.
+            // A song whose Korean title no database knows still has its words in a caption
+            // track, and it used to be tried only once every database had given up - which
+            // is what left a page empty for good when the official upload carried one
+            // (v2.5.0).
+            val captions = withContext(Dispatchers.IO) {
+                if (track.isLocal) emptyList()
+                else runCatching { StreamResolver.captions(track.id) }.getOrDefault(emptyList())
+            }
+            if (currentId != track.id) return@launch
+            // The databases and the caption track race: the first real words are shown at
+            // once and the slower answer replaces them a moment later if it is better.
             val result = withContext(Dispatchers.IO) {
-                runCatching { LyricsRepository.load(track, emptyList(), want) }.getOrNull()
+                runCatching { LyricsRepository.load(track, captions, want) }.getOrNull()
             }
             if (currentId != track.id) return@launch
             // A pinned song opens on its pinned provider, even when another answer
@@ -210,14 +220,11 @@ object LyricsSync {
                 _state.value = _state.value.copy(loading = false)
             }
 
-            // Then the video's own captions, only to add word timing to what is shown.
-            // A song from this device has no video behind it: its words come from the
-            // databases, matched by title and artist (v2.3.0).
-            val refined = if (track.isLocal) null else withContext(Dispatchers.IO) {
-                runCatching {
-                    val captions = StreamResolver.captions(track.id)
-                    if (captions.isEmpty()) null else LyricsRepository.load(track, captions, want)
-                }.getOrNull()
+            // The captions came with this lookup. When they were not the answer, they are
+            // still lent to the file in hand as word timing.
+            if (currentId != track.id) return@launch
+            val refined = if (track.isLocal || captions.isEmpty()) null else withContext(Dispatchers.IO) {
+                runCatching { LyricsRepository.load(track, captions, want) }.getOrNull()
             }
             if (currentId != track.id) return@launch
             val shown = _state.value.lyrics

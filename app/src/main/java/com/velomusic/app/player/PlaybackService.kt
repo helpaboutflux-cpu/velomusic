@@ -108,6 +108,10 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         player = exo
+        // The listener's own volume, kept from the last session (v2.5.0).
+        runCatching {
+            exo.volume = com.velomusic.app.data.SettingsStore.get(this).playerVolume
+        }
 
         val notification = DefaultMediaNotificationProvider.Builder(this).build().apply {
             setSmallIcon(R.drawable.ic_stat_velo)

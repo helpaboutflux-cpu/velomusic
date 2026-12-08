@@ -91,7 +91,9 @@ object MorphSpec {
      * bar, with a 12dp corner; a page's own progress drives the same straight lerp.
      */
     const val LYRICS_ART_DP = 60f
-    const val LYRICS_ART_X_DP = 36f
+    // The page's own margin: the small cover sits on the same left line as the words, the
+    // chips, the seek bar and the pill under them (v2.5.0).
+    const val LYRICS_ART_X_DP = 24f
     const val LYRICS_ART_TOP_DP = 28f
     const val LYRICS_ART_RADIUS_DP = 12f
 

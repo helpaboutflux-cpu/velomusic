@@ -78,8 +78,10 @@ object Radio {
         // official audio stream before it goes into the queue, so it plays like the rest.
         val artist = track.artist.trim()
         if (artist.length >= 2) {
+            // Only the first two rows may be the seed's own artist: the rest of the queue
+            // has to be other singers of the same mood (v2.5.0).
             val sameArtist = runCatching { ITunes.search(artist, 20) }.getOrDefault(emptyList())
-            fill(out, sameArtist, track, limit)
+            fill(out, sameArtist, track, minOf(limit, out.size + MAX_SAME_ARTIST), MAX_SAME_ARTIST)
         }
         // Only when the seed itself has almost nothing to offer (a very new or very small
         // release) does the search around its own name fill the queue; the chart is never
@@ -157,6 +159,11 @@ object Radio {
         val queueIds = queue.mapTo(HashSet()) { it.id }
         val blocked = com.velomusic.app.data.BlockStore.currentOrEmpty()
         val out = ArrayList<Track>()
+        // The seed's own artist may come back, but never as the whole queue: two rows per
+        // refill at most, so a radio is a row of similar songs rather than one artist's
+        // discography back to back (v2.5.0).
+        val seedArtist = RadioFilter.artistKey(seed.artist)
+        var sameArtist = 0
         for (song in candidates) {
             if (out.size >= limit) break
             val playable = runCatching {
@@ -174,6 +181,10 @@ object Radio {
             // mood is always compatible, whatever genre tag its title happens to carry.
             val sameMood = mood != null && com.velomusic.app.data.Moods.of(playable) == mood
             if (!sameMood && !com.velomusic.app.data.Genres.compatible(seed, playable)) continue
+            if (seedArtist.isNotBlank() && RadioFilter.artistKey(playable.artist) == seedArtist) {
+                if (sameArtist >= MAX_SAME_ARTIST) continue
+                sameArtist++
+            }
             queueIds.add(playable.id)
             out.add(playable)
         }
@@ -199,8 +210,11 @@ object Radio {
         out: LinkedHashSet<Track>,
         songs: List<Track>,
         current: Track,
-        limit: Int
+        limit: Int,
+        /** How many rows of this pool may join, at most. */
+        cap: Int = Int.MAX_VALUE
     ) {
+        var added = 0
         var tried = 0
         for (song in songs) {
             if (out.size >= limit || tried >= 10) break
@@ -216,6 +230,11 @@ object Radio {
             if (!com.velomusic.app.data.Genres.compatible(current, playable)) continue
             if (out.any { RadioFilter.isSameSong(playable, it) }) continue
             out.add(playable)
+            added++
+            if (added >= cap) break
         }
     }
+
+    /** How many songs of the seed's own artist one recommendation pass may keep. */
+    const val MAX_SAME_ARTIST = 2
 }

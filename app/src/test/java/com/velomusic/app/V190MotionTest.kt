@@ -131,7 +131,9 @@ class V190MotionTest {
     @Test
     fun theHeaderHoldsTheCoverWhereTheReferencePutsIt() {
         val rect = MorphSpec.lyricsArtRect(width, statusTop, density)
-        assertEquals(36f * density, rect.left, 0.01f)
+        // v2.5.0: the small cover sits on the page's own 24dp margin, on the same line as
+        // the words, the chips and the seek bar under it.
+        assertEquals(24f * density, rect.left, 0.01f)
         assertEquals(statusTop + 28f * density, rect.top, 0.01f)
         assertEquals(60f * density, rect.width, 0.01f)
         // The corner rounds to the header's 12dp once a page is open.

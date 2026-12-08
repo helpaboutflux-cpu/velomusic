@@ -105,6 +105,7 @@ class BlockStore private constructor(context: Context) {
         if (track.id.isBlank()) return
         val current = _state.value
         write(current.copy(tracks = current.tracks + (track.id to Blocklist.labelOf(track))))
+        push()
     }
 
     fun blockArtist(name: String) {
@@ -112,12 +113,14 @@ class BlockStore private constructor(context: Context) {
         if (key.isBlank()) return
         val current = _state.value
         write(current.copy(artists = current.artists + key))
+        push()
     }
 
     fun unblockTrack(id: String) {
         val current = _state.value
         if (!current.tracks.containsKey(id)) return
         write(current.copy(tracks = current.tracks - id))
+        push()
     }
 
     fun unblockArtist(name: String) {
@@ -125,6 +128,29 @@ class BlockStore private constructor(context: Context) {
         val current = _state.value
         if (!current.artists.contains(key)) return
         write(current.copy(artists = current.artists - key))
+        push()
+    }
+
+    /**
+     * Writes a list merged in from the LK account (v2.5.0).
+     *
+     * Only what the account adds is taken; a ban lifted on this phone is not put back by
+     * another device's older copy. Returns whether anything changed.
+     */
+    fun mergeFrom(remote: Blocklist): Boolean {
+        if (remote.isEmpty) return false
+        val current = _state.value
+        val tracks = LinkedHashMap(current.tracks).apply { putAll(remote.tracks) }
+        val artists = LinkedHashSet(current.artists).apply { addAll(remote.artists) }
+        val next = Blocklist(tracks = tracks, artists = artists)
+        if (next == current) return false
+        write(next)
+        return true
+    }
+
+    /** A ban is a preference of the account, so it is published the way the library is. */
+    private fun push() {
+        runCatching { VeloSync.blockChanged() }
     }
 
     fun isTrackBlocked(id: String): Boolean = _state.value.tracks.containsKey(id)

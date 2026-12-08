@@ -50,7 +50,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenLogin: () -> Unit,
     onSignOut: () -> Unit,
-    onChartSourceChanged: (SettingsStore.ChartSource) -> Unit = {}
+    onChartSourceChanged: (SettingsStore.ChartSource) -> Unit = {},
+    onHotSourceChanged: (SettingsStore.ChartSource) -> Unit = {}
 ) {
     var licensesOpen by remember { mutableStateOf(false) }
     var privacyOpen by remember { mutableStateOf(false) }
@@ -200,7 +201,10 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "차트") {
-                    ChartSourceSection(onChanged = onChartSourceChanged)
+                    ChartSourceSection(
+                        onChanged = onChartSourceChanged,
+                        onHotChanged = onHotSourceChanged
+                    )
                 }
             }
         }

@@ -51,6 +51,22 @@ object RadioFilter {
         return t.contains("시간") && listOf("모음", "플리", "연속", "playlist").any { t.contains(it) }
     }
 
+    /**
+     * One singer, written the same way everywhere: the credit after `feat.` is not part of
+     * the name, and spacing, case and a leading `the` do not make a different artist.
+     */
+    fun artistKey(raw: String?): String {
+        val base = raw.orEmpty()
+            .substringBefore("feat.", raw.orEmpty())
+            .substringBefore("Feat.", raw.orEmpty())
+            .substringBefore(" FEAT", raw.orEmpty())
+            .substringBefore('&')
+            .substringBefore(',')
+        return com.velomusic.app.data.TasteProfile.normalize(base)
+            .removePrefix("the ")
+            .trim()
+    }
+
     /** Unknown lengths (0) are kept: a missing number is not proof of a long video. */
     fun durationFits(durationSec: Long): Boolean =
         durationSec <= 0L || durationSec in MIN_SECONDS..MAX_SECONDS

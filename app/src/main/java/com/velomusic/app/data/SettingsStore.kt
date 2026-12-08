@@ -155,6 +155,30 @@ class SettingsStore private constructor(context: Context) {
         com.velomusic.app.net.InnerTube.musicProxyBase = _proxy.value.takeIf { it.isNotBlank() }
     }
 
+    /**
+     * 음질 설정, from the player's own audio sheet (v2.5.0). Auto plays the best stream the
+     * song has, 데이터 절약 the lightest one; the resolver reads it without a Context.
+     */
+    private val _quality = MutableStateFlow(
+        com.velomusic.app.player.StreamResolver.AudioQuality.of(prefs.getString("audio_quality", null))
+    )
+    val audioQuality: StateFlow<com.velomusic.app.player.StreamResolver.AudioQuality> = _quality.asStateFlow()
+
+    fun setAudioQuality(quality: com.velomusic.app.player.StreamResolver.AudioQuality) {
+        prefs.edit().putString("audio_quality", quality.name).apply()
+        _quality.value = quality
+        com.velomusic.app.player.StreamResolver.AudioQuality.current = quality
+    }
+
+    init {
+        com.velomusic.app.player.StreamResolver.AudioQuality.current = _quality.value
+    }
+
+    /** The player's own volume, 0..1, kept across a restart like the other settings. */
+    var playerVolume: Float
+        get() = prefs.getFloat("player_volume", 1f).coerceIn(0f, 1f)
+        set(value) = prefs.edit().putFloat("player_volume", value.coerceIn(0f, 1f)).apply()
+
     var lastUpdateCheck: Long
         get() = prefs.getLong("last_update_check", 0L)
         set(value) {
@@ -539,6 +563,25 @@ class SettingsStore private constructor(context: Context) {
     fun setChartSource(source: ChartSource) {
         prefs.edit().putString("chart_source", source.name).apply()
         _chartSource.value = source
+    }
+
+    /**
+     * Where 홈의 지금 인기 comes from, apart from the TOP 100 chart (v2.5.0).
+     *
+     * The two rows answer different questions - a ranked chart and what people are playing
+     * right now - so they read different services: TOP 100 opens with Melon and 지금 인기
+     * with Apple Music, and the listener can swap either in the settings.
+     */
+    private val _hotSource = MutableStateFlow(
+        ChartSource.of(prefs.getString("hot_source", null)).let { stored ->
+            if (prefs.contains("hot_source")) stored else ChartSource.AppleMusic
+        }
+    )
+    val hotSource: StateFlow<ChartSource> = _hotSource.asStateFlow()
+
+    fun setHotSource(source: ChartSource) {
+        prefs.edit().putString("hot_source", source.name).apply()
+        _hotSource.value = source
     }
 
     /**

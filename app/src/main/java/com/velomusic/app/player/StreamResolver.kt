@@ -288,7 +288,27 @@ object StreamResolver {
         val withUrl = data.audio.filter { it.url != null }
         if (withUrl.isEmpty()) return null
         val mp4 = withUrl.filter { it.mime.contains("mp4") }
-        return (if (mp4.isNotEmpty()) mp4 else withUrl).maxByOrNull { it.bitrate }
+        val pool = if (mp4.isNotEmpty()) mp4 else withUrl
+        // 음질 설정 (v2.5.0): the player's own audio sheet can ask for the best the song has
+        // or for the lighter stream that costs less data. The pick is read from the one
+        // setting, so every path - a tap, a prefetch, a restored session - follows it.
+        return when (AudioQuality.current) {
+            AudioQuality.Saver -> pool.minByOrNull { it.bitrate }
+            else -> pool.maxByOrNull { it.bitrate }
+        }
+    }
+
+    /** The listener's 음질 choice, kept where the resolver can read it without a Context. */
+    enum class AudioQuality(val label: String, val detail: String) {
+        Auto("자동 (최고 음질)", "그 곡이 가진 가장 좋은 음원"),
+        Saver("데이터 절약", "더 가벼운 음원으로 재생");
+
+        companion object {
+            fun of(name: String?): AudioQuality = entries.firstOrNull { it.name == name } ?: Auto
+
+            @Volatile
+            var current: AudioQuality = Auto
+        }
     }
 
     fun chooseVideo(data: PlayerData): Format? {

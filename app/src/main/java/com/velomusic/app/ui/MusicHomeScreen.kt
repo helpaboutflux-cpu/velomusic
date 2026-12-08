@@ -1,8 +1,11 @@
 package com.velomusic.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -124,7 +127,9 @@ fun MusicHomeScreen(
     /** The chart is a list: a tap plays the row after it, never a recommendation queue. */
     onPlayList: (List<Track>, Int, String) -> Unit = onPlay,
     /** The banner's 지금 듣기: the card's own list, in its order, from the home. */
-    onPlayNow: (List<Track>, Int, String) -> Unit = onPlayList
+    onPlayNow: (List<Track>, Int, String) -> Unit = onPlayList,
+    /** The dice in 빠르게 선택: a taste-matched shuffle that keeps recommending (v2.5.0). */
+    onPlayRandom: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val settings = remember { SettingsStore.get(context) }
@@ -139,6 +144,11 @@ fun MusicHomeScreen(
     // The Velo Connect card can be pushed away: the settings switch is turned off with it,
     // so the card is gone from the next visit too rather than only from this frame.
     var connectVisible by remember { mutableStateOf(true) }
+    // Long-press selection on the home: the songs of 빠르게 선택 can be handled together
+    // (v2.5.0).
+    val selection = remember { SelectionState() }
+    var pickerOpen by remember { mutableStateOf(false) }
+    var toast by remember { mutableStateOf<String?>(null) }
 
     val sections = (homeState as? UiState.Ready)?.data.orEmpty()
     val hot = sections.firstOrNull { it.title == "빠르게 선택" } ?: sections.firstOrNull { it.tracks.isNotEmpty() }
@@ -227,6 +237,11 @@ fun MusicHomeScreen(
         vm.ensureDailyMix()
     }
 
+    // The page's own order, read here so the banner's colour field can know whether the
+    // mix is still the first thing on it (v2.5.0).
+    val order = orderedSections(sectionsRaw)
+    val heroFirst = order.firstOrNull()?.id == "hero"
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth.value
         val pad = MagazineSpec.pad(width)
@@ -237,6 +252,43 @@ fun MusicHomeScreen(
         // under the next.
         val shelfCard = if (width >= 600f) 168.dp else 148.dp
 
+        // The banner's colour field, from the very top of the screen: it sits behind the
+        // header as well, so the page's colour starts under the clock instead of beginning
+        // below the title. When the mix is not the page's first row - the layout editor
+        // moved it - there is no colour field at all, because there is no banner up there
+        // to belong to it (v2.5.0).
+        if (heroFirst && heroDeck.isNotEmpty()) {
+            val heroBox = (if (width >= 600f) 300.dp else 236.dp) + 44.dp
+            val shift by remember(listState) {
+                androidx.compose.runtime.derivedStateOf {
+                    if (listState.firstVisibleItemIndex > 0) 6000f
+                    else listState.firstVisibleItemScrollOffset.toFloat()
+                }
+            }
+            val fade by remember(listState) {
+                androidx.compose.runtime.derivedStateOf {
+                    if (listState.firstVisibleItemIndex > 0) 0f
+                    else (1f - listState.firstVisibleItemScrollOffset / 520f).coerceIn(0f, 1f)
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(heroBox + 150.dp)
+                    .graphicsLayer {
+                        translationY = -shift
+                        alpha = fade
+                    }
+            ) {
+                HeroGlow(
+                    palette = heroPalette,
+                    playing = player.playing,
+                    height = heroBox + 150.dp
+                )
+            }
+        }
+
+        Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -272,8 +324,11 @@ fun MusicHomeScreen(
 
             if (homeState is UiState.Loading) item { LoadingBox() }
 
-            val order = orderedSections(sectionsRaw)
-            order.forEach { spec ->
+            order.forEachIndexed { sectionIndex, spec ->
+                // A little air between the sections: two rows with different shapes read as
+                // one block when they touch, and the editor's order made that worse when a
+                // compact row landed under the banner (v2.5.0).
+                if (sectionIndex > 0) item { Spacer(Modifier.height(12.dp)) }
                 when (spec.id) {
                     "hero" -> {
                         if (heroDeck.isNotEmpty()) {
@@ -283,14 +338,9 @@ fun MusicHomeScreen(
                                 // would read as a gap under the banner.
                                 val heroBox = (if (width >= 600f) 300.dp else 236.dp) + 44.dp
                                 Box(Modifier.fillMaxWidth().height(heroBox)) {
-                                    // The banner's own colour, long and soft, behind the
-                                    // cards: it takes the current card's picture and moves
-                                    // gently while a song plays (v2.1.0).
-                                    HeroGlow(
-                                        palette = heroPalette,
-                                        playing = player.playing,
-                                        height = heroBox
-                                    )
+                                    // The colour field is drawn behind the whole page, from
+                                    // the top of the screen down (see the shell above), so
+                                    // the cards sit on it without a second copy here.
                                     HeroCarousel(
                                         slides = heroDeck,
                                         pager = heroPager,
@@ -481,22 +531,37 @@ fun MusicHomeScreen(
                                 onAction = { onOpenFull("quick") }
                             )
                         }
-                        items(quickTracks.take(6).withIndex().chunked(2)) { row ->
+                        // Five songs, then the sixth cell is the dice: a taste-matched
+                        // shuffle that plays on and keeps recommending (v2.5.0).
+                        val five = quickTracks.take(5)
+                        val cells = five.size + if (onPlayRandom != null) 1 else 0
+                        items((0 until cells).chunked(2).toList()) { row ->
                             Row(
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = pad.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                row.forEach { entry ->
-                                    QuickSongTile(
-                                        track = entry.value,
-                                        modifier = Modifier.weight(1f),
-                                        current = entry.value.id == currentId,
-                                        playing = player.playing
-                                    ) {
-                                        val at = entry.index.coerceIn(0, quickTracks.lastIndex)
-                                        onPlay(quickTracks, at, "빠르게 선택")
+                                row.forEach { cell ->
+                                    if (cell < five.size) {
+                                        val track = five[cell]
+                                        QuickSongTile(
+                                            track = track,
+                                            modifier = Modifier.weight(1f),
+                                            current = track.id == currentId,
+                                            playing = player.playing,
+                                            selected = selection.holds(track),
+                                            selecting = selection.active,
+                                            onLongClick = { selection.begin(track) }
+                                        ) {
+                                            if (selection.active) selection.toggle(track)
+                                            else onPlay(quickTracks, cell.coerceIn(0, quickTracks.lastIndex), "빠르게 선택")
+                                        }
+                                    } else {
+                                        DiceTile(
+                                            modifier = Modifier.weight(1f),
+                                            onClick = onPlayRandom ?: {}
+                                        )
                                     }
                                 }
                                 if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -585,6 +650,55 @@ fun MusicHomeScreen(
                 }
             }
         }
+
+        // The selection the quick tiles started, and the message a bulk add leaves.
+        val picked = quickTracks.filter { it.id in selection.ids }
+        SelectionBar(
+            count = selection.ids.size,
+            onAddToPlaylist = { pickerOpen = true },
+            onPlayNext = {
+                picked.forEach { PlaybackManager.enqueue(it) }
+                toast = "${picked.size}곡을 대기열 다음 순서에 추가했습니다"
+                selection.clear()
+            },
+            onLike = {
+                picked.forEach { vm.library.toggleFavorite(it) }
+                toast = "${picked.size}곡을 좋아요에 담았습니다"
+                selection.clear()
+            },
+            onMore = {
+                picked.firstOrNull()?.let(onTrackMore)
+                selection.clear()
+            },
+            onCancel = { selection.clear() },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 8.dp)
+        )
+        BlurToast(
+            text = toast,
+            onGone = { toast = null },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 18.dp)
+                .padding(bottom = if (selection.active) 88.dp else 18.dp)
+        )
+        }
+    }
+
+    if (pickerOpen) {
+        PlaylistPickerSheet(
+            playlists = library.playlists.filter { it.id != com.velomusic.app.data.DailyMix.playlistId(com.velomusic.app.data.DailyMix.key()) },
+            onPick = { playlist ->
+                val picked = quickTracks.filter { it.id in selection.ids }
+                vm.library.addTracksToPlaylist(playlist.id, picked)
+                toast = "${picked.size}곡을 ${playlist.name}에 추가했습니다"
+                pickerOpen = false
+                selection.clear()
+            },
+            onCreate = { pickerOpen = false },
+            onDismiss = { pickerOpen = false }
+        )
     }
 
     if (editing) {
@@ -816,19 +930,53 @@ private fun QuickSongTile(
     modifier: Modifier = Modifier,
     current: Boolean,
     playing: Boolean,
+    selected: Boolean = false,
+    selecting: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier
             .height(76.dp)
             .magazineCard(radius = MagazineSpec.TILE_RADIUS_DP.dp)
-            .clickable(onClick = onClick)
+            .then(
+                if (onLongClick != null) {
+                    Modifier.pointerInput(track.id, selecting) {
+                        detectTapGestures(
+                            onTap = { onClick() },
+                            onLongPress = { onLongClick() }
+                        )
+                    }
+                } else Modifier.clickable(onClick = onClick)
+            )
+            .graphicsLayer { alpha = if (selecting && !selected) 0.55f else 1f }
             .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box {
             ArtImage(track.thumbnail, Modifier.size(52.dp), corner = 12.dp, iconSize = 20.dp)
             if (current) NowPlayingOverlay(playing, corner = 12.dp, modifier = Modifier.size(52.dp))
+            if (selecting) {
+                Box(
+                    Modifier
+                        .size(52.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (selected) 0.35f else 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier
+                            .size(20.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(if (selected) Velo.Text else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.32f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            androidx.compose.material3.Icon(VeloIcons.Check, "선택됨", tint = Velo.Bg, modifier = Modifier.size(12.dp))
+                        }
+                    }
+                }
+            }
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
@@ -851,6 +999,72 @@ private fun QuickSongTile(
             )
         }
         Icon(VeloIcons.Play, null, tint = Velo.Text.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
+    }
+}
+
+/**
+ * The sixth cell of 빠르게 선택: a die, and a taste-matched shuffle behind it.
+ *
+ * One tap picks songs the profile already likes, plays the first and starts a radio from
+ * it, so the music continues on its own - the same rule as tapping a song, without picking
+ * one (v2.5.0).
+ */
+@Composable
+private fun DiceTile(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier
+            .height(76.dp)
+            .magazineCard(radius = MagazineSpec.TILE_RADIUS_DP.dp)
+            .pressScale(onClick = onClick, scale = 0.97f)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(52.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                .background(Velo.Surface2),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.foundation.Canvas(Modifier.size(26.dp)) {
+                val r = size.minDimension * 0.13f
+                val edge = size.minDimension * 0.16f
+                val mid = size.minDimension / 2f
+                val spots = listOf(
+                    androidx.compose.ui.geometry.Offset(edge, edge),
+                    androidx.compose.ui.geometry.Offset(size.width - edge, edge),
+                    androidx.compose.ui.geometry.Offset(mid, mid),
+                    androidx.compose.ui.geometry.Offset(edge, size.height - edge),
+                    androidx.compose.ui.geometry.Offset(size.width - edge, size.height - edge)
+                )
+                drawRoundRect(
+                    color = Velo.Text,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension * 0.22f)
+                )
+                spots.forEach { spot ->
+                    drawCircle(color = Velo.Bg, radius = r, center = spot)
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "랜덤 재생",
+                style = MaterialTheme.typography.titleMedium,
+                fontSize = 13.5.sp,
+                color = Velo.Text,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+            Text(
+                "취향에 맞는 곡부터 이어서",
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 11.5.sp,
+                color = Velo.Muted2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -1209,11 +1423,16 @@ private fun HomeLayoutSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // The editor works on the full list: hidden sections are those the saved order left out.
-    var order by remember { mutableStateOf(orderedSections(raw).map { it.id }) }
+    // Every row is listed, including the ones the saved order leaves out: a hidden section
+    // is still a row here, at the end, so it can be brought back. The editor used to draw
+    // only the visible ids, so once a row was hidden it could never be found again
+    // (v2.5.0).
+    val shownIds = remember(raw) { orderedSections(raw).map { it.id } }
+    var order by remember {
+        mutableStateOf(shownIds + HOME_SECTION_SPECS.map { it.id }.filter { it !in shownIds })
+    }
     var hidden by remember {
-        mutableStateOf(
-            HOME_SECTION_SPECS.map { it.id }.filter { it !in orderedSections(raw).map { s -> s.id } }.toSet()
-        )
+        mutableStateOf(HOME_SECTION_SPECS.map { it.id }.filter { it !in shownIds }.toSet())
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1222,7 +1441,13 @@ private fun HomeLayoutSheet(
         contentColor = Velo.Text,
         dragHandle = { SheetHandle() }
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp)
+        ) {
             Text("홈 편집", style = MaterialTheme.typography.titleLarge, color = Velo.Text, fontWeight = FontWeight.Bold)
             Text(
                 "순서를 바꾸고, 숨길 섹션을 고르세요",

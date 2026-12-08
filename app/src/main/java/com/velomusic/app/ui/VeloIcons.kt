@@ -383,6 +383,16 @@ object VeloIcons {
         )
     }
 
+    /** A small speaker, for the player's audio sheet. */
+    val Volume by lazy {
+        strokeIcon(
+            "volume",
+            "M4 9.5h3.2L12 5.8v12.4L7.2 14.5H4z",
+            "M15.5 9c1.1 0.8 1.1 5.2 0 6",
+            "M18 6.8c2.2 1.6 2.2 8.8 0 10.4"
+        )
+    }
+
     /** The four-point sparkle of the Moment pages, rounded. */
     val Sparkle by lazy {
         strokeIcon(

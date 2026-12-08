@@ -37,6 +37,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import com.velomusic.app.data.YouTubeLibrary
 import com.velomusic.app.player.PlaybackCache
+import com.velomusic.app.player.QueuePlan
 import com.velomusic.app.util.DownloadService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -59,7 +60,7 @@ sealed interface UiState<out T> {
     data class Failed(val message: String) : UiState<Nothing>
 }
 
-enum class SearchMode { MUSIC, YOUTUBE, LYRICS }
+enum class SearchMode { MUSIC, YOUTUBE, LYRICS, PLAYLISTS }
 
 /** The chart of a finished year, as the time machine asks for it (v2.3.0). */
 sealed interface YearChartState {
@@ -133,6 +134,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
+
+    /**
+     * The words the listener searched with, newest first, kept for the 탐색 tab's
+     * "최근 검색어" (v2.5.0). Ten at most; a repeat moves to the front instead of doubling.
+     */
+    private val _recentSearches = MutableStateFlow(
+        context.getSharedPreferences("velo_search", Application.MODE_PRIVATE)
+            .getString("recent", "")
+            .orEmpty()
+            .split('\n')
+            .filter { it.isNotBlank() }
+    )
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
+    fun clearRecentSearches() {
+        context.getSharedPreferences("velo_search", Application.MODE_PRIVATE)
+            .edit().remove("recent").apply()
+        _recentSearches.value = emptyList()
+    }
+
+    private fun rememberSearch(word: String) {
+        val q = word.trim()
+        if (q.length < 2) return
+        val next = (listOf(q) + _recentSearches.value.filterNot { it.equals(q, true) }).take(10)
+        _recentSearches.value = next
+        context.getSharedPreferences("velo_search", Application.MODE_PRIVATE)
+            .edit().putString("recent", next.joinToString("\n")).apply()
+    }
 
     private val _mode = MutableStateFlow(SearchMode.MUSIC)
     val mode: StateFlow<SearchMode> = _mode.asStateFlow()
@@ -210,9 +239,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Every source is asked at the same time and given a short budget: a blocked
         // endpoint must not hold the whole page, and the genre rows are fetched in
         // parallel instead of one after another.
+        // 지금 인기 reads its own service (Apple Music by default), so the row and the
+        // ranked TOP 100 chart no longer come from the same place (v2.5.0).
         val top = async {
             runCatching {
-                withTimeout(12_000) { Charts.top(settings.chartSource.value, 30).tracks }
+                withTimeout(12_000) { Charts.top(settings.hotSource.value, 30).tracks }
             }.getOrDefault(emptyList())
         }
         val mixes = async {
@@ -266,8 +297,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val quickBlocked = BlockStore.currentOrEmpty()
         val quick = runCatching { quickPickSongs() }.getOrDefault(emptyList())
         if (quick.isNotEmpty()) out.add(0, MusicSection("빠르게 선택", tracks = quickBlocked.filter(quick)))
-        val haveCards = out.flatMap { it.cards }
-        if (haveCards.isEmpty()) {
+        // The curated shelf is rebuilt every launch, whatever else the home answered:
+        // its whole point is that it is not the same list twice (v2.5.0).
+        if (out.none { it.title == CURATION_TITLE }) {
             val curated = runCatching { curationCards() }.getOrDefault(emptyList())
             if (curated.isNotEmpty()) {
                 out.add(MusicSection(CURATION_TITLE, cards = curated))
@@ -524,6 +556,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val popularTerms: StateFlow<List<String>> = _popularTerms.asStateFlow()
 
     /** The listener chose another chart service: drop the old rows and read the new one. */
+    /** 지금 인기's own service, apart from the TOP 100 chart's. */
+    fun setHotSource(source: SettingsStore.ChartSource) {
+        if (settings.hotSource.value == source) return
+        settings.setHotSource(source)
+        _home.value = UiState.Loading
+        homeLoaded = false
+        loadHome(true)
+    }
+
     fun setChartSource(source: SettingsStore.ChartSource) {
         if (settings.chartSource.value == source) return
         settings.setChartSource(source)
@@ -535,6 +576,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _home.value = UiState.Loading
         homeLoaded = false
         loadHome(true)
+    }
+
+    /**
+     * The first rows of Loop: the music videos to swipe through (v2.5.0).
+     *
+     * The listener's own taste leads - the songs stood the most, then the recent ones - and
+     * the chart fills the rest, so a fresh account still has a feed. Only released songs
+     * with a playable video id go in, and anything banned in 추천 제외 stays out.
+     */
+    fun loopQueue(limit: Int = 24): List<Track> {
+        val lib = library.state.value
+        val blocked = BlockStore.currentOrEmpty()
+        val chart = (_top100.value as? UiState.Ready)?.data.orEmpty()
+        val fromMix = (_home.value as? UiState.Ready)?.data.orEmpty().flatMap { it.tracks }
+        val out = LinkedHashSet<Track>()
+        fun offer(list: List<Track>) {
+            list.forEach { track ->
+                if (out.size >= limit) return
+                if (track.kind != TrackKind.MUSIC && track.kind != TrackKind.VIDEO) return@forEach
+                if (track.isLocal || track.id.length != 11) return@forEach
+                if (track.needsMatch) return@forEach
+                if (blocked.blocks(track)) return@forEach
+                if (!QueuePlan.isPlayable(track)) return@forEach
+                out.add(track)
+            }
+        }
+        offer(lib.favorites.reversed())
+        offer(lib.recent.take(30))
+        offer(chart)
+        offer(fromMix)
+        return out.toList()
     }
 
     fun loadTrending(force: Boolean = false) {
@@ -589,6 +661,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun submitSearch() {
         if (_query.value.isBlank()) return
+        rememberSearch(_query.value)
         if (_mode.value == SearchMode.LYRICS) {
             searchLyrics(_query.value)
             return
@@ -713,6 +786,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         initial.copy(music = merged, playlists = people.await())
                     }
+                } else if (mode == SearchMode.PLAYLISTS) {
+                    // A search for playlists shows playlists only: the listener asked for
+                    // a list, not for songs that happen to be in one (v2.5.0).
+                    val found = youtubeSearch(q, YouTubeSource.Filter.PLAYLISTS)
+                    SearchPayload(playlists = found.playlists)
                 } else {
                     val yt = youtubeSearch(q, _ytFilter.value)
                     SearchPayload(youtube = yt)

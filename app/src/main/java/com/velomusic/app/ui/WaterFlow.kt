@@ -302,6 +302,28 @@ object WaterFlow {
     /** The player's own title, seek and transport: they arrive with the full page. */
     fun fullLayerAlpha(t: Float): Float = smoothstep(0.50f, 0.90f, t)
 
+    /**
+     * How far the words and the keys have travelled from the page to the bar.
+     *
+     * 0 is the bar's own place and 1 is the page's, so the same number is read the same
+     * way on the way up and on the way down. They hold the page's place until the page has
+     * faded (`0.62`) and only then travel, which is what makes the last part of a collapse
+     * one continuous move instead of a title that disappears in the middle and reappears
+     * at the bottom (v2.5.0).
+     */
+    fun partTravel(t: Float): Float = smoothstep(0.06f, 0.62f, t)
+
+    /**
+     * The words' and keys' own ink, the exact complement of the page's fade.
+     *
+     * The two hands over where the page's title was: at `0.50` the page is gone and the
+     * flying words are whole, at `0.90` the flying words are gone and the page is whole,
+     * with both drawn on the same rectangle in between. The last tenth fades them out as
+     * the real bar's own row fades in, so nothing is ever drawn twice at full strength.
+     */
+    fun partAlpha(t: Float): Float =
+        (1f - fullLayerAlpha(t)) * smoothstep(0.02f, 0.12f, t)
+
     /** The player's content rises the last few points into place as the sheet lands. */
     fun fullLayerRise(t: Float, heightPx: Float): Float =
         (1f - clamp01(t)) * heightPx * 0.05f

@@ -53,7 +53,9 @@ object SyncMerge {
         taste: TasteProfile?,
         device: String,
         queue: List<Track>,
-        queueTitle: String = ""
+        queueTitle: String = "",
+        /** The songs and artists this listener asked never to hear in a recommendation. */
+        blocks: Blocklist = Blocklist()
     ): JSONObject = JSONObject().apply {
         put("v", 2)
         put("savedAt", System.currentTimeMillis())
@@ -79,7 +81,14 @@ object SyncMerge {
         })
         if (queueTitle.isNotBlank()) put("queueTitle", queueTitle)
         put("queueAt", System.currentTimeMillis())
+        // "이 노래/아티스트 추천 안 함" is a choice about the account, not about this phone:
+        // a song blocked on the tablet is blocked on the phone too (v2.5.0).
+        if (!blocks.isEmpty) put("blocks", blocks.toJson())
     }
+
+    /** The account's bans, read back from its document. */
+    fun remoteBlocks(payload: JSONObject?): Blocklist =
+        Blocklist.fromJson(payload?.optJSONObject("blocks"))
 
     /** The queue rows the account's document carries back, for a device that has none. */
     fun queueOf(payload: JSONObject?): List<RemoteQueueEntry> {
@@ -125,6 +134,20 @@ object SyncMerge {
             playEvents = events,
             likedTimes = likedTimes,
             followedArtists = mergeFollows(local.followedArtists, remote.optJSONArray("followedArtists"))
+        )
+    }
+
+    /**
+     * Bans are a union as well - but a ban has no "undo" on the other device, so the
+     * merge is only ever additive: a row that exists on either copy stays banned until
+     * the listener lifts it where they made it.
+     */
+    fun mergeBlocks(local: Blocklist, remote: Blocklist): Blocklist {
+        if (remote.isEmpty) return local
+        if (local.isEmpty) return remote
+        return Blocklist(
+            tracks = LinkedHashMap(local.tracks).apply { putAll(remote.tracks) },
+            artists = LinkedHashSet(local.artists).apply { addAll(remote.artists) }
         )
     }
 
@@ -290,12 +313,14 @@ object VeloSync {
     private var lastAt = 0L
     private var applying = false
     private var store: LibraryStore? = null
+    private var context: Context? = null
     private var deviceName: String = "Android"
 
     fun start(context: Context) {
         LkAuth.init(context)
         val lib = LibraryStore.get(context)
         store = lib
+        this.context = context.applicationContext
         deviceName = runCatching { android.os.Build.MODEL }.getOrDefault("Android")
         _state.value = _state.value.copy(signedIn = LkAuth.isSignedIn, lastAt = lastAt)
         if (watching == null) {
@@ -330,9 +355,26 @@ object VeloSync {
      */
     fun afterWipe(lib: LibraryStore) {
         if (!LkAuth.isSignedIn) return
-        val payload = SyncMerge.toPayload(lib.state.value, null, deviceName)
+        val payload = SyncMerge.toPayload(
+            lib.state.value,
+            null,
+            deviceName,
+            emptyList(),
+            "",
+            blocksOf()
+        )
         scope.launch { runCatching { LkAuth.putState(payload) } }
     }
+
+    /** A ban or its undo: publish it on the account in the same quiet rhythm as a like. */
+    fun blockChanged() {
+        if (!LkAuth.isSignedIn) return
+        schedule()
+    }
+
+    private fun blocksOf(): Blocklist =
+        context?.let { runCatching { BlockStore.current(it) }.getOrNull() }
+            ?: BlockStore.currentOrEmpty()
 
     /** A manual "지금 동기화" from the account card. */
     fun syncNow() {
@@ -384,12 +426,20 @@ object VeloSync {
         // The queue goes along with the library: it is what the web player and any other
         // signed-in device reads to draw what this one is playing next.
         val playing = PlaybackManager.state.value
+        // The account's bans are read before this device's library is published: a ban is
+        // a preference of the listener, and both copies end up as one list (v2.5.0).
+        context?.let { ctx ->
+            val blockStore = BlockStore.get(ctx)
+            val remoteBlocks = SyncMerge.remoteBlocks(remote)
+            blockStore.mergeFrom(remoteBlocks)
+        }
         val payload = SyncMerge.toPayload(
             merged,
             TasteCenter.profile.value,
             deviceName,
             playing.queue,
-            playing.queueTitle
+            playing.queueTitle,
+            blocksOf()
         )
         LkAuth.putState(payload)
         return merged.playEvents.size

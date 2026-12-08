@@ -61,7 +61,11 @@ fun PlaylistsScreen(
     // The day's mix is generated, not made: it gets its own row above the lists the
     // listener made, and is neither selected nor deleted in bulk.
     val mixes = library.playlists.filter { DailyMix.isMix(it.id) }.sortedByDescending { it.id }
-    val playlists = library.playlists.filter { !DailyMix.isMix(it.id) }
+    // Newest first: the list the listener just made is the one on top, instead of the
+    // order the storage happened to hand back (v2.5.0).
+    val playlists = library.playlists
+        .filter { !DailyMix.isMix(it.id) }
+        .sortedByDescending { maxOf(it.updatedAt, it.createdAt) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Velo.Bg)) {
         val pad = MagazineSpec.pad(maxWidth.value)

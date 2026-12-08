@@ -8,6 +8,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -140,6 +142,10 @@ fun ArtistScreen(
 
     var menuOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
+    // Long-press selection on the songs of this page (v2.5.0).
+    val selection = remember { SelectionState() }
+    var pickerOpen by remember { mutableStateOf(false) }
+    var toast by remember { mutableStateOf<String?>(null) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     TrackTopBlur(listState)
 
@@ -386,21 +392,56 @@ fun ArtistScreen(
                             .padding(horizontal = 14.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(15.dp))
                             .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.14f else 0.52f))
-                            .clickable {
-                                // The tapped row's own place in the discography, never a
-                                // lookup that could answer -1 when the page changed under
-                                // the finger.
-                                val start = songs.indexOfFirst { it.id == track.id }
-                                    .coerceIn(0, (songs.size - 1).coerceAtLeast(0))
-                                runCatching {
-                                    if (track.id == player.current?.id && !player.playing) PlaybackManager.toggle()
-                                    else onPlay(songs, start)
-                                }.onFailure { PlaybackManager.setNotice("재생을 시작하지 못했습니다") }
+                            .pointerInput(track.id, selection.active) {
+                                detectTapGestures(
+                                    onTap = {
+                                        if (selection.active) {
+                                            selection.toggle(track)
+                                        } else {
+                                            // The tapped row's own place in the discography,
+                                            // never a lookup that could answer -1 when the
+                                            // page changed under the finger.
+                                            val start = songs.indexOfFirst { it.id == track.id }
+                                                .coerceIn(0, (songs.size - 1).coerceAtLeast(0))
+                                            runCatching {
+                                                if (track.id == player.current?.id && !player.playing) PlaybackManager.toggle()
+                                                else onPlay(songs, start)
+                                            }.onFailure { PlaybackManager.setNotice("재생을 시작하지 못했습니다") }
+                                        }
+                                    },
+                                    onLongPress = {
+                                        if (!selection.active) selection.begin(track)
+                                        else selection.toggle(track)
+                                    }
+                                )
                             }
                             .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ArtImage(track.thumbnail, Modifier.size(46.dp), corner = 10.dp)
+                        Box {
+                            ArtImage(track.thumbnail, Modifier.size(46.dp), corner = 10.dp)
+                            if (selection.active) {
+                                Box(
+                                    Modifier
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.Black.copy(alpha = if (selection.holds(track)) 0.35f else 0.15f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(19.dp)
+                                            .clip(CircleShape)
+                                            .background(if (selection.holds(track)) Velo.Text else Color.White.copy(alpha = 0.32f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (selection.holds(track)) {
+                                            Icon(VeloIcons.Check, "선택됨", tint = Velo.Bg, modifier = Modifier.size(11.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Spacer(Modifier.width(11.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -600,6 +641,18 @@ fun ArtistScreen(
                 }
             }
         }
+
+        // The bulk bar and its message, over the page.
+        SeriesSelectionOverlay(
+            selection = selection,
+            songs = songs,
+            vm = vm,
+            onMore = onTrackMore,
+            pickerOpen = pickerOpen,
+            onPicker = { pickerOpen = it },
+            toast = toast,
+            onToast = { toast = it }
+        )
     }
 
     if (menuOpen) {
@@ -1007,6 +1060,72 @@ private fun ArtistNewsCard(
             color = Velo.Muted2,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * The selection the artist page's song rows start, and the message a bulk add leaves.
+ *
+ * Its own composable so the page's scroll body stays untouched: the bar floats at the foot
+ * of the page and the picker is a sheet over it (v2.5.0).
+ */
+@Composable
+private fun SeriesSelectionOverlay(
+    selection: SelectionState,
+    songs: List<Track>,
+    vm: MainViewModel,
+    onMore: (Track) -> Unit,
+    pickerOpen: Boolean,
+    onPicker: (Boolean) -> Unit,
+    toast: String?,
+    onToast: (String?) -> Unit
+) {
+    val picked = songs.filter { it.id in selection.ids }
+    Box(Modifier.fillMaxSize()) {
+        SelectionBar(
+            count = selection.ids.size,
+            onAddToPlaylist = { onPicker(true) },
+            onPlayNext = {
+                picked.forEach { PlaybackManager.enqueue(it) }
+                onToast("${picked.size}곡을 대기열 다음 순서에 추가했습니다")
+                selection.clear()
+            },
+            onLike = {
+                picked.forEach { vm.library.toggleFavorite(it) }
+                onToast("${picked.size}곡을 좋아요에 담았습니다")
+                selection.clear()
+            },
+            onMore = {
+                picked.firstOrNull()?.let(onMore)
+                selection.clear()
+            },
+            onCancel = { selection.clear() },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
+        )
+        BlurToast(
+            text = toast,
+            onGone = { onToast(null) },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 18.dp)
+                .padding(bottom = if (selection.active) 88.dp else 18.dp)
+        )
+    }
+    if (pickerOpen) {
+        val library by vm.library.state.collectAsStateWithLifecycle()
+        PlaylistPickerSheet(
+            playlists = library.playlists.filter {
+                it.id != com.velomusic.app.data.DailyMix.playlistId(com.velomusic.app.data.DailyMix.key())
+            },
+            onPick = { playlist ->
+                vm.library.addTracksToPlaylist(playlist.id, picked)
+                onToast("${picked.size}곡을 ${playlist.name}에 추가했습니다")
+                onPicker(false)
+                selection.clear()
+            },
+            onCreate = { onPicker(false) },
+            onDismiss = { onPicker(false) }
         )
     }
 }

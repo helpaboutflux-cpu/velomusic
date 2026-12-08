@@ -146,7 +146,7 @@ object PipFlags {
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Music("홈", VeloIcons.Home),
-    Search("검색", VeloIcons.Search),
+    Search("탐색", VeloIcons.Search),
     Library("보관함", VeloIcons.Library),
     YouTube("유튜브", VeloIcons.YouTube),
     /** Settings, account and statistics in one place. */
@@ -193,6 +193,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     var actionContext by remember { mutableStateOf<SheetContext>(SheetContext.Shelf) }
     // Shorts open as their own full-screen pager, outside the detail stack.
     var shorts by remember { mutableStateOf<Pair<List<Track>, Int>?>(null) }
+    // Loop is a full screen of its own as well: a feed cannot live under a tab bar.
+    var loopOpen by remember { mutableStateOf(false) }
     // The sign-in screen returns to settings when it was opened from there.
     var loginFromSettings by remember { mutableStateOf(false) }
 
@@ -392,6 +394,28 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 }
             }
         }
+    }
+
+    /**
+     * Opens Loop: the feed is built from the listener's own taste, put behind the player as
+     * a radio queue, and the first row starts as the video (v2.5.0).
+     */
+    fun openLoop() {
+        val rows = vm.loopQueue()
+        if (rows.isEmpty()) {
+            PlaybackManager.setNotice("Loop에 채울 곡이 아직 없습니다")
+            return
+        }
+        loopOpen = true
+        PlaybackManager.play(
+            context,
+            rows,
+            0,
+            "Loop",
+            videoItemIndex = 0,
+            radio = true,
+            source = ListenSource.Home
+        )
     }
 
     fun playTracks(
@@ -647,7 +671,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             detail = Route.YoutubeLogin
                         },
                         onSignOut = { vm.clearYouTubeAccount() },
-                        onChartSourceChanged = { vm.setChartSource(it) }
+                        onChartSourceChanged = { vm.setChartSource(it) },
+                        onHotSourceChanged = { vm.setHotSource(it) }
                     )
                     route is Route.YoutubeLogin -> YouTubeLoginScreen(
                         onBack = { detail = if (loginFromSettings) Route.Settings else null },
@@ -751,6 +776,21 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         onPlay = { list, index -> playTracks(list, index, "TOP 100 차트", source = ListenSource.Top100) },
                         onTrackMore = { actionTrack = it }
                     )
+                    route is Route.Moods -> MoodAllScreen(
+                        vm = vm,
+                        onBack = { detail = null },
+                        onOpenMood = { key -> detail = Route.Mood(key) },
+                        onSearch = { word ->
+                            detail = null
+                            tab = Tab.Search
+                            if (word.isBlank()) {
+                                SearchFocus.bump()
+                            } else {
+                                vm.onQueryChange(word)
+                                vm.submitSearch()
+                            }
+                        }
+                    )
                     route is Route.Mood -> MoodScreen(
                         vm = vm,
                         key = route.key,
@@ -839,6 +879,16 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             },
                             onPlayNow = { list, index, title ->
                                 playTracks(list, index, title, single = false, source = ListenSource.Home)
+                            },
+                            // The dice of 빠르게 선택: the taste list shuffled, playing on
+                            // and recommending as it goes (v2.5.0).
+                            onPlayRandom = {
+                                val rows = vm.loopQueue(30).shuffled()
+                                if (rows.isEmpty()) {
+                                    PlaybackManager.setNotice("추천할 곡이 아직 없습니다")
+                                } else {
+                                    playTracks(rows, 0, "빠르게 선택 · 랜덤", single = false, source = ListenSource.Home)
+                                }
                             }
                         )
                         Tab.YouTube -> YouTubeScreen(
@@ -875,7 +925,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             onOpenPlaylist = { playlist -> detail = Route.YtPlaylist(playlist.url, playlist.title, playlist.thumbnail) },
                             onTrackMore = { actionTrack = it },
                             onOpenSettings = { detail = Route.Settings },
-                            onOpenMood = { detail = Route.Mood(it) }
+                            onOpenMood = { detail = Route.Mood(it) },
+                            onOpenMoods = { detail = Route.Moods },
+                            onOpenLoop = { openLoop() }
                         )
                         Tab.Me -> MeScreen(
                             vm = vm,
@@ -993,10 +1045,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // of the title and the transport can never be seen at once - it is the bar's slot
         // that stays, empty, so the tab capsule does not jump (v2.0.2).
         val miniHidden by remember(playerOpen) {
-            // Only the open flag hides the bar. It used to hide whenever the player had
-            // grown even a little, so a move that was interrupted left the home with no
-            // bar and no player - the player "disappearing" (v2.4.0).
-            derivedStateOf { playerOpen }
+            // The bar is put away for the whole move - while the sheet grows and while it
+            // shrinks back - because the sheet draws the bar's own cover, words and keys
+            // inside its card. Leaving the real bar underneath left two titles and two
+            // sets of keys on screen for the last frames of a collapse (v2.5.0). The flag
+            // is a yes/no question, so the bar is composed and dropped twice per move.
+            derivedStateOf { playerOpen || playerExpand.value > 0.002f }
         }
         if (!tablet && floatingRowNeeded) {
             Column(
@@ -1089,6 +1143,27 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             expand = playerExpand,
             openAtQueue = queueOnOpen
         )
+
+        // Loop plays pictures: every row the feed lands on is switched to its video, and
+        // leaving the feed puts the sound back to audio only (v2.5.0).
+        LaunchedEffect(loopOpen, state.current?.id) {
+            if (loopOpen) runCatching { PlaybackManager.setVideoMode(context, true) }
+        }
+        if (loopOpen) {
+            LoopScreen(
+                onClose = {
+                    loopOpen = false
+                    runCatching { PlaybackManager.setVideoMode(context, false) }
+                },
+                onToggleFavorite = { vm.toggleFavorite(it) },
+                onTrackMore = { track ->
+                    actionPage = 0
+                    actionContext = SheetContext.Queue
+                    actionTrack = track
+                },
+                onNeedMore = { PlaybackManager.ensureQueueFilled() }
+            )
+        }
 
         AnimatedVisibility(
             visible = videoOpen,
@@ -1885,6 +1960,8 @@ internal object StickyTitle {
             is Route.Playlists -> "재생목록"
             is Route.SavedList -> savedListTitle(route.kind, route.media)
             is Route.Mood -> MoodPages.of(route.key)?.label ?: "분위기"
+            is Route.Moods -> "분위기"
+            is Route.Loop -> "Loop"
             is Route.LocalPlaylist -> playlistName(route.id)?.ifBlank { null } ?: "재생목록"
             is Route.YtPlaylist -> route.title.ifBlank { "재생목록" }
             is Route.MusicBrowse -> route.title.ifBlank { "재생목록" }

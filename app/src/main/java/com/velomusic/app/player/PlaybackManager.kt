@@ -759,10 +759,49 @@ object PlaybackManager {
         play(context, listOf(track), 0, if (video) "YouTube" else "", if (video) 0 else null, source = source)
     }
 
+    /** A pause is a short fade: the music lets go instead of stopping dead (v2.5.0). */
+    private var fadeJob: Job? = null
+
     fun toggle() {
         pressCount++
         gapJob?.cancel()
-        withController { c -> guarded("재생 상태를 바꾸지 못했습니다") { if (c.isPlaying) c.pause() else c.play() } }
+        val c = controller
+        if (c == null) return
+        if (c.isPlaying) {
+            // Half a second of falling volume, then the pause. A second tap during the
+            // fade starts the music again from full volume, so the key never feels stuck.
+            if (fadeJob?.isActive == true) return
+            val start = if (c.volume > 0.01f) c.volume else 1f
+            lastVolume = start
+            fadeJob = scope.launch {
+                val steps = 10
+                for (i in 1..steps) {
+                    c.volume = start * (1f - i / steps.toFloat())
+                    delay(48)
+                }
+                guarded("재생 상태를 바꾸지 못했습니다") { c.pause() }
+                c.volume = start
+            }
+        } else {
+            fadeJob?.cancel()
+            c.volume = lastVolume
+            withController { player -> guarded("재생 상태를 바꾸지 못했습니다") { player.play() } }
+        }
+    }
+
+    /** The volume a fade starts from, restored the moment the music continues. */
+    private var lastVolume: Float = 1f
+
+    /** The player's own volume, 0..1, from the audio sheet's 음량 설정. */
+    fun volume(): Float = runCatching { controller?.volume ?: lastVolume }.getOrDefault(lastVolume)
+
+    fun setVolume(value: Float) {
+        val v = value.coerceIn(0f, 1f)
+        lastVolume = v
+        runCatching { controller?.volume = v }
+        appContext?.let { ctx ->
+            runCatching { com.velomusic.app.data.SettingsStore.get(ctx).playerVolume = v }
+        }
     }
 
     fun playPause(context: Context) {
@@ -1319,6 +1358,9 @@ object PlaybackManager {
      * a next song even when every network answer comes back empty or everything the device
      * knows is already in it.
      */
+    /** Asks for the next rows now: Loop's feed calls this as it nears its end. */
+    fun ensureQueueFilled() = maybeRefill(force = true)
+
     private fun maybeRefill(force: Boolean = false) {
         val st = _state.value
         if (st.current == null || st.queue.isEmpty()) return

@@ -140,9 +140,11 @@ fun LibraryScreen(
     val downloads = library.downloads.filter { matches(it.track) }
     // The day's own mix is a generated playlist: it lives at the top of the home screen and
     // in its own row of the playlist screen, not among the lists the listener made.
+    // Newest first, the way the whole list is read: the playlist just made sits on top
+    // (v2.5.0).
     val playlists = library.playlists.filter {
         !DailyMix.isMix(it.id) && (q.isEmpty() || it.name.contains(q, true) || it.tracks.any { t -> matches(t) })
-    }
+    }.sortedByDescending { maxOf(it.updatedAt, it.createdAt) }
     // 나중에 볼 동영상 is one playlist of the account that the library keeps in step with;
     // it is always listed first on the YouTube shelf.
     val watchLater = library.playlists.firstOrNull { it.sourceId == WATCH_LATER_ID }

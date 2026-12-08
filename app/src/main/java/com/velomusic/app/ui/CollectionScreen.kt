@@ -875,7 +875,9 @@ fun CollectionScreen(
                             }
                             if (!selecting) {
                                 Text(
-                                    durationText(track.durationSec),
+                                    // The song's own length, "2:34", not "2분": a row of
+                                    // songs is read with its running times (v2.5.0).
+                                    com.velomusic.app.util.formatDuration(track.durationSec),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontSize = 13.sp,
                                     color = ink.copy(alpha = 0.45f)

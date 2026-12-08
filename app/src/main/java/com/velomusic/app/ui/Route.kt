@@ -76,4 +76,10 @@ sealed interface Route {
      * (v2.2.0). The key is one of [com.velomusic.app.data.MoodPages.all].
      */
     data class Mood(val key: String) : Route
+
+    /** Every mood on one page, behind the 탐색 tab's "모두 보기" (v2.5.0). */
+    data object Moods : Route
+
+    /** Loop: the music video feed of the 탐색 tab (v2.5.0). */
+    data object Loop : Route
 }

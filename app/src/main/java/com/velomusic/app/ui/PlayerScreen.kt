@@ -23,6 +23,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -269,6 +271,8 @@ fun PlayerOverlay(
         if (mode != PlayerMode.Cover) mode = PlayerMode.Cover else onClose()
     }
     var syncOpen by remember(track?.id) { mutableStateOf(false) }
+    // The audio sheet: 음질, 음량 and the engine switches, opened from the cover's badge.
+    var audioOpen by remember { mutableStateOf(false) }
 
 
     // Everything about the words comes from LyricsSync, which looks them up on every track
@@ -503,7 +507,8 @@ fun PlayerOverlay(
                     onResetOffset = {
                         track?.let { LibraryStore.get(context).setLyricOffset(it.id, 0L) }
                     },
-                    onOpenArtist = onOpenArtist
+                    onOpenArtist = onOpenArtist,
+                    onOpenAudio = { audioOpen = true }
                 )
                 PlayerMode.Queue -> QueuePane(
                     state = state,
@@ -600,6 +605,7 @@ fun PlayerOverlay(
                         track?.let { LibraryStore.get(context).setLyricOffset(it.id, 0L) }
                     },
                     onRetry = { LyricsSync.reload() },
+                    onOpenAudio = { audioOpen = true },
                     onSeek = { PlaybackManager.seekToPosition(it) },
                     onSeekLine = { start ->
                         PlaybackManager.seekToPosition((start - autoOffset - userOffset).coerceAtLeast(0))
@@ -629,6 +635,10 @@ fun PlayerOverlay(
         }
             // the player's own page, revealed by the card growing underneath it
             }
+        }
+
+        if (audioOpen) {
+            PlayerAudioSheet(onDismiss = { audioOpen = false })
         }
 
         // The first opening of the player teaches its one gesture: the pill under the keys
@@ -949,6 +959,7 @@ private fun CoverPane(
     onOpenMore: () -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onOpenArtist: (String) -> Unit = {},
+    onOpenAudio: (() -> Unit)? = null,
     /** 0 while the mini player's cover is the one on screen, 1 once the sheet has landed. */
     coverAlpha: Float = 1f
 ) {
@@ -972,7 +983,7 @@ private fun CoverPane(
                 playing = state.playing
             )
             Spacer(Modifier.height(22.dp))
-            PlayerTitleRow(track, favorite, onOpenMore, onToggleFavorite, onOpenArtist)
+            PlayerTitleRow(track, favorite, onOpenMore, onToggleFavorite, onOpenArtist, onOpenAudio)
             Spacer(Modifier.height(18.dp))
             PlayerSeek(position, duration, onSeek, playing = state.playing)
             Spacer(Modifier.height(16.dp))
@@ -1080,7 +1091,8 @@ private fun PlayerTitleRow(
     favorite: Boolean,
     onOpenMore: () -> Unit,
     onToggleFavorite: (Track) -> Unit,
-    onOpenArtist: (String) -> Unit = {}
+    onOpenArtist: (String) -> Unit = {},
+    onOpenAudio: (() -> Unit)? = null
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -1222,49 +1234,145 @@ private fun PlayerTransport(state: PlayerState, track: Track?) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        Box(
-            Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(Velo.PlayerChip)
-                .clickable { PlaybackManager.previous() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(VeloIcons.Previous, "이전 곡", tint = Velo.PlayerInk, modifier = Modifier.size(24.dp))
-        }
+        TransportKey(
+            size = 56.dp,
+            chip = true,
+            icon = VeloIcons.Previous,
+            label = "이전 곡",
+            iconSize = 24.dp
+        ) { PlaybackManager.previous() }
         Spacer(Modifier.width(20.dp))
-        Box(
-            Modifier
-                .size(78.dp)
-                .then(
-                    if (Velo.isDark) Modifier
-                    else Modifier
-                )
-                .clip(CircleShape)
-                .background(Color.White)
-                .clickable { if (track != null) PlaybackManager.playPause(context) },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                if (state.playing) VeloIcons.Pause else VeloIcons.Play,
-                contentDescription = if (state.playing) "일시정지" else "재생",
-                tint = Color(0xFF121018),
-                modifier = Modifier.size(32.dp)
+        TransportKey(
+            size = 78.dp,
+            chip = false,
+            icon = if (state.playing) VeloIcons.Pause else VeloIcons.Play,
+            label = if (state.playing) "일시정지" else "재생",
+            iconSize = 32.dp,
+            pulse = 1f,
+            onTap = { if (track != null) PlaybackManager.playPause(context) }
+        )
+        Spacer(Modifier.width(20.dp))
+        TransportKey(
+            size = 56.dp,
+            chip = true,
+            icon = VeloIcons.Next,
+            label = "다음 곡",
+            iconSize = 24.dp
+        ) { PlaybackManager.next() }
+    }
+}
+
+/**
+ * One transport key, with the press the reference app taught: the key sinks under the
+ * finger and springs back, the glyph swaps with a small breath, and the round key lets a
+ * soft ring out as it is released. The pulse is its own clock, drawn in a layer, so a tap
+ * costs one animation and no recomposition of the page (Mochy Music's own keys, v2.5.0).
+ */
+@Composable
+private fun TransportKey(
+    size: Dp,
+    chip: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    iconSize: Dp,
+    /** 0 for no ring; the strength of the release ring for the play key. */
+    pulse: Float = 0f,
+    onTap: () -> Unit = {}
+) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val ring = memoryRing()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = 900f),
+        label = "keyPress"
+    )
+    Box(
+        Modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        if (pulse > 0f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val t = ring.value
+                        if (t <= 0f) return@graphicsLayer
+                        val grow = 1f + 0.55f * t
+                        scaleX = grow
+                        scaleY = grow
+                        alpha = (1f - t) * 0.5f * pulse
+                    }
+                    .clip(CircleShape)
+                    .border(1.4.dp, Color.White.copy(alpha = 0.9f), CircleShape)
             )
         }
-        Spacer(Modifier.width(20.dp))
         Box(
             Modifier
-                .size(56.dp)
+                .fillMaxSize()
                 .clip(CircleShape)
-                .background(Velo.PlayerChip)
-                .clickable { PlaybackManager.next() },
+                .background(if (chip) Velo.PlayerChip else Color.White)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null
+                ) {
+                    if (pulse > 0f) ring.launchPulse()
+                    onTap()
+                },
             contentAlignment = Alignment.Center
         ) {
-            Icon(VeloIcons.Next, "다음 곡", tint = Velo.PlayerInk, modifier = Modifier.size(24.dp))
+            androidx.compose.animation.AnimatedContent(
+                targetState = icon,
+                transitionSpec = {
+                    (fadeIn(tween(160)) + scaleIn(initialScale = 0.82f, animationSpec = tween(160)))
+                        .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.9f, animationSpec = tween(120)))
+                },
+                label = "keyIcon"
+            ) { glyph ->
+                Icon(
+                    glyph,
+                    contentDescription = label,
+                    tint = if (chip) Velo.PlayerInk else Color(0xFF121018),
+                    modifier = Modifier.size(iconSize)
+                )
+            }
         }
     }
 }
+
+/**
+ * The release ring's clock: 0 at rest, one quick outward breath per tap. Kept as its own
+ * Animatable so the ring animates without touching the key's own state.
+ */
+private class RingClock {
+    private val anim = androidx.compose.animation.core.Animatable(0f)
+    val value: Float get() = anim.value
+    private var job: androidx.compose.runtime.MutableState<kotlinx.coroutines.Job?> =
+        androidx.compose.runtime.mutableStateOf(null)
+
+    fun launchPulse() {
+        job.value?.cancel()
+        job.value = ringScope.launch {
+            anim.snapTo(0f)
+            anim.animateTo(1f, tween(360, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            anim.snapTo(0f)
+        }
+    }
+
+    companion object {
+        private val ringScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main
+        )
+    }
+}
+
+@Composable
+private fun memoryRing(): RingClock = remember { RingClock() }
 
 /** The key under the player: an icon with its word, no heavy pill. */
 @Composable
@@ -1318,7 +1426,8 @@ private fun TabletPlayer(
     onRetry: () -> Unit,
     onOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
-    onOpenArtist: (String) -> Unit = {}
+    onOpenArtist: (String) -> Unit = {},
+    onOpenAudio: (() -> Unit)? = null
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val portrait = maxWidth < maxHeight
@@ -1349,7 +1458,7 @@ private fun TabletPlayer(
                     playing = state.playing
                 )
                 Spacer(Modifier.height(22.dp))
-                PlayerTitleRow(track, favorite, onOpenMore, onToggleFavorite, onOpenArtist)
+                PlayerTitleRow(track, favorite, onOpenMore, onToggleFavorite, onOpenArtist, onOpenAudio)
                 Spacer(Modifier.weight(1f))
                 PlayerSeek(position, duration, onSeek, playing = state.playing)
                 Spacer(Modifier.height(14.dp))
@@ -1755,7 +1864,7 @@ private fun LyricsPane(
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 24.dp)
     ) {
         val paneContext = LocalContext.current
         val settings = remember { SettingsStore.get(paneContext) }
@@ -2744,6 +2853,27 @@ private fun QueuePane(
                         }
                     }
                 }
+                if (upcoming.size <= 2) {
+                    // Two songs left is the moment the next recommendations are asked for:
+                    // the wave says the app is finding them, and the rows arrive under it
+                    // (v2.5.0).
+                    item {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 14.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LyricDots()
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                "취향에 맞는 다음 곡을 찾는 중",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Velo.PlayerInk.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                }
                 if (upcoming.isEmpty()) {
                     item {
                         Text(
@@ -3263,7 +3393,8 @@ private class PhoneCallbacks(
     val onResetOffset: () -> Unit,
     val onRetry: () -> Unit,
     val onSeek: (Long) -> Unit,
-    val onSeekLine: (Long) -> Unit
+    val onSeekLine: (Long) -> Unit,
+    val onOpenAudio: () -> Unit
 )
 
 /** Where the phone player's cover sits at rest, and where it lands in a page's header. */
@@ -3294,7 +3425,10 @@ private fun coverFrame(
     fullCover: WfRect,
     headerCover: WfRect
 ): WfRect = MorphSpec.coverRect(
-    MorphSpec.coverRect(miniCover, fullCover, flow, growLate = true),
+    // The cover follows the card on the same clock as every other part: it is the bar's
+    // tile at 0 and the page's square at 1, and on the way down it does not shrink early
+    // and leave the words behind (v2.5.0).
+    MorphSpec.coverRect(miniCover, fullCover, flow, growLate = false),
     headerCover,
     header
 )
@@ -3330,8 +3464,12 @@ private fun FlyingCover(
                 val shown = (rect.width / side).coerceIn(0.001f, 2f)
                 translationX = rect.centerX - size.width / 2f
                 translationY = rect.centerY - size.height / 2f
-                scaleX = shown * pauseScale
-                scaleY = shown * pauseScale
+                // The paused cover's 6% settle is the page's own: on the bar the tile is
+                // its full size, so the shrink is tapered off as the card comes down and
+                // the last frame is exactly the bar's cover (v2.5.0).
+                val settle = 1f - (1f - pauseScale) * WaterFlow.clamp01(flow.value - header.value)
+                scaleX = shown * settle
+                scaleY = shown * settle
                 alpha = if (flow.value > 0.001f || header.value > 0.001f) 1f else 0f
                 val sideFade = MorphSpec.sideFade(flow.value) * (1f - header.value)
                 compositingStrategy = if (sideFade > 0.004f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
@@ -3343,7 +3481,7 @@ private fun FlyingCover(
                 val shown = (rect.width / side).coerceIn(0.001f, 2f)
                 // The corner is a hairline at the bar's tile and melts into the page's
                 // square as it grows; drawn in local pixels so it is one path per frame.
-                val localRadius = (MorphSpec.coverRadiusDp(f, h, 10f, MagazineSpec.COVER_RADIUS_DP, growLate = true) * density / shown)
+                val localRadius = (MorphSpec.coverRadiusDp(f, h, 10f, MagazineSpec.COVER_RADIUS_DP, growLate = false) * density / shown)
                 val path = Path().apply {
                     addRoundRect(
                         RoundRect(
@@ -3398,13 +3536,15 @@ private fun FlyingWords(
     fullParts: Map<MorphPart, WfRect>,
     density: Float
 ) {
-    val show by remember { androidx.compose.runtime.derivedStateOf { flow.value < 0.5f } }
-    if (!show) return
-    val f = flow.value
     val from = miniParts[MorphPart.TEXT] ?: return
     val to = fullParts[MorphPart.TEXT] ?: return
-    val textRect = MorphSpec.partRect(MorphPart.TEXT, miniParts, fullParts, f) ?: return
-    val scale = lerpF(0.58f, 1f, MorphSpec.coverTravel(f))
+    // The words live for the whole move: they hold the page's place while the page fades,
+    // then travel with the card to the bar and hand over to the bar's own row in the last
+    // tenth. No frame is left without a title, and none draws two (v2.5.0).
+    val f = flow.value
+    val travel = WaterFlow.partTravel(f)
+    val textRect = MorphSpec.partRect(MorphPart.TEXT, miniParts, fullParts, travel) ?: return
+    val scale = lerpF(0.58f, 1f, travel)
     // On the bar the words are the mini player's own: dark ink on the light card. They
     // take the player's white as the card grows (v2.0.2).
     val ink = androidx.compose.ui.graphics.lerp(Velo.PlayerInk, Velo.Text, WaterFlow.miniInk(f))
@@ -3413,7 +3553,7 @@ private fun FlyingWords(
             .offset { IntOffset(textRect.left.roundToInt(), textRect.top.roundToInt()) }
             .width(with(androidx.compose.ui.platform.LocalDensity.current) { textRect.width.toDp() })
             .graphicsLayer {
-                alpha = MorphSpec.partAlpha(f)
+                alpha = WaterFlow.partAlpha(flow.value)
                 transformOrigin = TransformOrigin(0f, 0.5f)
                 scaleX = scale
                 scaleY = scale
@@ -3432,7 +3572,10 @@ private fun FlyingWords(
             // string is the same on both ends so the hand-over has nothing to swap.
             listOfNotNull(track.artist.takeIf { it.isNotBlank() }, track.album)
                 .joinToString(" — "),
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
+            // 19sp before the block's own 0.58 scale at the bar: the line the bar draws is
+            // 11.5sp, so the hand-over at the very end changes size by a hair, not by a
+            // third (v2.5.0).
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp),
             color = ink.copy(alpha = 0.72f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -3449,9 +3592,10 @@ private fun FlyingKeys(
     fullParts: Map<MorphPart, WfRect>,
     density: Float
 ) {
-    val show by remember { androidx.compose.runtime.derivedStateOf { flow.value < 0.5f } }
-    if (!show) return
     val f = flow.value
+    // The keys travel with the words on the same clock and hand over to the bar's own keys
+    // in its last tenth (v2.5.0).
+    val travel = WaterFlow.partTravel(f)
     // On the bar the keys are the mini player's: dark glyphs, no chip behind them, and no
     // previous key. The chip and the white ink belong to the flight, so they leave with it
     // (v2.0.2).
@@ -3463,15 +3607,16 @@ private fun FlyingKeys(
         MorphPart.PLAY to if (playing) VeloIcons.Pause else VeloIcons.Play,
         MorphPart.NEXT to VeloIcons.Next
     ).forEach { (part, icon) ->
-        val rect = MorphSpec.partRect(part, miniParts, fullParts, f) ?: return@forEach
+        val rect = MorphSpec.partRect(part, miniParts, fullParts, travel) ?: return@forEach
         Box(
             Modifier
                 .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
                 .size(with(androidx.compose.ui.platform.LocalDensity.current) { rect.width.toDp() })
                 .graphicsLayer {
-                    alpha = MorphSpec.partAlpha(f) *
+                    val grow = 1f + (MorphSpec.partGrow(f) - 1f) * travel
+                    alpha = WaterFlow.partAlpha(f) *
                         if (part == MorphPart.PREVIOUS) previousAlpha else 1f
-                    scaleX = if (part == MorphPart.PLAY) MorphSpec.partGrow(f) else 1f
+                    scaleX = if (part == MorphPart.PLAY) grow else 1f
                     scaleY = scaleX
                 }
                 .clip(CircleShape)
@@ -3490,18 +3635,27 @@ private fun FlyingKeys(
 
 /** The small quality badge the reference prints beside the title ("OPUS", "AAC"). */
 @Composable
-private fun QualityBadge(trackId: String?) {
+private fun QualityBadge(trackId: String?, onOpenAudio: (() -> Unit)? = null) {
     var label by remember(trackId) { mutableStateOf<String?>(null) }
     LaunchedEffect(trackId) {
         label = trackId?.let { runCatching { StreamResolver.codecLabel(it) }.getOrNull() }
     }
     val text = label ?: return
-    Box(
+    Row(
         Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.38f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .then(if (onOpenAudio != null) Modifier.clickable(onClick = onOpenAudio) else Modifier)
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.38f), RoundedCornerShape(7.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        Icon(
+            VeloIcons.Volume,
+            contentDescription = "음질 설정",
+            tint = Velo.PlayerInk.copy(alpha = 0.8f),
+            modifier = Modifier.size(10.dp)
+        )
+        Spacer(Modifier.width(4.dp))
         Text(
             text,
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.4.sp),
@@ -3677,7 +3831,7 @@ private fun PhonePlayer(
                             )
                             if (track != null) {
                                 Spacer(Modifier.width(8.dp))
-                                QualityBadge(track.id)
+                                QualityBadge(track.id, callbacks.onOpenAudio)
                             }
                         }
                         Spacer(Modifier.height(3.dp))
@@ -3741,9 +3895,9 @@ private fun PhonePlayer(
                             },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // The flying cover's own rectangle is 36dp from the screen's left
-                        // edge; this row starts 24dp in, so the tap area spans the cover and
-                        // the words still begin at the same place (102dp).
+                        // The flying cover's own rectangle starts on the page's 24dp
+                        // margin, on the same line as the words and everything under them;
+                        // this row keeps its room, so a tap on it is a tap on the cover.
                         Box(
                             Modifier
                                 .size(72.dp)
@@ -3998,12 +4152,23 @@ private fun PlayerHintPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        Icon(
-            PlayerPages.icon(target),
-            null,
-            tint = Velo.PlayerInk.copy(alpha = 0.72f),
-            modifier = Modifier.size(16.dp)
-        )
+        // The glyph turns with the words: every change of the pill's page is one move of
+        // both, not a sliding line beside an icon that blinks (v2.5.0).
+        androidx.compose.animation.AnimatedContent(
+            targetState = target,
+            transitionSpec = {
+                (fadeIn(tween(240)) + scaleIn(initialScale = 0.72f, animationSpec = tween(260)))
+                    .togetherWith(fadeOut(tween(160)) + scaleOut(targetScale = 0.72f, animationSpec = tween(160)))
+            },
+            label = "hintIcon"
+        ) { page ->
+            Icon(
+                PlayerPages.icon(page),
+                null,
+                tint = Velo.PlayerInk.copy(alpha = 0.72f),
+                modifier = Modifier.size(16.dp)
+            )
+        }
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f, fill = false)) {
             AnimatedContent(
@@ -4800,6 +4965,208 @@ private fun CoversSection(
                     Text(t.artist, style = MaterialTheme.typography.labelSmall, color = Velo.PlayerInk.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The audio sheet
+// ---------------------------------------------------------------------------
+
+/**
+ * Everything about how the song sounds, in one sheet: the stream's quality, the player's
+ * own volume, the equaliser and the three engine switches the lab has always had. The
+ * player's small audio badge and the 노래 정보 page's 음질 row both open it (v2.5.0).
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun PlayerAudioSheet(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val quality by settings.audioQuality.collectAsStateWithLifecycle()
+    val lab by com.velomusic.app.audio.SpatialLab.state.collectAsStateWithLifecycle()
+    val mono by settings.monoAudio.collectAsStateWithLifecycle()
+    val surround by settings.surroundAudio.collectAsStateWithLifecycle()
+    var volume by remember { androidx.compose.runtime.mutableFloatStateOf(PlaybackManager.volume()) }
+    var eqOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(Unit) { com.velomusic.app.audio.SpatialLab.probe(context) }
+
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Velo.Surface,
+        contentColor = Velo.Text,
+        dragHandle = { SheetHandle() }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(VeloIcons.Volume, null, tint = Velo.Text, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(9.dp))
+                Text("오디오", style = MaterialTheme.typography.titleLarge, color = Velo.Text, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "지금 재생 중인 소리에 바로 적용됩니다",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2
+            )
+
+            Spacer(Modifier.height(16.dp))
+            AudioSectionTitle("음질")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                com.velomusic.app.player.StreamResolver.AudioQuality.entries.forEach { option ->
+                    val selected = option == quality
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) Velo.Surface2 else Velo.Surface)
+                            .border(
+                                width = if (selected) 1.6.dp else 0.8.dp,
+                                color = if (selected) Velo.Text else Velo.Line,
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable(enabled = !selected) { settings.setAudioQuality(option) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            option.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 13.5.sp,
+                            color = Velo.Text,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                        Text(
+                            option.detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            color = Velo.Muted2,
+                            maxLines = 2
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            AudioSectionTitle("음량")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Slider(
+                    value = volume,
+                    onValueChange = {
+                        volume = it
+                        PlaybackManager.setVolume(it)
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = androidx.compose.material3.SliderDefaults.colors(
+                        thumbColor = Velo.Text,
+                        activeTrackColor = Velo.Text,
+                        inactiveTrackColor = Velo.Line
+                    )
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "${(volume * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Velo.Muted,
+                    modifier = Modifier.width(40.dp)
+                )
+            }
+            Text(
+                "이 앱의 재생 음량입니다. 기기의 전체 음량은 시스템 설정을 따릅니다.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2
+            )
+
+            Spacer(Modifier.height(16.dp))
+            AudioToggleRow(
+                title = "Dolby Atmos 및 서라운드",
+                detail = "스테레오 음원을 넓은 음장으로 펼칩니다 (기기 서라운드 처리)",
+                on = surround
+            ) { com.velomusic.app.audio.SpatialLab.setSurround(context, it) }
+            AudioToggleRow(
+                title = "공간 음향",
+                detail = if (lab.spatializerAvailable) "안드로이드 공간 음향으로 소리를 머리 둘레에 배치합니다"
+                else "이 기기의 안드로이드에는 공간 음향 처리가 없습니다",
+                on = lab.spatialOn
+            ) { com.velomusic.app.audio.SpatialLab.setSpatial(context, it) }
+            AudioToggleRow(
+                title = "모노 오디오",
+                detail = "양쪽 귀에 같은 소리를 냅니다",
+                on = mono
+            ) { com.velomusic.app.audio.SpatialLab.setMono(context, it) }
+
+            Spacer(Modifier.height(10.dp))
+            AudioToggleRow(
+                title = "이퀄라이저",
+                detail = if (eqOpen) "기기 이퀄라이저" else "밴드와 프리셋을 직접 조절합니다",
+                on = eqOpen,
+                showState = false
+            ) { eqOpen = !eqOpen }
+            androidx.compose.animation.AnimatedVisibility(visible = eqOpen) {
+                Column(Modifier.padding(top = 6.dp, bottom = 4.dp)) { EqualizerPanel() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioSectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = Velo.Muted2,
+        modifier = Modifier.padding(bottom = 7.dp)
+    )
+}
+
+/** One switch of the audio sheet: a quiet row with its state on the right. */
+@Composable
+private fun AudioToggleRow(
+    title: String,
+    detail: String,
+    on: Boolean,
+    showState: Boolean = true,
+    onToggle: (Boolean) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onToggle(!on) }
+            .padding(vertical = 10.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+            Text(detail, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2, maxLines = 2)
+        }
+        if (showState) {
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(if (on) Velo.Text else Velo.Surface2)
+                    .padding(horizontal = 11.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    if (on) "켜짐" else "꺼짐",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (on) Velo.Bg else Velo.Muted2
+                )
+            }
+        } else {
+            Icon(
+                if (on) VeloIcons.ChevronUp else VeloIcons.ChevronDown,
+                null,
+                tint = Velo.Muted2,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

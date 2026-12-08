@@ -2,6 +2,16 @@ package com.velomusic.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +74,20 @@ fun BrowseListScreen(
         }
     }
     val title = if (which == "quick") "빠르게 선택" else "큐레이션 플레이리스트"
+    // The curated page is a place to browse, not only a longer shelf: a mood or a keyword
+    // asks the catalogue for playlists of its own (v2.5.0).
+    var category by remember { mutableStateOf<String?>(null) }
+    var found by remember { mutableStateOf<List<com.velomusic.app.data.PlaylistCard>>(emptyList()) }
+    var finding by remember { mutableStateOf(false) }
+    LaunchedEffect(category) {
+        val word = category ?: return@LaunchedEffect
+        finding = true
+        found = runCatching {
+            com.velomusic.app.net.YouTubeSource.search(word, com.velomusic.app.net.YouTubeSource.Filter.PLAYLISTS)
+                .playlists
+        }.getOrDefault(emptyList())
+        finding = false
+    }
     val count = if (which == "quick" && quickTracks.isNotEmpty()) quickTracks.size else cards.size
 
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
@@ -83,6 +107,76 @@ fun BrowseListScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = Velo.Muted2
                 )
+            }
+        }
+        if (which != "quick") {
+            // 분위기 and 키워드: one row of words, and the playlists they answer with.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(androidx.compose.foundation.rememberScrollState())
+                    .padding(horizontal = ScreenPad, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CuratedCategories.forEach { word ->
+                    val on = category == word
+                    Text(
+                        word,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (on) Velo.Bg else Velo.Muted,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (on) Velo.Text else Velo.Surface)
+                            .border(0.8.dp, if (on) Velo.Text else Velo.Line, CircleShape)
+                            .clickable { category = if (on) null else word }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+            if (finding) {
+                LoadingBox()
+            } else if (!category.isNullOrBlank()) {
+                if (found.isEmpty()) {
+                    Text(
+                        "이 단어로는 플레이리스트를 찾지 못했어요",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Velo.Muted2,
+                        modifier = Modifier.padding(horizontal = ScreenPad, vertical = 8.dp)
+                    )
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = ScreenPad, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(found.take(12), key = { "cat-" + it.url }) { card ->
+                            Column(
+                                Modifier
+                                    .width(132.dp)
+                                    .pressScale(onClick = {
+                                        onOpenCard(
+                                            BrowseCard(
+                                                id = card.url,
+                                                title = card.title,
+                                                subtitle = card.uploader ?: "YouTube 재생목록",
+                                                thumbnail = card.thumbnail,
+                                                pageType = "YT_PLAYLIST"
+                                            )
+                                        )
+                                    })
+                            ) {
+                                ArtImage(card.thumbnail, Modifier.size(132.dp), corner = 14.dp)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    card.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Velo.Text,
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
         if (cards.isEmpty() && quickTracks.isEmpty()) {
@@ -175,3 +269,9 @@ private fun MagazineAlbumCardPublic(card: BrowseCard, onClick: () -> Unit) {
         )
     }
 }
+
+
+/** The words the curated page browses by: a mood first, then the keyword shelf. */
+private val CuratedCategories = listOf(
+    "새벽 감성", "카페", "드라이브", "운동", "공부", "잔잔한 팝", "K-POP 인기", "힙합", "R&B", "인디"
+)

@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +59,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.SearchMode
+import com.velomusic.app.SearchPayload
+import com.velomusic.app.data.SearchSuggest
 import com.velomusic.app.UiState
 import com.velomusic.app.data.ChannelCard
 import com.velomusic.app.data.MoodPages
@@ -99,7 +102,11 @@ fun SearchScreen(
     onOpenSettings: () -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
     /** Opens the dedicated page a mood card stands for. */
-    onOpenMood: (String) -> Unit = {}
+    onOpenMood: (String) -> Unit = {},
+    /** Every mood, on one page behind "모두 보기" (v2.5.0). */
+    onOpenMoods: () -> Unit = {},
+    /** The Loop player: music videos to swipe through (v2.5.0). */
+    onOpenLoop: () -> Unit = {}
 ) {
     val query by vm.query.collectAsStateWithLifecycle()
     val musicSearch by vm.musicSearch.collectAsStateWithLifecycle()
@@ -109,6 +116,24 @@ fun SearchScreen(
     val state by vm.search.collectAsStateWithLifecycle()
     val lyricResultResult by vm.lyricsResult.collectAsStateWithLifecycle()
     val lyricResult = lyricResultResult
+    val recent by vm.recentSearches.collectAsStateWithLifecycle()
+    // The field is focused, and the search key has not been pressed yet: the tab shows what
+    // can be typed rather than what was found. Enter (or a suggestion) is the search.
+    var focused by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var submitted by remember { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(query) {
+        if (query.isBlank()) submitted = false
+    }
+    // The filters of a finished search. They are cleared the moment the words change, so a
+    // filter never hides results of a search the listener did not mean it for.
+    var artistFilter by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var lengthFilter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var genreFilter by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    LaunchedEffect(query, mode) {
+        artistFilter = null
+        lengthFilter = 0
+        genreFilter = null
+    }
     // A song tapped in the results is the end of the search. The keyboard goes down with
     // it - the field keeps its words, only the focus and the keys leave - so the player
     // opens on the whole screen instead of the top half of one, and the first frame of the
@@ -169,6 +194,27 @@ fun SearchScreen(
         if (chartTerms.isNotEmpty()) chartTerms.take(6)
         else hotTracks.map { it.artist }.filter { it.isNotBlank() }.distinct().take(6)
     }
+    // The words the 탐색 tab offers besides 인기: the moods, the genres and what the
+    // catalogue answers around the field's own words.
+    val knownWords = remember(terms, hotTracks) {
+        (terms + hotTracks.flatMap { listOf(it.title, it.artist) }).filter { it.isNotBlank() }.distinct()
+    }
+    val suggestions = remember(query, knownWords, terms) {
+        SearchSuggest.related(query, knownWords, terms).ifEmpty { terms.take(4) }
+    }
+    val correction = remember(query, knownWords) {
+        if (query.length < 2) null else SearchSuggest.correction(query, knownWords)
+    }
+
+    // Long-press selection: the results can be handled a handful at a time (v2.5.0).
+    val selection = remember { SelectionState() }
+    val searchContext = androidx.compose.ui.platform.LocalContext.current
+    val libraryState by com.velomusic.app.data.LibraryStore.get(searchContext).state.collectAsStateWithLifecycle()
+    var pickerOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var toast by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val selectedTracks: List<Track> = remember(selection.ids, state) {
+        ((state as? UiState.Ready)?.data?.music.orEmpty()).filter { it.id in selection.ids }
+    }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     TrackTopBlur(listState)
@@ -177,17 +223,34 @@ fun SearchScreen(
         if (!heard.isNullOrBlank()) {
             vm.onQueryChange(heard)
             vm.submitSearch()
+            submitted = true
         }
+    }
+    val listen: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "노래, 아티스트, 가사를 말해 주세요")
+        }
+        runCatching { voiceLauncher.launch(intent) }
+    }
+    val runSearch: (String) -> Unit = { word ->
+        vm.onQueryChange(word)
+        vm.submitSearch()
+        submitted = true
+        keyboard?.hide()
+        focus.clearFocus()
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val pad = MagazineSpec.pad(maxWidth.value)
+        Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = MagazineListInset)
         ) {
-            item { MagazineTitle(title = "검색") }
+            item { MagazineTitle(title = "탐색") }
 
             item {
                 MagazineSearchBar(
@@ -195,23 +258,21 @@ fun SearchScreen(
                     placeholder = when (mode) {
                         SearchMode.MUSIC -> "아티스트, 노래, 앨범, 플레이리스트 검색"
                         SearchMode.LYRICS -> "기억나는 가사 한 줄로 찾기"
+                        SearchMode.PLAYLISTS -> "플레이리스트 검색"
                         else -> "영상, 채널, 쇼츠 검색"
                     },
-                    onValueChange = vm::onQueryChange,
-                    onSubmit = vm::submitSearch,
-                    onClear = { vm.onQueryChange("") },
+                    onValueChange = { vm.onQueryChange(it) },
+                    onSubmit = { vm.submitSearch(); submitted = true },
+                    onClear = {
+                        vm.onQueryChange("")
+                        submitted = false
+                    },
                     modifier = Modifier.padding(horizontal = pad.dp, vertical = 6.dp),
-                    onVoice = if (mode == SearchMode.LYRICS) {
-                        {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "가사를 말해 주세요")
-                            }
-                            runCatching { voiceLauncher.launch(intent) }
-                        }
-                    } else null,
-                    focusSignal = SearchFocus.signal
+                    // The phone's own recogniser, on every page of the tab: a song's name
+                    // said out loud is a search. 가사 mode keeps its own hint.
+                    onVoice = listen,
+                    focusSignal = SearchFocus.signal,
+                    onFocusChanged = { focused = it }
                 )
             }
 
@@ -223,6 +284,7 @@ fun SearchScreen(
                     ModeChip("음악", mode == SearchMode.MUSIC) { vm.setMode(SearchMode.MUSIC) }
                     ModeChip("유튜브", mode == SearchMode.YOUTUBE) { vm.setMode(SearchMode.YOUTUBE) }
                     ModeChip("가사", mode == SearchMode.LYRICS) { vm.setMode(SearchMode.LYRICS) }
+                    ModeChip("플레이리스트", mode == SearchMode.PLAYLISTS) { vm.setMode(SearchMode.PLAYLISTS) }
                     if (mode == SearchMode.MUSIC) {
                         Spacer(Modifier.weight(1f))
                         Text(
@@ -277,287 +339,908 @@ fun SearchScreen(
                     is UiState.Ready -> {
                         item { CountLabel("가사 검색 결과") }
                         items(lyricState.data, key = { "ly-" + it.track.id + it.title }) { hit ->
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = pad.dp, vertical = 3.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { playMusic(listOf(hit.track), 0) }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    ArtImage(hit.thumbnail, Modifier.size(48.dp), corner = 10.dp)
-                                    Spacer(Modifier.width(11.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            hit.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontSize = 14.5.sp,
-                                            color = Velo.Text,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            hit.artist,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Velo.Muted2,
-                                            maxLines = 1
-                                        )
-                                    }
-                                    Text(hit.source, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
-                                }
-                                if (hit.excerpt.isNotBlank()) {
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        hit.excerpt,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Velo.Muted,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                            LyricHitRow(hit, pad, playMusic)
                         }
                     }
                 }
-            } else when (val s = state) {
-                UiState.Idle -> {
-                    if (fallbackMoodArt.isNotEmpty() || MoodPages.all.isNotEmpty()) {
-                        item { SectionBar("둘러보기 & 분위기") }
-                        items(MoodPages.all.chunked(2)) { row ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = pad.dp, vertical = 5.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                row.forEach { mood ->
-                                    val index = MoodPages.all.indexOf(mood)
-                                    MoodImageCard(
-                                        mood = mood,
-                                        art = moodArts[mood.key]
-                                            ?: fallbackMoodArt.getOrNull(index % fallbackMoodArt.size.coerceAtLeast(1)),
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onOpenMood(mood.key) }
-                                    )
-                                }
-                                if (row.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
+            } else if (!submitted && query.isNotBlank()) {
+                // ---- being typed -----------------------------------------------------
+                typeahead(
+                    pad = pad,
+                    query = query,
+                    state = state,
+                    recent = recent,
+                    terms = terms,
+                    suggestions = suggestions,
+                    correction = correction,
+                    onSearch = runSearch,
+                    onClearRecent = { vm.clearRecentSearches() },
+                    onOpenArtist = onOpenArtist,
+                    onPlay = playMusic,
+                    onMore = onTrackMore
+                )
+            } else if (state is UiState.Idle && !focused && query.isBlank()) {
+                // ---- the tab's own page ----------------------------------------------
+                explore(
+                    pad = pad,
+                    moodArts = moodArts,
+                    fallbackMoodArt = fallbackMoodArt,
+                    terms = terms,
+                    onOpenMood = onOpenMood,
+                    onOpenMoods = onOpenMoods,
+                    onOpenLoop = onOpenLoop,
+                    onSearch = runSearch
+                )
+            } else if (!submitted && query.isBlank()) {
+                // The field is focused with nothing typed: the words to start from.
+                typeahead(
+                    pad = pad,
+                    query = "",
+                    state = state,
+                    recent = recent,
+                    terms = terms,
+                    suggestions = suggestions,
+                    correction = null,
+                    onSearch = runSearch,
+                    onClearRecent = { vm.clearRecentSearches() },
+                    onOpenArtist = onOpenArtist,
+                    onPlay = playMusic,
+                    onMore = onTrackMore
+                )
+            } else {
+                when (val s = state) {
+                    UiState.Idle, UiState.Loading -> item { LoadingBox() }
 
-                    if (terms.isNotEmpty()) {
-                        item { SectionBar("인기 검색어") }
-                        items(terms.chunked(2)) { row ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = pad.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                row.forEachIndexed { i, term ->
-                                    val rank = terms.indexOf(term) + 1
-                                    NumberedSearchPill(
-                                        index = rank,
-                                        text = term,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            vm.onQueryChange(term)
-                                            vm.submitSearch()
-                                        }
-                                    )
-                                }
-                                if (row.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
-
-                    if (hotTracks.isNotEmpty()) {
+                    is UiState.Failed -> {
                         item {
-                            SectionBar(
-                                "추천 트랙",
-                                action = "전체 재생",
-                                onAction = { playMusic(hotTracks, 0) }
+                            if (correction != null) {
+                                CorrectionRow(correction, onSearch = runSearch, pad = pad)
+                            }
+                            ErrorBox(s.message, onRetry = { vm.retrySearch() })
+                        }
+                    }
+
+                    is UiState.Ready -> {
+                        val payload = s.data
+                        if (mode == SearchMode.MUSIC) {
+                            musicResults(
+                                pad = pad,
+                                query = query,
+                                selection = selection,
+                                onToggle = { selection.toggle(it) },
+                                payload = payload,
+                                player = player,
+                                correction = correction,
+                                artistFilter = artistFilter,
+                                lengthFilter = lengthFilter,
+                                genreFilter = genreFilter,
+                                onArtistFilter = { artistFilter = it },
+                                onLengthFilter = { lengthFilter = it },
+                                onGenreFilter = { genreFilter = it },
+                                onOpenArtist = onOpenArtist,
+                                onOpenPlaylist = onOpenPlaylist,
+                                onPlay = playMusic,
+                                onMore = onTrackMore
                             )
-                        }
-                        item {
-                            Box(Modifier.padding(horizontal = pad.dp)) {
-                                CardGroup {
-                                    hotTracks.take(5).forEachIndexed { index, track ->
-                                        CardSongRow(
-                                            track = track,
-                                            current = track.id == player.current?.id,
-                                            playing = player.playing,
-                                            onClick = {
-                                                playMusic(
-                                                    hotTracks,
-                                                    hotTracks.indexOf(track).coerceAtLeast(0)
-                                                )
-                                            },
-                                            onPlay = {
-                                                playMusic(
-                                                    hotTracks,
-                                                    hotTracks.indexOf(track).coerceAtLeast(0)
-                                                )
-                                            },
-                                            onMore = { onTrackMore(track) },
-                                            showDivider = index != 4 && index != hotTracks.take(5).lastIndex
-                                        )
-                                    }
+                        } else if (mode == SearchMode.PLAYLISTS) {
+                            if (payload.playlists.isEmpty()) {
+                                item { EmptyBox(VeloIcons.Queue, "플레이리스트를 찾지 못했어요", "다른 검색어로 찾아보세요.") }
+                            } else {
+                                item { SectionBar("플레이리스트") }
+                                items(payload.playlists, key = { "pl-" + it.url }) { card ->
+                                    PlaylistResultRow(card, pad) { onOpenPlaylist(card) }
                                 }
                             }
-                        }
-                    }
-
-                    if (fallbackMoodArt.isEmpty() && hotTracks.isEmpty()) {
-                        item {
-                            EmptyBox(
-                                icon = VeloIcons.Mic,
-                                title = "음악과 영상을 한 번에",
-                                body = "유튜브 뮤직의 곡과 유튜브 영상을 같은 앱에서 검색하고 재생합니다."
+                        } else {
+                            youtubeResults(
+                                results = payload.youtube,
+                                filter = ytFilter,
+                                currentId = player.current?.id,
+                                playing = player.playing,
+                                onPlayVideo = playVideo,
+                                onOpenChannel = onOpenChannel,
+                                onOpenPlaylist = onOpenPlaylist,
+                                onTrackMore = onTrackMore
                             )
                         }
                     }
                 }
+            }
+        }
 
-                UiState.Loading -> item { LoadingBox() }
+        // The bulk bar and the toast, over the list but under the keyboard's own space.
+        SelectionBar(
+            count = selection.ids.size,
+            onAddToPlaylist = { pickerOpen = true },
+            onPlayNext = {
+                selectedTracks.forEach { PlaybackManager.enqueue(it) }
+                toast = "${selectedTracks.size}곡을 대기열 다음 순서에 추가했습니다"
+                selection.clear()
+            },
+            onLike = {
+                selectedTracks.forEach { vm.library.toggleFavorite(it) }
+                toast = "${selectedTracks.size}곡을 좋아요에 담았습니다"
+                selection.clear()
+            },
+            onMore = {
+                selectedTracks.firstOrNull()?.let(onTrackMore)
+                selection.clear()
+            },
+            onCancel = { selection.clear() },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 8.dp)
+        )
+        BlurToast(
+            text = toast,
+            onGone = { toast = null },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 18.dp)
+                .padding(bottom = if (selection.active) 88.dp else 18.dp)
+        )
+        }
+    }
 
-                is UiState.Failed -> item { ErrorBox(s.message, onRetry = { vm.retrySearch() }) }
+    if (pickerOpen) {
+        PlaylistPickerSheet(
+            playlists = libraryState.playlists.filter { it.id != com.velomusic.app.data.DailyMix.playlistId(com.velomusic.app.data.DailyMix.key()) },
+            onPick = { playlist ->
+                vm.library.addTracksToPlaylist(playlist.id, selectedTracks)
+                toast = "${selectedTracks.size}곡을 ${playlist.name}에 추가했습니다"
+                pickerOpen = false
+                selection.clear()
+            },
+            onCreate = { pickerOpen = false },
+            onDismiss = { pickerOpen = false }
+        )
+    }
+}
 
-                is UiState.Ready -> {
-                    val payload = s.data
-                    if (mode == SearchMode.MUSIC) {
-                        // Artists first: a search is often for a name, and the singer's
-                        // page is the fastest way to everything they have.
-                        if (payload.artists.isNotEmpty()) {
-                            item { CountLabel("아티스트") }
-                            item {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = pad.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(18.dp)
-                                ) {
-                                    items(payload.artists, key = { "ar-" + it.id }) { artist ->
-                                        Column(
-                                            Modifier
-                                                .width(84.dp)
-                                                .pressScale(onClick = { onOpenArtist(artist.name) }),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            ArtImage(
-                                                artist.thumbnail,
-                                                Modifier.size(76.dp),
-                                                corner = 38.dp,
-                                                iconSize = 26.dp
-                                            )
-                                            Spacer(Modifier.height(8.dp))
-                                            Text(
-                                                artist.name,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontSize = 13.sp,
-                                                color = Velo.Text,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                "아티스트",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Velo.Muted2,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (payload.playlists.isNotEmpty()) {
-                            // Playlists other people made: a mood, a decade or a whole
-                            // artist in one tap, opening like any playlist of the app.
-                            item { SectionBar("다른 사람이 만든 플레이리스트") }
-                            item {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = pad.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    items(payload.playlists.take(10), key = { "pl-" + it.url }) { card ->
-                                        Column(
-                                            Modifier
-                                                .width(146.dp)
-                                                .pressScale(onClick = { onOpenPlaylist(card) })
-                                        ) {
-                                            ArtImage(card.thumbnail, Modifier.size(146.dp), corner = 16.dp, iconSize = 34.dp)
-                                            Spacer(Modifier.height(8.dp))
-                                            Text(
-                                                card.title,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontSize = 13.5.sp,
-                                                color = Velo.Text,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                listOfNotNull(
-                                                    card.uploader?.takeIf { it.isNotBlank() },
-                                                    if (card.streamCount > 0) "${card.streamCount}곡" else null
-                                                ).joinToString(" · "),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Velo.Muted2,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        item { CountLabel("곡 ${payload.music.size}개") }
-                        val tracks = payload.music.distinctBy { it.id }
-                        item {
-                            Box(Modifier.padding(horizontal = pad.dp)) {
-                                CardGroup {
-                                    tracks.forEachIndexed { index, track ->
-                                        CardSongRow(
-                                            track = track,
-                                            subtitle = listOfNotNull(
-                                                track.artist.takeIf { it.isNotBlank() },
-                                                if (track.needsMatch) "음원 찾는 중" else null
-                                            ).joinToString(" · "),
-                                            current = track.id == player.current?.id,
-                                            playing = player.playing,
-                                            onClick = {
-                                                playMusic(
-                                                    payload.music,
-                                                    payload.music.indexOf(track).coerceAtLeast(0)
-                                                )
-                                            },
-                                            onPlay = {
-                                                playMusic(
-                                                    payload.music,
-                                                    payload.music.indexOf(track).coerceAtLeast(0)
-                                                )
-                                            },
-                                            onMore = { onTrackMore(track) },
-                                            showDivider = index != tracks.lastIndex
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        youtubeResults(
-                            results = payload.youtube,
-                            filter = ytFilter,
-                            currentId = player.current?.id,
-                            playing = player.playing,
-                            onPlayVideo = playVideo,
-                            onOpenChannel = onOpenChannel,
-                            onOpenPlaylist = onOpenPlaylist,
-                            onTrackMore = onTrackMore
+// ---------------------------------------------------------------------------
+// The tab's own page: what can be explored
+// ---------------------------------------------------------------------------
+
+private fun androidx.compose.foundation.lazy.LazyListScope.explore(
+    pad: Float,
+    moodArts: Map<String, String>,
+    fallbackMoodArt: List<String>,
+    terms: List<String>,
+    onOpenMood: (String) -> Unit,
+    onOpenMoods: () -> Unit,
+    onOpenLoop: () -> Unit,
+    onSearch: (String) -> Unit
+) {
+    // 분위기: four at most, small, on the page itself; the rest live behind 모두 보기.
+    val moods = MoodPages.all.take(4)
+    if (moods.isNotEmpty()) {
+        item {
+            SectionBar("분위기", action = "모두 보기", onAction = onOpenMoods)
+        }
+        items(moods.chunked(2)) { row ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = pad.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                row.forEach { mood ->
+                    val index = MoodPages.all.indexOf(mood)
+                    MoodSmallCard(
+                        mood = mood,
+                        art = moodArts[mood.key]
+                            ?: fallbackMoodArt.getOrNull(index % fallbackMoodArt.size.coerceAtLeast(1)),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onOpenMood(mood.key) }
+                    )
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+
+    // 장르: a word for the shelf, and a tap is that search.
+    item { SectionBar("장르") }
+    items(ExplorerGenres.chunked(4)) { row ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = pad.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            row.forEach { genre ->
+                GenreCard(genre, Modifier.weight(1f)) { onSearch(genre) }
+            }
+            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+
+    // Loop: the entrance to the swipe-through music videos.
+    item {
+        Box(Modifier.padding(horizontal = pad.dp, vertical = 10.dp)) {
+            LoopEntryCard(onClick = onOpenLoop)
+        }
+    }
+
+    if (terms.isNotEmpty()) {
+        item { SectionBar("인기 검색어") }
+        items(terms.chunked(2)) { row ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = pad.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                row.forEach { term ->
+                    val rank = terms.indexOf(term) + 1
+                    NumberedSearchPill(
+                        index = rank,
+                        text = term,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSearch(term) }
+                    )
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** The four words of the genre shelf. Each is a search the app can answer. */
+private val ExplorerGenres = listOf("K-POP", "발라드", "힙합", "R&B", "인디", "록", "OST", "트로트")
+
+@Composable
+private fun MoodSmallCard(
+    mood: MoodPages.Page,
+    art: String?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier
+            .height(84.dp)
+            .pressScale(onClick = onClick, scale = 0.98f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Velo.Surface2)
+    ) {
+        ArtImage(art, Modifier.fillMaxSize(), corner = 14.dp, iconSize = 20.dp)
+        Box(Modifier.fillMaxSize().background(moodScrim()))
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 11.dp, end = 8.dp, bottom = 9.dp)) {
+            Text(
+                mood.label,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                mood.blurb,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                color = Color.White.copy(alpha = 0.7f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun GenreCard(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(Velo.Surface)
+            .border(0.8.dp, Velo.Line, RoundedCornerShape(11.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = Velo.Text,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun LoopEntryCard(onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(96.dp)
+            .pressScale(onClick = onClick, scale = 0.99f)
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(Color(0xFF3B2A6B), Color(0xFF1B1530), Color(0xFF0E0C16))
+                )
+            )
+            .border(0.8.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(VeloIcons.Play, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Loop",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "위로 넘겨 계속 듣는 뮤직비디오 · 내 취향으로",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(VeloIcons.ChevronRight, null, tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// While the field is being typed in
+// ---------------------------------------------------------------------------
+
+private fun androidx.compose.foundation.lazy.LazyListScope.typeahead(
+    pad: Float,
+    query: String,
+    state: UiState<SearchPayload>,
+    recent: List<String>,
+    terms: List<String>,
+    suggestions: List<String>,
+    correction: String?,
+    onSearch: (String) -> Unit,
+    onClearRecent: () -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onPlay: (List<Track>, Int) -> Unit,
+    onMore: (Track) -> Unit
+) {
+    val payload = (state as? UiState.Ready)?.data
+    if (correction != null) {
+        item { CorrectionRow(correction, onSearch = onSearch, pad = pad) }
+    }
+    // The songs the words already reach, while the finger is still on the keyboard.
+    val hits = payload?.music.orEmpty().take(3)
+    if (hits.isNotEmpty()) {
+        item {
+            SectionBar(
+                "일치하는 곡",
+                action = "모두 보기",
+                onAction = { onSearch(query) }
+            )
+        }
+        item {
+            Box(Modifier.padding(horizontal = pad.dp)) {
+                CardGroup {
+                    hits.forEachIndexed { index, track ->
+                        CardSongRow(
+                            track = track,
+                            subtitle = track.artist,
+                            current = false,
+                            playing = false,
+                            onClick = { onPlay(payload?.music.orEmpty(), payload?.music.orEmpty().indexOf(track).coerceAtLeast(0)) },
+                            onPlay = { onPlay(payload?.music.orEmpty(), payload?.music.orEmpty().indexOf(track).coerceAtLeast(0)) },
+                            onMore = { onMore(track) },
+                            showDivider = index != hits.lastIndex
                         )
                     }
                 }
             }
         }
     }
+    val artists = payload?.artists.orEmpty().take(4)
+    if (artists.isNotEmpty()) {
+        item { CountLabel("아티스트") }
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = pad.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                items(artists, key = { "ty-ar-" + it.id }) { artist ->
+                    Column(
+                        Modifier.width(78.dp).pressScale(onClick = { onOpenArtist(artist.name) }),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        ArtImage(artist.thumbnail, Modifier.size(68.dp), corner = 34.dp, iconSize = 22.dp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            artist.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 12.sp,
+                            color = Velo.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (query.isNotBlank()) {
+        item { SectionBar("추천 검색어") }
+        items(suggestions.chunked(3)) { row ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = pad.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                row.forEach { word ->
+                    TermChip(word, modifier = Modifier.weight(1f)) { onSearch(word) }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+    if (recent.isNotEmpty()) {
+        item {
+            SectionBar("최근 검색어", action = "전체 삭제", onAction = onClearRecent)
+        }
+        items(recent.chunked(3)) { row ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = pad.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                row.forEach { word ->
+                    TermChip(word, modifier = Modifier.weight(1f), filled = false) { onSearch(word) }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+    if (terms.isNotEmpty()) {
+        item { SectionBar("인기 검색어") }
+        items(terms.chunked(2)) { row ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = pad.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                row.forEach { term ->
+                    val rank = terms.indexOf(term) + 1
+                    NumberedSearchPill(
+                        index = rank,
+                        text = term,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSearch(term) }
+                    )
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TermChip(
+    text: String,
+    modifier: Modifier = Modifier,
+    filled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier
+            .height(38.dp)
+            .clip(CircleShape)
+            .background(if (filled) Velo.Surface else Velo.Surface2)
+            .border(0.8.dp, Velo.Line, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+            color = Velo.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The results
+// ---------------------------------------------------------------------------
+
+private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
+    pad: Float,
+    query: String,
+    selection: SelectionState,
+    onToggle: (Track) -> Unit,
+    payload: SearchPayload,
+    player: com.velomusic.app.player.PlayerState,
+    correction: String?,
+    artistFilter: String?,
+    lengthFilter: Int,
+    genreFilter: String?,
+    onArtistFilter: (String?) -> Unit,
+    onLengthFilter: (Int) -> Unit,
+    onGenreFilter: (String?) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onOpenPlaylist: (PlaylistCard) -> Unit,
+    onPlay: (List<Track>, Int) -> Unit,
+    onMore: (Track) -> Unit
+) {
+    val all = payload.music.distinctBy { it.id }
+    val exact = all.firstOrNull { sameWords(it.title, query) }
+    val artists = all.map { it.artist }.filter { it.isNotBlank() }.distinct().take(6)
+    val genres = all.map { com.velomusic.app.data.Genres.of(it) }.filter { it != "기타" }.distinct().take(5)
+    val filtered = all.filter { track ->
+        (artistFilter == null || track.artist.equals(artistFilter, true)) &&
+            when (lengthFilter) {
+                1 -> track.durationSec in 1..180
+                2 -> track.durationSec in 181..300
+                3 -> track.durationSec > 300
+                else -> true
+            } &&
+            (genreFilter == null || com.velomusic.app.data.Genres.of(track) == genreFilter)
+    }
+    if (correction != null && (exact == null || all.isEmpty())) {
+        item { CorrectionRow(correction, onSearch = { }, pad = pad) }
+    }
+    // 정확한 결과: the song whose own name is the words typed, on its own card above the
+    // list, because it is what the listener asked for (v2.5.0).
+    if (exact != null) {
+        item {
+            Box(Modifier.padding(horizontal = pad.dp, vertical = 6.dp)) {
+                ExactResultCard(
+                    track = exact,
+                    playing = player.playing && player.current?.id == exact.id,
+                    onPlay = { onPlay(all, all.indexOf(exact).coerceAtLeast(0)) },
+                    onMore = { onMore(exact) }
+                )
+            }
+        }
+    }
+    if (payload.artists.isNotEmpty() && artistFilter == null) {
+        item { CountLabel("아티스트") }
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = pad.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                items(payload.artists, key = { "ar-" + it.id }) { artist ->
+                    Column(
+                        Modifier
+                            .width(84.dp)
+                            .pressScale(onClick = { onOpenArtist(artist.name) }),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        ArtImage(artist.thumbnail, Modifier.size(76.dp), corner = 38.dp, iconSize = 26.dp)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            artist.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 13.sp,
+                            color = Velo.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "아티스트",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Velo.Muted2,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (payload.playlists.isNotEmpty()) {
+        item { SectionBar("다른 사람이 만든 플레이리스트") }
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = pad.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(payload.playlists.take(10), key = { "pl-" + it.url }) { card ->
+                    Column(
+                        Modifier
+                            .width(146.dp)
+                            .pressScale(onClick = { onOpenPlaylist(card) })
+                    ) {
+                        ArtImage(card.thumbnail, Modifier.size(146.dp), corner = 16.dp, iconSize = 34.dp)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            card.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 13.5.sp,
+                            color = Velo.Text,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            listOfNotNull(
+                                card.uploader?.takeIf { it.isNotBlank() },
+                                if (card.streamCount > 0) "${card.streamCount}곡" else null
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Velo.Muted2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+    // The filters of the results: who sings it, how long it is, what it sounds like.
+    if (all.size > 2) {
+        item {
+            Column(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip("전체", artistFilter == null && lengthFilter == 0 && genreFilter == null) {
+                        onArtistFilter(null); onLengthFilter(0); onGenreFilter(null)
+                    }
+                    artists.take(4).forEach { artist ->
+                        FilterChip(artist, artistFilter == artist) {
+                            onArtistFilter(if (artistFilter == artist) null else artist)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("길이 전체" to 0, "3분 이하" to 1, "3~5분" to 2, "5분 이상" to 3).forEach { (label, value) ->
+                        FilterChip(label, lengthFilter == value) {
+                            onLengthFilter(if (lengthFilter == value) 0 else value)
+                        }
+                    }
+                    genres.forEach { genre ->
+                        FilterChip(genre, genreFilter == genre) {
+                            onGenreFilter(if (genreFilter == genre) null else genre)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    item { CountLabel("곡 ${filtered.size}개") }
+    if (filtered.isEmpty()) {
+        item { ErrorBox("조건에 맞는 곡이 없습니다") }
+    }
+    item {
+        Box(Modifier.padding(horizontal = pad.dp)) {
+            CardGroup {
+                filtered.forEachIndexed { index, track ->
+                    CardSongRow(
+                        track = track,
+                        subtitle = listOfNotNull(
+                            track.artist.takeIf { it.isNotBlank() },
+                            if (track.needsMatch) "음원 찾는 중" else null
+                        ).joinToString(" · "),
+                        current = track.id == player.current?.id,
+                        playing = player.playing,
+                        onClick = {
+                            onPlay(filtered, filtered.indexOf(track).coerceAtLeast(0))
+                        },
+                        onPlay = {
+                            onPlay(filtered, filtered.indexOf(track).coerceAtLeast(0))
+                        },
+                        onMore = { onMore(track) },
+                        showDivider = index != filtered.lastIndex
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .height(32.dp)
+            .clip(CircleShape)
+            .background(if (selected) Velo.Text else Velo.Surface)
+            .border(0.8.dp, if (selected) Velo.Text else Velo.Line, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+            color = if (selected) Velo.Bg else Velo.Muted,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun ExactResultCard(
+    track: Track,
+    playing: Boolean,
+    onPlay: () -> Unit,
+    onMore: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Velo.Surface)
+            .border(0.8.dp, Velo.Line, RoundedCornerShape(18.dp))
+            .clickable(onClick = onPlay)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ArtImage(track.thumbnail, Modifier.size(74.dp), corner = 14.dp, iconSize = 24.dp)
+        Spacer(Modifier.width(13.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "정확한 결과",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2
+            )
+            Text(
+                track.title,
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 17.sp),
+                color = Velo.Text,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                track.artist,
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.Muted2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconAction(
+            if (playing) VeloIcons.Pause else VeloIcons.Play,
+            "재생",
+            onPlay,
+            size = 22.dp,
+            tint = Velo.Text
+        )
+        Spacer(Modifier.width(6.dp))
+        IconAction(VeloIcons.More, "더보기", onMore, size = 18.dp, tint = Velo.Muted2)
+    }
+}
+
+@Composable
+private fun CorrectionRow(word: String, onSearch: (String) -> Unit, pad: Float) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = pad.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Velo.Surface2)
+            .clickable { onSearch(word) }
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(VeloIcons.Search, null, tint = Velo.Muted2, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(9.dp))
+        Text(
+            SearchSuggest.correctionLine(word),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Velo.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun PlaylistResultRow(card: PlaylistCard, pad: Float, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = pad.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ArtImage(card.thumbnail, Modifier.size(58.dp), corner = 12.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                card.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Velo.Text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                listOfNotNull(card.uploader, if (card.streamCount > 0) "${card.streamCount}곡" else null)
+                    .joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun LyricHitRow(
+    hit: com.velomusic.app.net.LyricHit,
+    pad: Float,
+    playMusic: (List<Track>, Int) -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = pad.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { playMusic(listOf(hit.track), 0) }
+            .padding(horizontal = 10.dp, vertical = 9.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ArtImage(hit.thumbnail, Modifier.size(48.dp), corner = 10.dp)
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    hit.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 14.5.sp,
+                    color = Velo.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    hit.artist,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Velo.Muted2,
+                    maxLines = 1
+                )
+            }
+            Text(hit.source, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
+        }
+        if (hit.excerpt.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                hit.excerpt,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Velo.Muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** Two titles are the same words when only case, brackets and punctuation differ. */
+internal fun sameWords(a: String, b: String): Boolean {
+    fun key(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+    val ka = key(a)
+    val kb = key(b)
+    return ka.isNotEmpty() && ka == kb
 }
 
 /** The last focus request already answered, so a return to the tab does not reopen the keys. */
@@ -574,7 +1257,9 @@ private fun MagazineSearchBar(
     modifier: Modifier = Modifier,
     /** A mic key, shown while searching by a line of lyrics. */
     onVoice: (() -> Unit)? = null,
-    focusSignal: Int = 0
+    focusSignal: Int = 0,
+    /** Whether the field holds the keys, so the tab can show what can be typed. */
+    onFocusChanged: ((Boolean) -> Unit)? = null
 ) {
     val shape = CircleShape
     val focus = remember { FocusRequester() }
@@ -597,7 +1282,14 @@ private fun MagazineSearchBar(
         cursorBrush = SolidColor(Velo.Text),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-        modifier = modifier.fillMaxWidth().focusRequester(focus),
+        modifier = modifier
+            .fillMaxWidth()
+            .focusRequester(focus)
+            .then(
+                if (onFocusChanged != null) {
+                    androidx.compose.ui.Modifier.onFocusChanged { state -> onFocusChanged(state.isFocused) }
+                } else androidx.compose.ui.Modifier
+            ),
         decorationBox = { innerTextField ->
             Row(
                 Modifier
