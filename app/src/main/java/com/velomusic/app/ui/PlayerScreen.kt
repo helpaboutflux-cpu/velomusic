@@ -3687,7 +3687,10 @@ private fun SheetBarRow(
             state = state,
             track = track,
             onPlayPause = { PlaybackManager.playPause(context) },
-            onNext = { PlaybackManager.next() }
+            onNext = { PlaybackManager.next() },
+            // The cover on this card is the one that is flying: the row leaves its slot
+            // empty so the same artwork is never drawn twice on top of itself (v2.6.0).
+            cover = { Spacer(Modifier.size(44.dp)) }
         )
     }
 }
