@@ -54,7 +54,11 @@ class V180Test {
         assertEquals(660f / 0.65f, WaterFlow.openingFlightMs(FlowPace.SLOW).toFloat(), 2f)
         assertEquals(660f / 1.5f, WaterFlow.openingFlightMs(FlowPace.FAST).toFloat(), 1.5f)
         assertTrue(WaterFlow.openingFlightMs(FlowPace.FAST) < WaterFlow.openingFlightMs(FlowPace.NORMAL))
-        assertTrue(WaterFlow.openingFlightMs(FlowPace.DEFAULT) < WaterFlow.openingFlightMs(FlowPace.NORMAL))
+        // v2.7.0 opens at the measured clock again, so the default IS the 660ms flight.
+        assertEquals(
+            WaterFlow.openingFlightMs(FlowPace.NORMAL),
+            WaterFlow.openingFlightMs(FlowPace.DEFAULT)
+        )
         // The player is a spring: its frequency is the square root of the stiffness, so the
         // settle time runs as 1 / pace, not pace.
         val normal = WaterFlow.openMs(FlowPace.NORMAL)
@@ -95,9 +99,11 @@ class V180Test {
             listOf("여운", "물결", "감성", "부드럽게", "경쾌하게", "생동감"),
             FlowPace.options.map { it.label }
         )
-        // v2.4.0 opens at 1.80x: the preset under the thumb on a fresh install.
-        assertEquals("생동감", FlowPace.options.filter { it.isDefault }.single().label)
-        assertEquals(1.80f, FlowPace.DEFAULT, 0.0001f)
+        // v2.7.0 opens at 1.00x - the measured clock - after the listener sent back the
+        // 1.80x the previous build forced. 1.80x is still there as the fastest preset.
+        assertEquals("감성", FlowPace.options.filter { it.isDefault }.single().label)
+        assertEquals(1.00f, FlowPace.DEFAULT, 0.0001f)
+        assertEquals("생동감", FlowPace.label(1.8f))
         assertEquals("생동감", FlowPace.label(1.8f))
         // A slider left on a preset says its name; between two, it says what it is.
         assertEquals("경쾌하게", FlowPace.label(1.5f))

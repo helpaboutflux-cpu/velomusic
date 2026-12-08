@@ -486,7 +486,7 @@ fun MusicHomeScreen(
                                 contentPadding = PaddingValues(horizontal = pad.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                items(similar, key = { "sim-" + it.id }) { track ->
+                                items(similar.distinctBy { it.id }, key = { "sim-" + it.id }) { track ->
                                     RecommendCard(
                                         track = track,
                                         width = shelfCard,
@@ -834,132 +834,171 @@ private fun HeroCarousel(
     onPlayNow: (HeroSlide) -> Unit
 ) {
     if (slides.isEmpty()) return
-    val cardHeight = if (width >= 600f) 300.dp else 236.dp
+    val tablet = width >= 600f
+    val cardHeight = if (tablet) 300.dp else 236.dp
     Column {
-        androidx.compose.foundation.pager.HorizontalPager(
-            state = pager,
-            contentPadding = PaddingValues(horizontal = pad.dp),
-            pageSpacing = 12.dp
-        ) { index ->
-            val slide = slides.getOrNull(index) ?: return@HorizontalPager
-            // The two pieces of chrome on the card - the badge and 지금 듣기 - are glass:
-            // the card's own picture, blurred under a thin white rim, instead of a flat
-            // white pill that hid the photograph behind it (v2.0.1).
-            val chrome = remember(slide.id) { HazeState() }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(cardHeight)
-                    .clip(RoundedCornerShape(MagazineSpec.CARD_RADIUS_DP.dp))
-                    .clickable { onOpen(slide) }
+        if (tablet) {
+            // A large screen lays the banner out in two columns, as the listener asked: the
+            // whole width was one photograph wide, and a second card could only be reached
+            // by swiping (v2.7.0). The row still scrolls for the third card onwards.
+            val cardWidth = ((width - 2f * pad - 12f) / 2f).coerceAtLeast(220f)
+            androidx.compose.foundation.lazy.LazyRow(
+                contentPadding = PaddingValues(horizontal = pad.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                ArtImage(
-                    slide.thumbnail,
-                    Modifier.fillMaxSize().haze(chrome),
-                    corner = MagazineSpec.CARD_RADIUS_DP.dp,
-                    iconSize = 44.dp
-                )
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.42f),
-                                0.45f to Color.Black.copy(alpha = 0.06f),
-                                1f to Color.Black.copy(alpha = 0.62f)
-                            )
-                        )
-                )
-                Column(Modifier.align(Alignment.TopStart).padding(18.dp)) {
-                    Text(
-                        slide.badge,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .hazeChild(
-                                state = chrome,
-                                shape = CircleShape,
-                                // Quieter than 2.0.1's: a 12dp blur under a 0.09 veil and
-                                // no rim, so the badge sits in the photograph instead of
-                                // punching a frosted hole in it (v2.0.2).
-                                style = HazeStyle(
-                                    backgroundColor = Color.Transparent,
-                                    tints = listOf(HazeTint(Color.White.copy(alpha = 0.09f))),
-                                    blurRadius = 12.dp,
-                                    noiseFactor = 0.015f
-                                )
-                            )
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                items(slides, key = { it.id }) { slide ->
+                    HeroCard(
+                        slide = slide,
+                        cardHeight = cardHeight,
+                        onOpen = onOpen,
+                        onPlayNow = onPlayNow,
+                        modifier = Modifier.width(cardWidth.dp)
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        slide.title,
-                        style = MaterialTheme.typography.headlineMedium.copy(fontSize = 27.sp, lineHeight = 32.sp),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    slide.note?.let { note ->
-                        Spacer(Modifier.height(5.dp))
-                        Text(
-                            note,
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                            color = Color.White.copy(alpha = 0.82f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
-                Row(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(18.dp)
-                        .clip(CircleShape)
-                        .hazeChild(
-                            state = chrome,
-                            shape = CircleShape,
-                            style = HazeStyle(
-                                backgroundColor = Color.Transparent,
-                                tints = listOf(HazeTint(Color.White.copy(alpha = 0.14f))),
-                                blurRadius = 13.dp,
-                                noiseFactor = 0.015f
-                            )
-                        )
-                        .clickable { onPlayNow(slide) }
-                        .padding(horizontal = 17.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        when {
-                            slide.opensStats -> "통계 보기"
-                            slide.playable -> "지금 듣기"
-                            else -> "열어 보기"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White
+            }
+        } else {
+            androidx.compose.foundation.pager.HorizontalPager(
+                state = pager,
+                contentPadding = PaddingValues(horizontal = pad.dp),
+                pageSpacing = 12.dp
+            ) { index ->
+                val slide = slides.getOrNull(index) ?: return@HorizontalPager
+                HeroCard(
+                    slide = slide,
+                    cardHeight = cardHeight,
+                    onOpen = onOpen,
+                    onPlayNow = onPlayNow,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                slides.indices.forEach { index ->
+                    val active = index == pager.currentPage
+                    Box(
+                        Modifier
+                            .padding(horizontal = 3.dp)
+                            .size(if (active) 7.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(if (active) Velo.Text else Velo.Muted2.copy(alpha = 0.5f))
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Icon(VeloIcons.Play, null, tint = Color.White, modifier = Modifier.size(14.dp))
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center
-        ) {
-            slides.indices.forEach { index ->
-                val active = index == pager.currentPage
-                Box(
-                    Modifier
-                        .padding(horizontal = 3.dp)
-                        .size(if (active) 7.dp else 5.dp)
-                        .clip(CircleShape)
-                        .background(if (active) Velo.Text else Velo.Muted2.copy(alpha = 0.5f))
+    }
+}
+
+/** One banner card: the photograph, its badge, its words and the key that starts it. */
+@Composable
+private fun HeroCard(
+    slide: HeroSlide,
+    cardHeight: androidx.compose.ui.unit.Dp,
+    onOpen: (HeroSlide) -> Unit,
+    onPlayNow: (HeroSlide) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // The two pieces of chrome on the card - the badge and 지금 듣기 - are glass: the card's
+    // own picture, blurred under a thin white rim, instead of a flat white pill that hid the
+    // photograph behind it (v2.0.1).
+    val chrome = remember(slide.id) { HazeState() }
+    Box(
+        modifier
+            .height(cardHeight)
+            .clip(RoundedCornerShape(MagazineSpec.CARD_RADIUS_DP.dp))
+            .clickable { onOpen(slide) }
+    ) {
+        ArtImage(
+            slide.thumbnail,
+            Modifier.fillMaxSize().haze(chrome),
+            corner = MagazineSpec.CARD_RADIUS_DP.dp,
+            iconSize = 44.dp
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.42f),
+                        0.45f to Color.Black.copy(alpha = 0.06f),
+                        1f to Color.Black.copy(alpha = 0.62f)
+                    )
+                )
+        )
+        Column(Modifier.align(Alignment.TopStart).padding(18.dp)) {
+            Text(
+                slide.badge,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .hazeChild(
+                        state = chrome,
+                        shape = CircleShape,
+                        // Quieter than 2.0.1's: a 12dp blur under a 0.09 veil and no rim,
+                        // so the badge sits in the photograph instead of punching a frosted
+                        // hole in it (v2.0.2).
+                        style = HazeStyle(
+                            backgroundColor = Color.Transparent,
+                            tints = listOf(HazeTint(Color.White.copy(alpha = 0.09f))),
+                            blurRadius = 12.dp,
+                            noiseFactor = 0.015f
+                        )
+                    )
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                slide.title,
+                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 27.sp, lineHeight = 32.sp),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            slide.note?.let { note ->
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    note,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                    color = Color.White.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+        Row(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(18.dp)
+                .clip(CircleShape)
+                .hazeChild(
+                    state = chrome,
+                    shape = CircleShape,
+                    style = HazeStyle(
+                        backgroundColor = Color.Transparent,
+                        tints = listOf(HazeTint(Color.White.copy(alpha = 0.14f))),
+                        blurRadius = 13.dp,
+                        noiseFactor = 0.015f
+                    )
+                )
+                .clickable { onPlayNow(slide) }
+                .padding(horizontal = 17.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                when {
+                    slide.opensStats -> "통계 보기"
+                    slide.playable -> "지금 듣기"
+                    else -> "열어 보기"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(VeloIcons.Play, null, tint = Color.White, modifier = Modifier.size(14.dp))
         }
     }
 }

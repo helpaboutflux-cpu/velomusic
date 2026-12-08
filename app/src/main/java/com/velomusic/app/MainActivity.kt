@@ -50,6 +50,21 @@ object AppIntents {
     /** A `velomusic://moment` link: open Moment's home (v2.6.0). */
     val openMoment = MutableStateFlow(0)
 
+    /**
+     * A report about a broken song or out-of-step lyrics, asked for from a screen that does
+     * not own the sheet (the lyrics panel, v2.7.0). A counter so the same song can be
+     * reported twice in a row.
+     */
+    data class Report(val track: com.velomusic.app.data.Track, val kind: String, val n: Int)
+
+    val report = MutableStateFlow<Report?>(null)
+    private var reports = 0
+
+    fun requestReport(track: com.velomusic.app.data.Track, kind: String = "song") {
+        reports += 1
+        report.value = Report(track, kind, reports)
+    }
+
     fun requestStart(kind: String) {
         if (kind.isBlank()) return
         starts += 1

@@ -63,6 +63,8 @@ object SyncMerge {
         put("favorites", JSONArray().apply { state.favorites.forEach { put(it.toJson()) } })
         put("hiddenLikes", JSONArray().apply { state.hiddenLikes.forEach { put(it) } })
         put("followedArtists", JSONArray().apply { state.followedArtists.forEach { put(it) } })
+        put("followedAt", JSONObject().apply { state.followedAt.forEach { (a, at) -> put(a, at) } })
+        put("hiddenHistoryArtists", JSONArray().apply { state.hiddenHistoryArtists.forEach { put(it) } })
         put("likedTimes", JSONObject().apply { state.likedTimes.forEach { (id, at) -> put(id, at) } })
         put("playlists", JSONArray().apply { state.playlists.forEach { put(it.toJson()) } })
         put("events", JSONArray().apply { state.playEvents.forEach { put(it.toJson()) } })
@@ -124,7 +126,14 @@ object SyncMerge {
         }
 
         val playlists = mergePlaylists(local.playlists, playlists(remote.optJSONArray("playlists")))
+        // An artist whose listens were deleted stays deleted across devices: its events are
+        // dropped from both copies before they meet again (v2.7.0).
+        val hiddenArtists = LinkedHashSet(local.hiddenHistoryArtists)
+        remote.optJSONArray("hiddenHistoryArtists")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { hiddenArtists.add(it) }
+        }
         val events = mergeEvents(local.playEvents, events(remote.optJSONArray("events")))
+            .filterNot { event -> hiddenArtists.any { hidden -> sameArtist(hidden, event.artist) } }
         val likedTimes = mergeLikeTimes(local.likedTimes, remote.optJSONObject("likedTimes"))
 
         return local.copy(
@@ -133,7 +142,9 @@ object SyncMerge {
             playlists = playlists,
             playEvents = events,
             likedTimes = likedTimes,
-            followedArtists = mergeFollows(local.followedArtists, remote.optJSONArray("followedArtists"))
+            followedArtists = mergeFollows(local.followedArtists, remote.optJSONArray("followedArtists")),
+            followedAt = mergeFollowTimes(local.followedAt, remote.optJSONObject("followedAt")),
+            hiddenHistoryArtists = hiddenArtists
         )
     }
 
@@ -150,6 +161,25 @@ object SyncMerge {
             artists = LinkedHashSet(local.artists).apply { addAll(remote.artists) }
         )
     }
+
+    /** The earlier follow time wins; a follow with no time on either side stays unknown. */
+    fun mergeFollowTimes(local: Map<String, Long>, remote: JSONObject?): Map<String, Long> {
+        if (remote == null) return local
+        val out = HashMap<String, Long>(local)
+        val keys = remote.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val at = remote.optLong(key)
+            if (at <= 0L) continue
+            val mine = out[key]
+            out[key] = if (mine == null || mine <= 0L) at else minOf(mine, at)
+        }
+        return out
+    }
+
+    /** Two artist spellings that mean the same act (case, spaces and punctuation aside). */
+    fun sameArtist(a: String, b: String): Boolean =
+        a.equals(b, true) || com.velomusic.app.net.ArtistNames.matches(a, b)
 
     /** Followed artists are a union: following on one device follows on both. */
     fun mergeFollows(local: List<String>, remote: JSONArray?): List<String> {

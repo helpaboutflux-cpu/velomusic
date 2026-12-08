@@ -97,6 +97,16 @@ object WaterFlow {
     /** ... and take this long to arrive. */
     const val HOME_RISE_MS = 520
 
+    /**
+     * How close to the bar the player's spring has to get before it counts as arrived.
+     *
+     * Compose's default is 0.01 (one per cent of the move), which left the flying cover a
+     * few pixels short when the overlay was already being put away. A ten-thousandth of the
+     * move is invisible even on a 1440px tablet, so the cover lands on the mini player's
+     * exact rectangle and only then does the real bar take over (v2.7.0).
+     */
+    const val PLAYER_VISIBILITY_THRESHOLD = 0.0001f
+
     /** The player's spring: a ratio just short of 1, so it settles without a visible bounce. */
     const val PLAYER_DAMPING = 0.96f
 
@@ -286,14 +296,14 @@ object WaterFlow {
      * to light instead of switching on the last frame (the collapse the listener kept
      * seeing as a cut).
      */
-    fun playerSurfaceBlend(t: Float): Float = 1f - smoothstep(0.18f, 0.36f, t)
+    fun playerSurfaceBlend(t: Float): Float = 1f - smoothstep(0.04f, 0.65f, t)
 
     /**
      * The bar's own row inside the landing card: gone until the card is nearly the bar,
      * then drawn in over the last stretch. The full page's keys have already left by 0.45,
      * so the two rows never share the screen.
      */
-    fun miniRowAlpha(t: Float): Float = 1f - smoothstep(0.04f, 0.20f, t)
+    fun miniRowAlpha(t: Float): Float = 1f - smoothstep(0.02f, 0.45f, t)
 
     /**
      * The bar's own solid surface under the glass, as the card comes down.
@@ -379,13 +389,15 @@ object WaterFlow {
     }
 
     /**
-     * The cover lands a little before the sheet does.
+     * The cover's own clock: the sheet's, all the way to the end.
      *
-     * It is the thing the eye follows, and a cover still sliding while the page around it
-     * has already settled reads as a mistake - so the cover's own clock runs a touch ahead,
-     * and from then on it sits exactly where the player's layout puts it.
+     * It used to run 12% ahead, so the cover reached its final square at 0.88 while the
+     * spring still had a long, quiet tail to run - the listener saw the growth stop at
+     * around 90% and then nothing until the overlay went away. Now the cover keeps moving
+     * on the same spring to the last frame, and lands exactly on the player's own cover
+     * rectangle (v2.7.0).
      */
-    fun coverProgress(t: Float): Float = clamp01(t / 0.88f)
+    fun coverProgress(t: Float): Float = clamp01(t)
 
     /**
      * The mini player's card rectangle, for the frames before the bar has ever measured

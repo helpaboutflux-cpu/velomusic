@@ -111,9 +111,22 @@ data class PlayEvent(
     /** Heard to the end (or the last few seconds), not skipped. */
     val completed: Boolean = false,
     /** Left well before the end on purpose. */
-    val skipped: Boolean = false
+    val skipped: Boolean = false,
+    /**
+     * What kind of row was heard: a song, or a YouTube video (v2.7.0).
+     *
+     * The statistics leave ordinary YouTube videos out by default (the listener's own
+     * choice), and this is what tells a video in the 유튜브 tab apart from a song that was
+     * merely fetched through YouTube. An event written before this field existed reads as
+     * a song, which is what every event that is not a video is.
+     */
+    val kind: String = TrackKind.MUSIC.name
 ) {
     val sourceKind: ListenSource get() = ListenSource.of(source)
+
+    /** A YouTube tab video (not music): left out of the statistics unless asked for. */
+    val isYoutubeVideo: Boolean
+        get() = sourceKind == ListenSource.YouTube && kind != TrackKind.MUSIC.name
 
     /** Share of the track that was heard, 0 when its length is unknown. */
     val heardFraction: Float
@@ -132,6 +145,7 @@ data class PlayEvent(
         put("src", source)
         if (completed) put("done", true)
         if (skipped) put("skip", true)
+        if (kind != TrackKind.MUSIC.name) put("kind", kind)
     }
 
     companion object {
@@ -147,7 +161,8 @@ data class PlayEvent(
             durationMs = o.optLong("dur"),
             source = o.optString("src").ifEmpty { ListenSource.Other.key },
             completed = o.optBoolean("done"),
-            skipped = o.optBoolean("skip")
+            skipped = o.optBoolean("skip"),
+            kind = o.optString("kind").ifEmpty { TrackKind.MUSIC.name }
         )
 
         fun begin(
@@ -165,7 +180,8 @@ data class PlayEvent(
             listenedMs = 0L,
             album = track.album,
             durationMs = durationMs.coerceAtLeast(0L),
-            source = source.key
+            source = source.key,
+            kind = track.kind.name
         )
     }
 }
@@ -266,6 +282,26 @@ data class ListeningStats(
 val KoreanWeekdays = listOf("월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일")
 
 /**
+ * Which listens the statistics and the recommendations count.
+ *
+ * Ordinary YouTube videos are left out by default (v2.7.0, the listener's own instruction):
+ * a song is a song whether it came from the catalogue or from YouTube, but a variety clip
+ * watched in the 유튜브 tab is not listening and must not push an artist up the charts. The
+ * setting in 설정 > 홈·추천 can bring them back.
+ *
+ * One global value rather than a parameter on every call: the places that count listens
+ * (the statistics screen, Moment, the shelf, the time machine, the taste profile) all read
+ * [`visible`], and a switch flips them together.
+ */
+object ListeningScope {
+    @Volatile
+    var includeYoutubeVideos: Boolean = false
+
+    fun visible(events: List<PlayEvent>): List<PlayEvent> =
+        if (includeYoutubeVideos) events else events.filterNot { it.isYoutubeVideo }
+}
+
+/**
  * Turns raw listens into the numbers the statistics and the recap show. Pure, so the
  * tests can hand it a fixed list of events and check every total.
  */
@@ -295,6 +331,7 @@ object Listening {
     }
 
     fun aggregate(events: List<PlayEvent>, now: Long = System.currentTimeMillis()): ListeningStats {
+        val events = ListeningScope.visible(events)
         val valid = events.filter { it.listenedMs > 0 }
         if (valid.isEmpty()) {
             return ListeningStats(

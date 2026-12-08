@@ -39,6 +39,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -91,6 +92,8 @@ fun ArtistScreen(
     onOpenAllSongs: (String) -> Unit = {},
     onOpenPlaylist: (String) -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
+    /** One of the artist's albums, opened as its own track list (v2.7.0). */
+    onOpenAlbum: (String, String) -> Unit = { _, _ -> },
     /** A queue that keeps its own order, for the mix. */
     onPlayQueue: (List<Track>, Int, String) -> Unit = { list, index, _ -> onPlay(list, index) }
 ) {
@@ -142,6 +145,9 @@ fun ArtistScreen(
 
     var menuOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
+    // The follow's own celebration: the number grows with each follow, so the burst starts
+    // again even when the previous one is still falling (v2.7.0).
+    var celebrations by remember { mutableIntStateOf(0) }
     // Long-press selection on the songs of this page (v2.5.0).
     val selection = remember { SelectionState() }
     var pickerOpen by remember { mutableStateOf(false) }
@@ -269,6 +275,7 @@ fun ArtistScreen(
                     ) {
                         ArtistButton(if (following) "팔로잉" else "팔로우", filled = !following, enabled = true) {
                             vm.library.toggleFollow(artistName)
+                            if (!following) celebrations++
                         }
                         ArtistButton("재생", filled = true, enabled = songs.isNotEmpty()) {
                             if (songs.isNotEmpty()) onPlay(songs, 0)
@@ -287,6 +294,10 @@ fun ArtistScreen(
                             Icon(VeloIcons.Shuffle, "셔플", tint = Velo.Text, modifier = Modifier.size(18.dp))
                         }
                     }
+                    if (following) {
+                        Spacer(Modifier.height(12.dp))
+                        FanDaysBar(days = library.followDays(artistName))
+                    }
                 }
             }
 
@@ -300,13 +311,26 @@ fun ArtistScreen(
 
             // ---- ① 최신 음악: the newest releases, first (v2.1.0) ----------
             if (latest.isNotEmpty()) {
-                item { SectionBar("최신 음악", subtitle = "가장 최근에 나온 순서") }
+                // A follow's own reward: when the newest row came out in the last month and
+                // a half, the shelf says so instead of leaving the listener to spot it.
+                val newestAt = latest.maxOfOrNull { it.releasedAt } ?: 0L
+                val fresh = newestAt > 0L &&
+                    (System.currentTimeMillis() - newestAt) in 0..(45L * 86_400_000L)
+                item {
+                    SectionBar(
+                        "최신 음악",
+                        subtitle = if (fresh) {
+                            "새 음악 · " + ((System.currentTimeMillis() - newestAt) / 86_400_000L)
+                                .coerceAtLeast(0L) + "일 전"
+                        } else "가장 최근에 나온 순서"
+                    )
+                }
                 item {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = ScreenPad),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(latest, key = { "new-" + it.id }) { track ->
+                        items(latest.distinctBy { it.id }, key = { "new-" + it.id }) { track ->
                             Column(
                                 Modifier
                                     .width(150.dp)
@@ -371,6 +395,36 @@ fun ArtistScreen(
                                 color = Velo.Muted2
                             )
                         }
+                        // The five songs play as their own queue, in order or shuffled, so
+                        // the two keys do exactly what they say (v2.7.0). The shuffle used
+                        // to reorder the whole discography and start at its first row, which
+                        // played a song the listener had not picked.
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.8f))
+                                .clickable(enabled = popular.isNotEmpty()) {
+                                    if (popular.isNotEmpty()) onPlay(popular, 0)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(VeloIcons.Play, "인기 곡 재생", tint = Velo.Text, modifier = Modifier.size(14.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.8f))
+                                .clickable(enabled = popular.size > 1) {
+                                    if (popular.size > 1) onPlay(popular.shuffled(), 0)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(VeloIcons.Shuffle, "인기 곡 셔플", tint = Velo.Text, modifier = Modifier.size(14.dp))
+                        }
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             "모든 노래 (${songs.size})",
                             style = MaterialTheme.typography.labelLarge,
@@ -401,11 +455,11 @@ fun ArtistScreen(
                                             // The tapped row's own place in the discography,
                                             // never a lookup that could answer -1 when the
                                             // page changed under the finger.
-                                            val start = songs.indexOfFirst { it.id == track.id }
-                                                .coerceIn(0, (songs.size - 1).coerceAtLeast(0))
+                                            val start = popular.indexOfFirst { it.id == track.id }
+                                                .coerceIn(0, (popular.size - 1).coerceAtLeast(0))
                                             runCatching {
                                                 if (track.id == player.current?.id && !player.playing) PlaybackManager.toggle()
-                                                else onPlay(songs, start)
+                                                else onPlay(popular, start)
                                             }.onFailure { PlaybackManager.setNotice("재생을 시작하지 못했습니다") }
                                         }
                                     },
@@ -495,7 +549,11 @@ fun ArtistScreen(
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         items(page.albums, key = { "al-" + it.id }) { album ->
-                            Column(Modifier.width(142.dp)) {
+                            Column(
+                                Modifier
+                                    .width(142.dp)
+                                    .pressScale(onClick = { onOpenAlbum(artistName, album.title) })
+                            ) {
                                 ArtImage(album.thumbnail, Modifier.size(142.dp), corner = 14.dp)
                                 Spacer(Modifier.height(8.dp))
                                 Text(
@@ -527,7 +585,8 @@ fun ArtistScreen(
                         contentPadding = PaddingValues(horizontal = ScreenPad),
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        items(similar, key = { "sim-" + it.name }) { ref ->
+                        items(similar.distinctBy { it.name }.let { list -> list.mapIndexed { index, ref -> ref to index } }, key = { "sim-" + it.first.name + "-" + it.second }) { entry ->
+                            val ref = entry.first
                             val face = photos[ArtistPhotos.key(ref.name)] ?: ref.image
                             Column(
                                 Modifier.width(92.dp).clickable { onOpenArtist(ref.name) },
@@ -569,7 +628,7 @@ fun ArtistScreen(
                         contentPadding = PaddingValues(horizontal = ScreenPad),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(page.videos, key = { "v-" + it.id }) { video ->
+                        items(page.videos.distinctBy { it.id }, key = { "v-" + it.id }) { video ->
                             Column(
                                 Modifier
                                     .width(210.dp)
@@ -620,7 +679,8 @@ fun ArtistScreen(
                         contentPadding = PaddingValues(horizontal = ScreenPad),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(news, key = { "news-" + (it.track?.id ?: it.title) }) { item ->
+                        items(news.withIndex().toList(), key = { "news-" + (it.value.track?.id ?: it.value.title) + "-" + it.index }) { entry ->
+                            val item = entry.value
                             ArtistNewsCard(
                                 item = item,
                                 onOpen = { item.track?.let { track -> onPlay(listOf(track), 0) } },
@@ -653,6 +713,9 @@ fun ArtistScreen(
             toast = toast,
             onToast = { toast = it }
         )
+
+        // The follow's papers, over the page and under nothing else.
+        ConfettiBurst(trigger = celebrations)
     }
 
     if (menuOpen) {

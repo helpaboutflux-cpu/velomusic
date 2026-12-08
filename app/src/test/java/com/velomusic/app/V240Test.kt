@@ -230,15 +230,20 @@ class V240Test {
     @Test
     fun thePaceIsASpeedSoAShorterClockIsFaster() {
         assertEquals(660, FlowPace.duration(660, FlowPace.NORMAL))
-        assertEquals(366, FlowPace.duration(660, FlowPace.DEFAULT))
+        // v2.7.0 opens at the measured clock; the 1.80x v2.4.0 forced still answers 366ms
+        // for a listener who chooses it.
+        assertEquals(660, FlowPace.duration(660, FlowPace.DEFAULT))
+        assertEquals(366, FlowPace.duration(660, FlowPace.FORCED_240))
         assertTrue(FlowPace.duration(660, FlowPace.FAST) < 660)
         assertTrue(FlowPace.duration(660, FlowPace.SLOW) > 660)
     }
 
     @Test
-    fun theAppOpensAt1point80() {
-        assertEquals(1.80f, FlowPace.DEFAULT, 0.0001f)
-        assertEquals("1.80x", FlowPace.scale(FlowPace.DEFAULT))
+    fun theAppOpensAtTheMeasuredClock() {
+        // v2.4.0 opened at 1.80x; the listener reported the opening as too fast, so 2.7.0
+        // opens at 1.00x and the slider still reaches 2.00x.
+        assertEquals(1.00f, FlowPace.DEFAULT, 0.0001f)
+        assertEquals("1.00x", FlowPace.scale(FlowPace.DEFAULT))
         assertEquals(FlowPace.DEFAULT, FlowPace.snap(Float.NaN), 0.0001f)
         assertEquals(FlowPace.DEFAULT, FlowPace.options.single { it.isDefault }.value, 0.0001f)
     }

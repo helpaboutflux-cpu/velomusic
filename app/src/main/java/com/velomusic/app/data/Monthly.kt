@@ -66,7 +66,7 @@ object Monthly {
 
     fun of(state: LibraryState, now: Long = System.currentTimeMillis()): MonthDigest {
         val start = monthStart(now)
-        val listened = state.playEvents.filter { it.listenedMs > 0 }
+        val listened = ListeningScope.visible(state.playEvents).filter { it.listenedMs > 0 }
         val thisMonth = listened.filter { it.startedAt >= start }
         val first = thisMonth.minByOrNull { it.startedAt }
         val last = thisMonth.maxByOrNull { it.startedAt }

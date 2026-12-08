@@ -190,6 +190,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     var actionPage by remember { mutableStateOf(0) }
     var createPlaylistOpen by remember { mutableStateOf(false) }
     var commentsTrack by remember { mutableStateOf<Track?>(null) }
+    // A report about a song or its lyrics, opened by the lyrics panel or a song's menu.
+    var reportTrack by remember { mutableStateOf<Pair<Track, String>?>(null) }
+    // The speakers sheet, from a song's menu or the Connect sheet (v2.7.0).
+    var castOpen by remember { mutableStateOf(false) }
     var actionContext by remember { mutableStateOf<SheetContext>(SheetContext.Shelf) }
     // Shorts open as their own full-screen pager, outside the detail stack.
     var shorts by remember { mutableStateOf<Pair<List<Track>, Int>?>(null) }
@@ -197,6 +201,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     var loopOpen by remember { mutableStateOf(false) }
     // The sign-in screen returns to settings when it was opened from there.
     var loginFromSettings by remember { mutableStateOf(false) }
+    // The first-run tour (v2.7.0): shown once, after the opening has landed, and brought
+    // back by 설정 > 앱 정보 > 온보딩 다시 보기.
+    val settingsStore = remember { com.velomusic.app.data.SettingsStore.get(context) }
+    var onboardingOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        IntroState.awaitLanded()
+        if (!settingsStore.onboarded) onboardingOpen = true
+    }
 
     val state by PlaybackManager.state.collectAsStateWithLifecycle()
     val library by vm.library.state.collectAsStateWithLifecycle()
@@ -302,6 +314,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
 
     // `velomusic://moment`: the link the Moment page copies opens Moment's own home, on a
     // second device of the account or on this one (v2.6.0).
+    val reportRequest by AppIntents.report.collectAsStateWithLifecycle()
+    LaunchedEffect(reportRequest) {
+        val request = reportRequest ?: return@LaunchedEffect
+        reportTrack = request.track to request.kind
+    }
+
     val momentRequest by AppIntents.openMoment.collectAsStateWithLifecycle()
     LaunchedEffect(momentRequest) {
         if (momentRequest > 0) {
@@ -333,6 +351,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     // the moment the listener comes back, not on the next 15-minute tick
                     // (v2.4.0; the watcher's own rate limit keeps this quiet).
                     scope.launch { runCatching { UpdateWatcher.checkNow(context) } }
+                    // A followed artist's new release is looked for when the listener comes
+                    // back, not only on the slow loop (v2.7.0; its own rate limit keeps this
+                    // to one check every few hours).
+                    scope.launch { runCatching { com.velomusic.app.data.FollowNews.checkNow(context) } }
                 }
                 else -> Unit
             }
@@ -376,8 +398,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
-    BackHandler(enabled = videoOpen || playerOpen || detail != null || shorts != null) {
+    BackHandler(enabled = videoOpen || playerOpen || detail != null || shorts != null || loopOpen) {
         when {
+            // Loop is a full screen of its own, outside the detail stack, so the system back
+            // gesture has to close it here: without this it fell through to the activity and
+            // took the app down (the listener's v2.6.0 report).
+            loopOpen -> {
+                loopOpen = false
+                runCatching { PlaybackManager.setVideoMode(context, false) }
+            }
             shorts != null -> shorts = null
             videoOpen -> {
                 PlaybackManager.setVideoMode(context, false)
@@ -683,7 +712,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         },
                         onSignOut = { vm.clearYouTubeAccount() },
                         onChartSourceChanged = { vm.setChartSource(it) },
-                        onHotSourceChanged = { vm.setHotSource(it) }
+                        onHotSourceChanged = { vm.setHotSource(it) },
+                        onOpenStorage = { detail = Route.Storage },
+                        onReplayOnboarding = { onboardingOpen = true }
                     )
                     route is Route.YoutubeLogin -> YouTubeLoginScreen(
                         onBack = { detail = if (loginFromSettings) Route.Settings else null },
@@ -704,6 +735,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         vm = vm,
                         onBack = { detail = null },
                         onOpenChannel = { url, name -> detail = Route.YtChannel(url, name) }
+                    )
+                    route is Route.Storage -> StorageScreen(
+                        vm = vm,
+                        onBack = { detail = null }
                     )
                     route is Route.Stats -> StatsScreen(
                         vm = vm,
@@ -778,6 +813,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         onOpenAllSongs = { name -> detail = Route.ArtistSongs(name) },
                         onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
                         onOpenArtist = { other -> detail = Route.Artist(other) },
+                        onOpenAlbum = { artist, album -> detail = Route.Album(artist, album) },
                         onPlayQueue = { list, index, title ->
                             playTracks(list, index, title, single = false, source = ListenSource.Search)
                         }
@@ -970,7 +1006,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                                 loginFromSettings = false
                                 detail = Route.YoutubeLogin
                             },
-                            onSignOutYouTube = { vm.clearYouTubeAccount() }
+                            onSignOutYouTube = { vm.clearYouTubeAccount() },
+                            onOpenArtists = { detail = Route.Artists },
+                            onOpenArtist = { name -> detail = Route.Artist(name) }
                         )
                         Tab.Library -> LibraryScreen(
                             vm = vm,
@@ -1258,7 +1296,27 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         PlaybackManager.setVideoMode(context, true)
                     }
                 },
-                sheetContext = actionContext
+                sheetContext = actionContext,
+                onReport = { t ->
+                    actionTrack = null
+                    reportTrack = t to "song"
+                },
+                onOpenCast = {
+                    actionTrack = null
+                    castOpen = true
+                }
+            )
+        }
+
+        if (castOpen) {
+            CastSheet(onDismiss = { castOpen = false })
+        }
+
+        reportTrack?.let { (track, kind) ->
+            IssueReportSheet(
+                track = track,
+                initialKind = kind,
+                onDismiss = { reportTrack = null }
             )
         }
 
@@ -1275,6 +1333,20 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     }
                 },
                 onDismiss = { createPlaylistOpen = false }
+            )
+        }
+
+        // The first-run tour sits above every sheet and the player: it is the one screen a
+        // new listener sees before anything else (v2.7.0).
+        if (onboardingOpen) {
+            OnboardingScreen(
+                onDone = { onboardingOpen = false },
+                onOpenYouTubeLogin = {
+                    settingsStore.onboarded = true
+                    onboardingOpen = false
+                    loginFromSettings = false
+                    detail = Route.YoutubeLogin
+                }
             )
         }
 
@@ -1377,7 +1449,11 @@ private fun TrackActionsSheet(
     /** Where the sheet was opened: a playlist row, the history, the queue, or a shelf. */
     sheetContext: SheetContext = SheetContext.Shelf,
     /** 0 is the menu; 1 is the playlist picker behind it. */
-    startPage: Int = 0
+    startPage: Int = 0,
+    /** Files a report about this song or its lyrics (v2.7.0). */
+    onReport: (Track) -> Unit = {},
+    /** Opens the Bluetooth/cast speakers sheet (v2.7.0). */
+    onOpenCast: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val library by vm.library.state.collectAsStateWithLifecycle()
@@ -1388,6 +1464,7 @@ private fun TrackActionsSheet(
     var newName by remember { mutableStateOf("" ) }
     var pendingFormat by remember { mutableStateOf<ExportFormat?>(null) }
     val fav = library.isFavorite(track.id)
+    val settings = remember { com.velomusic.app.data.SettingsStore.get(context) }
     val saved = library.downloads.any { it.track.id == track.id && it.status != "failed" }
     val playlistsWith = library.playlists.filter { p -> p.tracks.any { it.id == track.id } }
     val inHistory = library.recent.any { it.id == track.id }
@@ -1456,6 +1533,33 @@ private fun TrackActionsSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = Velo.Muted, maxLines = 1)
+                    // The badge of a song the app plays from YouTube: the service, and - when
+                    // the setting says so - the artist the row belongs to (v2.7.0).
+                    if (track.kind == com.velomusic.app.data.TrackKind.MUSIC &&
+                        track.id.length == 11 && !track.isLocal
+                    ) {
+                        Row(
+                            Modifier
+                                .padding(top = 4.dp)
+                                .clip(CircleShape)
+                                .background(Velo.Surface2)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(VeloIcons.YouTube, null, tint = Velo.Danger, modifier = Modifier.size(11.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                if (settings.youtubeMusicBadgeArtist && track.artist.isNotBlank()) {
+                                    "YouTube Music · ${track.artist}"
+                                } else {
+                                    "YouTube Music"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Velo.Muted,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -1543,6 +1647,28 @@ private fun TrackActionsSheet(
                 SheetAction(VeloIcons.Queue, "대기열에 추가", Velo.Text) {
                     onPlayNext()
                     onDismiss()
+                }
+                // Sending the song to the account's other device (v2.7.0). The key says
+                // which device it went to, because "전송했습니다" alone leaves the listener
+                // wondering where it went.
+                if (!track.isLocal) {
+                    SheetAction(VeloIcons.Wave, "다른 기기로 전송", Velo.Text) {
+                        val peer = com.velomusic.app.data.RemoteControl.peerName()
+                        if (peer == null) {
+                            PlaybackManager.setNotice("다른 기기에서 재생 중인 곡이 없습니다")
+                        } else if (com.velomusic.app.data.RemoteControl.transfer(track)) {
+                            PlaybackManager.setNotice("$peer(으)로 전송했습니다")
+                        } else {
+                            PlaybackManager.setNotice("다른 기기에 보내지 못했습니다")
+                        }
+                        onDismiss()
+                    }
+                }
+                SheetAction(VeloIcons.Volume, "오디오 기기 · 블루투스", Velo.Text) {
+                    onOpenCast()
+                }
+                SheetAction(VeloIcons.Info, "이상한 곡 · 싱크 오류 보고", Velo.Text) {
+                    onReport(track)
                 }
                 // A row that is already a file on this device has nothing to save or export:
                 // it is the file (v2.3.0).
@@ -1990,6 +2116,7 @@ internal object StickyTitle {
             is Route.Artist -> route.name.ifBlank { "아티스트" }
             is Route.Artists -> "아티스트"
             is Route.Top100 -> "TOP 100 차트"
+            is Route.Storage -> "저장 공간"
             is Route.Playlists -> "재생목록"
             is Route.SavedList -> savedListTitle(route.kind, route.media)
             is Route.Mood -> MoodPages.of(route.key)?.label ?: "분위기"
@@ -1999,6 +2126,7 @@ internal object StickyTitle {
             is Route.YtPlaylist -> route.title.ifBlank { "재생목록" }
             is Route.MusicBrowse -> route.title.ifBlank { "재생목록" }
             is Route.ArtistSongs -> route.name.ifBlank { "모든 노래" }
+            is Route.Album -> route.album.ifBlank { "앨범" }
             is Route.YtChannel -> route.name.ifBlank { "채널" }
             is Route.BrowseList -> if (route.which == "quick") "빠르게 선택" else "큐레이션 플레이리스트"
             is Route.Subscriptions -> "구독"

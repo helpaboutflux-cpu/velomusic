@@ -56,6 +56,9 @@ sealed interface Route {
     /** The whole real TOP 100 chart, all hundred rows. */
     data object Top100 : Route
 
+    /** 저장 공간: the cache, the images, the covers and the downloads, with their sizes. */
+    data object Storage : Route
+
     /** The artist shelf: followed artists and the ones listened to most. */
     data object Artists : Route
 
@@ -76,6 +79,13 @@ sealed interface Route {
      * the title, the whole discography as the list (v2.1.0).
      */
     data class ArtistSongs(val name: String) : Route
+
+    /**
+     * One of an artist's albums, opened from the album shelf: the same playlist design page,
+     * with the album's own tracks (v2.7.0). The album is matched by its title, which is what
+     * the catalogue gave both the card and the songs.
+     */
+    data class Album(val artist: String, val album: String) : Route
 
     /** Everything behind a library shelf's "모두 보기": liked songs, or the play history. */
     data class SavedList(val kind: String, val media: String) : Route

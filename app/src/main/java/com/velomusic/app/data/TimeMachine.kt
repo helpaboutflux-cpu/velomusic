@@ -48,6 +48,7 @@ object TimeMachine {
         minPlays: Int = MIN_PLAYS,
         limit: Int = 30
     ): List<Memory> {
+        val events = ListeningScope.visible(events)
         if (events.isEmpty() || limit <= 0) return emptyList()
         val quietBefore = now - quietDays.coerceAtLeast(0) * 86_400_000L
         val plays = HashMap<String, Int>()
@@ -123,6 +124,6 @@ fun PlayEvent.asTrack(): Track = Track(
     album = album,
     thumbnail = thumbnail,
     durationSec = if (durationMs > 0) durationMs / 1000L else 0L,
-    kind = TrackKind.MUSIC,
+    kind = runCatching { TrackKind.valueOf(kind) }.getOrDefault(TrackKind.MUSIC),
     releasedAt = startedAt
 )

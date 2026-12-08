@@ -234,7 +234,13 @@ fun PlayerOverlay(
         // every setting is that same quiet spring, only sooner or later.
         val playerSpring = spring<Float>(
             dampingRatio = WaterFlow.PLAYER_DAMPING,
-            stiffness = WaterFlow.playerStiffness(flowSpeed)
+            stiffness = WaterFlow.playerStiffness(flowSpeed),
+            // The spring used to stop at Compose's default 0.01 - one per cent of the way
+            // from the bar - and the snap that followed moved the flying cover the last few
+            // pixels in a single frame, right where the listener was looking. At a tenth of
+            // a thousandth the cover really arrives at the mini player's own rectangle
+            // before the overlay is put away (v2.7.0).
+            visibilityThreshold = WaterFlow.PLAYER_VISIBILITY_THRESHOLD
         )
         if (open) {
             alive = true
@@ -513,7 +519,9 @@ fun PlayerOverlay(
                         track?.let { LibraryStore.get(context).setLyricOffset(it.id, 0L) }
                     },
                     onOpenArtist = onOpenArtist,
-                    onOpenAudio = { audioOpen = true }
+                    onOpenAudio = { audioOpen = true },
+                    mode = mode,
+                    onMode = { mode = it }
                 )
                 PlayerMode.Queue -> QueuePane(
                     state = state,
@@ -1444,7 +1452,10 @@ private fun TabletPlayer(
     onOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
     onOpenArtist: (String) -> Unit = {},
-    onOpenAudio: (() -> Unit)? = null
+    onOpenAudio: (() -> Unit)? = null,
+    /** Which of the tablet's three panes is on screen, and how a swipe changes it (v2.7.0). */
+    mode: PlayerMode = PlayerMode.Cover,
+    onMode: (PlayerMode) -> Unit = {}
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val portrait = maxWidth < maxHeight
@@ -1454,7 +1465,34 @@ private fun TabletPlayer(
         val settings = remember { SettingsStore.get(playerContext) }
         var tabletTranslate by remember(track?.id) { mutableStateOf(settings.autoTranslateLyrics) }
         LaunchedEffect(track?.id) { tabletTranslate = settings.autoTranslateLyrics }
-        Row(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        // A swipe across the tablet's player moves between the cover, the lyrics and the
+        // queue, the same way the phone's pages move; the keys at the foot still work.
+        val tabletSwipe = Modifier.pointerInput(mode) {
+            var dx = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { dx = 0f },
+                onHorizontalDrag = { _, amount -> dx += amount },
+                onDragEnd = {
+                    val step = when {
+                        dx <= -70f -> 1
+                        dx >= 70f -> -1
+                        else -> 0
+                    }
+                    if (step != 0) {
+                        val ring = listOf(PlayerMode.Cover, PlayerMode.Lyrics, PlayerMode.Queue)
+                        val at = ring.indexOf(mode).coerceAtLeast(0)
+                        onMode(ring[(at + step + ring.size) % ring.size])
+                    }
+                }
+            )
+        }
+        Row(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .then(tabletSwipe)
+        ) {
             // Left: the cover and every control.
             Column(
                 Modifier
@@ -1610,6 +1648,21 @@ private fun LyricsInfoPanel(
                 fill = Velo.PlayerInk.copy(alpha = 0.07f),
                 size = 32.dp,
                 iconSize = 15.dp
+            )
+        }
+        // The sync report sits under the pin: the two facts a report needs - the song and
+        // its source - are exactly what this panel shows (v2.7.0).
+        val reportSong = PlaybackManager.state.collectAsStateWithLifecycle().value.current
+        if (reportSong != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "가사 싱크가 이상한가요? · 신고",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.PlayerInk.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { com.velomusic.app.AppIntents.requestReport(reportSong, "sync") }
+                    .padding(horizontal = 2.dp, vertical = 4.dp)
             )
         }
         if (sources.isNotEmpty()) {
@@ -2774,7 +2827,7 @@ private fun QueuePane(
             var dragOffset by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
 
             LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp)) {
-                items(upcoming.size, key = { upcoming[it].first }) { index ->
+                items(upcoming.size, key = { "up-" + upcoming[it].first + "-" + it }) { index ->
                     val (rowIndex, item) = upcoming[index]
                     val dragging = rowIndex == dragFrom
                     Row(
@@ -4538,7 +4591,7 @@ private fun QueueView(
             Modifier.weight(1f).padding(top = 6.dp),
             contentPadding = PaddingValues(bottom = 8.dp)
         ) {
-            items(upcoming.size, key = { upcoming[it].first }) { index ->
+            items(upcoming.size, key = { "up-" + upcoming[it].first + "-" + it }) { index ->
                 val (rowIndex, item) = upcoming[index]
                 val dragging = rowIndex == dragFrom
                 Row(

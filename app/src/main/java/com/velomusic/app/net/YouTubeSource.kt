@@ -405,7 +405,13 @@ object YouTubeSource {
         thumbnail = largest(item.thumbnails)?.let { InnerTube.normalizeImage(it) },
         durationSec = item.duration,
         kind = if (isShort(item)) TrackKind.SHORT else TrackKind.VIDEO,
-        sourceChannel = item.uploaderName.orEmpty().takeIf { it.isNotBlank() }
+        sourceChannel = item.uploaderName.orEmpty().takeIf { it.isNotBlank() },
+        // The search's 인기/최신 orders read these two; a source that does not say leaves
+        // them at zero rather than guessing (v2.7.0).
+        views = runCatching { item.viewCount }.getOrDefault(-1L).coerceAtLeast(0L),
+        uploadedAt = runCatching {
+            item.uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() ?: 0L
+        }.getOrDefault(0L)
     )
 
     /**

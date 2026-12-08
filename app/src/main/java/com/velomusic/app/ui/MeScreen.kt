@@ -72,7 +72,11 @@ fun MeScreen(
     onOpenRecap: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenYouTubeLogin: () -> Unit,
-    onSignOutYouTube: () -> Unit
+    onSignOutYouTube: () -> Unit,
+    /** The artist shelf, behind 팔로우 중인 아티스트 > 모두 보기 (v2.7.0). */
+    onOpenArtists: () -> Unit = {},
+    /** An artist, from a face or a row of this page. */
+    onOpenArtist: (String) -> Unit = {}
 ) {
     val library by vm.library.state.collectAsStateWithLifecycle()
     val sync by VeloSync.state.collectAsStateWithLifecycle()
@@ -83,6 +87,7 @@ fun MeScreen(
         Monthly.of(library)
     }
     var connectOpen by remember { mutableStateOf(false) }
+    var castOpen by remember { mutableStateOf(false) }
 
     // One scroll, like every other tab: the account, the Moment banner, the numbers, then
     // Velo Connect and settings, all the way to the bottom of the page. The two keys used
@@ -92,15 +97,29 @@ fun MeScreen(
     // 홈 and 보관함 (v2.1.0).
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     TrackTopBlur(listState)
+    // The artist shelves read one cover map and one list of most-heard artists, built once
+    // per library change rather than inside the list's own builder (v2.7.0).
+    val topArtists = stats.topArtists
+    val artistCovers = remember(library) {
+        val out = HashMap<String, String?>()
+        (library.recent + library.favorites).forEach { track ->
+            if (track.artist.isNotBlank()) out.putIfAbsent(track.artist, track.thumbnail)
+        }
+        out
+    }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = MagazineListInset)
     ) {
-        // The title carries no gear of its own any more: the black 설정 button at the
-        // foot is the one door to the settings, and a second one in the corner was the
-        // same door drawn twice (v2.0.2).
-        item { MagazineTitle(title = "나") }
+        // The corner gear is back on this page only (v2.7.0, the listener's request): the
+        // 나 tab is where a listener looks for settings, so one tap in the corner reaches
+        // them as well as the black button at the foot.
+        item {
+            MagazineTitle(title = "나") {
+                HeaderCircleButton(VeloIcons.Settings, "설정", onOpenSettings)
+            }
+        }
 
         // ① LK 계정
         item {
@@ -160,6 +179,38 @@ fun MeScreen(
                     )
                 }
             }
+        }
+
+        // ③-1 자주 듣는 아티스트: a long press takes one out of the records.
+        item {
+            FrequentArtistSection(
+                artists = topArtists.take(6),
+                covers = artistCovers,
+                onOpen = onOpenArtist,
+                onRemoveHistory = { name -> vm.library.removeArtistHistory(name) }
+            )
+        }
+
+        // ③-2 요일별 차트: the same sum the statistics page draws.
+        item {
+            WeekdayChartCard(
+                byWeekday = stats.byWeekday,
+                topWeekday = stats.topWeekday,
+                totalMs = stats.totalMs,
+                modifier = Modifier.padding(vertical = 6.dp)
+            )
+        }
+
+        // ③-3 팔로우 중인 아티스트: everyone, in one row, with the days since the follow.
+        item {
+            FollowedArtistRail(
+                names = library.followedArtists,
+                followedAt = library.followedAt,
+                covers = artistCovers,
+                onOpen = onOpenArtist,
+                onSeeAll = onOpenArtists,
+                modifier = Modifier.padding(vertical = 6.dp)
+            )
         }
 
         // ④ Velo Connect: another device of the account, and the sheet that explains it.
@@ -245,8 +296,16 @@ fun MeScreen(
             onOpenSettings = {
                 connectOpen = false
                 onOpenSettings()
+            },
+            onOpenAudio = {
+                connectOpen = false
+                castOpen = true
             }
         )
+    }
+
+    if (castOpen) {
+        CastSheet(onDismiss = { castOpen = false })
     }
 }
 
@@ -256,7 +315,8 @@ fun MeScreen(
 fun VeloConnectSheet(
     remote: com.velomusic.app.data.RemoteView,
     onClose: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenAudio: () -> Unit = {}
 ) {
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onClose,
@@ -306,6 +366,8 @@ fun VeloConnectSheet(
                 color = Velo.Muted2
             )
             Spacer(Modifier.height(10.dp))
+            MePill("오디오 기기 · 블루투스", filled = false) { onOpenAudio() }
+            Spacer(Modifier.height(8.dp))
             MePill("Velo Connect 설정 열기", filled = true) { onOpenSettings() }
         }
     }
@@ -409,7 +471,7 @@ private fun MePill(label: String, filled: Boolean, onClick: () -> Unit) {
  * same place.
  */
 @Composable
-private fun LkAccountCard(
+fun LkAccountCard(
     signedIn: Boolean,
     email: String,
     name: String,

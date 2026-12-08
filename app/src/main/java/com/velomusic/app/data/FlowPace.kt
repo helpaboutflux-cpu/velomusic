@@ -31,11 +31,20 @@ object FlowPace {
     const val NORMAL = 1.0f
 
     /**
-     * The pace a fresh install opens with, and the one v2.4.0 applies to every existing
-     * listener once: 1.80x. The moves are the measured ones, sooner - the listener asked for
-     * the app to feel this alive by default and the slider still takes it anywhere.
+     * The pace a fresh install opens with: 1.00x, the measured motion's own clock.
+     *
+     * v2.4.0 forced 1.80x on every launch and the listener sent the screen recording back:
+     * the opening mark crossed to the header in 366ms instead of the reference's 660ms and
+     * the app felt like it was skipping. v2.7.0 opens at the measured pace again and leaves
+     * the slider (which still reaches 2.00x) to the listener.
      */
-    const val DEFAULT = 1.80f
+    const val DEFAULT = 1.00f
+
+    /**
+     * The pace v2.4.0 forced on every existing listener, once. v2.7.0 puts a listener who
+     * never moved off it back on the measured clock (see SettingsStore's migration).
+     */
+    const val FORCED_240 = 1.80f
 
     /** The slow preset's pace, named for the test and the settings line. */
     const val SLOW = 0.65f
@@ -60,8 +69,8 @@ object FlowPace {
         Option(1.00f, "감성", "1.00x"),
         Option(1.20f, "부드럽게", "1.20x"),
         Option(1.50f, "경쾌하게", "1.50x"),
-        // v2.4.0's default: the same measured moves, at the pace the app now opens with.
-        Option(DEFAULT, "생동감", "1.80x")
+        // The fastest preset, kept from v2.4.0 for a listener who liked that pace.
+        Option(1.80f, "생동감", "1.80x")
     )
 
     /** The preset nearest [value], when the value is close enough to be called that preset. */

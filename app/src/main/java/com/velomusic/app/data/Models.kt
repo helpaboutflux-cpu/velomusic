@@ -53,7 +53,14 @@ data class Track(
      * gate needs that difference to tell "the artist's own upload" from "a channel that
      * happened to match the name" (v2.0.2).
      */
-    val sourceChannel: String? = null
+    val sourceChannel: String? = null,
+    /**
+     * How many people watched it, when the source said (v2.7.0). Zero means the source did
+     * not say; the YouTube search's 인기 order reads this and never invents it.
+     */
+    val views: Long = 0L,
+    /** When the video went up, epoch millis, when the source said (v2.7.0). */
+    val uploadedAt: Long = 0L
 ) {
     val isLocal: Boolean get() = !localPath.isNullOrEmpty()
 
@@ -103,6 +110,8 @@ data class Track(
         if (alias != null) put("alias", alias)
         if (sourceChannel != null) put("ch", sourceChannel)
         if (releasedAt > 0L) put("rel", releasedAt)
+        if (views > 0L) put("views", views)
+        if (uploadedAt > 0L) put("up", uploadedAt)
     }
 
     companion object {
@@ -119,7 +128,9 @@ data class Track(
             match = o.optString("match").takeIf { it.isNotEmpty() },
             alias = o.optString("alias").takeIf { it.isNotEmpty() },
             sourceChannel = o.optString("ch").takeIf { it.isNotEmpty() },
-            releasedAt = o.optLong("rel", 0L)
+            releasedAt = o.optLong("rel", 0L),
+            views = o.optLong("views", 0L),
+            uploadedAt = o.optLong("up", 0L)
         )
     }
 }

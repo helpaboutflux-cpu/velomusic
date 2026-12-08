@@ -183,6 +183,33 @@ fun CollectionScreen(
                     // The library shelves are read from the library itself, not fetched:
                     // this branch only answers "there is a page" (v2.2.0).
                     is Route.SavedList -> Collection("", "", "", null, emptyList())
+                    // An album: the artist's own rows whose album matches the card's title.
+                    // The page is the playlist design, so it plays, shuffles and saves like
+                    // any other list (v2.7.0).
+                    is Route.Album -> {
+                        var page = (vm.artist.value as? UiState.Ready)?.data
+                            ?.takeIf { it.name == route.artist }
+                        if (page == null) {
+                            vm.loadArtist(route.artist)
+                            var waited = 0
+                            while (page == null && waited < 120) {
+                                kotlinx.coroutines.delay(120)
+                                waited++
+                                page = (vm.artist.value as? UiState.Ready)?.data
+                                    ?.takeIf { it.name == route.artist }
+                            }
+                        }
+                        val rows = (page?.songs.orEmpty() + page?.latest.orEmpty())
+                            .filter { it.album?.trim().equals(route.album.trim(), true) }
+                            .distinctBy { it.id }
+                        Collection(
+                            id = "album:" + route.artist + ":" + route.album,
+                            title = route.album,
+                            subtitle = "${route.artist} · ${rows.size}곡",
+                            thumbnail = rows.firstOrNull()?.thumbnail ?: page?.avatar,
+                            tracks = rows
+                        )
+                    }
                     is Route.ArtistSongs -> {
                         var page = (vm.artist.value as? UiState.Ready)?.data
                             ?.takeIf { it.name == route.name }
@@ -259,6 +286,7 @@ fun CollectionScreen(
         is Route.YtPlaylist -> route.title.ifBlank { "재생목록" }
         is Route.LocalPlaylist -> local?.name ?: "재생목록"
         is Route.ArtistSongs -> route.name
+        is Route.Album -> route.album
         is Route.SavedList -> savedListTitle(route.kind, route.media)
         else -> ""
     }
@@ -1094,7 +1122,7 @@ fun CollectionScreen(
                         )
                     } else {
                         LazyColumn(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55f).dp)) {
-                            items(others, key = { it.id }) { target ->
+                            items(others.distinctBy { it.id }, key = { it.id }) { target ->
                                 Row(
                                     Modifier
                                         .fillMaxWidth()

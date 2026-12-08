@@ -812,40 +812,14 @@ private fun ShelfRow(
             }
             repeat(4 - albums.size) { Spacer(Modifier.weight(1f)) }
         }
-        // The board: a lit top edge, a short front face, and the month printed on it.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(26.dp)
-                .padding(horizontal = 2.dp)
-                .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
-                .background(
-                    Brush.verticalGradient(
-                        if (dark) listOf(Color(0xFF3B3B42), Color(0xFF232329), Color(0xFF191A1F))
-                        else listOf(Color(0xFFFFFFFF), Color(0xFFEDEDF1), Color(0xFFDEDEE5))
-                    )
-                )
-                .border(
-                    0.8.dp,
-                    if (dark) Color(0xFF4A4A52) else Color(0xFFE4E4EA),
-                    RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
-                )
-        ) {
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                albums.forEach { album ->
-                    Text(
-                        MomentShelf.monthLabel(album.firstAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 9.5.sp,
-                        color = if (dark) Color(0xFFB9B9C2) else Color(0xFF6B6B76),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                repeat(4 - albums.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
+        // The board is a real glass plank now (v2.7.0): a translucent slab with a lit top
+        // edge, a thicker front face, brackets at both ends and the month printed on the
+        // front. It slides up under the covers' reflections so the two read as one surface.
+        GlassShelfBoard(
+            labels = albums.map { MomentShelf.monthLabel(it.firstAt) },
+            slots = 4,
+            modifier = Modifier.offset(y = (-9).dp)
+        )
         Row(Modifier.fillMaxWidth().padding(top = 7.dp)) {
             albums.forEach { album ->
                 Column(
@@ -950,6 +924,11 @@ private fun ShelfCell(
                 )
             }
         }
+        // The cover's faint mirror on the glass beneath it.
+        CoverReflection(
+            art = album.art,
+            modifier = Modifier.padding(horizontal = 3.dp)
+        )
     }
 }
 

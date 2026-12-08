@@ -615,7 +615,7 @@ private fun ThemePreview(mode: ThemeMode) {
 
 /** How much audio is kept on the device for instant replay. */
 @Composable
-fun CacheRow(modifier: Modifier = Modifier) {
+fun CacheRow(modifier: Modifier = Modifier, onOpenStorage: () -> Unit = {}) {
     val context = LocalContext.current
     var size by remember { mutableStateOf(PlaybackCache.sizeBytes(context)) }
     var confirming by remember { mutableStateOf(false) }
@@ -628,6 +628,16 @@ fun CacheRow(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.labelMedium,
                 color = Velo.Muted2,
                 maxLines = 2
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "저장 공간 관리 열기 ›",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.AccentSoft,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onOpenStorage)
+                    .padding(vertical = 2.dp)
             )
         }
         Spacer(Modifier.width(10.dp))

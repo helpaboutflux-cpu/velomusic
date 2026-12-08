@@ -275,12 +275,14 @@ fun TrackRow(
     current: Boolean = false,
     playing: Boolean = false,
     number: Int? = null,
-    subtitleExtra: String? = null
+    subtitleExtra: String? = null,
+    /** A long press starts a selection (v2.7.0). */
+    onLongClick: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pressScale(onClick = onClick, scale = 0.985f)
+            .pressScale(onClick = onClick, scale = 0.985f, onLongClick = onLongClick)
             .padding(horizontal = ScreenPad, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -432,13 +434,17 @@ fun VideoCard(
     track: Track,
     onClick: () -> Unit,
     onMore: (() -> Unit)? = null,
-    showArrow: Boolean = true
+    showArrow: Boolean = true,
+    /** A long press starts a selection of several rows (v2.7.0). */
+    onLongPress: (() -> Unit)? = null,
+    /** null when no selection is active; true/false once one is. */
+    selected: Boolean? = null
 ) {
     Row(
         Modifier
             .fillMaxWidth()
             .magazineCard(radius = 18.dp)
-            .pressScale(onClick = onClick, scale = 0.99f)
+            .pressScale(onClick = onClick, scale = 0.99f, onLongClick = onLongPress)
             .padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -448,6 +454,32 @@ fun VideoCard(
                 .height(82.dp)
         ) {
             ArtImage(track.thumbnail, Modifier.fillMaxSize(), corner = 13.dp, iconSize = 26.dp)
+            if (selected != null) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(Color.Black.copy(alpha = if (selected) 0.34f else 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) Velo.Text else Color.White.copy(alpha = 0.34f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            androidx.compose.material3.Icon(
+                                VeloIcons.Check,
+                                "선택됨",
+                                tint = Velo.Bg,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
             if (track.durationSec > 0) {
                 Text(
                     formatDuration(track.durationSec),

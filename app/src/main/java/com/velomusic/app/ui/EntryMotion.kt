@@ -94,9 +94,18 @@ object IntroHandover {
 @Composable
 fun rememberIntro(): Animatable<Float, AnimationVector1D> {
     val anim = remember { Animatable(if (IntroState.played) 1f else 0f) }
-    // The opening listens to the listener's pace like every other water flow move; the
-    // value is read when the launch starts, which is the one time this runs.
-    val speed = LocalFlowSpeed.current
+    // The opening listens to the listener's pace like every other water flow move. The
+    // value is read from the settings file itself, not only from the composition local: a
+    // launch that starts before the root has collected the setting (or a replay after the
+    // slider moved) still opens at the pace the listener actually chose, which is the bug
+    // the listener reported after v2.6.0 (v2.7.0).
+    val provided = LocalFlowSpeed.current
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val speed = remember(provided, context) {
+        runCatching {
+            com.velomusic.app.data.SettingsStore.get(context).flowSpeedValue
+        }.getOrDefault(provided)
+    }
     LaunchedEffect(Unit) {
         if (IntroState.played) {
             IntroState.landed.value = true

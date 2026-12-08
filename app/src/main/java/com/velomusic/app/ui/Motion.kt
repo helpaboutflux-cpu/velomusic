@@ -99,7 +99,13 @@ fun Modifier.glassPress(
  * graphics layer, so it never changes layout.
  */
 @Composable
-fun Modifier.pressScale(onClick: () -> Unit, enabled: Boolean = true, scale: Float = 0.97f): Modifier {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun Modifier.pressScale(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    scale: Float = 0.97f,
+    onLongClick: (() -> Unit)? = null
+): Modifier {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val current by animateFloatAsState(
@@ -112,10 +118,22 @@ fun Modifier.pressScale(onClick: () -> Unit, enabled: Boolean = true, scale: Flo
             scaleX = current
             scaleY = current
         }
-        .clickable(
-            interactionSource = interaction,
-            indication = null,
-            enabled = enabled,
-            onClick = onClick
+        .then(
+            if (onLongClick == null) {
+                Modifier.clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                    onClick = onClick
+                )
+            } else {
+                Modifier.combinedClickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                    onLongClick = onLongClick,
+                    onClick = onClick
+                )
+            }
         )
 }

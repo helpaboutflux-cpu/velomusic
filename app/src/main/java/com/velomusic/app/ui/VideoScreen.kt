@@ -106,6 +106,8 @@ fun VideoScreen(
     }
 
     var related by remember(track?.id) { mutableStateOf<List<Track>>(emptyList()) }
+    // The comments of the video on screen: the same sheet the audio player opens (v2.7.0).
+    var commentsOpen by remember(track?.id) { mutableStateOf(false) }
     var relatedLoading by remember(track?.id) { mutableStateOf(false) }
     LaunchedEffect(track?.id) {
         val t = track ?: return@LaunchedEffect
@@ -193,6 +195,8 @@ fun VideoScreen(
             Box(
                 Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 10.dp)
+                    .clip(RoundedCornerShape(20.dp))
                     .aspectRatio(16f / 9f)
                     .background(Color.Black)
                     .clickable { controlsVisible = !controlsVisible }
@@ -324,6 +328,9 @@ fun VideoScreen(
                     PlaybackManager.setVideoMode(context, false)
                     onOpenPlayer()
                 }
+                VideoChip(VeloIcons.Queue, "댓글", false) {
+                    if (track != null) commentsOpen = true
+                }
                 VideoChip(VeloIcons.Plus, "담기", false) { track?.let(onAddToPlaylist) }
                 VideoChip(VeloIcons.Download, "저장", false) { track?.let(onDownload) }
                 VideoChip(VeloIcons.Music, "MP3", false) { save(ExportFormat.MP3) }
@@ -424,6 +431,10 @@ fun VideoScreen(
                 )
             }
         }
+    }
+
+    if (commentsOpen && track != null) {
+        CommentsSheet(track = track, onDismiss = { commentsOpen = false })
     }
 }
 

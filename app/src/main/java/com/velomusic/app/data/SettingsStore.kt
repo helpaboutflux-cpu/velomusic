@@ -422,20 +422,36 @@ class SettingsStore private constructor(context: Context) {
     val flowSpeedValue: Float get() = _flowSpeed.value
 
     /**
-     * v2.4.0: the app opens at 1.80x, and an existing listener's own value is replaced by
-     * it exactly once on the first launch of the update. The flag is written with the value,
-     * so a choice made afterwards is kept for good.
+     * The animation pace across updates.
+     *
+     * v2.4.0 replaced every existing listener's value with 1.80x exactly once, so the app
+     * opened faster than the measured motion. v2.7.0 puts a listener who never moved off
+     * that forced value back on the measured 1.00x clock, once; a value that is anything
+     * else - including 1.80x chosen from the slider after v2.4.0 - is kept. The flag is
+     * written with the value, so a choice made afterwards is never overwritten again.
      */
     private fun migrateFlowSpeed(): Float {
-        val key = "flow_speed_v240"
-        if (!prefs.getBoolean(key, false)) {
+        val key240 = "flow_speed_v240"
+        if (!prefs.getBoolean(key240, false)) {
+            // A fresh install of an older build: there is nothing to preserve.
             prefs.edit()
                 .putFloat("flow_speed", FlowPace.DEFAULT)
-                .putBoolean(key, true)
+                .putBoolean(key240, true)
+                .putBoolean("flow_speed_v270", true)
                 .apply()
             return FlowPace.DEFAULT
         }
-        return prefs.getFloat("flow_speed", FlowPace.DEFAULT)
+        val stored = prefs.getFloat("flow_speed", FlowPace.DEFAULT)
+        if (!prefs.getBoolean("flow_speed_v270", false)) {
+            val forced = kotlin.math.abs(stored - FlowPace.FORCED_240) < 0.001f
+            val next = if (forced) FlowPace.DEFAULT else FlowPace.normalize(stored)
+            prefs.edit()
+                .putFloat("flow_speed", next)
+                .putBoolean("flow_speed_v270", true)
+                .apply()
+            return next
+        }
+        return stored
     }
 
     private val _spatial = MutableStateFlow(prefs.getBoolean("lab_spatial", false))
@@ -595,6 +611,73 @@ class SettingsStore private constructor(context: Context) {
             prefs.edit().putBoolean("canvas_video", value).apply()
         }
 
+    // ---- v2.7.0 ----------------------------------------------------------
+
+    /**
+     * Whether ordinary YouTube videos count as listening.
+     *
+     * Off by default, as the listener asked: a variety clip in the 유튜브 tab is not a song,
+     * and it must not move the statistics, Moment, the artist charts or the taste profile.
+     * Music found through YouTube is a song and always counts; the switch brings the videos
+     * back for a listener who wants them.
+     */
+    private val _ytInStats = MutableStateFlow(prefs.getBoolean("yt_in_stats", false))
+    val includeYoutubeInStats: StateFlow<Boolean> = _ytInStats.asStateFlow()
+
+    fun setIncludeYoutubeInStats(on: Boolean) {
+        prefs.edit().putBoolean("yt_in_stats", on).apply()
+        _ytInStats.value = on
+        ListeningScope.includeYoutubeVideos = on
+    }
+
+    /**
+     * Whether a YouTube Music row's badge also names the artist.
+     *
+     * On by default; off leaves the small "YouTube Music" tag alone, for a list where every
+     * row already says who sings it.
+     */
+    var youtubeMusicBadgeArtist: Boolean
+        get() = prefs.getBoolean("yt_music_badge_artist", true)
+        set(value) {
+            prefs.edit().putBoolean("yt_music_badge_artist", value).apply()
+        }
+
+    /**
+     * The order of the phone player's pages, as comma-separated [PhoneView] names.
+     *
+     * An empty string is the default tour (player, lyrics, queue, artist, detail), so a
+     * fresh install has nothing to migrate; a saved order is used as it is, and any page
+     * missing from it is appended, so a build that adds a page never hides it.
+     */
+    var playerPages: String
+        get() = prefs.getString("player_pages", "").orEmpty()
+        set(value) {
+            prefs.edit().putString("player_pages", value).apply()
+        }
+
+    /** The order as the player reads it, resolved against the pages this build has. */
+    fun playerPageOrder(): List<com.velomusic.app.ui.PhoneView> =
+        com.velomusic.app.ui.PlayerPages.parse(playerPages)
+
+    fun setPlayerPageOrder(order: List<com.velomusic.app.ui.PhoneView>) {
+        playerPages = order.joinToString(",") { it.name }
+        com.velomusic.app.ui.PlayerPages.current = com.velomusic.app.ui.PlayerPages.parse(playerPages)
+    }
+
+    /** The first-run tutorial that teaches the whole app, shown once (v2.7.0). */
+    var onboarded: Boolean
+        get() = prefs.getBoolean("onboarded_v270", false)
+        set(value) {
+            prefs.edit().putBoolean("onboarded_v270", value).apply()
+        }
+
+    /** New releases of followed artists are checked and announced (v2.7.0). */
+    var followNewsEnabled: Boolean
+        get() = prefs.getBoolean("follow_news", true)
+        set(value) {
+            prefs.edit().putBoolean("follow_news", value).apply()
+        }
+
     /** The first-run tour that teaches the swipe between the bottom pills, shown once. */
     var tutorialSeen: Boolean
         get() = prefs.getBoolean("tutorial_pills", false)
@@ -602,8 +685,22 @@ class SettingsStore private constructor(context: Context) {
             prefs.edit().putBoolean("tutorial_pills", value).apply()
         }
 
+    init {
+        // The statistics read the visit scope before the first song can be counted, and the
+        // player reads its page order before the first open (v2.7.0). Declared after the
+        // properties so both values exist when this runs.
+        ListeningScope.includeYoutubeVideos = _ytInStats.value
+        com.velomusic.app.ui.PlayerPages.current =
+            com.velomusic.app.ui.PlayerPages.parse(prefs.getString("player_pages", "").orEmpty())
+    }
+
     companion object {
         @Volatile private var instance: SettingsStore? = null
+
+        /** A test reads the file again as a fresh install would (v2.7.0 tests only). */
+        fun resetForTest() {
+            instance = null
+        }
 
         fun get(context: Context): SettingsStore =
             instance ?: synchronized(this) {

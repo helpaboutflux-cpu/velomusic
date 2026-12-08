@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,9 +31,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,10 +66,11 @@ fun MomentFlowBanner(
     modifier: Modifier = Modifier
 ) {
     val dark = Velo.isDark
+    val cardLow = if (dark) Color(0xFF17151F) else Color(0xFFF7F5FB)
     Box(
         modifier
             .fillMaxWidth()
-            .height(210.dp)
+            .height(216.dp)
             .magazineCard(radius = 24.dp, fill = Velo.Surface)
     ) {
         Box(
@@ -76,129 +80,140 @@ fun MomentFlowBanner(
                     Brush.linearGradient(
                         listOf(
                             if (dark) Color(0xFF1D1A2B) else Color(0xFFEDE9F7),
-                            if (dark) Color(0xFF17151F) else Color(0xFFF7F5FB)
+                            cardLow
                         )
                     )
                 )
         )
-        // The covers, crossing the card's right half. A cover starts below the lower edge,
-        // rises to the top-right and is gone; the next one follows on the same path a beat
-        // later, so there is always artwork in motion, never a gap.
-        val flow = covers.filterNotNull().distinct().take(6)
-        if (flow.isNotEmpty()) {
-            Box(
+        Row(Modifier.fillMaxSize()) {
+            // The covers own the left of the card and nothing is drawn over them: the words
+            // moved to the right (the listener's report after v2.6.0 - the stream used to
+            // run behind the title and was easy to miss). Each cover rises through the
+            // column on its own sway and angle, fades in at the bottom and out at the top.
+            val flow = covers.filterNotNull().distinct().take(6)
+            BoxWithConstraints(
                 Modifier
                     .fillMaxHeight()
-                    .width(230.dp)
-                    .align(Alignment.CenterEnd)
+                    .fillMaxWidth(0.43f)
+                    .clipToBounds()
             ) {
-                val transition = rememberInfiniteTransition(label = "momentFlow")
-                val phase by transition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        tween(durationMillis = 16_000, easing = LinearEasing)
-                    ),
-                    label = "momentPhase"
-                )
-                flow.forEachIndexed { index, art ->
-                    // Every cover owns a slice of the loop; its own sway and angle come from
-                    // its index, so no two move alike.
-                    val offset = index / flow.size.toFloat()
-                    val tilt = ((index * 37) % 13) - 6f
-                    val drift = 8f + ((index * 29) % 17)
-                    Box(
-                        Modifier
-                            .size(86.dp)
-                            .graphicsLayer {
-                                val raw = (phase + offset) % 1f
-                                val travel = 1f - raw
-                                // The path: from under the lower edge up to the right edge.
-                                val x = size.width * 0.32f +
-                                    (travel - 0.5f) * (size.height * 0.55f) +
-                                    sin(raw * 2f * PI.toFloat() + index) * drift
-                                val y = size.height * 0.2f + travel * size.height * 1.05f
-                                translationX = x - size.width / 2f
-                                translationY = y - size.height / 2f
-                                rotationZ = tilt + (raw - 0.5f) * 16f
-                                val fadeIn = smoothEnds(raw, 0.16f)
-                                alpha = fadeIn
-                                val grow = 0.86f + 0.14f * (1f - (raw - 0.5f) * (raw - 0.5f) * 4f)
-                                scaleX = grow
-                                scaleY = grow
-                            }
-                            .clip(RoundedCornerShape(14.dp))
-                    ) {
-                        ArtImage(
-                            art,
-                            Modifier.fillMaxSize(),
-                            corner = 14.dp,
-                            iconSize = 22.dp
-                        )
+                if (flow.isNotEmpty()) {
+                    val density = LocalDensity.current
+                    val areaW = with(density) { maxWidth.toPx() }
+                    val areaH = with(density) { maxHeight.toPx() }
+                    val tilePx = with(density) { 88.dp.toPx() }
+                    val transition = rememberInfiniteTransition(label = "momentFlow")
+                    val phase by transition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            tween(durationMillis = 17_000, easing = LinearEasing)
+                        ),
+                        label = "momentPhase"
+                    )
+                    flow.forEachIndexed { index, art ->
+                        val offset = index / flow.size.toFloat()
+                        val tilt = ((index * 37) % 13) - 6f
+                        Box(
+                            Modifier
+                                .size(88.dp)
+                                .graphicsLayer {
+                                    val raw = (phase + offset) % 1f
+                                    val travel = 1f - raw
+                                    // A gentle sway around the column's centre, never so far
+                                    // that a cover is cut by the card's own edge.
+                                    val sway = sin(raw * 2f * PI.toFloat() + index) *
+                                        (areaW - tilePx) * 0.20f
+                                    translationX = (areaW - tilePx) * 0.5f + sway
+                                    translationY = (areaH + tilePx * 0.45f) * travel - tilePx * 0.45f
+                                    rotationZ = tilt + (raw - 0.5f) * 14f
+                                    val f = smoothEnds(raw, 0.18f)
+                                    alpha = f
+                                    val grow = 0.88f + 0.12f * (1f - (raw - 0.5f) * (raw - 0.5f) * 4f)
+                                    scaleX = grow
+                                    scaleY = grow
+                                }
+                                .clip(RoundedCornerShape(14.dp))
+                        ) {
+                            ArtImage(art, Modifier.fillMaxSize(), corner = 14.dp, iconSize = 22.dp)
+                        }
                     }
                 }
-                // The card's own colour comes back over the outer edges, so no cover is ever
-                // cut by a hard line at the card's border.
+                // The column dissolves into the card at its right edge, so no cover is cut
+                // by a straight line and the words sit on the card's own colour.
                 Box(
                     Modifier
                         .fillMaxSize()
                         .background(
                             Brush.horizontalGradient(
-                                0f to (if (dark) Color(0xFF191722) else Color(0xFFF2EFFA)),
-                                0.45f to Color.Transparent,
-                                1f to Color.Transparent
+                                0.62f to Color.Transparent,
+                                0.86f to cardLow.copy(alpha = 0.72f),
+                                1f to cardLow
                             )
                         )
                 )
             }
-        }
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 16.dp)
-        ) {
-            Text(
-                "나의 청취 통계 & Moment",
-                style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
-                color = Velo.Text,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(period, style = MaterialTheme.typography.labelMedium, color = Velo.Muted)
-            Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                FlowNumber(plays.toString(), "총 재생 곡 수")
-                FlowNumber(artists.toString(), "아티스트")
-                FlowNumber(hours, "총 감상 시간(시간)")
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(Velo.Surface.copy(alpha = if (dark) 0.14f else 0.92f))
-                        .clickable(onClick = onOpen)
-                        .padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Moment 다시 보기", style = MaterialTheme.typography.labelLarge, color = Velo.Text)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted, modifier = Modifier.size(15.dp))
+
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(start = 2.dp, end = 16.dp, top = 16.dp, bottom = 14.dp)
+            ) {
+                Text(
+                    "나의 청취 통계 & Moment",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 20.sp),
+                    color = Velo.Text,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    period,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Velo.Muted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FlowNumber(plays.toString(), "총 재생")
+                    FlowNumber(artists.toString(), "아티스트")
+                    FlowNumber(hours, "시간")
                 }
-                if (onOpenStats != null) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "통계 자세히",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Velo.Text.copy(alpha = 0.8f),
-                        modifier = Modifier
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
                             .clip(CircleShape)
-                            .background(Velo.Surface.copy(alpha = if (dark) 0.10f else 0.7f))
-                            .clickable(onClick = onOpenStats)
-                            .padding(horizontal = 12.dp, vertical = 9.dp)
-                    )
+                            .background(if (dark) Velo.Surface.copy(alpha = 0.18f) else Color.White)
+                            .clickable(onClick = onOpen)
+                            .padding(start = 12.dp, end = 7.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Moment 보기",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Velo.Text,
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted, modifier = Modifier.size(14.dp))
+                    }
+                    if (onOpenStats != null) {
+                        Spacer(Modifier.width(7.dp))
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(if (dark) Velo.Surface.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.86f))
+                                .clickable(onClick = onOpenStats),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(VeloIcons.Chart, "통계 자세히", tint = Velo.Text, modifier = Modifier.size(15.dp))
+                        }
+                    }
                 }
             }
         }
@@ -211,12 +226,12 @@ private fun FlowNumber(value: String, label: String) {
     Column {
         Text(
             value,
-            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp),
             color = Velo.Text,
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )
-        Text(label, style = MaterialTheme.typography.labelSmall, color = Velo.Muted, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = Velo.Muted, maxLines = 1)
     }
 }
 

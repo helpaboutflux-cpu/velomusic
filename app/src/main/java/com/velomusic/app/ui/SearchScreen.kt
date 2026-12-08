@@ -129,10 +129,15 @@ fun SearchScreen(
     var artistFilter by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var lengthFilter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var genreFilter by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    // The YouTube tab's own narrowing (v2.7.0): how long, and in what order.
+    var ytLength by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var ytSort by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     LaunchedEffect(query, mode) {
         artistFilter = null
         lengthFilter = 0
         genreFilter = null
+        ytLength = 0
+        ytSort = 0
     }
     // A song tapped in the results is the end of the search. The keyboard goes down with
     // it - the field keeps its words, only the focus and the keys leave - so the player
@@ -213,7 +218,9 @@ fun SearchScreen(
     var pickerOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
     var toast by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val selectedTracks: List<Track> = remember(selection.ids, state) {
-        ((state as? UiState.Ready)?.data?.music.orEmpty()).filter { it.id in selection.ids }
+        val payload = (state as? UiState.Ready)?.data
+        (payload?.music.orEmpty() + payload?.youtube?.videos.orEmpty())
+            .filter { it.id in selection.ids }
     }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -320,6 +327,25 @@ fun SearchScreen(
                     ) {
                         YouTubeSource.Filter.entries.forEach { option ->
                             ModeChip(option.label, option == ytFilter) { vm.setYtFilter(option) }
+                        }
+                    }
+                }
+                // 길이 and 순서: the two things YouTube's own search offers beyond the
+                // content type, answered on the rows the search already brought (v2.7.0).
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = pad.dp, end = pad.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("길이 전체", "짧게 · 4분 이하", "길게 · 20분 이상").forEachIndexed { index, label ->
+                            ModeChip(label, ytLength == index) { ytLength = index }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        listOf("관련도", "인기", "최신").forEachIndexed { index, label ->
+                            ModeChip(label, ytSort == index) { ytSort = index }
                         }
                     }
                 }
@@ -440,7 +466,10 @@ fun SearchScreen(
                                 onPlayVideo = playVideo,
                                 onOpenChannel = onOpenChannel,
                                 onOpenPlaylist = onOpenPlaylist,
-                                onTrackMore = onTrackMore
+                                onTrackMore = onTrackMore,
+                                selection = selection,
+                                length = ytLength,
+                                sort = ytSort
                             )
                         }
                     }
@@ -918,7 +947,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
                 contentPadding = PaddingValues(horizontal = pad.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                items(payload.artists, key = { "ar-" + it.id }) { artist ->
+                items(payload.artists.distinctBy { it.id }, key = { "ar-" + it.id }) { artist ->
                     Column(
                         Modifier
                             .width(84.dp)
@@ -953,7 +982,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
                 contentPadding = PaddingValues(horizontal = pad.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                items(payload.playlists.take(10), key = { "pl-" + it.url }) { card ->
+                items(payload.playlists.take(10).distinctBy { it.url }, key = { "pl-" + it.url }) { card ->
                     Column(
                         Modifier
                             .width(146.dp)
@@ -1412,10 +1441,27 @@ private fun androidx.compose.foundation.lazy.LazyListScope.youtubeResults(
     onPlayVideo: (List<Track>, Int) -> Unit,
     onOpenChannel: (ChannelCard) -> Unit,
     onOpenPlaylist: (PlaylistCard) -> Unit,
-    onTrackMore: (Track) -> Unit
+    onTrackMore: (Track) -> Unit,
+    selection: SelectionState = SelectionState(),
+    /** 0 all, 1 four minutes or shorter, 2 twenty minutes or longer. */
+    length: Int = 0,
+    /** 0 relevance (the search's order), 1 views, 2 upload time. */
+    sort: Int = 0
 ) {
-    val shorts = results.videos.filter { it.kind == TrackKind.SHORT }
-    val videos = results.videos.filter { it.kind != TrackKind.SHORT }
+    fun narrowed(rows: List<Track>): List<Track> {
+        val byLength = when (length) {
+            1 -> rows.filter { it.durationSec in 1..240 }
+            2 -> rows.filter { it.durationSec >= 1_200 }
+            else -> rows
+        }
+        return when (sort) {
+            1 -> byLength.sortedByDescending { it.views }
+            2 -> byLength.sortedByDescending { it.uploadedAt }
+            else -> byLength
+        }
+    }
+    val shorts = narrowed(results.videos.filter { it.kind == TrackKind.SHORT })
+    val videos = narrowed(results.videos.filter { it.kind != TrackKind.SHORT })
     val showVideos = filter == YouTubeSource.Filter.ALL || filter == YouTubeSource.Filter.VIDEOS
     val showShorts = filter == YouTubeSource.Filter.ALL || filter == YouTubeSource.Filter.SHORTS
     val showChannels = filter == YouTubeSource.Filter.ALL || filter == YouTubeSource.Filter.CHANNELS
@@ -1427,8 +1473,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.youtubeResults(
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 4.dp)) {
                 VideoCard(
                     track = track,
-                    onClick = { onPlayVideo(videos, videos.indexOf(track).coerceAtLeast(0)) },
-                    onMore = { onTrackMore(track) }
+                    onClick = {
+                        if (selection.active) selection.toggle(track)
+                        else onPlayVideo(videos, videos.indexOf(track).coerceAtLeast(0))
+                    },
+                    onMore = { onTrackMore(track) },
+                    onLongPress = { selection.toggle(track) },
+                    selected = if (selection.active) selection.holds(track) else null
                 )
             }
         }
@@ -1441,16 +1492,28 @@ private fun androidx.compose.foundation.lazy.LazyListScope.youtubeResults(
                 contentPadding = PaddingValues(horizontal = ScreenPad),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(shorts, key = { it.id }) { track ->
+                items(shorts.distinctBy { it.id }, key = { it.id }) { track ->
                     Column(
                         Modifier
                             .width(128.dp)
-                            .pressScale(onClick = {
-                                onPlayVideo(shorts, shorts.indexOf(track).coerceAtLeast(0))
-                            })
+                            .pressScale(
+                                onClick = {
+                                    if (selection.active) selection.toggle(track)
+                                    else onPlayVideo(shorts, shorts.indexOf(track).coerceAtLeast(0))
+                                },
+                                onLongClick = { selection.toggle(track) }
+                            )
                     ) {
                         Box {
                             ArtImage(track.thumbnail, Modifier.size(128.dp, 178.dp), corner = 16.dp)
+                            if (selection.active) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color.Black.copy(alpha = if (selection.holds(track)) 0.36f else 0.14f))
+                                )
+                            }
                             if (track.durationSec > 0) {
                                 Text(
                                     formatDuration(track.durationSec),
@@ -1488,7 +1551,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.youtubeResults(
 
     if (showChannels && results.channels.isNotEmpty()) {
         if (filter == YouTubeSource.Filter.ALL) item { SectionBar("채널") }
-        items(results.channels, key = { it.url }) { channel ->
+        items(results.channels.distinctBy { it.url }, key = { it.url }) { channel ->
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -1521,7 +1584,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.youtubeResults(
 
     if (showPlaylists && results.playlists.isNotEmpty()) {
         if (filter == YouTubeSource.Filter.ALL) item { SectionBar("재생목록") }
-        items(results.playlists, key = { it.url }) { playlist ->
+        items(results.playlists.distinctBy { it.url }, key = { it.url }) { playlist ->
             Row(
                 Modifier
                     .fillMaxWidth()

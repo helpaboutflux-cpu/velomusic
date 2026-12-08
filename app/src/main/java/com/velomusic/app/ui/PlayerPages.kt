@@ -15,14 +15,50 @@ enum class PhoneView { Player, Lyrics, Queue, Artist, Info }
 
 object PlayerPages {
 
-    /** The tour, in the order the pages sit from left to right. */
-    val order: List<PhoneView> = listOf(
+    /** The tour the app ships with, in the order the pages sit from left to right. */
+    val defaultOrder: List<PhoneView> = listOf(
         PhoneView.Player,
         PhoneView.Lyrics,
         PhoneView.Queue,
         PhoneView.Artist,
         PhoneView.Info
     )
+
+    /**
+     * The order the player is using now: the listener's own when they set one, the default
+     * otherwise (v2.7.0). Settings writes it; the player reads it.
+     */
+    @Volatile
+    var current: List<PhoneView> = defaultOrder
+
+    /** The tour, in the order the pages sit from left to right. */
+    val order: List<PhoneView> get() = current
+
+    /**
+     * A saved order ("Player,Lyrics,Queue") as pages.
+     *
+     * An unknown name is skipped and a page this build has but the saved string does not is
+     * appended, so an old or half-written value can never hide a page.
+     */
+    fun parse(stored: String?): List<PhoneView> {
+        val picked = stored.orEmpty()
+            .split(',')
+            .mapNotNull { name -> PhoneView.entries.firstOrNull { it.name == name.trim() } }
+            .distinct()
+        return (picked + defaultOrder.filterNot { it in picked }).ifEmpty { defaultOrder }
+    }
+
+    /** The order with one page moved by [delta] places, clamped at both ends. */
+    fun moved(order: List<PhoneView>, view: PhoneView, delta: Int): List<PhoneView> {
+        val from = order.indexOf(view)
+        if (from < 0) return order
+        val to = (from + delta).coerceIn(0, order.lastIndex)
+        if (to == from) return order
+        val out = order.toMutableList()
+        out.removeAt(from)
+        out.add(to, view)
+        return out
+    }
 
     fun index(view: PhoneView): Int = order.indexOf(view).coerceAtLeast(0)
 

@@ -305,7 +305,7 @@ fun Top100Screen(
                 state is UiState.Failed -> item {
                     ErrorBox((state as UiState.Failed).message, onRetry = { vm.loadTop100(true) })
                 }
-                else -> itemsIndexed(songs, key = { _, t -> t.id }) { index, track ->
+                else -> itemsIndexed(songs, key = { i, t -> t.id + "-" + i }) { index, track ->
                     val rank = index + 1
                     val current = track.id == player.current?.id
                     Row(

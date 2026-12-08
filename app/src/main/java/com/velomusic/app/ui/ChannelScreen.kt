@@ -68,11 +68,18 @@ fun ChannelScreen(
         value = runCatching { YouTubeSource.channelDetails(url) }
     }
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    // Rows of this channel can be handled a few at a time, like a search's (v2.7.0).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val library by com.velomusic.app.data.LibraryStore.get(context).state.collectAsStateWithLifecycle()
+    val selection = remember { SelectionState() }
+    var pickerOpen by remember { mutableStateOf(false) }
+    var toast by remember { mutableStateOf<String?>(null) }
 
     val details = async?.getOrNull()
     var tabIndex by remember(details) { mutableStateOf(0) }
     val tabs = details?.tabs.orEmpty()
     val active = tabs.getOrNull(tabIndex)
+    val picked = active?.tracks.orEmpty().filter { it.id in selection.ids }
 
     Box(Modifier.fillMaxSize().background(Velo.Bg).blockTaps()) {
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -157,16 +164,21 @@ fun ChannelScreen(
                             }
                         }
                         ChannelTabKind.SHORTS -> {
-                            items(active.tracks, key = { it.id }) { track ->
+                            items(active.tracks.distinctBy { it.id }, key = { it.id }) { track ->
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
                                         .pressScale(
                                             onClick = {
-                                                val index = active.tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                                                onPlayVideo(active.tracks, index)
+                                                if (selection.active) {
+                                                    selection.toggle(track)
+                                                } else {
+                                                    val index = active.tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                                    onPlayVideo(active.tracks, index)
+                                                }
                                             },
-                                            scale = 0.985f
+                                            scale = 0.985f,
+                                            onLongClick = { selection.toggle(track) }
                                         )
                                         .padding(horizontal = ScreenPad, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -196,17 +208,22 @@ fun ChannelScreen(
                             }
                         }
                         else -> {
-                            items(active.tracks, key = { it.id }) { track ->
+                            items(active.tracks.distinctBy { it.id }, key = { it.id }) { track ->
                                 val current = player.current?.id == track.id
                                 TrackRow(
                                     track = track,
                                     current = current,
                                     playing = player.playing,
                                     onClick = {
-                                        val index = active.tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                                        onPlayVideo(active.tracks, index)
+                                        if (selection.active) {
+                                            selection.toggle(track)
+                                        } else {
+                                            val index = active.tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                            onPlayVideo(active.tracks, index)
+                                        }
                                     },
-                                    onMore = { onTrackMore(track) }
+                                    onMore = { onTrackMore(track) },
+                                    onLongClick = { selection.toggle(track) }
                                 )
                             }
                         }
@@ -219,6 +236,53 @@ fun ChannelScreen(
                 }
             }
         }
+
+        // The bulk bar over the list, and its own message.
+        SelectionBar(
+            count = selection.ids.size,
+            onAddToPlaylist = { pickerOpen = true },
+            onPlayNext = {
+                picked.forEach { PlaybackManager.enqueue(it) }
+                toast = "${picked.size}개를 대기열 다음 순서에 추가했습니다"
+                selection.clear()
+            },
+            onLike = {
+                picked.forEach { com.velomusic.app.data.LibraryStore.get(context).toggleFavorite(it) }
+                toast = "${picked.size}개를 좋아요에 담았습니다"
+                selection.clear()
+            },
+            onMore = {
+                picked.firstOrNull()?.let(onTrackMore)
+                selection.clear()
+            },
+            onCancel = { selection.clear() },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
+        )
+        BlurToast(
+            text = toast,
+            onGone = { toast = null },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 18.dp)
+                .padding(bottom = if (selection.active) 88.dp else 18.dp)
+        )
+    }
+
+    if (pickerOpen) {
+        PlaylistPickerSheet(
+            playlists = library.playlists.filter {
+                it.id != com.velomusic.app.data.DailyMix.playlistId(com.velomusic.app.data.DailyMix.key())
+            },
+            onPick = { playlist ->
+                com.velomusic.app.data.LibraryStore.get(context)
+                    .addTracksToPlaylist(playlist.id, picked)
+                toast = "${picked.size}개를 ${playlist.name}에 추가했습니다"
+                pickerOpen = false
+                selection.clear()
+            },
+            onCreate = { pickerOpen = false },
+            onDismiss = { pickerOpen = false }
+        )
     }
 }
 

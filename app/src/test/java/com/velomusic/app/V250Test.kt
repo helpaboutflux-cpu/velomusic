@@ -72,10 +72,11 @@ class V250Test {
         // the other, which is what made the old hand-over look broken.
         assertEquals(0f, WaterFlow.fullLayerAlpha(0.45f), 0.001f)
         assertTrue(WaterFlow.fullLayerAlpha(0.75f) > 0.99f)
-        assertEquals(0f, WaterFlow.miniRowAlpha(0.20f), 0.001f)
+        // v2.7.0 widened the bar's own fade to 0.45..0.02, so the keys appear gradually
+        // through the whole last half of a collapse instead of in its first fifth.
         assertTrue(WaterFlow.miniRowAlpha(0.02f) > 0.9f)
-        // A quiet middle: the page's controls are gone before the bar's appear.
-        assertTrue(WaterFlow.miniRowAlpha(0.45f) == 0f)
+        assertTrue(WaterFlow.miniRowAlpha(0.20f) in 0.3f..0.9f)
+        assertEquals(0f, WaterFlow.miniRowAlpha(0.45f), 0.001f)
         assertEquals(1f, WaterFlow.miniRowAlpha(0f), 0.02f)
         // No jump in either curve.
         var previous = WaterFlow.miniRowAlpha(0f)
@@ -90,9 +91,11 @@ class V250Test {
     fun aDarkPlayerOverALightAppTurnsLightAsItLands() {
         // The card's own fill: the player's base at the top of the move, the app's surface
         // by the time it is the bar again (v2.6.0).
-        assertEquals(0f, WaterFlow.playerSurfaceBlend(0.36f), 0.001f)
-        assertEquals(1f, WaterFlow.playerSurfaceBlend(0.10f), 0.001f)
-        assertTrue(WaterFlow.playerSurfaceBlend(0.27f) in 0.2f..0.8f)
+        // v2.7.0 spreads the blend over 0.65..0.04: the colour keeps moving through the
+        // last two thirds of the collapse instead of switching inside the first third.
+        assertEquals(0f, WaterFlow.playerSurfaceBlend(0.65f), 0.001f)
+        assertTrue(WaterFlow.playerSurfaceBlend(0.05f) > 0.95f)
+        assertTrue(WaterFlow.playerSurfaceBlend(0.27f) in 0.4f..0.9f)
         var previous = WaterFlow.playerSurfaceBlend(0f)
         for (i in 1..200) {
             val value = WaterFlow.playerSurfaceBlend(i / 200f)

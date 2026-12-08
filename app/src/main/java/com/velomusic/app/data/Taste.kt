@@ -150,6 +150,7 @@ object Taste {
     }
 
     fun compute(events: List<PlayEvent>, now: Long = System.currentTimeMillis()): TasteProfile {
+        val events = ListeningScope.visible(events)
         val artists = HashMap<String, Double>()
         val tracks = HashMap<String, Double>()
         val albums = HashMap<String, Double>()

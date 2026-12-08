@@ -53,7 +53,11 @@ fun SettingsScreen(
     onOpenLogin: () -> Unit,
     onSignOut: () -> Unit,
     onChartSourceChanged: (SettingsStore.ChartSource) -> Unit = {},
-    onHotSourceChanged: (SettingsStore.ChartSource) -> Unit = {}
+    onHotSourceChanged: (SettingsStore.ChartSource) -> Unit = {},
+    /** The storage page: cache, covers and downloads with their sizes (v2.7.0). */
+    onOpenStorage: () -> Unit = {},
+    /** Plays the first-run tour again (v2.7.0). */
+    onReplayOnboarding: () -> Unit = {}
 ) {
     var licensesOpen by remember { mutableStateOf(false) }
     var privacyOpen by remember { mutableStateOf(false) }
@@ -63,8 +67,23 @@ fun SettingsScreen(
     var onlyCategory by androidx.compose.runtime.saveable.rememberSaveable {
         androidx.compose.runtime.mutableIntStateOf(-1)
     }
+    // The page's subjects open and close under a tap (v2.7.0). A search or a category chip
+    // opens whatever it matches, so a fold never hides an answer to what was typed.
+    var collapsedCats by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf("")
+    }
+    val isCollapsed = { category: Int ->
+        query.isBlank() && onlyCategory < 0 &&
+            collapsedCats.split(',').any { it == category.toString() }
+    }
+    val toggleCat: (Int) -> Unit = { category ->
+        val set = collapsedCats.split(',').filter { it.isNotBlank() }.toMutableSet()
+        if (!set.add(category.toString())) set.remove(category.toString())
+        collapsedCats = set.joinToString(",")
+    }
     val show: (Int) -> Boolean = { category ->
-        (onlyCategory < 0 || onlyCategory == category) &&
+        !isCollapsed(category) &&
+            (onlyCategory < 0 || onlyCategory == category) &&
             (query.isBlank() || SettingsSearch.matches(category, query) > 0)
     }
 
@@ -171,7 +190,7 @@ fun SettingsScreen(
 
         // ---- 계정 ----------------------------------------------------------
         if (show(0)) {
-        item { SettingsCategoryHeader(SettingsSpec.categories[0], Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[0], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(0), onClick = { toggleCat(0) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
@@ -187,7 +206,7 @@ fun SettingsScreen(
 
         // ---- 재생 ----------------------------------------------------------
         if (show(1)) {
-        item { SettingsCategoryHeader(SettingsSpec.categories[1], Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[1], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(1), onClick = { toggleCat(1) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "다음 곡", hint = "곡 사이의 쉼과 다음 곡의 출처") {
@@ -208,7 +227,9 @@ fun SettingsScreen(
         }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
-                SettingGroup(title = "저장 공간") { CacheRow() }
+                SettingGroup(title = "저장 공간", hint = "재생 캐시·이미지 캐시·오프라인 저장의 용량") {
+                    CacheRow(onOpenStorage = onOpenStorage)
+                }
             }
         }
 
@@ -216,7 +237,7 @@ fun SettingsScreen(
 
         // ---- 음질·오디오 ---------------------------------------------------
         if (show(2)) {
-        item { SettingsCategoryHeader(SettingsSpec.categories[2], Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[2], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(2), onClick = { toggleCat(2) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "고급 오디오 & 이퀄라이저") { EqualizerPanel() }
@@ -237,7 +258,7 @@ fun SettingsScreen(
 
         // ---- 가사 ----------------------------------------------------------
         if (show(3)) {
-        item { SettingsCategoryHeader(SettingsSpec.categories[3], Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[3], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(3), onClick = { toggleCat(3) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "가사 표시", hint = "가사 화면이 움직이고 읽히는 방식") {
@@ -254,7 +275,7 @@ fun SettingsScreen(
 
         // ---- 화면·모션 -----------------------------------------------------
         if (show(4)) {
-        item { SettingsCategoryHeader(SettingsSpec.categories[4], Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[4], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(4), onClick = { toggleCat(4) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "테마 및 화면") {
@@ -273,6 +294,16 @@ fun SettingsScreen(
                     hint = "앱 전체는 라이트로 두고 재생 화면만 어둡게 볼 수 있습니다"
                 ) {
                     PersonalizationSection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(
+                    title = "플레이어 페이지 순서",
+                    hint = "플레이어에서 좌우로 넘길 때의 순서"
+                ) {
+                    PlayerPageOrderSection()
                 }
             }
         }
@@ -306,7 +337,7 @@ fun SettingsScreen(
 
         // ---- 검색·차트 -----------------------------------------------------
         if (show(5)) {
-        item { SettingsCategoryHeader(SettingsSpec.categories[5], Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[5], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(5), onClick = { toggleCat(5) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
@@ -332,11 +363,21 @@ fun SettingsScreen(
 
         // ---- 홈·추천 -------------------------------------------------------
         if (show(6)) {
-        item { SettingsCategoryHeader(SettingsSpec.categories[6], Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[6], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(6), onClick = { toggleCat(6) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "홈 배너", hint = "홈 맨 위 카드를 고릅니다") {
                     HomeBannerSection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(
+                    title = "유튜브 · 팔로우",
+                    hint = "무엇을 청취로 세고, 무엇을 알려 줄지"
+                ) {
+                    YoutubeSettingsSection()
                 }
             }
         }
@@ -355,7 +396,7 @@ fun SettingsScreen(
 
         // ---- 데이터·정보 ---------------------------------------------------
         if (show(7)) {
-        item { SettingsCategoryHeader(SettingsSpec.categories[7], Modifier.padding(horizontal = ScreenPad)) }
+        item { SettingsCategoryHeader(SettingsSpec.categories[7], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(7), onClick = { toggleCat(7) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "데이터 관리", hint = "지운 내용은 되돌릴 수 없습니다") {
@@ -365,7 +406,25 @@ fun SettingsScreen(
         }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "신고 기록", hint = "이 기기에 남긴 것만") {
+                    ReportHistorySection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "청취 기록 복원") {
+                    RestoreHistorySection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "앱 정보") {
+                    OnboardingReplayRow(onReplay = onReplayOnboarding)
+                    Spacer(Modifier.height(4.dp))
+                    LastCrashRow()
+                    Spacer(Modifier.height(4.dp))
                     InfoRow(
                         icon = VeloIcons.Info,
                         title = "버전",

@@ -156,7 +156,11 @@ data class RemoteCommand(
      * when the listener is using the card. The id is what both sides agree on, and the device
      * that owns the sound looks the row up in its own queue.
      */
-    val trackId: String = ""
+    val trackId: String = "",
+    /** For "transfer": the song itself, so the other device can play it off this queue. */
+    val title: String = "",
+    val artist: String = "",
+    val thumbnail: String? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -165,6 +169,9 @@ data class RemoteCommand(
         put("at", at)
         if (index >= 0) put("index", index)
         if (trackId.isNotBlank()) put("track", trackId)
+        if (title.isNotBlank()) put("title", title)
+        if (artist.isNotBlank()) put("artist", artist)
+        if (thumbnail != null) put("thumbnail", thumbnail)
     }
 
     companion object {
@@ -178,7 +185,10 @@ data class RemoteCommand(
                 o.optString("from"),
                 o.optLong("at"),
                 o.optInt("index", -1),
-                o.optString("track")
+                o.optString("track"),
+                o.optString("title"),
+                o.optString("artist"),
+                o.optString("thumbnail").takeIf { it.isNotBlank() }
             )
         }
     }
@@ -379,6 +389,43 @@ object RemoteControl {
         }
     }
 
+    /**
+     * Sends the song that is playing to the other device (v2.7.0).
+     *
+     * The listener presses `다른 기기로 전송` on a song's menu: the account's other device
+     * starts that song, with its own queue behind it. The song travels with the key - id,
+     * title, artist and cover - because the other device may never have held it. Returns
+     * false when no other device is live, so the menu can say so instead of sending a key
+     * nobody will read.
+     */
+    fun transfer(track: Track): Boolean {
+        val ctx = context ?: return false
+        val target = _state.value.peer ?: return false
+        if (!target.hasTrack && target.deviceId.isBlank()) return false
+        _state.value = _state.value.copy(sending = "transfer")
+        scope.launch {
+            runCatching {
+                val cmd = RemoteCommand(
+                    id = UUID.randomUUID().toString().take(10),
+                    action = "transfer",
+                    from = deviceId(ctx),
+                    at = System.currentTimeMillis(),
+                    trackId = track.id,
+                    title = track.title,
+                    artist = track.artist,
+                    thumbnail = track.thumbnail
+                )
+                LkAuth.putRow(CMD_KEY + target.deviceId, cmd.toJson())
+            }
+            _state.value = _state.value.copy(sending = null)
+            quickPass()
+        }
+        return true
+    }
+
+    /** The device the sound would be sent to, for the menu's own label. */
+    fun peerName(): String? = _state.value.peer?.deviceName?.takeIf { it.isNotBlank() }
+
     fun refresh(context: Context) {
         this.context = context.applicationContext
         scope.launch { runCatching { tick() } }
@@ -445,7 +492,7 @@ object RemoteControl {
             val cmd = RemoteCommand.fromJson(LkAuth.fetchRow(CMD_KEY + mine))
             if (cmd != null && shouldApply(cmd, mine, System.currentTimeMillis()) && cmd.id != lastCommandId) {
                 lastCommandId = cmd.id
-                apply(ctx, cmd.action, cmd.index, cmd.trackId)
+                apply(ctx, cmd.action, cmd.index, cmd.trackId, cmd.title, cmd.artist, cmd.thumbnail)
                 // Cleared so the same press never runs twice after a restart.
                 LkAuth.putRow(CMD_KEY + mine, RemoteCommand(cmd.id, "", mine, cmd.at).toJson())
                 // The other device is looking at this card: publish at once instead of on the
@@ -458,7 +505,15 @@ object RemoteControl {
         }
     }
 
-    private fun apply(ctx: Context, action: String, index: Int = -1, trackId: String = "") {
+    private fun apply(
+        ctx: Context,
+        action: String,
+        index: Int = -1,
+        trackId: String = "",
+        title: String = "",
+        artist: String = "",
+        thumbnail: String? = null
+    ) {
         when (action) {
             "next" -> PlaybackManager.next()
             "previous" -> PlaybackManager.previous()
@@ -466,10 +521,39 @@ object RemoteControl {
                 // The song first, the row only as a fallback: a row number belongs to the
                 // queue the sender saw, and that queue may have moved on. What the sender
                 // published as that row is the next best answer, and the raw index last.
-                PlaybackManager.jumpTo(
-                    jumpTarget(trackId, index, lastPublished?.queueTracks.orEmpty()),
-                    index
-                )
+                val published = lastPublished?.queueTracks.orEmpty()
+                val target = jumpTarget(trackId, index, published)
+                val local = PlaybackManager.state.value.queue
+                val known = local.any { it.id == target }
+                val row = published.indexOfFirst { it.id == target }
+                    .takeIf { it >= 0 } ?: index
+                if (!known && published.isNotEmpty() && row in published.indices) {
+                    // The song is not in this device's own queue at all (it was sent from
+                    // the other phone's playlist): the published rows are played as a queue,
+                    // so a remote tap on a queue row is never a dead key (v2.7.0).
+                    PlaybackManager.play(
+                        ctx,
+                        published.map { it.asTrack() },
+                        row,
+                        "다른 기기에서",
+                        source = ListenSource.Queue
+                    )
+                } else {
+                    PlaybackManager.jumpTo(target, index)
+                }
+            }
+            "transfer" -> {
+                // The song itself, sent from the other device's menu.
+                if (title.isNotBlank() || trackId.isNotBlank()) {
+                    val song = Track(
+                        id = trackId.ifBlank { title },
+                        title = title.ifBlank { trackId },
+                        artist = artist,
+                        thumbnail = thumbnail,
+                        kind = TrackKind.MUSIC
+                    )
+                    PlaybackManager.playSingle(ctx, song, source = ListenSource.Other)
+                }
             }
             "play" -> {
                 val c = PlaybackManager.controller()

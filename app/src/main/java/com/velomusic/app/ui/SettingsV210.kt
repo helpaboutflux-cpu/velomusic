@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,8 +64,22 @@ object SettingsSpec {
  * cards of one category from the cards of the next (v2.1.0).
  */
 @Composable
-fun SettingsCategoryHeader(title: String, modifier: Modifier = Modifier) {
-    Column(modifier.padding(start = 6.dp, top = 26.dp, bottom = 10.dp)) {
+fun SettingsCategoryHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    expanded: Boolean = true,
+    onClick: (() -> Unit)? = null
+) {
+    Column(
+        modifier
+            .padding(start = 6.dp, top = 26.dp, bottom = 10.dp)
+            .then(
+                if (onClick != null) Modifier
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                    .clickable(onClick = onClick)
+                else Modifier
+            )
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
@@ -91,6 +106,16 @@ fun SettingsCategoryHeader(title: String, modifier: Modifier = Modifier) {
                     .background(Velo.Line.copy(alpha = 0.8f))
             )
             Spacer(Modifier.width(6.dp))
+            // The category opens and closes under a tap (v2.7.0); the line above stays, so
+            // a closed subject still reads as one line of the page.
+            if (onClick != null) {
+                Icon(
+                    if (expanded) VeloIcons.ChevronUp else VeloIcons.ChevronDown,
+                    contentDescription = if (expanded) "접기" else "펼치기",
+                    tint = Velo.Muted2,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

@@ -154,7 +154,7 @@ fun YouTubeScreen(
                     contentPadding = PaddingValues(horizontal = ScreenPad),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(clips, key = { "s-" + it.id }) { clip ->
+                    items(clips.distinctBy { it.id }, key = { "s-" + it.id }) { clip ->
                         val index = clips.indexOfFirst { it.id == clip.id }.coerceAtLeast(0)
                         ShortsCard(clip) { onOpenShorts(clips, index) }
                     }
@@ -174,7 +174,7 @@ fun YouTubeScreen(
                         subtitle = if (signedIn) "내 유튜브 홈의 알고리즘" else null
                     )
                 }
-                items(state.data, key = { it.id }) { track ->
+                items(state.data.distinctBy { it.id }, key = { it.id }) { track ->
                     Box(Modifier.padding(horizontal = ScreenPad, vertical = 4.dp)) {
                         VideoCard(
                             track = track,
@@ -233,7 +233,7 @@ fun YouTubeScreen(
                 }
                 if (data.liked.isNotEmpty()) {
                     item { SectionBar("좋아요 표시한 곡") }
-                    items(data.liked.take(8), key = { "liked-" + it.id }) { track ->
+                    items(data.liked.take(8).distinctBy { it.id }, key = { "liked-" + it.id }) { track ->
                         Box(Modifier.padding(horizontal = ScreenPad, vertical = 4.dp)) {
                             VideoCard(
                                 track = track,
@@ -256,7 +256,7 @@ fun YouTubeScreen(
 
         if (recentVideos.isNotEmpty()) {
             item { SectionBar("최근 본 영상") }
-            items(recentVideos, key = { "r-" + it.id }) { track ->
+            items(recentVideos.distinctBy { it.id }, key = { "r-" + it.id }) { track ->
                 Box(Modifier.padding(horizontal = ScreenPad, vertical = 4.dp)) {
                     VideoCard(
                         track = track,

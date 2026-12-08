@@ -229,13 +229,15 @@ class V174Test {
 
     @Test
     fun theCoverSettlesBeforeTheSheetDoes() {
-        // The cover's own clock runs ahead, so it is already in the player's slot while the
-        // sheet is still finishing - the two covers then sit on the same rectangle.
+        // Until v2.6.0 the cover's clock ran ahead and it stopped at 0.88, while the spring
+        // still had a tail; the listener saw the growth stop around 90% and the overlay then
+        // go away. v2.7.0 gives the cover the sheet's own clock: it keeps moving to the last
+        // frame and lands exactly on the player's cover rectangle there.
         assertEquals(0f, WaterFlow.coverProgress(0f), 0.001f)
-        assertEquals(1f, WaterFlow.coverProgress(0.88f), 0.001f)
+        assertEquals(0.88f, WaterFlow.coverProgress(0.88f), 0.001f)
         assertEquals(1f, WaterFlow.coverProgress(1f), 0.001f)
-        val landedEarly = WaterFlow.lerpRect(miniCover, fullCover, WaterFlow.coverProgress(0.9f))
-        assertEquals(fullCover, landedEarly)
+        val atEnd = WaterFlow.lerpRect(miniCover, fullCover, WaterFlow.coverProgress(1f))
+        assertEquals(fullCover, atEnd)
     }
 
     // ------------------------------------------------------------------

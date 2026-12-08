@@ -1,6 +1,7 @@
 package com.velomusic.app.moment
 
 import com.velomusic.app.data.Genres
+import com.velomusic.app.data.ListeningScope
 import com.velomusic.app.data.PlayEvent
 import com.velomusic.app.data.Track
 import java.util.Calendar
@@ -92,7 +93,7 @@ object YearMomentBuilder {
     data class MonthWinner(val month: Int, val artist: String, val art: String?, val ms: Long)
 
     fun build(events: List<PlayEvent>, year: Int): YearMoment {
-        val ofYear = events.filter { yearOf(it.startedAt) == year && it.listenedMs > 0 }
+        val ofYear = ListeningScope.visible(events).filter { yearOf(it.startedAt) == year && it.listenedMs > 0 }
         val day = ofYear.groupBy { dayKey(it.startedAt) }
             .mapValues { (_, list) -> list.sumOf { it.listenedMs } }
         val biggestDay = day.maxByOrNull { it.value }

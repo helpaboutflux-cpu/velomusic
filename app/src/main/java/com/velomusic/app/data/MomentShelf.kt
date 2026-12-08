@@ -107,7 +107,7 @@ object MomentShelf {
 
     /** The shelf, most played first, one row per album. */
     fun albums(events: List<PlayEvent>, range: ShelfRange, now: Long): List<ShelfAlbum> {
-        val inside = eventsIn(events, range, now)
+        val inside = eventsIn(ListeningScope.visible(events), range, now)
         if (inside.isEmpty()) return emptyList()
         val groups = LinkedHashMap<String, MutableList<PlayEvent>>()
         for (e in inside) {
@@ -166,7 +166,7 @@ object MomentShelf {
 
     /** The hero card's numbers for the same period. */
     fun summary(events: List<PlayEvent>, range: ShelfRange, now: Long): MomentSummary {
-        val inside = eventsIn(events, range, now)
+        val inside = eventsIn(ListeningScope.visible(events), range, now)
         if (inside.isEmpty()) return MomentSummary()
         val songs = inside.mapTo(HashSet()) { it.trackId.ifBlank { TasteProfile.normalize(it.title) } }
         val artists = inside.mapTo(HashSet()) { TasteProfile.normalize(it.artist.ifBlank { "알 수 없음" }) }

@@ -35,13 +35,41 @@ data class LibraryState(
      */
     val hiddenLikes: Set<String> = emptySet(),
     /** Artists the listener follows, in the order they were followed. */
-    val followedArtists: List<String> = emptyList()
+    val followedArtists: List<String> = emptyList(),
+    /** When each followed artist was followed, for the day counter on the page (v2.7.0). */
+    val followedAt: Map<String, Long> = emptyMap(),
+    /**
+     * The newest release already seen for a followed artist, as a short signature.
+     * A check compares the catalogue's newest row with this; a different signature is a new
+     * release and is announced once (v2.7.0).
+     */
+    val releaseWatch: Map<String, String> = emptyMap(),
+    /**
+     * Artists whose listens the listener deleted from the statistics. Their events are
+     * dropped on this device and never merged back from the account, so the deletion holds
+     * (v2.7.0).
+     */
+    val hiddenHistoryArtists: Set<String> = emptySet()
 ) { 
     fun stats(): ListeningStats = Listening.aggregate(playEvents)
 
     fun isFavorite(id: String): Boolean = favorites.any { it.id == id }
 
     fun follows(name: String): Boolean = followedArtists.any { it.equals(name.trim(), true) }
+
+    /** The day the listener followed [name], or 0 when it predates the counter. */
+    fun followedOn(name: String): Long {
+        val key = followedArtists.firstOrNull { it.equals(name.trim(), true) } ?: return 0L
+        return followedAt[key] ?: followedAt.entries.firstOrNull { it.key.equals(key, true) }?.value ?: 0L
+    }
+
+    /** Whole days as a fan, counting the day of the follow as day one. */
+    fun followDays(name: String, now: Long = System.currentTimeMillis()): Int {
+        val at = followedOn(name)
+        if (at <= 0L) return 0
+        val days = (now - at) / 86_400_000L
+        return (days + 1).toInt().coerceAtLeast(1)
+    }
 
     fun playlistsWith(trackId: String): List<Playlist> = playlists.filter { p -> p.tracks.any { it.id == trackId } }
 }
@@ -83,7 +111,10 @@ class LibraryStore private constructor(private val context: Context) {
                 likedTimes = offsets(root.optJSONObject("likedTimes")),
                 playEvents = events(root.optJSONArray("playEvents")),
                 hiddenLikes = stringSet(root.optJSONArray("hiddenLikes")),
-                followedArtists = stringList(root.optJSONArray("followedArtists"))
+                followedArtists = stringList(root.optJSONArray("followedArtists")),
+                followedAt = offsets(root.optJSONObject("followedAt")),
+                releaseWatch = strings(root.optJSONObject("releaseWatch")),
+                hiddenHistoryArtists = stringSet(root.optJSONArray("hiddenHistoryArtists"))
             )
         }.getOrDefault(LibraryState())
     }
@@ -145,18 +176,77 @@ class LibraryStore private constructor(private val context: Context) {
         val clean = name.trim()
         if (clean.isEmpty()) return
         mutate { st ->
-            val already = st.followedArtists.any { it.equals(clean, true) }
-            st.copy(
-                followedArtists = if (already) {
-                    st.followedArtists.filterNot { it.equals(clean, true) }
-                } else {
-                    listOf(clean) + st.followedArtists
-                }
-            )
+            val known = st.followedArtists.firstOrNull { it.equals(clean, true) }
+            val already = known != null
+            val times = st.followedAt.toMutableMap()
+            if (already) {
+                known?.let { times.remove(it) }
+                st.copy(
+                    followedArtists = st.followedArtists.filterNot { it.equals(clean, true) },
+                    followedAt = times
+                )
+            } else {
+                times[clean] = System.currentTimeMillis()
+                st.copy(
+                    followedArtists = listOf(clean) + st.followedArtists,
+                    followedAt = times
+                )
+            }
         }
     }
 
     fun isFollowing(name: String): Boolean = state.value.follows(name)
+
+    /**
+     * Recomputes the taste profile and the radio's own flow from the history as it is.
+     *
+     * The 설정 > 홈·추천 switch for YouTube videos changes what counts; the profile is built
+     * off the library's flow, so it has to be asked again instead of waiting for the next
+     * listen (v2.7.0).
+     */
+    fun refreshTaste() {
+        TasteCenter.refresh(state.value.playEvents)
+    }
+
+    /**
+     * Deletes an artist's listens from this device's statistics, and keeps them deleted.
+     *
+     * The rows leave the play events and the recent history; the artist is remembered as
+     * hidden so the next account sync, which would otherwise carry the same events back,
+     * drops them again. The like list is untouched - this is about the listening records
+     * the statistics are built from, not about what the listener saved (v2.7.0).
+     */
+    fun removeArtistHistory(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        mutate { st ->
+            val same = { artist: String ->
+                artist.equals(clean, true) || com.velomusic.app.net.ArtistNames.matches(clean, artist)
+            }
+            st.copy(
+                playEvents = st.playEvents.filterNot { same(it.artist) },
+                recent = st.recent.filterNot { same(it.artist) },
+                hiddenHistoryArtists = st.hiddenHistoryArtists + clean
+            )
+        }
+    }
+
+    /** Someone the listener deleted by mistake can be counted again. */
+    fun restoreArtistHistory(name: String) {
+        mutate { st ->
+            st.copy(hiddenHistoryArtists = st.hiddenHistoryArtists.filterNot { it.equals(name.trim(), true) }.toSet())
+        }
+    }
+
+    /** Stores the newest release seen for an artist; returns true when it changed. */
+    fun noteRelease(artist: String, signature: String): Boolean {
+        val clean = artist.trim()
+        if (clean.isBlank() || signature.isBlank()) return false
+        val known = state.value.releaseWatch[clean]
+        if (known == signature) return false
+        mutate { st -> st.copy(releaseWatch = st.releaseWatch + (clean to signature)) }
+        return true
+    }
 
     private fun events(arr: JSONArray?): List<PlayEvent> {
         if (arr == null) return emptyList()
@@ -219,6 +309,13 @@ class LibraryStore private constructor(private val context: Context) {
             put("playEvents", JSONArray().apply { snapshot.playEvents.forEach { put(it.toJson()) } })
             put("hiddenLikes", JSONArray().apply { snapshot.hiddenLikes.forEach { put(it) } })
             put("followedArtists", JSONArray().apply { snapshot.followedArtists.forEach { put(it) } })
+            put("followedAt", JSONObject().apply {
+                snapshot.followedAt.forEach { (artist, at) -> put(artist, at) }
+            })
+            put("releaseWatch", JSONObject().apply {
+                snapshot.releaseWatch.forEach { (artist, signature) -> put(artist, signature) }
+            })
+            put("hiddenHistoryArtists", JSONArray().apply { snapshot.hiddenHistoryArtists.forEach { put(it) } })
         }
         synchronized(lock) {
             val tmp = File(context.filesDir, "library.json.tmp")

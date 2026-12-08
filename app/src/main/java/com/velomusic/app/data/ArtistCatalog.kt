@@ -97,7 +97,13 @@ object ArtistCatalog {
             if (!ArtistNames.matches(mine, row.artist)) add(row.artist, 1, row.thumbnail)
         }
         // 3. Whoever else the artist's own search answered with an official recording.
+        //    A YouTube search also answers with broadcasters, variety channels and fan
+        //    uploads; only a catalogue row or an official recording is an artist here, so the
+        //    "비슷한 아티스트" shelf never recommends a channel that is not one (v2.7.0).
         others.forEach { row ->
+            if (row.kind != TrackKind.MUSIC &&
+                !com.velomusic.app.net.OfficialAudio.isOfficialRecording(row, mine)
+            ) return@forEach
             if (!ArtistNames.matches(mine, row.artist)) add(row.artist, 2, row.thumbnail)
         }
         return score.entries
