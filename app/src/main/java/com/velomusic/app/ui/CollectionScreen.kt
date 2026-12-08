@@ -298,6 +298,10 @@ fun CollectionScreen(
     var selected by remember { mutableStateOf(setOf<String>()) }
     var moveOpen by remember { mutableStateOf(false) }
     var addedNotice by remember { mutableStateOf<String?>(null) }
+    // The bulk actions the 탐색 tab's searched playlist shares with the rest of the app
+    // (v2.5.0): playlist, queue, like - beside the playlist's own move/save/delete.
+    var bulkPicker by remember { mutableStateOf(false) }
+    var bulkToast by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     val tracks = if (query.isBlank()) allTracks else allTracks.filter {
         it.title.contains(query, true) || it.artist.contains(query, true)
@@ -583,6 +587,21 @@ fun CollectionScreen(
                                     modifier = Modifier.weight(1f),
                                     maxLines = 1
                                 )
+                                SelectionAction("플레이리스트", enabled = selected.isNotEmpty()) { bulkPicker = true }
+                                SelectionAction("다음 순서", enabled = selected.isNotEmpty()) {
+                                    val chosen = allTracks.filter { it.id in selected }
+                                    chosen.forEach { PlaybackManager.enqueue(it) }
+                                    bulkToast = "${chosen.size}곡을 대기열 다음 순서에 추가했습니다"
+                                    selecting = false
+                                    selected = emptySet()
+                                }
+                                SelectionAction("좋아요", enabled = selected.isNotEmpty()) {
+                                    val chosen = allTracks.filter { it.id in selected }
+                                    chosen.forEach { vm.library.toggleFavorite(it) }
+                                    bulkToast = "${chosen.size}곡을 좋아요에 담았습니다"
+                                    selecting = false
+                                    selected = emptySet()
+                                }
                                 SelectionAction("이동", enabled = selected.isNotEmpty()) { moveOpen = true }
                                 SelectionAction("저장", enabled = selected.isNotEmpty()) {
                                     val chosen = allTracks.filter { it.id in selected }
@@ -748,6 +767,11 @@ fun CollectionScreen(
                             NoticeBar(notice) { addedNotice = null }
                         }
                     }
+                    BlurToast(
+                        text = bulkToast,
+                        onGone = { bulkToast = null },
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                    )
 
                     if (searchOpen) {
                         Spacer(Modifier.height(14.dp))
@@ -1002,6 +1026,24 @@ fun CollectionScreen(
                 onBack()
             },
             onDismiss = { editOpen = false }
+        )
+    }
+
+    if (bulkPicker) {
+        val chosen = allTracks.filter { it.id in selected }
+        PlaylistPickerSheet(
+            playlists = library.playlists.filter {
+                it.id != local?.id && it.id != com.velomusic.app.data.DailyMix.playlistId(com.velomusic.app.data.DailyMix.key())
+            },
+            onPick = { playlist ->
+                vm.library.addTracksToPlaylist(playlist.id, chosen)
+                bulkToast = "${chosen.size}곡을 ${playlist.name}에 추가했습니다"
+                bulkPicker = false
+                selecting = false
+                selected = emptySet()
+            },
+            onCreate = { bulkPicker = false },
+            onDismiss = { bulkPicker = false }
         )
     }
 
