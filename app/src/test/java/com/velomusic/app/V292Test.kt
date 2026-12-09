@@ -210,15 +210,16 @@ class V292Test {
     @Test
     fun theLogKeepsTheLastThirtyLinesAndCopiesAsText() {
         PlaybackLog.resetForTest()
-        repeat(40) { PlaybackLog.note("곡", "line $it") }
+        // The log keeps its last MAX_LINES lines whatever the cap is; ten more are overflow.
+        repeat(PlaybackLog.MAX_LINES + 10) { PlaybackLog.note("곡", "line $it") }
         val lines = PlaybackLog.snapshot()
         assertEquals(PlaybackLog.MAX_LINES, lines.size)
         assertEquals(true, lines.first().endsWith("line 10"))
-        assertEquals(true, lines.last().endsWith("line 39"))
-        val text = PlaybackLog.text("2.9.2", "나눠 불러오기 (빠른 시작)")
-        assertTrue(text.contains("v2.9.2"))
+        assertEquals(true, lines.last().endsWith("line ${PlaybackLog.MAX_LINES + 9}"))
+        val text = PlaybackLog.text("2.9.3", "나눠 불러오기 (빠른 시작)")
+        assertTrue(text.contains("v2.9.3"))
         assertTrue(text.contains("나눠 불러오기"))
-        assertTrue(text.contains("line 39"))
+        assertTrue(text.contains("line ${PlaybackLog.MAX_LINES + 9}"))
         assertFalse(text.contains("line 9"))
         PlaybackLog.clear()
         assertTrue(PlaybackLog.snapshot().isEmpty())

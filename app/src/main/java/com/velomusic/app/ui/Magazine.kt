@@ -548,6 +548,14 @@ fun CardSongRow(
     onMore: (() -> Unit)? = null,
     /** A history row can be dropped on the spot, without opening the menu. */
     onRemove: (() -> Unit)? = null,
+    /**
+     * The heart on the row itself (v2.9.3): a song found in a search is saved in one tap
+     * instead of through its menu, and the row stays where it is - the results never hide
+     * what is already saved.
+     */
+    onSave: (() -> Unit)? = null,
+    /** Whether the song is already in the library, so the heart is drawn filled. */
+    saved: Boolean = false,
     subtitle: String? = null,
     current: Boolean = false,
     playing: Boolean = false,
@@ -625,6 +633,15 @@ fun CardSongRow(
                     color = Velo.Muted2,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (onSave != null) {
+                IconAction(
+                    if (saved) VeloIcons.Heart else VeloIcons.HeartOutline,
+                    if (saved) "보관함에서 빼기" else "보관함에 저장",
+                    onSave,
+                    size = 17.dp,
+                    tint = if (saved) Velo.Accent else Velo.Muted2
                 )
             }
             IconAction(VeloIcons.Play, "재생", onPlay, size = 17.dp, tint = Velo.Text)

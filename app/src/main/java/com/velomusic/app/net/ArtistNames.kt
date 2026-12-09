@@ -59,6 +59,24 @@ object ArtistNames {
             .removeSuffix("topic")
             .removePrefix("the")
 
+    /** The topic-channel suffix a YouTube uploader name carries: "Mad Clown - Topic". */
+    private val TOPIC_SUFFIX = Regex("[\\s\\-–—·:|]+topic\\s*$", RegexOption.IGNORE_CASE)
+
+    /**
+     * The name as a listener reads it: a YouTube topic channel's own suffix is dropped.
+     *
+     * `Mad Clown - Topic` is the auto-generated channel for Mad Clown, not the artist's
+     * name. A saved row whose artist came from that channel kept the suffix in the mini
+     * player and the notification (v2.9.3); the display name is cleaned while
+     * [normalize] keeps matching the same artist either way.
+     */
+    fun display(name: String): String {
+        val clean = name.trim()
+        if (clean.isEmpty()) return clean
+        val cut = clean.replace(TOPIC_SUFFIX, "").trim()
+        return cut.ifEmpty { clean }
+    }
+
     /** The separate names inside "아일릿 (ILLIT)" or "ILLIT - 아일릿". */
     fun parts(name: String): List<String> {
         val cleaned = name.trim()

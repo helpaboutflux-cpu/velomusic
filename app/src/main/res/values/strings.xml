@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">VeloMusic</string>
+    <string name="playback_channel_name">재생</string>
 
     <string name="widget_play_label">VeloMusic 재생 제어</string>
     <string name="widget_play_desc">이전·재생·다음만 있는 작은 재생 제어 위젯</string>

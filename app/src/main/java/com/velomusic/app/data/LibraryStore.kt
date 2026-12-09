@@ -536,6 +536,53 @@ class LibraryStore private constructor(private val context: Context) {
     }
 
     /**
+     * Saves a playlist that came from a page, a chart or a search (v2.9.3).
+     *
+     * The row is written the moment the key is pressed - name, source and time - so the
+     * list is already on top of `내 재생목록` before its songs have travelled, and the
+     * screen can say it was saved without waiting for a network answer. The rows are filled
+     * afterwards by [fillPlaylist] under the same id, so the saved list is never a second
+     * copy of itself. A source that is already saved returns that playlist instead.
+     */
+    fun savePlaylist(name: String, sourceId: String? = null): Playlist {
+        val key = sourceId?.trim()?.takeIf { it.isNotEmpty() }
+        val existing = key?.let { id -> _state.value.playlists.firstOrNull { it.sourceId == id } }
+        if (existing != null) return existing
+        val now = System.currentTimeMillis()
+        val playlist = Playlist(
+            id = "pl_" + UUID.randomUUID().toString().take(8),
+            name = PlaylistSources.nameOf(name),
+            tracks = emptyList(),
+            createdAt = now,
+            updatedAt = now,
+            sourceId = key
+        )
+        mutate { it.copy(playlists = listOf(playlist) + it.playlists) }
+        return playlist
+    }
+
+    /**
+     * Puts the songs of a saved playlist in, keeping its id and its place.
+     *
+     * Only a real change moves the playlist's `updatedAt`, so a list saved a moment ago is
+     * still the newest one when its songs arrive (v2.9.3).
+     */
+    fun fillPlaylist(playlistId: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val rows = tracks.filter { it.id.isNotBlank() }.distinctBy { it.id }
+        if (rows.isEmpty()) return
+        mutate { st ->
+            st.copy(
+                playlists = st.playlists.map { p ->
+                    if (p.id != playlistId) p
+                    else if (p.tracks.map { it.id } == rows.map { it.id }) p
+                    else p.copy(tracks = rows, updatedAt = System.currentTimeMillis())
+                }
+            )
+        }
+    }
+
+    /**
      * Writes a generated day's mix as a real playlist under its date id
      * (`mix_2026-12-06`). The same day written again replaces the rows but keeps the
      * playlist's own creation time, so it never looks like a new list.

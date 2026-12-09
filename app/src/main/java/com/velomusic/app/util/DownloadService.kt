@@ -38,12 +38,22 @@ class DownloadService : Service() {
     private val queue = ArrayDeque<Track>()
     private var busy = false
 
+    /** The system refused this service's foreground notice; the songs are reported failed. */
+    private var refused = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("준비 중", 0, true))
+        // A refused promotion is a phone rule, not a reason for the app to close (v2.9.3).
+        refused = !ServiceStart.promote {
+            startForeground(NOTIFICATION_ID, buildNotification("준비 중", 0, true))
+        }
+        if (refused) {
+            com.velomusic.app.player.PlaybackLog.note("저장", "포그라운드 승격 거부 · 백그라운드 저장 불가")
+            stopSelf()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -53,6 +63,13 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
         val track = runCatching { Track.fromJson(JSONObject(raw)) }.getOrNull() ?: run {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (refused) {
+            // The row would sit on "저장 중" forever otherwise: it is marked failed so the
+            // listener can press again with the app in front.
+            runCatching { LibraryStore.get(this).updateDownload(track.id, "failed", null) }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -194,10 +211,9 @@ class DownloadService : Service() {
         fun start(context: Context, track: Track) {
             val intent = Intent(context, DownloadService::class.java)
                 .putExtra(EXTRA_TRACK, track.toJson().toString())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            ServiceStart.foreground(context, intent) { why ->
+                com.velomusic.app.player.PlaybackLog.note("저장", "시작 거부 · $why")
+                runCatching { LibraryStore.get(context).updateDownload(track.id, "failed", null) }
             }
         }
     }

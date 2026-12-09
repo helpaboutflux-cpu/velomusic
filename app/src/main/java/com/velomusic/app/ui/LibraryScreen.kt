@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.UiState
-import com.velomusic.app.data.DailyMix
+import com.velomusic.app.data.LibraryOrder
 import com.velomusic.app.data.Playlist
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.libraryStartView
@@ -125,31 +125,30 @@ fun LibraryScreen(
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     val q = query.trim()
 
-    fun matches(track: Track): Boolean =
-        q.isEmpty() || track.title.contains(q, true) || track.artist.contains(q, true) ||
-            (track.album?.contains(q, true) == true)
+    fun matches(track: Track): Boolean = LibraryOrder.matches(track, q)
 
-    val favorites = library.favorites.filter { matches(it) }
+    val favorites = LibraryOrder.searchTracks(library.favorites, q)
     val musicFavorites = favorites.filter { it.kind == TrackKind.MUSIC }
     val videoFavorites = favorites.filter { it.kind != TrackKind.MUSIC }
     // The history keeps videos too: the YouTube shelf shows what was watched, the music
     // shelf what was heard.
-    val recentAll = library.recent.filter { matches(it) }
+    val recentAll = LibraryOrder.searchTracks(library.recent, q)
     val recentMusic = recentAll.filter { it.kind == TrackKind.MUSIC }
     val recentVideos = recentAll.filter { it.kind != TrackKind.MUSIC }
     val downloads = library.downloads.filter { matches(it.track) }
     // The day's own mix is a generated playlist: it lives at the top of the home screen and
     // in its own row of the playlist screen, not among the lists the listener made.
-    // Newest first, the way the whole list is read: the playlist just made sits on top
-    // (v2.5.0).
-    val playlists = library.playlists.filter {
-        !DailyMix.isMix(it.id) && (q.isEmpty() || it.name.contains(q, true) || it.tracks.any { t -> matches(t) })
-    }.sortedByDescending { maxOf(it.updatedAt, it.createdAt) }
+    //
+    // Newest first, and every list the listener saved is here (v2.9.3): a chart, a curation
+    // page or a search result saved into the library is a playlist of their own, not a
+    // YouTube mirror, so it sits on top of this shelf the moment it is saved instead of
+    // being filed under 유튜브 where the search could not find it either.
+    val playlists = LibraryOrder.search(library.playlists, q)
     // 나중에 볼 동영상 is one playlist of the account that the library keeps in step with;
     // it is always listed first on the YouTube shelf.
-    val watchLater = library.playlists.firstOrNull { it.sourceId == WATCH_LATER_ID }
-    val youtubeLists = library.playlists.filter { it.isSynced }
-    val musicLists = playlists.filter { it.sourceId != WATCH_LATER_ID && !it.isSynced }
+    val watchLater = LibraryOrder.watchLater(library.playlists)
+    val youtubeLists = LibraryOrder.mirrored(library.playlists)
+    val musicLists = playlists
     val currentId = player.current?.id
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -466,7 +465,7 @@ fun LibraryScreen(
     }
 }
 
-private const val WATCH_LATER_ID = "WL"
+private const val WATCH_LATER_ID = LibraryOrder.WATCH_LATER_SOURCE
 
 /**
  * The door to the device's own music files, on the library itself.

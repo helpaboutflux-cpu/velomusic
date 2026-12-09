@@ -27,6 +27,13 @@ class VeloApp : Application() {
                         appendLine(error.stackTraceToString())
                     }
                     java.io.File(filesDir, "last_crash.txt").writeText(text)
+                    // The same line goes into the playback log, so a crash in the middle
+                    // of a song is read next to the songs before it (v2.9.3).
+                    com.velomusic.app.player.PlaybackLog.note(
+                        "크래시",
+                        error.javaClass.simpleName + ": " + (error.message ?: "") +
+                            (thread?.name?.let { " · $it" } ?: "")
+                    )
                 }
                 previous?.uncaughtException(thread, error)
             }
@@ -42,6 +49,13 @@ class VeloApp : Application() {
         // notification channel, a WorkManager job and five background services that nobody
         // could see yet (v2.9.1).
         runCatching { LibraryStore.get(this) }
+        // Whether a screen is in front (v2.9.3). Android 12 refuses a foreground service
+        // start from the background, and the player needs to know which side of that line
+        // it is on before it starts one.
+        runCatching { AppForeground.install(this) }
+        // The playback log is pointed at its file before anything can write a line, so the
+        // lines of the previous run are back at the top of the settings' diagnosis screen.
+        runCatching { com.velomusic.app.player.PlaybackLog.attach(this) }
         // Search method, Korean-recommendation toggle and the optional music relay are
         // handed to the request layer before any screen can search.
         runCatching { SettingsStore.get(this).applyToNetwork() }

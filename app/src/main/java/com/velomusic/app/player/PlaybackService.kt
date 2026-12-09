@@ -19,6 +19,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionCommands
+import com.velomusic.app.AppForeground
 import com.velomusic.app.MainActivity
 import com.velomusic.app.R
 import com.velomusic.app.data.LibraryStore
@@ -72,12 +73,22 @@ class PlaybackService : MediaSessionService() {
     companion object {
         const val ACTION_TOGGLE_FAVORITE = "com.velomusic.app.TOGGLE_FAVORITE"
 
+        /** The channel and the notice id the media notification uses. */
+        const val PLAYBACK_CHANNEL = "velo_playback"
+        const val PLAYBACK_NOTICE_ID = 1300
+
         /** Exposed for the unit test that checks the command's shape. */
         fun favoriteCommand(): SessionCommand = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
     }
 
     override fun onCreate() {
         super.onCreate()
+
+        PlaybackLog.note("서비스", "시작 · " + (if (AppForeground.visible) "앱 화면" else "백그라운드"))
+
+        // The notice's own channel at the lowest importance that is still a media notice:
+        // no sound, no heads-up, and One UI keeps it while the song plays (v2.9.3).
+        runCatching { ensurePlaybackChannel() }
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(30_000, 120_000, 1_500, 3_000)
@@ -113,9 +124,14 @@ class PlaybackService : MediaSessionService() {
             exo.volume = com.velomusic.app.data.SettingsStore.get(this).playerVolume
         }
 
-        val notification = DefaultMediaNotificationProvider.Builder(this).build().apply {
-            setSmallIcon(R.drawable.ic_stat_velo)
-        }
+        val notification = DefaultMediaNotificationProvider.Builder(this)
+            .setNotificationId(PLAYBACK_NOTICE_ID)
+            .setChannelId(PLAYBACK_CHANNEL)
+            .setChannelName(R.string.playback_channel_name)
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_stat_velo)
+            }
         setMediaNotificationProvider(notification)
 
         val sessionActivity = PendingIntent.getActivity(
@@ -223,17 +239,78 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    /**
+     * The notice is brought to the front here, and this is the call Android 12 refuses when
+     * the app is in the background.
+     *
+     * `ForegroundServiceStartNotAllowedException` extends `IllegalStateException`, and it is
+     * thrown on the main thread from inside the service: unhandled, it closed the app at the
+     * moment a song started after the task had been swiped away - the crash the listener
+     * reported as "백그라운드 재생이 계속 끊겨" / "앱이 꺼져" (v2.9.3). The refusal is written to
+     * the diagnostics log and the song keeps playing: the system will simply keep a tighter
+     * hold on the process, which is a better outcome than a crash.
+     */
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        try {
+            super.onUpdateNotification(session, startInForegroundRequired)
+        } catch (error: IllegalStateException) {
+            noteForegroundRefused(error)
+        } catch (error: SecurityException) {
+            noteForegroundRefused(error)
+        }
+    }
+
+    /** The one line a refused foreground promotion leaves behind. */
+    private fun noteForegroundRefused(error: Throwable) {
+        val why = error.javaClass.simpleName + ": " + (error.message?.take(90) ?: "")
+        PlaybackLog.note(
+            "서비스",
+            "포그라운드 승격 거부($why) · " +
+                (if (AppForeground.visible) "앱 화면" else "백그라운드") + " · 재생은 계속"
+        )
+    }
+
+    /**
+     * The system asks for a command to be handled. A start that arrives when the app is in
+     * the background is the other door to the same refusal, so it is answered and the
+     * service stays alive rather than letting the exception out of the main thread.
+     */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        try {
+            super.onStartCommand(intent, flags, startId)
+        } catch (error: IllegalStateException) {
+            noteForegroundRefused(error)
+            START_NOT_STICKY
+        } catch (error: SecurityException) {
+            noteForegroundRefused(error)
+            START_NOT_STICKY
+        }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         // The app was swiped away: its session is written before the service goes, so the
         // next launch opens on the same song and the same place in it (v2.4.0).
         runCatching { PlaybackManager.persistSession() }
         val p = player
-        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) {
-            stopSelf()
-        }
+        val playing = p != null && p.playWhenReady && p.mediaItemCount > 0
+        // A song that is playing is not stopped because its screen left the recent list
+        // (v2.9.3): keeping the service alive is what keeps the music out of the background
+        // start rule above.
+        PlaybackLog.note("서비스", if (playing) "최근 앱에서 제거 · 재생 중이라 유지" else "최근 앱에서 제거 · 정지 상태라 종료")
+        if (!playing) stopSelf()
+    }
+
+    override fun onLowMemory() {
+        PlaybackLog.note("서비스", "메모리 부족 경고")
+        super.onLowMemory()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) PlaybackLog.note("서비스", "메모리 정리 요청($level)")
+        super.onTrimMemory(level)
     }
 
     override fun onDestroy() {
+        PlaybackLog.note("서비스", "종료 · " + (if (player?.playWhenReady == true) "재생 중이었음" else "정지 상태"))
         libraryJob?.cancel()
         scope.cancel()
         PlaybackManager.detach()
@@ -244,5 +321,22 @@ class PlaybackService : MediaSessionService() {
         session = null
         player = null
         super.onDestroy()
+    }
+
+    /** One media channel, low importance, created before the first notice is drawn. */
+    private fun ensurePlaybackChannel() {
+        val nm = getSystemService(android.app.NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(PLAYBACK_CHANNEL) != null) return
+        val channel = android.app.NotificationChannel(
+            PLAYBACK_CHANNEL,
+            "재생",
+            android.app.NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "지금 재생 중인 곡"
+            setShowBadge(false)
+            enableVibration(false)
+            setSound(null, null)
+        }
+        nm.createNotificationChannel(channel)
     }
 }

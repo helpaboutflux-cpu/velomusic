@@ -95,12 +95,21 @@ class ExportService : Service() {
     private val queue = ArrayDeque<Pair<Track, ExportFormat>>()
     private var busy = false
 
+    /** The system refused this service's foreground notice; the saves are reported failed. */
+    private var refused = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("기기에 저장 준비 중", null, true))
+        refused = !ServiceStart.promote {
+            startForeground(NOTIFICATION_ID, buildNotification("기기에 저장 준비 중", null, true))
+        }
+        if (refused) {
+            com.velomusic.app.player.PlaybackLog.note("저장", "기기 저장 포그라운드 승격 거부")
+            stopSelf()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -114,6 +123,13 @@ class ExportService : Service() {
         }
         val track = runCatching { Track.fromJson(JSONObject(raw)) }.getOrNull()
         if (track == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (refused) {
+            ExportCenter.publish(
+                ExportState.Failed(track.title, format, "백그라운드에서는 기기 저장을 시작할 수 없어요. 앱을 열고 다시 눌러 주세요")
+            )
             stopSelf()
             return START_NOT_STICKY
         }
@@ -328,10 +344,11 @@ class ExportService : Service() {
             val intent = Intent(context, ExportService::class.java)
                 .putExtra(EXTRA_TRACK, track.toJson().toString())
                 .putExtra(EXTRA_FORMAT, format.name)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            ServiceStart.foreground(context, intent) { why ->
+                com.velomusic.app.player.PlaybackLog.note("저장", "기기 저장 시작 거부 · $why")
+                ExportCenter.publish(
+                    ExportState.Failed(track.title, format, "저장을 시작하지 못했어요. 앱을 열고 다시 눌러 주세요")
+                )
             }
         }
     }

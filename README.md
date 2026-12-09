@@ -4,7 +4,7 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.9.2 (versionCode 39)
+- 버전: 2.9.3 (versionCode 40)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
 
@@ -43,6 +43,34 @@
 - 가사는 단어별 흰색 채움, 비활성 줄 투명도·블러(API 31+), 중앙 부드러운 스크롤, 줄 탭 탐색.
 - 목록·카드는 누를 때 0.97 스케일, 재생 중인 곡 썸네일 위에는 애니메이션 이퀄라이저.
 
+
+## 2.9.3
+- **백그라운드에서 앱이 꺼지던 원인 수정**: 실기기 로그의 `ForegroundServiceStartNotAllowedException`
+  (Android 12+ 백그라운드 포그라운드 서비스 시작 제한). 위젯 키·Velo Connect 명령·저장 서비스가
+  백그라운드에서 서비스를 깨우다 앱이 죽었습니다.
+  - `PlaybackService.onUpdateNotification/onStartCommand`가 승격 거부를 잡아 로그만 남기고 재생 유지.
+  - `StartGate`+`AppForeground`로 **화면이 앞에 있거나 서비스가 살아 있을 때만** 시작하고, 아니면
+    보류했다가 앱 복귀 시 `onForeground()`가 실행.
+  - `DownloadService`/`ExportService` 시작·승격 방어(`ServiceStart`), `stopWithTask="false"`,
+    `onTaskRemoved`에서 재생 중이면 유지.
+- **한 탭 저장**: 검색 결과 곡 행에 하트, 플레이리스트 행·카드에 저장 키. `savePlaylistNow()`가
+  이름·출처·시각을 즉시 기록해 보관함 맨 위에 올리고 곡은 백그라운드에서 채움(`savePlaylist`/
+  `fillPlaylist`). 계정 재생목록 가져오기도 즉시 생성 후 채움.
+- **검색 결과에서 저장해도 사라지지 않음**: 보관함 내용으로 결과를 거르지 않고, 보관함 검색은
+  제목·아티스트·앨범·`alias`·`match`까지 찾습니다(`LibraryOrder`).
+- **보관함 최신순, 추가한 플레이리스트도 위로**: `isSynced`가 `sourceId`만 보고 판단해 TOP 100·
+  큐레이션 저장 목록이 유튜브 목록으로 분류되던 것을 `pl_yt_` 미러만 계정 목록으로 고쳤습니다.
+  저장 목록은 `createdAt`/`updatedAt` 최신순으로 내 재생목록 맨 위에 옵니다.
+- **첫 재생 속도**: 복원된 현재 곡+다음 2곡(`warmFirstPlay`), 홈 첫 섹션 3곡(`prefetchLater`)을
+  미리 해석·버퍼링. 엔진은 첫 프레임 직후 연결.
+- **대기열 자동 프리페치**: 다음 **4곡**까지, 카탈로그 행은 iTunes 매칭→스트림 해석→1.5MB 캐시까지.
+  단일 저우선 스레드에서 순차·180ms 간격(`Prefetch`).
+- **백그라운드 재생 보호**: 설정 > 재생에 배터리 최적화 상태 표시 + `제한 없음` 설정 바로가기
+  (`BatteryGuard`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`).
+- **진단 로그 파일**: `playback_log.txt`에 서비스 시작/종료·태스크 제거·승격 거부·포커스 상실·크래시
+  기록, 재시작 후 직전 실행 14줄 복원. 미디어 채널(`velo_playback`, LOW) 고정.
+- **`- Topic` 제거**: `Track.fromJson`에서 `ArtistNames.display()`로 유튜브 자동 채널 꼬리표 정리.
+- 테스트 556건/44클래스(실패 0·건너뜀 0), `versionCode 40`.
 
 ## 2.9.2
 - **두 곡 뒤에 끊기던 재생**: 재생 대기열과 플레이어가 들고 있는 목록이 달라질 수 있었습니다. 홈의

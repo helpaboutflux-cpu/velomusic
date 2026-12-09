@@ -127,7 +127,11 @@ data class Track(
         fun fromJson(o: JSONObject): Track = Track(
             id = o.optString("id"),
             title = HtmlText.decode(o.optString("title")),
-            artist = HtmlText.decode(o.optString("artist")),
+            // A YouTube topic channel is named after its artist with the suffix the system
+            // gives it ("Mad Clown - Topic"). A row saved or restored by an older build
+            // kept that suffix in the mini player and the notification, so the name is
+            // cleaned here, at the one door every stored row comes through (v2.9.3).
+            artist = com.velomusic.app.net.ArtistNames.display(HtmlText.decode(o.optString("artist"))),
             album = HtmlText.decode(o.optString("album")).takeIf { it.isNotEmpty() },
             thumbnail = o.optString("thumbnail").takeIf { it.isNotEmpty() },
             durationSec = o.optLong("duration"),
@@ -162,8 +166,15 @@ data class Playlist(
      */
     val cover: String? = null
 ) {
-    /** A playlist that came from the YouTube account and is kept in step with it. */
-    val isSynced: Boolean get() = !sourceId.isNullOrBlank()
+    /**
+     * A playlist that came from the YouTube account and is kept in step with it.
+     *
+     * This used to answer yes for any playlist that remembered a source, which filed a
+     * chart or a curation page saved into the library under 유튜브 instead of 내 재생목록
+     * (v2.9.3). Only the account's own mirror is created with the `pl_yt_` id; a saved list
+     * is the listener's own whatever source it keeps.
+     */
+    val isSynced: Boolean get() = id.startsWith(LibraryOrder.MIRROR_PREFIX)
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)

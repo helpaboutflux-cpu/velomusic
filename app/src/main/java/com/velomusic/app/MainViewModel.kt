@@ -24,7 +24,9 @@ import com.velomusic.app.data.MusicSearch
 import com.velomusic.app.data.MusicSection
 import com.velomusic.app.data.OfficialSources
 import com.velomusic.app.data.SongIdentity
+import com.velomusic.app.data.Playlist
 import com.velomusic.app.data.PlaylistCard
+import com.velomusic.app.data.PlaylistSources
 import com.velomusic.app.data.SearchResults
 import com.velomusic.app.data.TrackKind
 import com.velomusic.app.data.SettingsStore
@@ -43,6 +45,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import com.velomusic.app.data.YouTubeLibrary
 import com.velomusic.app.player.PlaybackCache
+import com.velomusic.app.player.PlaybackManager
+import com.velomusic.app.player.Prefetch
 import com.velomusic.app.player.QueuePlan
 import com.velomusic.app.util.DownloadService
 import kotlinx.coroutines.Job
@@ -262,6 +266,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (ordered.isNotEmpty()) {
                 runCatching { HomeCache.save(context, sections) }
             }
+            // The first few songs of the page are warmed for the first tap of this launch
+            // (v2.9.3): a cold start's first play used to pay for the stream lookup.
+            runCatching { warmFirstRows(sections) }
         }
         if (chartJob?.isActive != true && (!chartsLoaded || force)) {
             chartJob = viewModelScope.launch {
@@ -1406,9 +1413,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Saves one of the account's YouTube playlists into the local library, so it survives
      * signing out and plays like any other local playlist.
+     *
+     * The list is written the moment the key is pressed and only its songs wait for the
+     * answer (v2.9.3): the listener used to see nothing happen until the whole playlist had
+     * travelled, and leaving the page in that second saved nothing at all.
      */
     fun importPlaylist(card: PlaylistCard) {
         if (_importingId.value != null) return
+        val key = PlaylistSources.keyOf(card.url)
+        val known = key.takeIf { it.isNotBlank() }
+            ?.let { id -> library.state.value.playlists.firstOrNull { it.sourceId == id } }
+        if (known != null) {
+            _libraryNotice.value = "'${known.name}'은(는) 이미 보관함에 있습니다"
+            return
+        }
+        val playlist = library.savePlaylist(PlaylistSources.nameOf(card.title), key)
+        _libraryNotice.value = "'${playlist.name}'을(를) 보관함에 저장했습니다 · 곡을 불러오는 중"
         _importingId.value = card.url
         viewModelScope.launch {
             runCatching { YouTubeSource.playlist(card.url) }
@@ -1416,11 +1436,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (collection.tracks.isEmpty()) {
                         _libraryNotice.value = "가져올 곡이 없는 재생목록입니다"
                     } else {
-                        val playlist = library.createPlaylist(
-                            collection.title.ifBlank { card.title.ifBlank { "유튜브 재생목록" } },
-                            collection.tracks.first()
-                        )
-                        collection.tracks.drop(1).forEach { library.addToPlaylist(playlist.id, it) }
+                        library.fillPlaylist(playlist.id, collection.tracks)
                         _libraryNotice.value =
                             "'${playlist.name}' 재생목록으로 저장했습니다 · ${collection.tracks.size}곡"
                     }
@@ -1428,6 +1444,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .onFailure { _libraryNotice.value = it.message ?: "재생목록을 가져오지 못했습니다" }
             _importingId.value = null
         }
+    }
+
+    /**
+     * Saves a playlist from search results, a recommendation card or a chart in one tap
+     * (v2.9.3).
+     *
+     * What the listener asked for: pressing save on a playlist should put it in the library
+     * at once, without opening the playlist's page first and without waiting for its songs.
+     * The row appears on top of `내 재생목록` immediately, the songs follow in the background
+     * under the same id, and pressing it again says it is already there instead of leaving a
+     * second copy.
+     */
+    fun savePlaylistNow(card: PlaylistCard): Playlist {
+        val key = PlaylistSources.keyOf(card.url)
+        val known = key.takeIf { it.isNotBlank() }
+            ?.let { id -> library.state.value.playlists.firstOrNull { it.sourceId == id } }
+        if (known != null) {
+            _libraryNotice.value = "'${known.name}'은(는) 이미 보관함에 있습니다"
+            return known
+        }
+        val playlist = library.savePlaylist(PlaylistSources.nameOf(card.title), key)
+        _libraryNotice.value = "'${playlist.name}'을(를) 보관함에 저장했습니다"
+        if (card.url.isBlank()) return playlist
+        viewModelScope.launch {
+            val tracks = runCatching { YouTubeSource.playlist(card.url) }.getOrNull()?.tracks.orEmpty()
+            if (tracks.isEmpty()) return@launch
+            library.fillPlaylist(playlist.id, tracks)
+            _libraryNotice.value = "'${playlist.name}' 저장 완료 · ${tracks.size}곡"
+        }
+        return playlist
+    }
+
+    /** The home's first rows, warmed so the first tap after a launch starts at once (v2.9.3). */
+    private fun warmFirstRows(sections: List<MusicSection>) {
+        val rows = sections.firstOrNull { it.tracks.isNotEmpty() }?.tracks.orEmpty()
+        if (rows.isEmpty()) return
+        runCatching { PlaybackManager.prefetchLater(context, Prefetch.firstRows(rows)) }
     }
 
     // ------------------------------------------------------------------

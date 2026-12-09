@@ -226,6 +226,15 @@ fun SearchScreen(
     val libraryState by com.velomusic.app.data.LibraryStore.get(searchContext).state.collectAsStateWithLifecycle()
     var pickerOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
     var toast by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    // What is already in the library, so the heart on a result is drawn filled and a
+    // playlist's save key says it is saved (v2.9.3). The rows themselves are never hidden
+    // because of it: saving a song may not take it out of the results.
+    val savedIds = remember(libraryState.favorites) {
+        libraryState.favorites.mapTo(HashSet()) { it.id }
+    }
+    val savedPlaylistKeys = remember(libraryState.playlists) {
+        libraryState.playlists.mapNotNull { it.sourceId }.toSet()
+    }
     val selectedTracks: List<Track> = remember(selection.ids, state) {
         val payload = (state as? UiState.Ready)?.data
         (payload?.music.orEmpty() + payload?.youtube?.videos.orEmpty())
@@ -521,7 +530,21 @@ fun SearchScreen(
                                 onOpenArtist = onOpenArtist,
                                 onOpenPlaylist = onOpenPlaylist,
                                 onPlay = playMusic,
-                                onMore = onTrackMore
+                                onMore = onTrackMore,
+                                savedIds = savedIds,
+                                savedPlaylists = savedPlaylistKeys,
+                                onSaveTrack = { track ->
+                                    vm.toggleFavorite(track)
+                                    toast = if (vm.isFavorite(track.id)) {
+                                        "'${track.title.take(24)}' 보관함에 저장했습니다"
+                                    } else {
+                                        "'${track.title.take(24)}' 보관함에서 뺏습니다"
+                                    }
+                                },
+                                onSavePlaylist = { card ->
+                                    vm.savePlaylistNow(card)
+                                    toast = "'${card.title.take(24)}' 보관함에 저장했습니다"
+                                }
                             )
                         } else if (mode == SearchMode.PLAYLISTS) {
                             if (payload.playlists.isEmpty()) {
@@ -529,7 +552,16 @@ fun SearchScreen(
                             } else {
                                 item { SectionBar("플레이리스트") }
                                 items(payload.playlists, key = { "pl-" + it.url }) { card ->
-                                    PlaylistResultRow(card, pad) { onOpenPlaylist(card) }
+                                    val saved = com.velomusic.app.data.PlaylistSources.keyOf(card.url) in savedPlaylistKeys
+                                    PlaylistResultRow(
+                                        card = card,
+                                        pad = pad,
+                                        saved = saved,
+                                        onSave = {
+                                            vm.savePlaylistNow(card)
+                                            toast = "'${card.title.take(24)}' 보관함에 저장했습니다"
+                                        }
+                                    ) { onOpenPlaylist(card) }
                                 }
                             }
                         } else {
@@ -982,7 +1014,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
     onOpenArtist: (String) -> Unit,
     onOpenPlaylist: (PlaylistCard) -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
-    onMore: (Track) -> Unit
+    onMore: (Track) -> Unit,
+    /** Songs already in the library: their heart is filled, and they stay in the results. */
+    savedIds: Set<String> = emptySet(),
+    /** Source keys of the playlists already saved, so a card's key says so. */
+    savedPlaylists: Set<String> = emptySet(),
+    onSaveTrack: (Track) -> Unit = {},
+    onSavePlaylist: (PlaylistCard) -> Unit = {}
 ) {
     val all = payload.music.distinctBy { it.id }
     val exact = SearchArrangement.exact(all, query)
@@ -1060,31 +1098,51 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 items(payload.playlists.take(10).distinctBy { it.url }, key = { "pl-" + it.url }) { card ->
+                    val saved = com.velomusic.app.data.PlaylistSources.keyOf(card.url) in savedPlaylists
                     Column(
                         Modifier
                             .width(146.dp)
-                            .pressScale(onClick = { onOpenPlaylist(card) })
                     ) {
-                        ArtImage(card.thumbnail, Modifier.size(146.dp), corner = 16.dp, iconSize = 34.dp)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            card.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontSize = 13.5.sp,
-                            color = Velo.Text,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            listOfNotNull(
-                                card.uploader?.takeIf { it.isNotBlank() },
-                                if (card.streamCount > 0) "${card.streamCount}곡" else null
-                            ).joinToString(" · "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Velo.Muted2,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(Modifier.pressScale(onClick = { onOpenPlaylist(card) })) {
+                            ArtImage(card.thumbnail, Modifier.size(146.dp), corner = 16.dp, iconSize = 34.dp)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                card.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = 13.5.sp,
+                                color = Velo.Text,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                listOfNotNull(
+                                    card.uploader?.takeIf { it.isNotBlank() },
+                                    if (card.streamCount > 0) "${card.streamCount}곡" else null
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Velo.Muted2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        // Saving the list is its own key on the card, so it takes one tap
+                        // and no page in between (v2.9.3).
+                        Row(
+                            Modifier
+                                .padding(top = 4.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(if (saved) Velo.Teal.copy(alpha = 0.16f) else Velo.Surface2)
+                                .clickable(enabled = !saved) { onSavePlaylist(card) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (saved) "보관함에 있음" else "보관함에 저장",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (saved) Velo.Teal else Velo.Text,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -1108,6 +1166,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
                         ).joinToString(" · "),
                         current = track.id == player.current?.id,
                         playing = player.playing,
+                        saved = track.id in savedIds,
+                        onSave = { onSaveTrack(track) },
                         onClick = {
                             onPlay(filtered, filtered.indexOf(track).coerceAtLeast(0))
                         },
@@ -1260,7 +1320,13 @@ private fun CorrectionRow(word: String, onSearch: (String) -> Unit, pad: Float) 
 }
 
 @Composable
-private fun PlaylistResultRow(card: PlaylistCard, pad: Float, onClick: () -> Unit) {
+private fun PlaylistResultRow(
+    card: PlaylistCard,
+    pad: Float,
+    saved: Boolean = false,
+    onSave: () -> Unit = {},
+    onClick: () -> Unit
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -1288,6 +1354,19 @@ private fun PlaylistResultRow(card: PlaylistCard, pad: Float, onClick: () -> Uni
                 maxLines = 1
             )
         }
+        Spacer(Modifier.width(8.dp))
+        // One tap saves the list, without opening its page first (v2.9.3).
+        Text(
+            if (saved) "저장됨" else "저장",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (saved) Velo.Teal else Velo.Text,
+            maxLines = 1,
+            modifier = Modifier
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(if (saved) Velo.Teal.copy(alpha = 0.16f) else Velo.Surface2)
+                .clickable(enabled = !saved) { onSave() }
+                .padding(horizontal = 12.dp, vertical = 7.dp)
+        )
     }
 }
 

@@ -16,6 +16,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
 import androidx.media3.exoplayer.ExoPlayer
+import com.velomusic.app.AppForeground
 import com.velomusic.app.audio.AudioEffects
 import com.google.common.util.concurrent.ListenableFuture
 import com.velomusic.app.data.LibraryStore
@@ -119,6 +120,26 @@ object PlaybackManager {
      */
     @Volatile var resolveTrack: (suspend (Track) -> Track?)? = null
 
+    /**
+     * A play that arrived while the app was in the background and had no service alive
+     * (v2.9.3).
+     *
+     * Android 12 does not allow a background app to start the playback service, and trying
+     * it closed the app. The request is kept here instead and carried out the moment a
+     * screen comes back, so a key pressed on a widget or sent from the other device is
+     * still honoured - just never by starting a foreground service where it is forbidden.
+     */
+    private data class PendingStart(
+        val rows: List<Track>,
+        val index: Int,
+        val title: String,
+        val videoItemIndex: Int?,
+        val radio: Boolean,
+        val source: ListenSource
+    )
+
+    @Volatile private var pendingStart: PendingStart? = null
+
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
@@ -209,6 +230,7 @@ object PlaybackManager {
         player = exo
         this.exo = exo as? ExoPlayer
         _servicePlayer.value = exo
+        PlaybackLog.note("서비스", "재생 엔진 연결")
         startSession(context.applicationContext)
         exo.addListener(serviceListener)
         runCatching { (exo as? ExoPlayer)?.let { AudioEffects.attach(context.applicationContext, it.audioSessionId) } }
@@ -396,9 +418,27 @@ object PlaybackManager {
         appContext = context.applicationContext
         startSession(context.applicationContext)
         if (controller != null || controllerFuture != null) return
+        // A background process with no service will not be allowed to make one, and the
+        // attempt is the crash. Nothing is lost by waiting: the request (a widget key, a
+        // command from the other device) is carried out when a screen is back (v2.9.3).
+        if (!AppForeground.visible && player == null) {
+            PlaybackLog.note("엔진", "백그라운드 · 재생 엔진 시작 보류")
+            return
+        }
         val ctx = appContext ?: return
         val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
-        val future = MediaController.Builder(ctx, token).buildAsync()
+        // Building the controller binds the service, and on a background launch that bind
+        // can refuse (a wrong-process start, a service the system has just stopped). It must
+        // never close the app from the click or the broadcast that asked for it.
+        val future = runCatching { MediaController.Builder(ctx, token).buildAsync() }.getOrNull()
+        if (future == null) {
+            PlaybackLog.note("엔진", "컨트롤러 생성 거부 · 앱이 열릴 때 다시")
+            _state.value = _state.value.copy(
+                buffering = false,
+                error = "재생 엔진을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요"
+            )
+            return
+        }
         controllerFuture = future
         future.addListener({
             val c = runCatching { future.get() }.getOrNull()
@@ -654,6 +694,25 @@ object PlaybackManager {
             .getOrDefault(it) }
         val plan = QueuePlan.of(rows, startIndex)
         val track = plan.startTrack ?: return
+        // A background start is not an option on Android 12+: the service would be promoted
+        // to the foreground where that is forbidden, and the app closed with it. The request
+        // is kept and played when a screen is back (v2.9.3).
+        if (!StartGate.mayStart(AppForeground.visible, player != null)) {
+            pendingStart = PendingStart(rows, startIndex, title, videoItemIndex, radio, source)
+            PlaybackLog.note("보류", StartGate.deferredLine(track.title, "백그라운드 재생 요청"))
+            _state.value = _state.value.copy(
+                queue = plan.queue,
+                index = plan.startIndex,
+                current = track,
+                queueTitle = title,
+                buffering = false,
+                playing = false,
+                durationMs = (track.durationSec * 1000L).coerceAtLeast(0L),
+                error = null,
+                notice = StartGate.DEFERRED_NOTICE
+            )
+            return
+        }
         currentSource = source
         radioMode = radio
         listMode = !radio && plan.queue.size > 1
@@ -1655,19 +1714,58 @@ object PlaybackManager {
         }
     }
 
-    private fun prefetchAround(list: List<Track>, index: Int) {        // Warm the next track only: its stream url and the first chunk of audio, so a
-        // next tap starts at once. One track is the point where this stays harmless —
-        // asking YouTube for a whole visible list up front is what gets an address
-        // bot-checked, and then nothing plays at all.
+    private fun prefetchAround(list: List<Track>, index: Int) {
+        // The next few songs, not only one (v2.9.3). A chart or a search answer is mostly
+        // catalogues rows still waiting for their stream, so a single playable row was
+        // usually not found and the queue was never warmed at all. The window stays small
+        // and sequential: asking for a whole list at once is what gets an address refused.
         val ctx = appContext ?: return
-        val next = list.getOrNull(index + 1) ?: return
-        if (!QueuePlan.isPlayable(next) || next.isLocal) return
-        ArtworkCache.request(next.thumbnail)
-        Thread {
-            runCatching { StreamResolver.prefetch(next.id) }
-            PlaybackCache.prefetch(ctx, next.id)
-        }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+        val rows = Prefetch.upcoming(list, index)
+        if (rows.isEmpty()) return
+        rows.forEach { ArtworkCache.request(it.thumbnail) }
+        Prefetch.warm(ctx, rows, resolve = resolveTrack)
     }
+
+    /** Warms a shelf the listener is about to tap, for a first play that starts at once. */
+    fun prefetchRows(context: Context, rows: List<Track>) {
+        val warm = Prefetch.firstRows(rows)
+        if (warm.isEmpty()) return
+        Prefetch.warm(context, warm, resolve = resolveTrack)
+    }
+
+    /** The same, a moment after the first screen: it must not race the home's own loading. */
+    fun prefetchLater(context: Context, rows: List<Track>) {
+        val warm = Prefetch.firstRows(rows)
+        if (warm.isEmpty()) return
+        Prefetch.warmLater(context, warm, 1_200L, resolveTrack)
+    }
+
+    /**
+     * The first play after a launch (v2.9.3): the song the bar is showing and the two after
+     * it are looked up and warmed, so the tap makes sound instead of waiting for YouTube.
+     */
+    fun warmFirstPlay(context: Context) {
+        val st = _state.value
+        val current = st.current ?: return
+        val rows = (listOf(current) + Prefetch.upcoming(st.queue, st.index, 2))
+            .distinctBy { it.id }
+        Prefetch.warmLater(context, rows, 500L, resolveTrack)
+    }
+
+    /**
+     * A screen is back in front (v2.9.3). Reads the player again and carries out a play that
+     * had to wait while the app was in the background.
+     */
+    fun onForeground(context: Context) {
+        refreshNow()
+        val pending = pendingStart ?: return
+        pendingStart = null
+        PlaybackLog.note("재개", StartGate.deferredLine(pending.rows.getOrNull(pending.index)?.title.orEmpty(), "앱 복귀"))
+        play(context, pending.rows, pending.index, pending.title, pending.videoItemIndex, pending.radio, pending.source)
+    }
+
+    /** Whether a play is waiting for a screen (a test reads it). */
+    fun hasPendingStart(): Boolean = pendingStart != null
 
     /** Whether the songs after this one may lean on the listener's own history. */
     private fun autoPlayTaste(): Boolean {
@@ -2130,6 +2228,22 @@ object PlaybackManager {
 
         override fun onPlayerError(error: PlaybackException) {
             runCatching { handleFailure(error) }
+        }
+
+        /**
+         * A phone call, another app taking the sound, headphones unplugged (v2.9.3). The
+         * player pauses itself through its audio attributes; the log says which of them it
+         * was, because a session that "stopped by itself" is usually this.
+         */
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            when (reason) {
+                Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ->
+                    PlaybackLog.note("포커스", "다른 앱·통화가 소리를 가져감 · 일시정지")
+                Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ->
+                    PlaybackLog.note("포커스", "오디오 기기 분리 · 일시정지")
+                Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE ->
+                    PlaybackLog.note("조작", "외부(알림·이어폰·다른 기기)에서 " + if (playWhenReady) "재생" else "일시정지")
+            }
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {

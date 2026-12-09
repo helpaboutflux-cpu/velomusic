@@ -245,6 +245,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         runCatching { PlaybackManager.restoreSession(context) }
         runCatching { PlaybackManager.ensureController(context) }
         runCatching { PlaybackManager.refreshNow() }
+        // The song on the bar and the two after it are warmed now, so the first tap of
+        // this launch makes sound instead of waiting for YouTube (v2.9.3).
+        runCatching { PlaybackManager.warmFirstPlay(context) }
         runCatching { LyricsSync.start(context) }
         runCatching { VeloSync.start(context) }
     }
@@ -461,8 +464,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
                     UpdateCenter.recheckPermission(context)
                     // The song on screen must be the song that is playing, even when the app
-                    // spent time in the background and the queue moved on without it.
-                    PlaybackManager.refreshNow()
+                    // spent time in the background and the queue moved on without it. A play
+                    // that was held back while the app was away is carried out here
+                    // (v2.9.3).
+                    runCatching { PlaybackManager.onForeground(context) }
                     // Every entry into the app re-reads the shelf that changes on the
                     // outside; a cached home from the last visit is not the same home.
                     runCatching { vm.onForeground() }

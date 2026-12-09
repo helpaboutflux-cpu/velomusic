@@ -219,6 +219,13 @@ fun SettingsScreen(
         }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "백그라운드 재생") {
+                    BackgroundPlaySection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "Velo Connect") {
                     RemotePlaybackSection()
                 }

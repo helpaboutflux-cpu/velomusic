@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +37,78 @@ import com.velomusic.app.data.StartupLoadMode
 import com.velomusic.app.net.UpdateChecker
 import com.velomusic.app.player.PlaybackLog
 import com.velomusic.app.ui.theme.Velo
+import com.velomusic.app.util.BatteryGuard
+
+/**
+ * 백그라운드 재생 보호 (v2.9.3): whether One UI may put the app to sleep, and the one tap that
+ * changes it.
+ *
+ * "노래 듣다가 앱이 꺼져" / "중간에 끊겨" is often this setting rather than the app: a phone
+ * that has not seen the app for a while freezes it, and the music stops with the process.
+ * The row shows the state the system reports and opens the screen where 배터리 > 제한 없음 is
+ * set; the state is read again the moment the listener comes back.
+ */
+@Composable
+fun BackgroundPlaySection(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var unrestricted by remember { mutableStateOf(BatteryGuard.isUnrestricted(context)) }
+    // Read again the moment the listener comes back from the system's own screen.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                unrestricted = BatteryGuard.isUnrestricted(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                    BatteryGuard.open(context)
+                    unrestricted = BatteryGuard.isUnrestricted(context)
+                }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "백그라운드 재생 보호",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Velo.Text
+                )
+                Text(
+                    BatteryGuard.label(unrestricted),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (unrestricted) Velo.Teal else Velo.Accent,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                if (unrestricted) "설정 열기" else "바로 설정",
+                style = MaterialTheme.typography.labelLarge,
+                color = Velo.Text,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Velo.Surface2)
+                    .padding(horizontal = 13.dp, vertical = 8.dp)
+            )
+        }
+        Text(
+            BatteryGuard.detail(unrestricted),
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.Muted2,
+            lineHeight = 15.sp
+        )
+    }
+}
 
 /**
  * 시작 로딩 (v2.9.2): whether the home fills itself in pieces or all at once.
@@ -106,12 +179,13 @@ fun StartupLoadSection(modifier: Modifier = Modifier) {
 }
 
 /**
- * 재생 진단 로그 (v2.9.2): the last thirty things the player did, for the clipboard.
+ * 재생 진단 로그 (v2.9.2; files since v2.9.3): the last things the player did, for the clipboard.
  *
  * A report like "두 곡 나오면 끊긴다" can only be fixed by knowing which of the ways it
  * stopped actually happened - a finished queue, a stream error, an empty refill, a player
- * left IDLE. The lines stay in memory and on this device; the copy key is the only way they
- * leave it.
+ * left IDLE. The lines stay in memory and in this app's own file; the copy key is the only
+ * way they leave it. Because the file survives the process, a report made after the app
+ * closed still shows the songs and the reason from before it went.
  */
 @Composable
 fun PlaybackLogSection(modifier: Modifier = Modifier) {
