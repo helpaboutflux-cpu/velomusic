@@ -296,7 +296,7 @@ object WaterFlow {
      * to light instead of switching on the last frame (the collapse the listener kept
      * seeing as a cut).
      */
-    fun playerSurfaceBlend(t: Float): Float = 1f - smoothstep(0.04f, 0.65f, t)
+    fun playerSurfaceBlend(t: Float): Float = smoothstep(0f, 1f, clamp01(t))
 
     /**
      * The bar's own row inside the landing card: gone until the card is nearly the bar,

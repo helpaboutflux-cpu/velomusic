@@ -421,6 +421,30 @@ class SettingsStore private constructor(context: Context) {
     /** The value without a flow, for code that runs outside composition. */
     val flowSpeedValue: Float get() = _flowSpeed.value
 
+    // ---- v2.8.0: the opening logo's own clock ---------------------------
+
+    private val _introSpeed = MutableStateFlow(
+        FlowPace.normalize(prefs.getFloat("intro_speed", FlowPace.INTRO_DEFAULT))
+    )
+
+    /**
+     * 앱 시작 로고 속도: how long the launch mark holds and flies.
+     *
+     * Separate from [flowSpeed] on purpose: the opening is watched every launch and the
+     * player is used all day, and the two want different clocks. 0.50x is the default here
+     * - the measured 660ms flight takes 1.32s - while every other move keeps its own pace.
+     */
+    val introSpeed: StateFlow<Float> = _introSpeed.asStateFlow()
+
+    fun setIntroSpeed(value: Float) {
+        val clean = FlowPace.normalize(value)
+        prefs.edit().putFloat("intro_speed", clean).apply()
+        _introSpeed.value = clean
+    }
+
+    /** The value without a flow, for the opening code that runs outside composition. */
+    val introSpeedValue: Float get() = _introSpeed.value
+
     /**
      * The animation pace across updates.
      *
@@ -453,7 +477,6 @@ class SettingsStore private constructor(context: Context) {
         }
         return stored
     }
-
     private val _spatial = MutableStateFlow(prefs.getBoolean("lab_spatial", false))
     private val _mono = MutableStateFlow(prefs.getBoolean("lab_mono", false))
     private val _surround = MutableStateFlow(prefs.getBoolean("lab_surround", false))

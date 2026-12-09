@@ -190,9 +190,13 @@ object OfficialSources {
     fun get(key: String): Entry? = map[key]?.takeIf { entry ->
         // An artist's Topic channel is the label's audio whatever the title says; anything
         // else that reads as a stage or a backing track was a bad answer and is dropped.
-        OfficialAudio.isTopicChannel(entry.artist) ||
+        (OfficialAudio.isTopicChannel(entry.artist) ||
             (!OfficialAudio.isStage(entry.title, entry.artist) &&
-                !OfficialAudio.isInstrumental(entry.title, entry.artist))
+                !OfficialAudio.isInstrumental(entry.title, entry.artist))) &&
+            // A translation is not the recording of the song behind this key: the key of
+            // "BAD (Japanese Ver.)" and of "BAD" is the same, so a remembered Japanese
+            // upload would make every Korean BAD play in Japanese (v2.8.0).
+            !OfficialAudio.isLocalized(entry.title)
     }
 
     fun entryFor(track: Track): Entry? = SongIdentity.keysOf(track).firstNotNullOfOrNull { get(it) }
@@ -213,6 +217,10 @@ object OfficialSources {
     /** Writes one upload under the track's own key (and its alternate names). */
     fun remember(track: Track, entry: Entry? = null) {
         if (track.isLocal || track.id.length != 11) return
+        // Another-language versions are never remembered as the song's one recording: the
+        // name they share with the original would hand the translation to every row of it.
+        // The row itself still plays its own video; it is just not the answer for the song.
+        if (OfficialAudio.isLocalized(track.title)) return
         val e = entry ?: Entry(
             videoId = track.id,
             title = track.title,

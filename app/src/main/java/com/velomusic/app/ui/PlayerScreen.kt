@@ -1371,33 +1371,40 @@ private fun TransportKey(
 }
 
 /**
- * The release ring's clock: 0 at rest, one quick outward breath per tap. Kept as its own
- * Animatable so the ring animates without touching the key's own state.
+ * The release ring's clock: 0 at rest, one quick outward breath per tap.
+ *
+ * The animation runs in the composition's own `LaunchedEffect`, never in a scope of the
+ * clock's making. A plain `CoroutineScope(Dispatchers.Main)` has no `MonotonicFrameClock`,
+ * so `Animatable.animateTo` inside one throws `IllegalStateException: A MonotonicFrameClock
+ * is not available in this CoroutineContext` - which is exactly what closed the app the
+ * moment a transport key was pressed (v2.8.0). A compose effect is launched with the
+ * Recomposer's context, which carries the frame clock, so the pulse simply plays.
  */
 private class RingClock {
-    private val anim = androidx.compose.animation.core.Animatable(0f)
+    val anim = androidx.compose.animation.core.Animatable(0f)
     val value: Float get() = anim.value
-    private var job: androidx.compose.runtime.MutableState<kotlinx.coroutines.Job?> =
-        androidx.compose.runtime.mutableStateOf(null)
+    /** Bumped per tap: the effect keyed on it restarts the pulse from the top. */
+    var tap by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
 
     fun launchPulse() {
-        job.value?.cancel()
-        job.value = ringScope.launch {
-            anim.snapTo(0f)
-            anim.animateTo(1f, tween(360, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-            anim.snapTo(0f)
-        }
-    }
-
-    companion object {
-        private val ringScope = kotlinx.coroutines.CoroutineScope(
-            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main
-        )
+        tap += 1
     }
 }
 
 @Composable
-private fun memoryRing(): RingClock = remember { RingClock() }
+private fun memoryRing(): RingClock {
+    val clock = remember { RingClock() }
+    androidx.compose.runtime.LaunchedEffect(clock.tap) {
+        if (clock.tap <= 0) return@LaunchedEffect
+        // A tap after another still starts a fresh pulse: this effect is cancelled and
+        // relaunched on the next token, so two pulses can never fight over the value.
+        clock.anim.snapTo(0f)
+        clock.anim.animateTo(1f, tween(360, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        clock.anim.snapTo(0f)
+    }
+    return clock
+}
 
 /** The key under the player: an icon with its word, no heavy pill. */
 @Composable
@@ -3540,7 +3547,11 @@ private fun FlyingCover(
                 val settle = 1f - (1f - pauseScale) * WaterFlow.clamp01(flow.value - header.value)
                 scaleX = shown * settle
                 scaleY = shown * settle
-                alpha = if (flow.value > 0.001f || header.value > 0.001f) 1f else 0f
+                // The flying cover is the cover for the whole move, down to the last frame.
+                // It used to switch off when the sheet reached 0, one frame before the real
+                // bar took over, and that single empty frame is the flash the listener saw
+                // on every collapse (v2.8.0). At 0 its rectangle is exactly the bar's tile.
+                alpha = 1f
                 val sideFade = MorphSpec.sideFade(flow.value) * (1f - header.value)
                 compositingStrategy = if (sideFade > 0.004f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
             }
@@ -3873,7 +3884,6 @@ private fun PhonePlayer(
     }
 
     val scope = rememberCoroutineScope()
-    var hDrag by remember { mutableFloatStateOf(0f) }
 
     Column(
         Modifier
@@ -3881,24 +3891,6 @@ private fun PhonePlayer(
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp)
-            .pointerInput(view) {
-                detectHorizontalDragGestures(
-                    onDragStart = { hDrag = 0f },
-                    onDragEnd = {
-                        // A sideways swipe never meets a wall: past the last page it comes
-                        // round to the first, and back the other way to the last (v2.0.2).
-                        when {
-                            hDrag < -70f -> callbacks.onView(modeOf(PlayerPages.next(view)))
-                            hDrag > 70f -> callbacks.onView(modeOf(PlayerPages.previous(view)))
-                        }
-                        hDrag = 0f
-                    },
-                    onDragCancel = { hDrag = 0f }
-                ) { change, dx ->
-                    change.consume()
-                    hDrag += dx
-                }
-            }
     ) {
         PlayerHandle(dragModifier)
         Spacer(Modifier.height(10.dp))
@@ -4205,7 +4197,16 @@ private fun PhonePlayer(
                         positionMs = effective,
                         nextTrack = state.queue.getOrNull(state.index + 1),
                         plays = track?.let { t -> library.playEvents.count { it.trackId == t.id } } ?: 0,
-                        onOpen = { callbacks.onView(modeOf(target)) }
+                        onOpen = { callbacks.onView(modeOf(target)) },
+                        // The sideways swipe between pages belongs to this pill alone now
+                        // (v2.8.0): a drag anywhere on the player used to turn the page,
+                        // which fought the lyrics' own scrolling and the seek line.
+                        onSwipe = { dx ->
+                            when {
+                                dx < -70f -> callbacks.onView(modeOf(PlayerPages.next(view)))
+                                dx > 70f -> callbacks.onView(modeOf(PlayerPages.previous(view)))
+                            }
+                        }
                     )
                     // The extra room under the pill lifts the seek line and the three
                     // keys by the same amount, away from the tab capsule.
@@ -4243,8 +4244,13 @@ private fun PlayerHintPill(
     positionMs: Long,
     nextTrack: Track?,
     plays: Int,
-    onOpen: () -> Unit
+    onOpen: () -> Unit,
+    /** How far the finger travelled sideways on the pill, at the moment it let go. */
+    onSwipe: (Float) -> Unit = {}
 ) {
+    // The pill is the page's own turnstile: a sideways drag on it walks the pages, while
+    // the body of the player keeps its drags for the lyrics, the queue and the seek line.
+    var travelled by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val label = PlayerPages.label(target)
     // The line under the words: what the next page would show, in one line.
     val line = when (target) {
@@ -4262,6 +4268,19 @@ private fun PlayerHintPill(
             .clip(RoundedCornerShape(24.dp))
             .background(Velo.PlayerChip.copy(alpha = 0.45f))
             .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { travelled = 0f },
+                    onDragEnd = {
+                        if (kotlin.math.abs(travelled) > 70f) onSwipe(travelled)
+                        travelled = 0f
+                    },
+                    onDragCancel = { travelled = 0f }
+                ) { change, dx ->
+                    change.consume()
+                    travelled += dx
+                }
+            }
             .clickable(onClick = onOpen)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -236,8 +236,67 @@ object OfficialAudio {
         return nonMusicWords.any { countWord(t, it) > countWord(own, it) }
     }
 
-    /** True when this channel is the artist's own: "IU", "BTS", "아야츠노 유니 AYATSUNO YUNI". */
-    private fun channelIsArtist(channel: String, artist: String): Boolean {
+    /**
+     * Words that say an upload is the same song in another language.
+     *
+     * A Korean group releases its song again in Japanese, and YouTube carries both under
+     * nearly the same title. Searching for the Korean BAD used to play the Japanese
+     * recording: the title matched, the artist matched, and nothing said which of the two
+     * was asked for (v2.8.0). The original is the answer unless the listener asked for the
+     * other one.
+     */
+    val localizedWords = listOf(
+        // English / romanised
+        "japanese", "japanese ver", "japanese version", "japanese edition", "japan ver",
+        "japan version", "jp ver", "jp version", "jpn ver", "jpn version", "jp",
+        "english ver", "english version", "english edition", "chinese ver",
+        "chinese version", "chinese edition", "spanish ver", "spanish version",
+        "korean ver", "korean version", "korean edition",
+        // Japanese
+        "日本語", "日本語版", "日本語バージョン", "ジャパン", "日本版",
+        // Korean
+        "일본어", "일본어버전", "일본판", "일본어판", "영어버전", "중국어버전", "한국어버전"
+    )
+
+    /**
+     * True when this title names another-language version of [songTitle].
+     *
+     * A word that is part of the song's own name is not counted, exactly as [isStage]
+     * does, so a song actually called "Japanese" keeps its own recording.
+     */
+    fun isLocalized(title: String, songTitle: String = ""): Boolean {
+        val t = title.lowercase()
+        val own = songTitle.lowercase()
+        return localizedWords.any { countWord(t, it) > countWord(own, it) }
+    }
+
+    /**
+     * The same list without another-language duplicates.
+     *
+     * A search answers a Korean song with the Korean release and its Japanese version a
+     * few rows apart. The original is what the listener means by the title, so the
+     * translation is shown only when nothing in the list is the original (v2.8.0).
+     */
+    fun preferOriginal(rows: List<Track>): List<Track> {
+        if (rows.size < 2) return rows
+        fun key(title: String): String = title.lowercase()
+            .replace(Regex("\\([^)]*\\)|\\[[^\\]]*\\]|【[^】]*】"), " ")
+            .replace(Regex("[^0-9a-z가-힣]"), "")
+        val originals = rows.filterNot { isLocalized(if (it.title.isNotBlank()) it.title else "", "") }
+            .mapTo(HashSet()) { key(it.title) }
+        val out = ArrayList<Track>(rows.size)
+        val seen = HashSet<String>()
+        rows.forEach { row ->
+            val k = key(row.title)
+            val localized = isLocalized(row.title)
+            if (localized && k in originals) return@forEach
+            if (!localized && !seen.add(k)) return@forEach
+            out.add(row)
+        }
+        return out
+    }
+
+    /** True when this channel is the artist's own: "IU", "BTS", "아야츠노 유니 AYATSUNO YUNI". */    private fun channelIsArtist(channel: String, artist: String): Boolean {
         fun norm(value: String): String = value.lowercase()
             .replace(Regex("\\([^)]*\\)|\\[[^]]*]|【[^】]*】"), " ")
             .replace(Regex("\\s+-\\s*topic$"), " ")

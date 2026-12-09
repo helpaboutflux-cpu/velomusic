@@ -1,0 +1,170 @@
+package com.velomusic.app.data
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * The home page as it was the last time it loaded.
+ *
+ * The home is built from four network answers, and on a phone that just woke up - or on a
+ * network that is holding the requests - those answers take seconds. Until v2.8.0 the page
+ * spent that time as a loading spinner, so entering the app showed an empty screen with the
+ * 빠르게 선택 row still turning, and a refresh that came back short (a blocked endpoint, a
+ * timeout) could replace a full page with two rows or with the error box.
+ *
+ * The sections are written to one small file whenever a load succeeds and read before the
+ * first frame, so the page is there at once and the network only refreshes it quietly. A
+ * section that the new answer does not carry is kept, never dropped (v2.8.0).
+ *
+ * Plain data in and out, so the round trip and the merge are checked without a device
+ * ([com.velomusic.app.V280Test]).
+ */
+object HomeCache {
+
+    private const val FILE = "home_sections.json"
+
+    /** A cached page older than this is only used when the network could not answer at all. */
+    const val FRESH_MS = 12L * 60 * 60 * 1000
+
+    private fun file(context: Context): File = File(context.applicationContext.filesDir, FILE)
+
+    fun save(context: Context, sections: List<MusicSection>) {
+        if (sections.isEmpty()) return
+        runCatching {
+            val rows = JSONArray()
+            sections.forEach { rows.put(sectionToJson(it)) }
+            val root = JSONObject()
+                .put("savedAt", System.currentTimeMillis())
+                .put("sections", rows)
+            val target = file(context)
+            val tmp = File(target.parentFile, "$FILE.tmp")
+            tmp.writeText(root.toString())
+            if (!tmp.renameTo(target)) {
+                target.writeText(root.toString())
+                tmp.delete()
+            }
+        }
+    }
+
+    fun load(context: Context): List<MusicSection> = runCatching {
+        val f = file(context)
+        if (!f.exists()) return emptyList()
+        val root = JSONObject(f.readText())
+        val rows = root.optJSONArray("sections") ?: return emptyList()
+        val out = ArrayList<MusicSection>(rows.length())
+        for (i in 0 until rows.length()) {
+            rows.optJSONObject(i)?.let { o -> sectionFromJson(o)?.let { out.add(it) } }
+        }
+        out.filter { it.tracks.isNotEmpty() || it.cards.isNotEmpty() }
+    }.getOrDefault(emptyList())
+
+    fun clear(context: Context) {
+        runCatching { file(context).delete() }
+    }
+
+    private fun sectionToJson(section: MusicSection): JSONObject = JSONObject().apply {
+        put("title", section.title)
+        val tracks = JSONArray()
+        section.tracks.forEach { tracks.put(it.toJson()) }
+        put("tracks", tracks)
+        val cards = JSONArray()
+        section.cards.forEach { cards.put(cardToJson(it)) }
+        put("cards", cards)
+    }
+
+    private fun sectionFromJson(o: JSONObject): MusicSection? {
+        val title = o.optString("title").takeIf { it.isNotBlank() } ?: return null
+        val tracks = ArrayList<Track>()
+        o.optJSONArray("tracks")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                rows.optJSONObject(i)?.let { row ->
+                    runCatching { Track.fromJson(row) }.getOrNull()
+                        ?.takeIf { it.id.isNotBlank() }
+                        ?.let { tracks.add(it) }
+                }
+            }
+        }
+        val cards = ArrayList<BrowseCard>()
+        o.optJSONArray("cards")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                rows.optJSONObject(i)?.let { row ->
+                    cardFromJson(row)?.let { cards.add(it) }
+                }
+            }
+        }
+        return MusicSection(title = title, tracks = tracks, cards = cards)
+    }
+
+    private fun cardToJson(card: BrowseCard): JSONObject = JSONObject().apply {
+        put("id", card.id)
+        put("title", card.title)
+        put("subtitle", card.subtitle)
+        put("thumbnail", card.thumbnail.orEmpty())
+        put("pageType", card.pageType)
+    }
+
+    private fun cardFromJson(o: JSONObject): BrowseCard? {
+        val id = o.optString("id").takeIf { it.isNotBlank() } ?: return null
+        return BrowseCard(
+            id = id,
+            title = o.optString("title"),
+            subtitle = o.optString("subtitle"),
+            thumbnail = o.optString("thumbnail").takeIf { it.isNotBlank() },
+            pageType = o.optString("pageType")
+        )
+    }
+}
+
+/**
+ * How a freshly built home is laid over the cached one.
+ *
+ * The rule is the one the listener asked for: the network may improve a shelf and may add
+ * new ones, but it may never take a shelf away because its own answer came back empty. The
+ * cached page therefore keeps every section whose title the new answer does not name, and a
+ * named section keeps the cached rows when the new answer for it is empty. The order is the
+ * new answer's, with the missing sections following in the order they had.
+ *
+ * Pure, so the rule is checked on its own ([com.velomusic.app.V280Test]).
+ */
+object HomeMerge {
+
+    /** The row that makes the home's first screen; it is never left empty. */
+    const val QUICK = "빠르게 선택"
+
+    fun merge(cached: List<MusicSection>, fresh: List<MusicSection>): List<MusicSection> {
+        if (fresh.isEmpty()) return cached
+        if (cached.isEmpty()) return fresh
+        val byTitle = cached.associateBy { it.title }
+        val merged = ArrayList<MusicSection>(fresh.size + cached.size)
+        val used = HashSet<String>()
+        fresh.forEach { section ->
+            used.add(section.title)
+            val old = byTitle[section.title]
+            merged.add(
+                when {
+                    section.tracks.isEmpty() && section.cards.isEmpty() && old != null -> old
+                    section.tracks.isEmpty() && old != null && old.tracks.isNotEmpty() ->
+                        section.copy(tracks = old.tracks)
+                    section.cards.isEmpty() && old != null && old.cards.isNotEmpty() ->
+                        section.copy(cards = old.cards)
+                    else -> section
+                }
+            )
+        }
+        cached.forEach { section ->
+            if (section.title !in used && (section.tracks.isNotEmpty() || section.cards.isNotEmpty())) {
+                merged.add(section)
+            }
+        }
+        // 빠르게 선택 sits first when it is there at all: it is the one row a fresh home
+        // starts from, and a merge must not bury it under shelves that were slower.
+        val quick = merged.firstOrNull { it.title == QUICK && it.tracks.isNotEmpty() }
+        if (quick != null) {
+            merged.removeAll { it === quick }
+            merged.add(0, quick)
+        }
+        return merged
+    }
+}

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -177,11 +179,32 @@ private fun LoopPage(
         if (live) {
             VideoSurface(player, Modifier.fillMaxSize())
         } else {
+            // No moving picture for this song: the page keeps the blurred field instead of
+            // a sharp poster. A full-screen sharp cover reads as a still video and hides
+            // the words behind it; the blurred cover is what the player shows for a song
+            // without a Canvas, and this page follows it now (v2.8.0).
             AsyncImage(
                 model = track.thumbnail,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.18f
+                        scaleY = 1.18f
+                    }
+                    .blur(48.dp)
+            )
+            // The song's own square, small enough to be a cover rather than a background.
+            AsyncImage(
+                model = track.thumbnail,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 56.dp)
+                    .aspectRatio(1f)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
             )
         }
         Box(

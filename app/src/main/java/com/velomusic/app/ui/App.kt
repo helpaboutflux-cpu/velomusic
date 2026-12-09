@@ -1114,12 +1114,13 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // of the title and the transport can never be seen at once - it is the bar's slot
         // that stays, empty, so the tab capsule does not jump (v2.0.2).
         val miniHidden by remember(playerOpen) {
-            // The bar is put away for the whole move - while the sheet grows and while it
-            // shrinks back - because the sheet draws the bar's own cover, words and keys
-            // inside its card. Leaving the real bar underneath left two titles and two
-            // sets of keys on screen for the last frames of a collapse (v2.5.0). The flag
-            // is a yes/no question, so the bar is composed and dropped twice per move.
-            derivedStateOf { playerOpen || playerExpand.value > 0.002f }
+            // The sheet draws the bar's own cover, words and keys inside its card, so the
+            // real bar's *content* is faded out by [MiniPlayerRow] for the whole move. The
+            // bar itself is now kept composed - glass, blur and its already-loaded cover -
+            // until the sheet has almost fully landed: dropping it for the whole move meant
+            // its backdrop blur and its cover arrived in one frame at the end, which is the
+            // flash and the "blur that pops" the listener saw on every collapse (v2.8.0).
+            derivedStateOf { playerOpen && playerExpand.value > 0.55f }
         }
         if (!tablet && floatingRowNeeded) {
             Column(

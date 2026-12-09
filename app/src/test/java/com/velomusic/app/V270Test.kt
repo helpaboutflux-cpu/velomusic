@@ -83,20 +83,24 @@ class V270Test {
 
     @Test
     fun theCollapseFadesAcrossTheWholeMove() {
-        // Both fades are whole at t=0 (the bar) and gone at t=1 (the page), and neither moves
-        // backwards in between: no band where a control blinks on.
+        // Both fades are whole at one end and gone at the other, and neither moves backwards
+        // in between: no band where a control blinks on.
+        //
+        // v2.8.0 turned the card's colour blend around: 0 is the bar's light surface and 1
+        // is the player's base, so the collapse starts turning light on its first frame
+        // instead of staying dark until the last two.
         assertEquals(1f, WaterFlow.miniRowAlpha(0f), 0.0001f)
         assertEquals(0f, WaterFlow.miniRowAlpha(1f), 0.0001f)
-        assertEquals(1f, WaterFlow.playerSurfaceBlend(0f), 0.0001f)
-        assertEquals(0f, WaterFlow.playerSurfaceBlend(1f), 0.0001f)
+        assertEquals(0f, WaterFlow.playerSurfaceBlend(0f), 0.0001f)
+        assertEquals(1f, WaterFlow.playerSurfaceBlend(1f), 0.0001f)
         var lastRow = 2f
-        var lastSurface = 2f
+        var lastSurface = -1f
         for (i in 0..100) {
             val t = i / 100f
             val row = WaterFlow.miniRowAlpha(t)
             val surface = WaterFlow.playerSurfaceBlend(t)
             assertTrue("row alpha rises at $t", row <= lastRow + 0.0001f)
-            assertTrue("surface blend falls at $t", surface <= lastSurface + 0.0001f)
+            assertTrue("surface blend rises at $t", surface >= lastSurface - 0.0001f)
             lastRow = row
             lastSurface = surface
         }
@@ -105,7 +109,7 @@ class V270Test {
         val midRow = WaterFlow.miniRowAlpha(0.20f)
         assertTrue("the bar's row is still fading at 0.20: $midRow", midRow in 0.05f..0.95f)
         val midSurface = WaterFlow.playerSurfaceBlend(0.5f)
-        assertTrue("the card's colour is still blending at 0.50: $midSurface", midSurface > 0.05f)
+        assertTrue("the card's colour is still blending at 0.50: $midSurface", midSurface in 0.05f..0.95f)
     }
 
     @Test

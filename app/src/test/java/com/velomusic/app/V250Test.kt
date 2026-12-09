@@ -89,17 +89,21 @@ class V250Test {
 
     @Test
     fun aDarkPlayerOverALightAppTurnsLightAsItLands() {
-        // The card's own fill: the player's base at the top of the move, the app's surface
-        // by the time it is the bar again (v2.6.0).
-        // v2.7.0 spreads the blend over 0.65..0.04: the colour keeps moving through the
-        // last two thirds of the collapse instead of switching inside the first third.
-        assertEquals(0f, WaterFlow.playerSurfaceBlend(0.65f), 0.001f)
-        assertTrue(WaterFlow.playerSurfaceBlend(0.05f) > 0.95f)
-        assertTrue(WaterFlow.playerSurfaceBlend(0.27f) in 0.4f..0.9f)
+        // The card's own fill: the app's light surface at the bar (0) and the player's base
+        // by the time the page has landed (1) (v2.8.0).
+        //
+        // Until v2.7.0 the two ends were the other way round - the landing card drew the
+        // *player's* base and switched to the bar's colour only in the last frames - which
+        // is the colour the listener saw "탁" change as the page came down. The blend now
+        // runs across the whole move, so the collapse dissolves instead of cutting.
+        assertEquals(0f, WaterFlow.playerSurfaceBlend(0f), 0.001f)
+        assertEquals(1f, WaterFlow.playerSurfaceBlend(1f), 0.001f)
+        assertTrue(WaterFlow.playerSurfaceBlend(0.95f) > 0.95f)
+        assertTrue(WaterFlow.playerSurfaceBlend(0.5f) in 0.35f..0.65f)
         var previous = WaterFlow.playerSurfaceBlend(0f)
         for (i in 1..200) {
             val value = WaterFlow.playerSurfaceBlend(i / 200f)
-            assertTrue(value <= previous + 0.001f)
+            assertTrue(value >= previous - 0.001f)
             previous = value
         }
     }

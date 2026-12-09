@@ -203,7 +203,7 @@ fun FlowSpeedSection(modifier: Modifier = Modifier) {
                     color = Velo.Text
                 )
                 Text(
-                    "시작 로고와 미니 플레이어가 플레이어로 커지는 움직임. 곡선은 그대로 두고 시간만 바뀝니다.",
+                    "미니 플레이어가 플레이어로 커지는 움직임과 페이지 전환. 곡선은 그대로 두고 시간만 바뀝니다.",
                     style = MaterialTheme.typography.labelMedium,
                     color = Velo.Muted2,
                     maxLines = 3
@@ -240,7 +240,7 @@ fun FlowSpeedSection(modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "${FlowPace.label(speed)} · 플레이어 스프링 ≈${WaterFlow.openMs(speed)}ms · 시작 로고 ${WaterFlow.openingFlightMs(speed)}ms",
+            "${FlowPace.label(speed)} · 플레이어 스프링 ≈${WaterFlow.openMs(speed)}ms",
             style = MaterialTheme.typography.labelSmall,
             color = Velo.Muted2
         )
@@ -286,6 +286,101 @@ fun FlowSpeedSection(modifier: Modifier = Modifier) {
 
         Spacer(Modifier.height(12.dp))
         FlowPreviewStage(speed)
+    }
+}
+
+/**
+ * 앱 시작 로고 속도: the launch mark's own clock, separate from every other move.
+ *
+ * The opening is the one move the listener watches every launch: the mark rests in the
+ * middle and flies into the home header. It ran on the same slider as the player until
+ * v2.8.0, so slowing the opening down also slowed every tap in the player. The default is
+ * 0.50x - the measured 660ms flight takes 1.32s - and the player above keeps its own pace.
+ */
+@Composable
+fun IntroSpeedSection(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val speed by settings.introSpeed.collectAsStateWithLifecycle()
+    Column(modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "앱 시작 로고 속도",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Velo.Text
+                )
+                Text(
+                    "앱을 열 때 로고가 홈의 자리로 날아가는 움직임만 따로 조절합니다.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Velo.Muted2,
+                    maxLines = 3
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                FlowPace.scale(speed),
+                style = MaterialTheme.typography.headlineLarge.copy(fontSize = 26.sp, letterSpacing = (-0.6).sp),
+                color = Velo.Text
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Slider(
+            value = speed,
+            onValueChange = { settings.setIntroSpeed(it) },
+            valueRange = FlowPace.MIN..FlowPace.MAX,
+            steps = (((FlowPace.MAX - FlowPace.MIN) / FlowPace.STEP).toInt() - 1).coerceAtLeast(1),
+            colors = SliderDefaults.colors(
+                thumbColor = Velo.Text,
+                activeTrackColor = Velo.Text,
+                inactiveTrackColor = Velo.Surface3,
+                activeTickColor = Velo.Bg.copy(alpha = 0.35f),
+                inactiveTickColor = Velo.Muted2.copy(alpha = 0.4f)
+            )
+        )
+        Row(Modifier.fillMaxWidth()) {
+            Text("0.50x 느리게", style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
+            Spacer(Modifier.weight(1f))
+            Text("2.00x 빠르게", style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "다음 실행부터 적용 · 지금 설정이면 로고 비행 ${WaterFlow.openingFlightMs(speed)}ms" +
+                if (kotlin.math.abs(speed - FlowPace.INTRO_DEFAULT) < 0.001f) " · 기본" else "",
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.Muted2
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(0.50f, 0.65f, 0.80f, 1.00f, 1.20f).forEach { value ->
+                val selected = kotlin.math.abs(value - speed) < 0.001f
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) Velo.Text else Velo.Surface2)
+                        .border(
+                            width = 0.8.dp,
+                            color = if (selected) Velo.Text else Velo.Line,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { settings.setIntroSpeed(value) }
+                        .padding(horizontal = 13.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        FlowPace.scale(value) + if (value == FlowPace.INTRO_DEFAULT) " · 기본" else "",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) Velo.Bg else Velo.Text,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
     }
 }
 

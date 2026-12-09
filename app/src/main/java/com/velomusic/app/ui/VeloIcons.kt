@@ -421,4 +421,20 @@ object VeloIcons {
             "M18.5 15.5c0.2 1.6 0.7 2.1 2.3 2.3 -1.6 0.2 -2.1 0.7 -2.3 2.3 -0.2 -1.6 -0.7 -2.1 -2.3 -2.3 1.6 -0.2 2.1 -0.7 2.3 -2.3z"
         )
     }
+
+    /** The search filters' own key: three lines with a knob each (v2.8.0). */
+    val Filter by lazy {
+        strokeIcon(
+            "filter",
+            "M4 7h10",
+            "M18 7h2",
+            "M4 12h4",
+            "M12 12h8",
+            "M4 17h12",
+            "M20 17h0",
+            "M14 5v4",
+            "M8 10v4",
+            "M16 15v4"
+        )
+    }
 }

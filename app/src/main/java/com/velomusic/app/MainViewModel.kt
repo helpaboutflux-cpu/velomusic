@@ -13,6 +13,8 @@ import com.velomusic.app.data.LocalAudioState
 import com.velomusic.app.data.TimeMachine
 import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.ArtistHit
+import com.velomusic.app.data.HomeCache
+import com.velomusic.app.data.HomeMerge
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.Taste
 import com.velomusic.app.data.TasteCenter
@@ -120,6 +122,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _home = MutableStateFlow<UiState<List<MusicSection>>>(UiState.Loading)
     val home: StateFlow<UiState<List<MusicSection>>> = _home.asStateFlow()
 
+    init {
+        // The last home is on screen before the first network answer: the page is drawn from
+        // the cache in this same launch, and the load only refreshes it (v2.8.0). This block
+        // sits after [_home] on purpose - an init block that runs earlier would write to a
+        // field that does not exist yet.
+        runCatching {
+            val cached = HomeCache.load(context)
+            if (cached.isNotEmpty()) _home.value = UiState.Ready(cached)
+        }
+    }
+
     private val _charts = MutableStateFlow<UiState<List<MusicSection>>>(UiState.Loading)
     val charts: StateFlow<UiState<List<MusicSection>>> = _charts.asStateFlow()
 
@@ -200,16 +213,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (homeJob?.isActive == true) return
         if (homeLoaded && !force) return
         homeJob = viewModelScope.launch {
-            if (force || _home.value !is UiState.Ready) _home.value = UiState.Loading
+            // A page that is already drawn - the cache, or the previous load in this
+            // process - stays on screen while the shelves are refreshed. It used to be
+            // replaced with a spinner, which is what left 빠르게 선택 empty on every entry.
+            val shown = (_home.value as? UiState.Ready)?.data.orEmpty()
+            if (force && shown.isEmpty()) _home.value = UiState.Loading
             val fetched = runCatching { buildHome() }.getOrDefault(emptyList())
             // The shelves are re-ordered with the listener's own taste profile before they
             // are drawn, so the songs and playlists already loved come first.
-            val sections = Taste.orderSections(TasteCenter.profile.value, fetched)
+            val ordered = Taste.orderSections(TasteCenter.profile.value, fetched)
+            // Nothing a short or failed answer says may take a shelf off the page: the
+            // cached rows fill what the answer left empty, and the shelves it did not name
+            // stay where they were (v2.8.0).
+            val sections = HomeMerge.merge(shown, ordered)
             homeLoaded = sections.isNotEmpty()
             _home.value = if (sections.isEmpty()) {
                 UiState.Failed("추천 목록을 불러오지 못했습니다")
             } else {
                 UiState.Ready(sections)
+            }
+            if (ordered.isNotEmpty()) {
+                runCatching { HomeCache.save(context, sections) }
             }
         }
         if (chartJob?.isActive != true && (!chartsLoaded || force)) {
@@ -335,6 +359,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 added++
             }
         }
+
+        // The songs that filled this row the last time the app was open. A fresh install
+        // has nothing else to start from until the chart answers, and waiting for it is
+        // exactly the empty 빠르게 선택 the listener kept seeing (v2.8.0).
+        runCatching {
+            HomeCache.load(context).firstOrNull { it.title == HomeMerge.QUICK }?.tracks.orEmpty()
+        }.getOrDefault(emptyList()).let { add(it, 8) }
 
         val state = library.state.value
         val profile = TasteCenter.profile.value
@@ -662,11 +693,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun submitSearch() {
         if (_query.value.isBlank()) return
         rememberSearch(_query.value)
+        markSearchSubmitted()
         if (_mode.value == SearchMode.LYRICS) {
             searchLyrics(_query.value)
             return
         }
         scheduleSearch(immediate = true)
+    }
+
+    /**
+     * Whether the search key has been pressed for the words in the field.
+     *
+     * The 탐색 tab draws the typing page or the results page by this one flag. It lives here
+     * so a tab change, a recomposition or a return from the player cannot turn the results
+     * back into the typing page - the bug where the exact result and the artist row seemed
+     * to sit on "another page" (v2.8.0).
+     */
+    private val _searchSubmitted = MutableStateFlow(false)
+    val searchSubmitted: StateFlow<Boolean> = _searchSubmitted.asStateFlow()
+
+    fun markSearchSubmitted() {
+        _searchSubmitted.value = true
+    }
+
+    fun clearSearchSubmitted() {
+        _searchSubmitted.value = false
     }
 
     /** Searches the words themselves, on a line typed from memory. */
@@ -784,6 +835,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 !com.velomusic.app.net.OfficialAudio.isStage(it.title, it.artist, q) &&
                                     !com.velomusic.app.net.OfficialAudio.isInstrumental(it.title, it.artist, q)
                             }
+                            // The Korean original before a Japanese or English release of
+                            // the same song: searching "에이티즈 BAD" used to answer with
+                            // the Japanese version, which reads right and sounds foreign
+                            // (v2.8.0).
+                            .let { com.velomusic.app.net.OfficialAudio.preferOriginal(it) }
                         initial.copy(music = merged, playlists = people.await())
                     }
                 } else if (mode == SearchMode.PLAYLISTS) {

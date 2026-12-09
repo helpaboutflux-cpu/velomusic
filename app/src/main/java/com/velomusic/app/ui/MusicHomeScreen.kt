@@ -1143,7 +1143,6 @@ private fun QuickSongTile(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Icon(VeloIcons.Play, null, tint = Velo.Text.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
     }
 }
 

@@ -31,6 +31,16 @@ object FlowPace {
     const val NORMAL = 1.0f
 
     /**
+     * The opening logo's own clock: 0.50x, twice the measured flight.
+     *
+     * The launch is the one move the listener watches every single time, and the flight to
+     * the header at the measured 660ms reads as a jump on a phone. It has its own setting
+     * now, so the opening can be slow and dreamy while the player answers the hand at
+     * 1.00x and above (v2.8.0).
+     */
+    const val INTRO_DEFAULT = 0.5f
+
+    /**
      * The pace a fresh install opens with: 1.00x, the measured motion's own clock.
      *
      * v2.4.0 forced 1.80x on every launch and the listener sent the screen recording back:

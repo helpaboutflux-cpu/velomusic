@@ -108,6 +108,16 @@ object PlaybackManager {
 
     /** Items already nudged once because a player sat in BUFFERING with nothing to play. */
     private val unstickTried = HashSet<String>()
+
+    /**
+     * Items whose stream was already recovered from an early end, so a stream that keeps
+     * running out is allowed to end instead of re-preparing for ever. Cleared whenever the
+     * item reaches READY again (v2.8.0).
+     */
+    private val earlyEnds = HashSet<String>()
+
+    /** The item whose finished cover was already written into its metadata. */
+    @Volatile private var artworkPushedFor: String? = null
     private var bufferingSince = 0L
     /** When the listener last moved the playhead, and the position waiting for READY. */
     @Volatile private var lastSeekAt = 0L
@@ -391,8 +401,12 @@ object PlaybackManager {
                         store.setListenDuration(nextTrack.durationSec * 1000L)
                     }
                 }
-                // Warm the full-size cover so the notification has it by the time it draws.
-                ArtworkCache.request(nextTrack.thumbnail)
+                // Warm the full-size cover so the notification has it by the time it draws,
+                // and put it into this item the moment it is downloaded: a song starts long
+                // before its cover has travelled, so a metadata built only at the start left
+                // the session with an `https` artwork uri that SystemUI never fetches - the
+                // empty Now Bar and notification of v2.7.0 (v2.8.0).
+                pushArtwork(nextTrack)
             }
             lastPositionMs = 0L
         } else if (id != null) {
@@ -401,6 +415,9 @@ object PlaybackManager {
             if (dur > 0L && track != null) {
                 appContext?.let { LibraryStore.get(it).setListenDuration(dur) }
             }
+            // A session restored from the service already has its item, and a cover that
+            // arrived while the app was away may never have been written into it.
+            if (track != null) pushArtwork(track)
         }
     }
 
@@ -543,6 +560,13 @@ object PlaybackManager {
         connectAttempts = 0
         unstickTried.clear()
         bufferingSince = 0L
+        // A press is a press: a gap held between songs and a pause that was still fading
+        // out behind it belong to the song before this one. Left running, the fade reached
+        // `pause()` a few hundred milliseconds after the new song had started, which is
+        // what made a tap on a search result look like it played nothing at all (v2.8.0).
+        gapJob?.cancel()
+        pressCount++
+        releaseFade()
         ensureController(context)
         plan.queue.forEach { tracksById[it.id] = it }
         ArtworkCache.request(track.thumbnail)
@@ -766,6 +790,21 @@ object PlaybackManager {
     private var lastVolume: Float = 1f
 
     /**
+     * Stops a pause that is still fading out and puts the player's volume back where it was.
+     *
+     * A fade owns the controller's volume for half a second. Anything that starts or resumes
+     * a song in that window - a tap on another song, a widget key, a restore - has to take
+     * the volume back, or the song it started plays at the fading volume or is paused by the
+     * fade's own last step (v2.8.0).
+     */
+    private fun releaseFade() {
+        fadeJob?.cancel()
+        fadeJob = null
+        val c = controller ?: return
+        runCatching { c.volume = sanitizeVolume(lastVolume, 1f) }
+    }
+
+    /**
      * A volume the player will accept: NaN and anything outside 0..1 are dropped here
      * rather than handed to MediaController, which throws on them (v2.6.0).
      */
@@ -818,7 +857,18 @@ object PlaybackManager {
             fadeJob?.cancel()
             runCatching { c.volume = sanitizeVolume(lastVolume) }
             withController { player ->
-                guarded("재생 상태를 바꾸지 못했습니다") { player.play() }
+                guarded("재생 상태를 바꾸지 못했습니다") {
+                    // A player that stopped on an error is idle: `play()` alone does nothing
+                    // there, which is the button that "did not work" after a stream died.
+                    // Preparing the same item again asks the resolver for a fresh url.
+                    if (player.playbackState == Player.STATE_IDLE ||
+                        player.playerError != null
+                    ) {
+                        player.currentMediaItem?.mediaId?.let { StreamResolver.invalidate(it) }
+                        player.prepare()
+                    }
+                    player.play()
+                }
             }
         }
     }
@@ -1360,8 +1410,39 @@ object PlaybackManager {
             .build()
     }
 
-    private fun prefetchAround(list: List<Track>, index: Int) {
-        // Warm the next track only: its stream url and the first chunk of audio, so a
+    /**
+     * Puts the song's finished cover into the item that is playing or waiting.
+     *
+     * The session's metadata crosses to SystemUI (the notification, the lock screen and
+     * Samsung's Now Bar) as it is set. A cover that arrives after the song started therefore
+     * has to be written back into the item itself, not only kept in memory: the item is
+     * replaced with the same uri, so media3 updates its metadata without touching playback
+     * (v2.8.0).
+     */
+    private fun pushArtwork(track: Track) {
+        if (artworkPushedFor == track.id) return
+        ArtworkCache.request(track.thumbnail) { art ->
+            val c = controller ?: return@request
+            if (_state.value.current?.id != track.id) return@request
+            val count = runCatching { c.mediaItemCount }.getOrDefault(0)
+            val at = (0 until count).firstOrNull { runCatching { c.getMediaItemAt(it).mediaId }.getOrNull() == track.id }
+                ?: return@request
+            val item = runCatching { c.getMediaItemAt(at) }.getOrNull() ?: return@request
+            // An item that is served as two merged halves is re-prepared on a replace; its
+            // picture half already carries the cover, and a picture does not need one.
+            if (StreamResolver.isVideoHost(item.localConfiguration?.uri?.host)) return@request
+            if (item.mediaMetadata.artworkData != null) return@request
+            artworkPushedFor = track.id
+            val meta = runCatching {
+                item.mediaMetadata.buildUpon()
+                    .setArtworkData(art, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    .build()
+            }.getOrNull() ?: return@request
+            runCatching { c.replaceMediaItem(at, item.buildUpon().setMediaMetadata(meta).build()) }
+        }
+    }
+
+    private fun prefetchAround(list: List<Track>, index: Int) {        // Warm the next track only: its stream url and the first chunk of audio, so a
         // next tap starts at once. One track is the point where this stays harmless —
         // asking YouTube for a whole visible list up front is what gets an address
         // bot-checked, and then nothing plays at all.
@@ -1554,6 +1635,7 @@ object PlaybackManager {
             if (player.playbackState == Player.STATE_READY) {
                 // A fresh, working stream: allow one retry again for this item later.
                 player.currentMediaItem?.mediaId?.let { retried.remove(it) }
+                player.currentMediaItem?.mediaId?.let { earlyEnds.remove(it) }
                 pendingSeekMs?.let { target ->
                     pendingSeekMs = null
                     runCatching { player.seekTo(target) }
@@ -1579,6 +1661,30 @@ object PlaybackManager {
                 player.playbackState == Player.STATE_ENDED &&
                 player.repeatMode == Player.REPEAT_MODE_OFF
             ) {
+                // A stream that stops a minute before the end of a four minute song did not
+                // end: its url was cut short (a 403 in the middle of a range request, a
+                // response that closed early). Advancing here is what made a song jump to
+                // the next one while the listener was still on it (v2.8.0).
+                val endedEarly = EarlyStop.cutShort(
+                    runCatching { player.currentPosition }.getOrDefault(0L),
+                    runCatching { player.duration }.getOrDefault(C.TIME_UNSET)
+                )
+                val itemId = player.currentMediaItem?.mediaId
+                if (endedEarly && itemId != null && earlyEnds.add(itemId)) {
+                    val at = runCatching { player.currentPosition }.getOrDefault(0L)
+                    _state.value = _state.value.copy(playing = false, buffering = true)
+                    StreamResolver.invalidate(itemId)
+                    mainHandler.post {
+                        runCatching {
+                            controller?.let { cc ->
+                                cc.prepare()
+                                if (at > 0) cc.seekTo(at)
+                                cc.play()
+                            }
+                        }
+                    }
+                    return@onEvents
+                }
                 _state.value = _state.value.copy(playing = false)
                 // The queue ran dry before the refill got there (a slow network, or a tap
                 // straight onto its last row). Ask once more and carry on from the row that
@@ -1648,5 +1754,31 @@ object PlaybackManager {
                 }
             )
         }
+    }
+}
+
+/**
+ * Whether an item that reported `STATE_ENDED` really reached its end.
+ *
+ * ExoPlayer reports a completed item the same way whether the stream played to its last
+ * sample or the response stopped early. A song that stops a minute before its own length is
+ * a cut stream (an expired url in the middle of a range request, a response that closed),
+ * not a finished song - and advancing to the next row there is what made a song change
+ * under the listener (v2.8.0).
+ */
+object EarlyStop {
+
+    /** Never call it "early" inside this margin of the end; that is just the last sample. */
+    const val NEAR_END_MS = 4_000L
+
+    /** A long song may lose this share of its length and still be a real ending. */
+    const val MARGIN_SHARE = 0.06
+
+    fun cutShort(positionMs: Long, durationMs: Long): Boolean {
+        if (durationMs <= 0L || durationMs == C.TIME_UNSET) return false
+        if (positionMs <= 0L) return true
+        val margin = durationMs - positionMs
+        val allowed = maxOf(NEAR_END_MS, (durationMs * MARGIN_SHARE).toLong())
+        return margin > allowed
     }
 }

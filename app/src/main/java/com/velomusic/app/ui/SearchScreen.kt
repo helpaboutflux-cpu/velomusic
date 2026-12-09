@@ -65,6 +65,7 @@ import com.velomusic.app.UiState
 import com.velomusic.app.data.ChannelCard
 import com.velomusic.app.data.MoodPages
 import com.velomusic.app.data.PlaylistCard
+import com.velomusic.app.data.SearchArrangement
 import com.velomusic.app.data.SearchResults
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
@@ -120,15 +121,22 @@ fun SearchScreen(
     // The field is focused, and the search key has not been pressed yet: the tab shows what
     // can be typed rather than what was found. Enter (or a suggestion) is the search.
     var focused by remember { androidx.compose.runtime.mutableStateOf(false) }
-    var submitted by remember { androidx.compose.runtime.mutableStateOf(false) }
+    // Whether the search key has been pressed, kept in the view model rather than in this
+    // screen: leaving the tab and coming back used to reset it, so the results (and the
+    // artist row above them) turned back into the typing page (v2.8.0).
+    val submitted by vm.searchSubmitted.collectAsStateWithLifecycle()
+    val markSubmitted = { vm.markSearchSubmitted() }
     LaunchedEffect(query) {
-        if (query.isBlank()) submitted = false
+        if (query.isBlank()) vm.clearSearchSubmitted()
     }
     // The filters of a finished search. They are cleared the moment the words change, so a
     // filter never hides results of a search the listener did not mean it for.
     var artistFilter by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var lengthFilter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var genreFilter by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    // The filter keys live behind one icon at the left of the category row now: the chips
+    // used to take two full rows above every result page (v2.8.0).
+    var filtersOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
     // The YouTube tab's own narrowing (v2.7.0): how long, and in what order.
     var ytLength by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var ytSort by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -136,6 +144,7 @@ fun SearchScreen(
         artistFilter = null
         lengthFilter = 0
         genreFilter = null
+        filtersOpen = false
         ytLength = 0
         ytSort = 0
     }
@@ -230,7 +239,7 @@ fun SearchScreen(
         if (!heard.isNullOrBlank()) {
             vm.onQueryChange(heard)
             vm.submitSearch()
-            submitted = true
+            markSubmitted()
         }
     }
     val listen: () -> Unit = {
@@ -244,7 +253,7 @@ fun SearchScreen(
     val runSearch: (String) -> Unit = { word ->
         vm.onQueryChange(word)
         vm.submitSearch()
-        submitted = true
+        markSubmitted()
         keyboard?.hide()
         focus.clearFocus()
     }
@@ -269,10 +278,10 @@ fun SearchScreen(
                         else -> "영상, 채널, 쇼츠 검색"
                     },
                     onValueChange = { vm.onQueryChange(it) },
-                    onSubmit = { vm.submitSearch(); submitted = true },
+                    onSubmit = { vm.submitSearch(); markSubmitted() },
                     onClear = {
                         vm.onQueryChange("")
-                        submitted = false
+                        vm.clearSearchSubmitted()
                     },
                     modifier = Modifier.padding(horizontal = pad.dp, vertical = 6.dp),
                     // The phone's own recogniser, on every page of the tab: a song's name
@@ -286,24 +295,90 @@ fun SearchScreen(
             item {
                 Row(
                     Modifier.padding(horizontal = pad.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // 검색 필터: one key at the far left of the categories holds every chip
+                    // the result page used to print above its songs. A second tap puts it
+                    // away; the panel opens inline underneath (v2.8.0).
+                    if (mode == SearchMode.MUSIC) {
+                        val activeFilters = artistFilter != null || lengthFilter != 0 || genreFilter != null
+                        SearchFilterKey(
+                            open = filtersOpen,
+                            active = activeFilters,
+                            onClick = { filtersOpen = !filtersOpen }
+                        )
+                    }
                     ModeChip("음악", mode == SearchMode.MUSIC) { vm.setMode(SearchMode.MUSIC) }
                     ModeChip("유튜브", mode == SearchMode.YOUTUBE) { vm.setMode(SearchMode.YOUTUBE) }
                     ModeChip("가사", mode == SearchMode.LYRICS) { vm.setMode(SearchMode.LYRICS) }
                     ModeChip("플레이리스트", mode == SearchMode.PLAYLISTS) { vm.setMode(SearchMode.PLAYLISTS) }
-                    if (mode == SearchMode.MUSIC) {
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            musicSearch.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Velo.Muted2,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable(onClick = onOpenSettings)
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
+                }
+            }
+
+            // The filters themselves, right under the categories they belong to.
+            if (mode == SearchMode.MUSIC && filtersOpen) {
+                val chips = (state as? UiState.Ready)?.data
+                val filterArtists = SearchArrangement.artists(
+                    chips?.artists.orEmpty(),
+                    chips?.music.orEmpty(),
+                    4
+                )
+                val filterGenres = chips?.music.orEmpty()
+                    .map { com.velomusic.app.data.Genres.of(it) }
+                    .filter { it != "기타" }
+                    .distinct()
+                    .take(5)
+                item {
+                    Column(Modifier.padding(horizontal = pad.dp, vertical = 2.dp)) {
+                        if (filterArtists.isNotEmpty()) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    "아티스트 전체",
+                                    artistFilter == null
+                                ) { artistFilter = null }
+                                filterArtists.forEach { artist ->
+                                    FilterChip(artist.name, artistFilter == artist.name) {
+                                        artistFilter = if (artistFilter == artist.name) null else artist.name
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("길이 전체" to 0, "3분 이하" to 1, "3~5분" to 2, "5분 이상" to 3)
+                                .forEach { (label, value) ->
+                                    FilterChip(label, lengthFilter == value) {
+                                        lengthFilter = if (lengthFilter == value) 0 else value
+                                    }
+                                }
+                        }
+                        if (filterGenres.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                filterGenres.forEach { genre ->
+                                    FilterChip(genre, genreFilter == genre) {
+                                        genreFilter = if (genreFilter == genre) null else genre
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
                     }
                 }
             }
@@ -910,8 +985,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
     onMore: (Track) -> Unit
 ) {
     val all = payload.music.distinctBy { it.id }
-    val exact = all.firstOrNull { sameWords(it.title, query) }
-    val artists = all.map { it.artist }.filter { it.isNotBlank() }.distinct().take(6)
+    val exact = SearchArrangement.exact(all, query)
+    // The artist row is never empty while the songs name one: the store's own hits come
+    // first, and the songs fill the rest when that one request was slow or refused (v2.8.0).
+    val artists = SearchArrangement.artists(payload.artists, all, 6)
     val genres = all.map { com.velomusic.app.data.Genres.of(it) }.filter { it != "기타" }.distinct().take(5)
     val filtered = all.filter { track ->
         (artistFilter == null || track.artist.equals(artistFilter, true)) &&
@@ -940,14 +1017,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
             }
         }
     }
-    if (payload.artists.isNotEmpty() && artistFilter == null) {
+    if (artists.isNotEmpty() && artistFilter == null) {
         item { CountLabel("아티스트") }
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = pad.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                items(payload.artists.distinctBy { it.id }, key = { "ar-" + it.id }) { artist ->
+                items(artists.distinctBy { it.name.lowercase() }, key = { "ar-" + it.id }) { artist ->
                     Column(
                         Modifier
                             .width(84.dp)
@@ -1013,46 +1090,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
             }
         }
     }
-    // The filters of the results: who sings it, how long it is, what it sounds like.
-    if (all.size > 2) {
-        item {
-            Column(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip("전체", artistFilter == null && lengthFilter == 0 && genreFilter == null) {
-                        onArtistFilter(null); onLengthFilter(0); onGenreFilter(null)
-                    }
-                    artists.take(4).forEach { artist ->
-                        FilterChip(artist, artistFilter == artist) {
-                            onArtistFilter(if (artistFilter == artist) null else artist)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf("길이 전체" to 0, "3분 이하" to 1, "3~5분" to 2, "5분 이상" to 3).forEach { (label, value) ->
-                        FilterChip(label, lengthFilter == value) {
-                            onLengthFilter(if (lengthFilter == value) 0 else value)
-                        }
-                    }
-                    genres.forEach { genre ->
-                        FilterChip(genre, genreFilter == genre) {
-                            onGenreFilter(if (genreFilter == genre) null else genre)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // The filters themselves live behind the filter key at the top of the page now; the
+    // result page is songs and artists, not two rows of chips above them (v2.8.0).
     item { CountLabel("곡 ${filtered.size}개") }
     if (filtered.isEmpty()) {
         item { ErrorBox("조건에 맞는 곡이 없습니다") }
@@ -1084,9 +1123,45 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
     }
 }
 
+/**
+ * The filter key at the left of the search categories (v2.8.0).
+ *
+ * It replaces the two chip rows the result page used to print above its songs: the panel
+ * opens inline under the categories instead, and the key carries a dot while a filter is
+ * active so a narrowed page can be told apart from a short one.
+ */
 @Composable
-private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun SearchFilterKey(open: Boolean, active: Boolean, onClick: () -> Unit) {
     Box(
+        Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(if (open || active) Velo.Text else Velo.Surface)
+            .border(0.8.dp, if (open || active) Velo.Text else Velo.Line, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            VeloIcons.Filter,
+            contentDescription = if (open) "필터 닫기" else "필터",
+            tint = if (open || active) Velo.Bg else Velo.Text,
+            modifier = Modifier.size(17.dp)
+        )
+        if (active && !open) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 6.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(Velo.Bg)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {    Box(
         Modifier
             .height(32.dp)
             .clip(CircleShape)

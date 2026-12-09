@@ -42,7 +42,10 @@ class WidgetActions : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
-        commandOf(intent.action)?.let { PlaybackManager.widgetCommand(app, it) }
+        // A widget key is pressed on a home screen, with or without the app alive: nothing
+        // it does may end in the app closing. The command and the redraw are both guarded
+        // here, and the player guards its own commands (v2.8.0).
+        runCatching { commandOf(intent.action)?.let { PlaybackManager.widgetCommand(app, it) } }
         when (intent.action) {
             VeloWidgets.ACTION_PLAY_MIX -> {
                 runCatching {
@@ -84,7 +87,7 @@ class WidgetActions : BroadcastReceiver() {
                 }
             }
         }
-        VeloWidgets.request(app)
+        runCatching { VeloWidgets.request(app) }
     }
 
     /** A row by id, from anywhere the library keeps it. */

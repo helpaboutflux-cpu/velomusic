@@ -777,17 +777,29 @@ fun MiniPlayer(
                 val bounds = coordinates.boundsInRoot()
                 FlowBounds.miniCard = WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
             }
-            .glass(
-                shape = VeloShapes.Bar,
-                fill = Velo.Glass,
-                borderAlpha = 0.14f,
-                borderWidth = 0.8.dp,
-                blurRadius = 36.dp
-            )
-            // The same room on both sides, above and below: the cover used to sit nearer
-            // the right edge than the left, which read as a leaning bar (v2.6.0).
-            .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
+        // The frosted surface is its own layer so the hand-over can fade it: while the
+        // player's card grows out of this bar - and while it comes back down - the glass and
+        // its backdrop blur dissolve instead of being switched on in the last frame. The
+        // layer is read from the shared animation, so no frame of the move recomposes it.
+        Box(
+            Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    val progress = expandProgress?.value ?: 0f
+                    alpha = 1f - smoothstep01(progress / 0.35f)
+                }
+                .glass(
+                    shape = VeloShapes.Bar,
+                    fill = Velo.Glass,
+                    borderAlpha = 0.14f,
+                    borderWidth = 0.8.dp,
+                    blurRadius = 36.dp
+                )
+        )
+        // The same room on both sides, above and below: the cover used to sit nearer
+        // the right edge than the left, which read as a leaning bar (v2.6.0).
+        Box(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
         MiniPlayerRow(
             state = state,
             track = track,
@@ -879,6 +891,7 @@ fun MiniPlayer(
                 )
             }
         )
+        }
     }
 }
 

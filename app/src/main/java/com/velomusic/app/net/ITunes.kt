@@ -159,7 +159,9 @@ object ITunes {
             }
             if (country == "KR") krStorefrontHasMusic = answer.rows.isNotEmpty()
             if (answer.rows.isNotEmpty()) {
-                result = localize(answer.rows)
+                // The Korean release before its Japanese version: both are in the store,
+                // and a search for the song means the original (v2.8.0).
+                result = OfficialAudio.preferOriginal(localize(answer.rows))
                 break
             }
         }
@@ -904,6 +906,15 @@ object ITunes {
         if (candidate.title.contains("리액션", true) || candidate.title.contains("reaction", true)) score -= 30
         if (candidate.title.contains("1시간", true) || candidate.title.contains("hour", true)) score -= 30
         if (candidate.kind == TrackKind.SHORT) score -= 60
+        // The Japanese BAD is not the Korean BAD: another-language versions of the same
+        // song scored exactly like the original and won whenever they happened to be the
+        // sharper title match, so the listener heard a Japanese recording of a Korean
+        // release (v2.8.0).
+        if (OfficialAudio.isLocalized(candidate.title, song.title) &&
+            !OfficialAudio.isLocalized(song.title)
+        ) {
+            score -= 45
+        }
         if (song.durationSec > 0 && candidate.durationSec > 0) {
             val diff = abs(song.durationSec - candidate.durationSec)
             score += when {
@@ -935,6 +946,12 @@ object ITunes {
                     song.artist,
                     song.title
                 )
+            }
+            // The original recording of the song, not its Japanese or English release: a
+            // translation is only the answer when the row itself is one (v2.8.0).
+            .filter {
+                !OfficialAudio.isLocalized(it.title, song.title) ||
+                    OfficialAudio.isLocalized(song.title)
             }
             .map { it to matchScore(song, it) }
             .filter { it.second >= 26 }

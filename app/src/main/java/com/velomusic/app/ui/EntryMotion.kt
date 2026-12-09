@@ -101,10 +101,14 @@ fun rememberIntro(): Animatable<Float, AnimationVector1D> {
     // the listener reported after v2.6.0 (v2.7.0).
     val provided = LocalFlowSpeed.current
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    // The opening has a clock of its own now: 설정 > 앱 시작 로고 속도, 0.50x by default, so
+    // the mark takes its time while the player keeps whatever pace the other slider names
+    // (v2.8.0). Read from the settings file rather than from the composition local, because
+    // a launch that starts before the root collects it still has to open at the chosen pace.
     val speed = remember(provided, context) {
         runCatching {
-            com.velomusic.app.data.SettingsStore.get(context).flowSpeedValue
-        }.getOrDefault(provided)
+            com.velomusic.app.data.SettingsStore.get(context).introSpeedValue
+        }.getOrDefault(com.velomusic.app.data.FlowPace.INTRO_DEFAULT)
     }
     LaunchedEffect(Unit) {
         if (IntroState.played) {
