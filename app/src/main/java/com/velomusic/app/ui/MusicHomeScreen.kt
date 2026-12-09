@@ -527,7 +527,7 @@ fun MusicHomeScreen(
                     }
 
                     "most" -> if (mostPlayed.isNotEmpty()) {
-                        item { SectionBar("자주 듣는 곡", subtitle = "이 기기에서 실제로 들은 기록") }
+                        item { SectionBar("자주 듣는 곡") }
                         item {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = pad.dp),
@@ -577,12 +577,13 @@ fun MusicHomeScreen(
                         }
                     }
 
-                    "chart" -> if (chart.isNotEmpty()) {
+                    "chart" -> if (chart.isEmpty() && top100State is UiState.Loading) {
+                        item { SectionBar("TOP 100 차트") }
+                        item { LoadingShelf(146.dp, pad) }
+                    } else if (chart.isNotEmpty()) {
                         item {
                             SectionBar(
                                 "TOP 100 차트",
-                                subtitle = if (chartSourceName.isBlank()) "1위부터 100위까지"
-                                else "$chartSourceName · 1위부터 100위까지",
                                 action = "전체 보기",
                                 onAction = onOpenTop100
                             )
@@ -599,11 +600,13 @@ fun MusicHomeScreen(
                         }
                     }
 
-                    "quick" -> if (quickTracks.isNotEmpty()) {
+                    "quick" -> if (quickTracks.isEmpty() && quickSection?.loading == true) {
+                        item { SectionBar("빠르게 선택") }
+                        item { LoadingShelf(146.dp, pad) }
+                    } else if (quickTracks.isNotEmpty()) {
                         item {
                             SectionBar(
                                 "빠르게 선택",
-                                subtitle = "한 번 누르면 바로 재생하고 비슷한 곡이 이어집니다",
                                 action = "전체 보기",
                                 onAction = { onOpenFull("quick") }
                             )
@@ -1200,14 +1203,6 @@ private fun DiceTile(modifier: Modifier = Modifier, onClick: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
-            Text(
-                "취향에 맞는 곡부터 이어서",
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 11.5.sp,
-                color = Velo.Muted2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -1593,17 +1588,6 @@ private fun HomeLayoutSheet(
                 .padding(bottom = 26.dp)
         ) {
             Text("홈 편집", style = MaterialTheme.typography.titleLarge, color = Velo.Text, fontWeight = FontWeight.Bold)
-            Text(
-                "순서를 바꾸고, 숨길 섹션을 고르세요",
-                style = MaterialTheme.typography.labelSmall,
-                color = Velo.Muted2
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "오른쪽 손잡이를 잡고 위아래로 끌어 순서를 바꾸세요",
-                style = MaterialTheme.typography.labelSmall,
-                color = Velo.Muted2
-            )
             Spacer(Modifier.height(10.dp))
             // Drag to reorder: the row follows the finger and the rows it passes change
             // places under it, so the order is the one on screen when the finger lifts.
@@ -1781,6 +1765,58 @@ private fun RecentCover(
     }
 }
 
+/**
+ * The shape of a row that has not answered yet (v2.9.2).
+ *
+ * Three card-shaped blocks and the two lines of a song, in the page's own surface colours:
+ * the listener sees where the row will be and that it is on its way, instead of a page that
+ * is short and then jumps.
+ */
+@Composable
+private fun LoadingShelf(width: androidx.compose.ui.unit.Dp, pad: Float) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            "불러오는 중",
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.Muted2,
+            modifier = Modifier.padding(start = pad.dp, bottom = 8.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = pad.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            userScrollEnabled = false
+        ) {
+            items(3) {
+                Column(Modifier.width(width)) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(width)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                            .background(Velo.wash(0.055f))
+                    )
+                    Spacer(Modifier.height(9.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.68f)
+                            .height(11.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                            .background(Velo.wash(0.045f))
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.42f)
+                            .height(9.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
+                            .background(Velo.wash(0.035f))
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** A remaining music section: its browse cards, then its songs, both scrolling sideways. */
 private fun LazyListScope.magazineSection(
     section: MusicSection,
@@ -1792,6 +1828,13 @@ private fun LazyListScope.magazineSection(
     onPlay: (List<Track>, Int, String) -> Unit
 ) {
     val cardWidth = if (contentWidth >= 600f) 168.dp else 146.dp
+    // The row's place is kept while its answer is still travelling (v2.9.2): its title, a
+    // quiet "불러오는 중" and the shapes of the cards that are about to arrive.
+    if (section.loading && section.cards.isEmpty() && section.tracks.isEmpty()) {
+        item { SectionBar(section.title) }
+        item { LoadingShelf(cardWidth, pad) }
+        return
+    }
     if (section.cards.isNotEmpty()) {
         item { SectionBar(section.title) }
         item {

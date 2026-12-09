@@ -216,7 +216,16 @@ data class BrowseCard(
 data class MusicSection(
     val title: String,
     val tracks: List<Track> = emptyList(),
-    val cards: List<BrowseCard> = emptyList()
+    val cards: List<BrowseCard> = emptyList(),
+    /**
+     * A row whose place on the page is kept while its answer is still travelling (v2.9.2).
+     *
+     * The home used to draw only the shelves that had already answered, so a slow network
+     * meant a page that was short and then jumped as rows appeared. A placeholder carries the
+     * row's own title and nothing else; the row is filled the moment its songs arrive, and a
+     * row that ends up with nothing is taken off the page when the load finishes.
+     */
+    val loading: Boolean = false
 )
 
 data class ChannelCard(

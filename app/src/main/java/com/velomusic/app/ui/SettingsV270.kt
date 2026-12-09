@@ -470,12 +470,6 @@ fun OnboardingReplayRow(onReplay: () -> Unit, modifier: Modifier = Modifier) {
                 color = Velo.Text,
                 maxLines = 1
             )
-            Text(
-                "환영·로그인·테마·제스처 안내를 처음부터 다시 봅니다",
-                style = MaterialTheme.typography.labelSmall,
-                color = Velo.Muted2,
-                maxLines = 1
-            )
         }
         Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(16.dp))
     }

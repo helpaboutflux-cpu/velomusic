@@ -789,7 +789,6 @@ private fun RecapNumber(value: String, label: String) {
 fun SettingGroup(
     title: String,
     modifier: Modifier = Modifier,
-    hint: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(
@@ -804,10 +803,6 @@ fun SettingGroup(
             color = Velo.Text,
             fontWeight = FontWeight.Bold
         )
-        if (hint != null) {
-            Spacer(Modifier.height(2.dp))
-            Text(hint, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
-        }
         Spacer(Modifier.height(12.dp))
         content()
     }

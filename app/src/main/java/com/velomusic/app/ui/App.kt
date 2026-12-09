@@ -418,6 +418,36 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
+    // An audio file handed over by the system (v2.9.2): it plays as itself, as a local row.
+    val audioFileRequest by AppIntents.audioFile.collectAsStateWithLifecycle()
+    LaunchedEffect(audioFileRequest) {
+        val request = audioFileRequest ?: return@LaunchedEffect
+        val uri = android.net.Uri.parse(request.uri)
+        val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')
+            ?.takeIf { it.isNotBlank() } ?: "오디오 파일"
+        val track = com.velomusic.app.data.Track(
+            id = "file:" + request.uri,
+            title = name,
+            artist = "",
+            localPath = request.uri,
+            kind = com.velomusic.app.data.TrackKind.MUSIC
+        )
+        playerOpen = true
+        queueOnOpen = false
+        PlaybackManager.play(context, listOf(track), 0, "", source = ListenSource.Library)
+    }
+
+    // "Play a song called …" from the system or an assistant (v2.9.2): the words are searched
+    // the way a typed search is, and the search page is the one that opens.
+    val playFromSearchRequest by AppIntents.playFromSearch.collectAsStateWithLifecycle()
+    LaunchedEffect(playFromSearchRequest) {
+        val request = playFromSearchRequest ?: return@LaunchedEffect
+        vm.setMode(SearchMode.MUSIC)
+        vm.onQueryChange(request.words)
+        vm.submitSearch()
+        tab = Tab.Search
+    }
+
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -449,7 +479,16 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        // A queue that runs out of songs the player can open asks the screen to turn the next
+        // waiting catalogue row into a playable one (v2.9.2). Registered only while the app
+        // is composed: the player keeps playing without it and simply refills instead.
+        PlaybackManager.resolveTrack = { row ->
+            runCatching { vm.resolveForPlayback(row) }.getOrNull()?.takeIf { !it.needsMatch }
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            PlaybackManager.resolveTrack = null
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }

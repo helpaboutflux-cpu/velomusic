@@ -70,13 +70,59 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="music.youtube.com" />
+                <data android:scheme="https" android:host="music.youtube.com" android:pathPrefix="/" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="http" android:host="music.youtube.com" />
+                <data android:scheme="http" android:host="music.youtube.com" android:pathPrefix="/" />
+            </intent-filter>
+            <!-- An ordinary YouTube address: `youtube.com/watch?v=…`, `youtu.be/…`,
+                 `…/playlist?list=…` and `…/shorts/…` open in the app as the song or the
+                 list they name, so VeloMusic is in the same chooser as YouTube itself
+                 (v2.9.2). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="youtube.com" android:pathPrefix="/" />
+                <data android:scheme="https" android:host="www.youtube.com" android:pathPrefix="/" />
+                <data android:scheme="https" android:host="m.youtube.com" android:pathPrefix="/" />
+                <data android:scheme="https" android:host="youtu.be" android:pathPrefix="/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" android:host="youtube.com" android:pathPrefix="/" />
+                <data android:scheme="http" android:host="www.youtube.com" android:pathPrefix="/" />
+                <data android:scheme="http" android:host="m.youtube.com" android:pathPrefix="/" />
+                <data android:scheme="http" android:host="youtu.be" android:pathPrefix="/" />
+            </intent-filter>
+            <!-- The system's own "which music app" question: a game, a headset or a
+                 car asking for a player lists VeloMusic here (v2.9.2). APP_MUSIC is the
+                 category Android's music chooser looks for; MUSIC_PLAYER and
+                 MEDIA_PLAY_FROM_SEARCH are the older and the voice/assistant doors. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.APP_MUSIC" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MUSIC_PLAYER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- An audio file handed over by the file manager or another app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="audio/*" />
+                <data android:scheme="file" android:mimeType="audio/*" />
             </intent-filter>
         </activity>
 

@@ -8,4 +8,6 @@
     android:initialLayout="@layout/widget_play_control"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
+    android:previewLayout="@layout/widget_play_control_preview"
+    android:previewImage="@drawable/widget_play_control_preview_image"
     android:description="@string/widget_play_desc" />

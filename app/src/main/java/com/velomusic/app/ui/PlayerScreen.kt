@@ -3092,7 +3092,7 @@ private fun PlayerMorePane(
                         MoreActionRow(
                             VeloIcons.Plus,
                             "재생목록에 추가",
-                            "내 보관함의 재생목록으로",
+                            null,
                             onClick = { onAddToPlaylist(track) }
                         )
                         RowDivider()
@@ -3101,7 +3101,7 @@ private fun PlayerMorePane(
                             MoreActionRow(
                                 VeloIcons.Download,
                                 "오프라인 저장",
-                                "기기에 저장해 데이터 없이 듣기",
+                                null,
                                 onClick = { onDownload(track) }
                             )
                             RowDivider()
@@ -3109,7 +3109,7 @@ private fun PlayerMorePane(
                         MoreActionRow(
                             VeloIcons.More,
                             "곡 더보기",
-                            "좋아요, 저장, 기록 관리",
+                            null,
                             onClick = { onTrackMore(track) }
                         )
                         if (!track.isLocal && QueuePlan.isPlayable(track)) {
@@ -3117,7 +3117,7 @@ private fun PlayerMorePane(
                             MoreActionRow(
                                 VeloIcons.Video,
                                 "영상으로 보기",
-                                "이 곡의 뮤직비디오를 재생합니다",
+                                null,
                                 onClick = onVideo
                             )
                         }
@@ -3132,7 +3132,7 @@ private fun PlayerMorePane(
                     MoreActionRow(
                         VeloIcons.Wave,
                         "추천 항목 더보기",
-                        "이 곡으로 이어지는 곡 전체",
+                        null,
                         onClick = onRecommendations
                     )
                     RowDivider()
@@ -3146,7 +3146,7 @@ private fun PlayerMorePane(
                     MoreActionRow(
                         VeloIcons.Plus,
                         "플레이리스트로 저장",
-                        "지금 곡과 다음 추천을 한 번에",
+                        null,
                         onClick = {
                             // The queue is only the part that has already been planned; the
                             // radio behind this song is the rest of "다음 추천". Both are
@@ -3189,12 +3189,6 @@ private fun PlayerMorePane(
                 }
                 if (favorite) {
                     Spacer(Modifier.height(10.dp))
-                    Text(
-                        "좋아요한 곡 · 보관함에서 다시 들을 수 있습니다",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Velo.PlayerInk.copy(alpha = 0.5f),
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    )
                 }
                 Spacer(Modifier.height(20.dp))
             }
@@ -3227,7 +3221,7 @@ private fun RowDivider() {
 private fun PlayerMiniHeader(
     track: Track?,
     title: String,
-    subtitle: String,
+    subtitle: String?,
     onOpenCover: () -> Unit,
     onOpenArtist: (String) -> Unit = {},
     trailing: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
@@ -3255,17 +3249,19 @@ private fun PlayerMiniHeader(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
-                    color = Velo.PlayerInk.copy(alpha = 0.62f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(enabled = subtitle.isNotBlank()) { onOpenArtist(subtitle) }
-                        .padding(horizontal = 2.dp, vertical = 1.dp)
-                )
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
+                        color = Velo.PlayerInk.copy(alpha = 0.62f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = subtitle.isNotBlank()) { onOpenArtist(subtitle) }
+                            .padding(horizontal = 2.dp, vertical = 1.dp)
+                    )
+                }
             }
         }
         trailing()
@@ -3329,7 +3325,7 @@ private fun MoreToggleRow(
 private fun MoreActionRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     onClick: () -> Unit
 ) {
     Row(
@@ -3347,13 +3343,15 @@ private fun MoreActionRow(
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
                 color = Velo.Text
             )
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = Velo.Muted2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Velo.Muted2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(16.dp))
     }
@@ -3389,7 +3387,7 @@ private fun RecommendedPane(
         PlayerMiniHeader(
             track = track,
             title = "추천 항목",
-            subtitle = track?.title.orEmpty() + " 뒤로 이어지는 곡",
+            subtitle = null,
             onOpenCover = onBack
         ) {
             if (items.isNotEmpty()) {

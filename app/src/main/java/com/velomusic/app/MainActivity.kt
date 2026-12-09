@@ -104,6 +104,30 @@ object AppIntents {
         links += 1
         musicLink.value = Link(url, links)
     }
+
+    /** An audio file the system handed over: `content://…` or `file://…` (v2.9.2). */
+    data class AudioFile(val uri: String, val n: Int)
+
+    val audioFile = MutableStateFlow<AudioFile?>(null)
+    private var files = 0
+
+    fun requestAudioFile(uri: String) {
+        if (uri.isBlank()) return
+        files += 1
+        audioFile.value = AudioFile(uri, files)
+    }
+
+    /** "Play a song called …" from the system or an assistant (v2.9.2). */
+    data class PlayFromSearch(val words: String, val n: Int)
+
+    val playFromSearch = MutableStateFlow<PlayFromSearch?>(null)
+    private var searches = 0
+
+    fun requestPlayFromSearch(words: String) {
+        if (words.isBlank()) return
+        searches += 1
+        playFromSearch.value = PlayFromSearch(words, searches)
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -183,13 +207,26 @@ class MainActivity : ComponentActivity() {
         if (data != null && "velomusic".equals(data.scheme, true) && "moment".equals(data.host, true)) {
             AppIntents.openMoment.value = AppIntents.openMoment.value + 1
         }
-        // A YouTube Music link (v2.9.0): the system's chooser hands the whole address over,
-        // and the shape it has decides whether a song starts, a playlist opens or an artist
-        // page does.
-        if (data != null && "music.youtube.com".equals(data.host, true) &&
-            ("http".equals(data.scheme, true) || "https".equals(data.scheme, true))
+        // A YouTube address of any spelling (v2.9.0, widened in v2.9.2): music.youtube.com,
+        // youtube.com/watch?v=…, youtu.be/…, a playlist, a shorts link. The shape the link
+        // has decides whether a song starts, a playlist opens or a channel page does; a link
+        // that names nothing playable is left alone.
+        if (data != null &&
+            ("http".equals(data.scheme, true) || "https".equals(data.scheme, true)) &&
+            com.velomusic.app.data.MusicLink.parse(data.toString()) !is com.velomusic.app.data.MusicLink.Unknown
         ) {
             AppIntents.requestMusicLink(data.toString())
+        }
+        // An audio file opened from the file manager or another app (v2.9.2).
+        if (data != null && ("content".equals(data.scheme, true) || "file".equals(data.scheme, true))) {
+            AppIntents.requestAudioFile(data.toString())
+        }
+        // The system's own "play a song called …": a voice assistant, Android Auto or
+        // MEDIA_PLAY_FROM_SEARCH from another app (v2.9.2).
+        if ("android.media.action.MEDIA_PLAY_FROM_SEARCH" == intent.action) {
+            val words = intent.getStringExtra(android.app.SearchManager.QUERY)
+                ?: intent.getStringExtra("query")
+            if (!words.isNullOrBlank()) AppIntents.requestPlayFromSearch(words)
         }
     }
 

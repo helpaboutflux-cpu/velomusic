@@ -8,4 +8,6 @@
     android:initialLayout="@layout/widget_cover"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
+    android:previewLayout="@layout/widget_cover_preview"
+    android:previewImage="@drawable/widget_cover_preview_image"
     android:description="@string/widget_cover_desc" />

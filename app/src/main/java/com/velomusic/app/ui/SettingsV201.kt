@@ -129,7 +129,7 @@ fun ChartSourceSection(
         // The two rows answer different questions, so each one picks its own service.
         ChartSourceRow(
             title = "TOP 100 차트",
-            hint = "순위가 매겨진 차트",
+            hint = null,
             chosen = source
         ) { option ->
             settings.setChartSource(option)
@@ -138,33 +138,31 @@ fun ChartSourceSection(
         Spacer(Modifier.height(14.dp))
         ChartSourceRow(
             title = "지금 인기",
-            hint = "요즘 가장 많이 틀어 놓는 곡",
+            hint = null,
             chosen = hot
         ) { option ->
             settings.setHotSource(option)
             onHotChanged(option)
         }
         Spacer(Modifier.height(8.dp))
-        Text(
-            "한 서비스가 응답하지 않으면 다른 차트로 자동 대체합니다.",
-            style = MaterialTheme.typography.labelSmall,
-            color = Velo.Muted2
-        )
+
     }
 }
 
 @Composable
 private fun ChartSourceRow(
     title: String,
-    hint: String,
+    hint: String? = null,
     chosen: SettingsStore.ChartSource,
     onChoose: (SettingsStore.ChartSource) -> Unit
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = Velo.Text)
-            Spacer(Modifier.width(8.dp))
-            Text(hint, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
+            if (hint != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(hint, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
+            }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {

@@ -14,7 +14,9 @@ import com.velomusic.app.data.TimeMachine
 import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.ArtistHit
 import com.velomusic.app.data.HomeCache
+import com.velomusic.app.data.ChartCache
 import com.velomusic.app.data.HomeMerge
+import com.velomusic.app.data.HomeRows
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.Taste
 import com.velomusic.app.data.TasteCenter
@@ -26,6 +28,8 @@ import com.velomusic.app.data.PlaylistCard
 import com.velomusic.app.data.SearchResults
 import com.velomusic.app.data.TrackKind
 import com.velomusic.app.data.SettingsStore
+import com.velomusic.app.data.StartupLoad
+import com.velomusic.app.data.StartupLoadMode
 import com.velomusic.app.data.Track
 import com.velomusic.app.net.Charts
 import com.velomusic.app.net.ITunes
@@ -49,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -218,14 +223,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // replaced with a spinner, which is what left 빠르게 선택 empty on every entry.
             val shown = (_home.value as? UiState.Ready)?.data.orEmpty()
             if (force && shown.isEmpty()) _home.value = UiState.Loading
-            val fetched = runCatching { buildHome() }.getOrDefault(emptyList())
+            // 나눠 불러오기 puts each stage of the page on screen as it is ready; 한 번에 모두
+            // keeps the whole page for the end (v2.9.2).
+            var published = shown
+            suspend fun publish(stage: List<MusicSection>) {
+                if (stage.isEmpty()) return
+                val orderedStage = Taste.orderSections(TasteCenter.profile.value, stage)
+                // Rows keep their place and are filled in it, so the page does not move
+                // under the listener's eyes as the answers arrive (v2.9.2).
+                published = HomeMerge.fill(published, orderedStage)
+                _home.value = UiState.Ready(published)
+            }
+            // The page's own rows are on screen before the first answer: each one shows its
+            // title and a quiet "불러오는 중", and fills the moment its songs arrive
+            // (v2.9.2). A cached page already has real rows and needs no placeholders.
+            if (shown.isEmpty()) publish(HomeRows.placeholders())
+            val fetched = runCatching { buildHome { stage -> publish(stage) } }
+                .getOrDefault(emptyList())
             // The shelves are re-ordered with the listener's own taste profile before they
             // are drawn, so the songs and playlists already loved come first.
             val ordered = Taste.orderSections(TasteCenter.profile.value, fetched)
+            // A row that answered with nothing is taken off the page now; a row nobody
+            // answered for keeps its place only while nothing has been confirmed.
+            val confirmed = ordered
+                .filter { it.tracks.isNotEmpty() || it.cards.isNotEmpty() }
+                .mapTo(HashSet()) { it.title }
             // Nothing a short or failed answer says may take a shelf off the page: the
-            // cached rows fill what the answer left empty, and the shelves it did not name
-            // stay where they were (v2.8.0).
-            val sections = HomeMerge.merge(shown, ordered)
+            // rows already drawn fill what the answer left empty, and the shelves it did not
+            // name stay where they were (v2.8.0).
+            val sections = HomeMerge.fill(published, ordered)
+                .filter { !it.loading || it.title in confirmed }
             homeLoaded = sections.isNotEmpty()
             _home.value = if (sections.isEmpty()) {
                 UiState.Failed("추천 목록을 불러오지 못했습니다")
@@ -259,17 +286,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * trending videos are added on top when they answer. Every source is asked at the same
      * time, so a slow or blocked one does not hold the page.
      */
-    private suspend fun buildHome(): List<MusicSection> = coroutineScope {
+    private suspend fun buildHome(publish: suspend (List<MusicSection>) -> Unit = {}): List<MusicSection> = coroutineScope {
+        val mode = settings.startupLoad.value
+        val early = StartupLoad.publishesEarly(mode)
         // Every source is asked at the same time and given a short budget: a blocked
         // endpoint must not hold the whole page, and the genre rows are fetched in
         // parallel instead of one after another.
         // 지금 인기 reads its own service (Apple Music by default), so the row and the
         // ranked TOP 100 chart no longer come from the same place (v2.5.0).
-        val top = async {
-            runCatching {
-                withTimeout(12_000) { Charts.top(settings.hotSource.value, 30).tracks }
-            }.getOrDefault(emptyList())
-        }
+        // The chart and the genre mixes are the same answer for half an hour, so they are
+        // read from the device first: a relaunch inside that window draws at once and asks
+        // for nothing (v2.9.2).
+        val top = async { cachedTop(settings.hotSource.value, 30) }
         val mixes = async {
             val genres = listOf(
                 51 to "K-POP 믹스",
@@ -279,10 +307,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 17 to "댄스 믹스"
             )
             genres.map { (id, label) ->
-                async {
-                    label to runCatching { withTimeout(8_000) { ITunes.genreSongs(id, 15) } }
-                        .getOrDefault(emptyList())
-                }
+                async { label to cachedGenre(id) }
             }.map { it.await() }
         }
         val musicHome = async {
@@ -298,10 +323,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val out = ArrayList<MusicSection>()
+        // What this device already knows: the songs that filled 빠르게 선택 last time, the
+        // liked ones and what was heard lately. It needs no network, so 나눠 불러오기 puts it on
+        // the screen while the first chart request is still travelling (v2.9.2).
+        val quickBlocked = BlockStore.currentOrEmpty()
+        val quickLocal = runCatching { quickPickSongs(network = false) }
+            .getOrDefault(emptyList())
+            .let { quickBlocked.filter(it) }
+        val localRow = if (quickLocal.isNotEmpty()) {
+            listOf(MusicSection(HomeMerge.QUICK, tracks = quickLocal))
+        } else emptyList()
+        if (early && localRow.isNotEmpty()) publish(localRow)
+        if (!early) {
+            // 한 번에 모두: one page, drawn inside a few seconds, then filled in as the rest
+            // arrives (v2.9.2).
+            val first = batchedFirstPage(top, musicHome, chartSongs, trending, localRow)
+            if (first.isNotEmpty()) publish(first)
+        }
+
         val topSongs = top.await()
         if (topSongs.isNotEmpty()) {
             out.add(MusicSection("지금 인기", tracks = topSongs))
         }
+        // The first real answer is on the page now; the genre rows and the music home's own
+        // shelves arrive behind it.
+        if (early && out.isNotEmpty()) publish(localRow + out)
         if (topSongs.isNotEmpty()) {
             mixes.await().forEach { (label, tracks) ->
                 if (tracks.isNotEmpty()) out.add(MusicSection(label, tracks = tracks))
@@ -318,9 +364,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // "빠르게 선택" is songs, not artists: a tile is a song, and one tap plays it and
         // starts its radio in the same moment. The row is always there, so the first
         // screen after a fresh install has something to play with one tap.
-        val quickBlocked = BlockStore.currentOrEmpty()
         val quick = runCatching { quickPickSongs() }.getOrDefault(emptyList())
-        if (quick.isNotEmpty()) out.add(0, MusicSection("빠르게 선택", tracks = quickBlocked.filter(quick)))
+            .let { quickBlocked.filter(it) }
+        if (quick.isNotEmpty()) out.add(0, MusicSection("빠르게 선택", tracks = quick))
         // The curated shelf is rebuilt every launch, whatever else the home answered:
         // its whole point is that it is not the same list twice (v2.5.0).
         if (out.none { it.title == CURATION_TITLE }) {
@@ -340,12 +386,79 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         out
     }
 
+    /** How long 한 번에 모두 불러오기 waits for its one page before drawing what arrived. */
+    private val TOGETHER_BATCH_MS = 3_500L
+
+    /** The TOP 100 (or 지금 인기's source), reused for half an hour when the device has it. */
+    private suspend fun cachedTop(source: SettingsStore.ChartSource, count: Int): List<Track> {
+        val key = "top:${source.name}"
+        ChartCache.get(context, key)?.let { return it.take(count) }
+        val fresh = runCatching {
+            withTimeout(12_000) { Charts.top(source, maxOf(count, 30)).tracks }
+        }.getOrDefault(emptyList())
+        if (fresh.isNotEmpty()) runCatching { ChartCache.put(context, key, fresh) }
+        return fresh.take(count)
+    }
+
+    /** One genre's mix, reused for half an hour. */
+    private suspend fun cachedGenre(id: Int): List<Track> {
+        val key = "genre:$id"
+        ChartCache.get(context, key)?.let { return it }
+        val fresh = runCatching { withTimeout(8_000) { ITunes.genreSongs(id, 15) } }
+            .getOrDefault(emptyList())
+        if (fresh.isNotEmpty()) runCatching { ChartCache.put(context, key, fresh) }
+        return fresh
+    }
+
+    /**
+     * The page 한 번에 모두 불러오기 draws once, inside a few seconds.
+     *
+     * Every source is already travelling; this takes what has answered by the deadline and
+     * lays it down as one page, so a slow shelf costs the listener a few more seconds at most
+     * and is merged in when it arrives. Without the cap the whole page waited for the slowest
+     * request - nine to twelve seconds on a blocked network - which is what "한번에 다
+     * 불러오느라 느린거 같네" was.
+     */
+    private suspend fun batchedFirstPage(
+        top: kotlinx.coroutines.Deferred<List<Track>>,
+        musicHome: kotlinx.coroutines.Deferred<List<MusicSection>>,
+        chartSongs: kotlinx.coroutines.Deferred<List<Track>>,
+        trending: kotlinx.coroutines.Deferred<List<Track>>,
+        localRow: List<MusicSection>
+    ): List<MusicSection> {
+        val started = android.os.SystemClock.elapsedRealtime()
+        fun left(): Long = (TOGETHER_BATCH_MS - (android.os.SystemClock.elapsedRealtime() - started)).coerceAtLeast(0L)
+        suspend fun <T> within(source: kotlinx.coroutines.Deferred<T>, build: (T) -> List<MusicSection>): List<MusicSection> {
+            val budget = left()
+            if (budget <= 0L) return emptyList()
+            return runCatching { withTimeoutOrNull(budget) { build(source.await()) } }.getOrNull()
+                ?: emptyList()
+        }
+        val out = LinkedHashMap<String, MusicSection>()
+        localRow.forEach { out[it.title] = it }
+        within(top) { songs ->
+            if (songs.isEmpty()) emptyList() else listOf(MusicSection(HomeRows.HOT, tracks = songs))
+        }.forEach { out.putIfAbsent(it.title, it) }
+        if (out[HomeRows.HOT]?.tracks.isNullOrEmpty()) {
+            within(chartSongs) { songs ->
+                if (songs.isEmpty()) emptyList()
+                else listOf(MusicSection(HomeRows.HOT, tracks = songs.take(30)))
+            }.forEach { out.putIfAbsent(it.title, it) }
+        }
+        within(musicHome) { sections -> sections }.forEach { out.putIfAbsent(it.title, it) }
+        within(trending) { videos ->
+            if (videos.isEmpty()) emptyList()
+            else listOf(MusicSection(HomeRows.TRENDING, tracks = videos.take(20)))
+        }.forEach { out.putIfAbsent(it.title, it) }
+        return out.values.filter { it.tracks.isNotEmpty() || it.cards.isNotEmpty() }
+    }
+
     /**
      * The songs of "빠르게 선택": the songs the profile says are loved, then what was heard
      * lately, then the chart's own songs for someone who is new. Songs, not artists - a
      * tile is the thing itself, so one tap plays it and sets its recommendations behind it.
      */
-    private suspend fun quickPickSongs(): List<Track> = coroutineScope {
+    private suspend fun quickPickSongs(network: Boolean = true): List<Track> = coroutineScope {
         val out = ArrayList<Track>()
         val seen = HashSet<String>()
         // The same song can arrive under two uploads, one named in Korean and one in Latin -
@@ -381,13 +494,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         add(loved, 3)
         add(state.recent.filter { it.kind == TrackKind.MUSIC }, 3)
-        if (out.size < 6) {
-            add(
-                runCatching {
-                    withTimeout(9_000) { Charts.top(settings.chartSource.value, 20).tracks }
-                }.getOrDefault(emptyList()),
-                8
-            )
+        if (network && out.size < 6) {
+            add(cachedTop(settings.chartSource.value, 20), 8)
         }
         out.take(8)
     }

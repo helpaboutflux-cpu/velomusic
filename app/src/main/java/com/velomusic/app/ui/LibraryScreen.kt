@@ -299,7 +299,7 @@ fun LibraryScreen(
                     )
                     historySection(
                         title = "최근 기록",
-                        subtitle = "${recentAll.size}건 · 음악과 동영상",
+                        subtitle = "${recentAll.size}건",
                         tracks = recentAll,
                         pad = pad,
                         currentId = currentId,
@@ -813,14 +813,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.youtubeAccountSection
             }
         }
     }
-    if (signedIn) {
+    if (signedIn && (syncing > 0 || account is UiState.Loading)) {
         item {
             Text(
-                when {
-                    syncing > 0 -> "계정의 재생목록 ${syncing}개를 보관함에 저장하는 중"
-                    account is UiState.Loading -> "계정의 재생목록을 불러오는 중"
-                    else -> "계정의 재생목록과 나중에 볼 동영상을 보관함에 저장합니다"
-                },
+                if (syncing > 0) "계정의 재생목록 ${syncing}개를 보관함에 저장하는 중"
+                else "계정의 재생목록을 불러오는 중",
                 style = MaterialTheme.typography.labelMedium,
                 color = Velo.Muted2,
                 modifier = Modifier.padding(horizontal = pad.dp, vertical = 6.dp)

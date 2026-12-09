@@ -171,7 +171,7 @@ fun YouTubeScreen(
                 item {
                     SectionBar(
                         if (signedIn) "추천 동영상" else "지금 인기 있는 뮤직비디오",
-                        subtitle = if (signedIn) "내 유튜브 홈의 알고리즘" else null
+                        subtitle = null
                     )
                 }
                 items(state.data.distinctBy { it.id }, key = { it.id }) { track ->
@@ -407,14 +407,6 @@ private fun YouTubeAccountStrip(
                 if (signedIn) name ?: "YouTube 계정" else "YouTube 계정 연결",
                 style = MaterialTheme.typography.titleMedium,
                 color = Velo.Text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                if (signedIn) "맞춤 추천과 구독을 이 계정으로 불러옵니다"
-                else "로그인하면 구독 채널과 맞춤 추천이 표시됩니다",
-                style = MaterialTheme.typography.labelMedium,
-                color = Velo.Muted2,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

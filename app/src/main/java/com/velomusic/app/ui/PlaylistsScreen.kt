@@ -284,16 +284,6 @@ fun PlaylistsScreen(
                 }
             }
 
-            item {
-                Text(
-                    "길게 누르면 여러 재생목록을 골라 한 번에 저장하거나 지울 수 있습니다",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Velo.Muted2,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = pad.dp, vertical = 16.dp)
-                )
-            }
         }
     }
 }

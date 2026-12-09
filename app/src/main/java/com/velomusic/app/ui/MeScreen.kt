@@ -124,7 +124,7 @@ fun MeScreen(
         // ① LK 계정
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "LK 계정", hint = "기록·재생목록·좋아요·취향을 기기와 계정에 함께 저장합니다") {
+                SettingGroup(title = "LK 계정") {
                     LkAccountCard(
                         signedIn = lk != null,
                         email = lk?.email.orEmpty(),
@@ -161,7 +161,7 @@ fun MeScreen(
         // ③ 청취 통계
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                SettingGroup(title = "청취 통계", hint = "이 기기에서 실제로 들은 기록") {
+                SettingGroup(title = "청취 통계") {
                     StatsSummary(stats.totalMs, stats.plays, stats.trackCount, stats.currentStreak)
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -244,18 +244,24 @@ fun MeScreen(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
-                        Text(
-                            when {
-                                connect.peer?.hasTrack == true ->
-                                    "${connect.peer?.deviceName.orEmpty()} · ${connect.peer?.title.orEmpty()}"
-                                connect.enabled -> "다른 기기에서 이어 듣기·재생 제어"
-                                else -> "꺼져 있음 · 설정에서 켜기"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Velo.Muted2,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        // Only what is actually true is written under the name: another
+                        // device's song, or that the link is off. A line explaining what the
+                        // card is for was decoration (v2.9.2).
+                        val connectLine = when {
+                            connect.peer?.hasTrack == true ->
+                                "${connect.peer?.deviceName.orEmpty()} · ${connect.peer?.title.orEmpty()}"
+                            connect.enabled -> null
+                            else -> "꺼져 있음"
+                        }
+                        if (connectLine != null) {
+                            Text(
+                                connectLine,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Velo.Muted2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(18.dp))
                 }
@@ -374,7 +380,7 @@ fun VeloConnectSheet(
 }
 
 private fun syncLine(signedIn: Boolean, lastAt: Long, count: Int): String = when {
-    !signedIn -> "LK 계정에 로그인하면 기기 간에 이어집니다"
+    !signedIn -> "로그인하지 않았습니다"
     lastAt <= 0L -> "아직 동기화하지 않았습니다"
     else -> "마지막 동기화 ${ago(lastAt)} · 기록 ${count}건"
 }

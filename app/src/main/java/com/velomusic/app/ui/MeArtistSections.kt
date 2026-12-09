@@ -87,13 +87,6 @@ fun FollowedArtistRail(
                     color = Velo.Text,
                     fontWeight = FontWeight.SemiBold
                 )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    "아티스트 페이지에서 팔로우를 누르면 이곳에 모입니다. 팔로우한 날부터 며칠째인지도 함께 남습니다.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Velo.Muted2,
-                    lineHeight = 18.sp
-                )
             }
         }
         return
@@ -101,7 +94,7 @@ fun FollowedArtistRail(
     Column(modifier.fillMaxWidth()) {
         SectionBar(
             "팔로우 중인 아티스트",
-            subtitle = "${names.size}명 · 팔로우한 날부터 세어요",
+            subtitle = "${names.size}명",
             action = "모두 보기",
             onAction = onSeeAll
         )
@@ -137,16 +130,6 @@ fun FollowedArtistRail(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text(
-                        followDaysLabel(days),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 9.5.sp,
-                        color = Velo.Muted2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
         }
@@ -173,10 +156,7 @@ fun FrequentArtistSection(
     var pending by remember { mutableStateOf<String?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
     Column(modifier.fillMaxWidth()) {
-        SectionBar(
-            "자주 듣는 아티스트",
-            subtitle = "길게 누르면 그 아티스트의 청취 기록을 지웁니다"
-        )
+        SectionBar("자주 듣는 아티스트")
         artists.forEach { artist ->
             val confirming = pending == artist.name
             Row(

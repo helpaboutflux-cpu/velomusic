@@ -339,7 +339,7 @@ fun ArtistScreen(
                         subtitle = if (fresh) {
                             "새 음악 · " + ((System.currentTimeMillis() - newestAt) / 86_400_000L)
                                 .coerceAtLeast(0L) + "일 전"
-                        } else "가장 최근에 나온 순서"
+                        } else null
                     )
                 }
                 item {
@@ -549,10 +549,7 @@ fun ArtistScreen(
             // live (v2.9.0).
             if (playlistsWith.isNotEmpty() || publicWith.isNotEmpty()) {
                 item {
-                    SectionBar(
-                        "이 노래가 들어간 플레이리스트",
-                        subtitle = if (publicWith.isNotEmpty()) "내 보관함과 유튜브에서" else "내 보관함에서"
-                    )
+                    SectionBar("이 노래가 들어간 플레이리스트")
                 }
                 if (playlistsWith.isNotEmpty()) {
                     item { ShelfCaption("내 보관함") }
@@ -622,7 +619,7 @@ fun ArtistScreen(
 
             // ---- ④ 비슷한 아티스트 ------------------------------------------
             if (similar.isNotEmpty()) {
-                item { SectionBar("비슷한 아티스트", subtitle = "함께 듣는 이름") }
+                item { SectionBar("비슷한 아티스트") }
                 item {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = ScreenPad),
@@ -665,7 +662,7 @@ fun ArtistScreen(
             }
 
             if (page != null && page.videos.isNotEmpty()) {
-                item { SectionBar("영상", subtitle = "유튜브 검색 결과") }
+                item { SectionBar("영상") }
                 item {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = ScreenPad),
@@ -715,7 +712,7 @@ fun ArtistScreen(
             // Nothing else is dressed up as one (v2.1.0).
             if (news.isNotEmpty()) {
                 item {
-                    SectionBar("소식 · 공연", subtitle = "공식 발표만")
+                    SectionBar("소식 · 공연")
                 }
                 item {
                     LazyRow(
@@ -1017,14 +1014,13 @@ private fun ArtistMenuSheet(
             ArtistMenuRow(
                 icon = VeloIcons.Info,
                 label = "아티스트 상세 정보",
-                detail = "구독자, 곡과 앨범 수, 공식 채널",
+                detail = null,
                 onClick = onInfo
             )
             ArtistMenuRow(
                 icon = VeloIcons.Music,
                 label = "이 아티스트로 믹스",
-                detail = if (canMix) "이 아티스트의 곡으로 재생목록을 만들고 바로 재생합니다"
-                else "아직 곡을 불러오지 못했습니다",
+                detail = if (canMix) null else "아직 곡을 불러오지 못했습니다",
                 enabled = canMix,
                 onClick = onMix
             )
@@ -1036,7 +1032,7 @@ private fun ArtistMenuSheet(
 private fun ArtistMenuRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    detail: String,
+    detail: String? = null,
     tint: Color = Velo.Text,
     enabled: Boolean = true,
     onClick: () -> Unit
@@ -1059,13 +1055,17 @@ private fun ArtistMenuRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                detail,
-                style = MaterialTheme.typography.labelSmall,
-                color = Velo.Muted2,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            // A line that only described what the row does is gone; what stays is a fact the
+            // listener cannot get otherwise (a count, or why the row cannot be used).
+            if (detail != null) {
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Velo.Muted2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

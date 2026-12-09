@@ -8,4 +8,6 @@
     android:initialLayout="@layout/widget_recent"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
+    android:previewLayout="@layout/widget_recent_preview"
+    android:previewImage="@drawable/widget_recent_preview_image"
     android:description="@string/widget_recent_desc" />

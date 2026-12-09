@@ -108,11 +108,6 @@ fun MoodAllScreen(
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text("분위기", style = MaterialTheme.typography.headlineLarge, color = Velo.Text)
-                        Text(
-                            "지금의 기분으로 고르는 음악",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Velo.Muted2
-                        )
                     }
                 }
             }

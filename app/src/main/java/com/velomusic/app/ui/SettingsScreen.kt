@@ -194,8 +194,7 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
-                    title = "유튜브 계정",
-                    hint = "구독·재생목록·좋아요를 이 앱으로 가져옵니다"
+                    title = "유튜브 계정"
                 ) {
                     YouTubeAccountCard(onOpenLogin = onOpenLogin, onSignOut = onSignOut)
                 }
@@ -209,7 +208,7 @@ fun SettingsScreen(
         item { SettingsCategoryHeader(SettingsSpec.categories[1], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(1), onClick = { toggleCat(1) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
-                SettingGroup(title = "다음 곡", hint = "곡 사이의 쉼과 다음 곡의 출처") {
+                SettingGroup(title = "다음 곡") {
                     PlaybackGapSection()
                     Spacer(Modifier.height(16.dp))
                     Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
@@ -220,14 +219,14 @@ fun SettingsScreen(
         }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
-                SettingGroup(title = "Velo Connect", hint = "LK 계정의 다른 기기와 이어 듣기") {
+                SettingGroup(title = "Velo Connect") {
                     RemotePlaybackSection()
                 }
             }
         }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
-                SettingGroup(title = "저장 공간", hint = "재생 캐시·이미지 캐시·오프라인 저장의 용량") {
+                SettingGroup(title = "저장 공간") {
                     CacheRow(onOpenStorage = onOpenStorage)
                 }
             }
@@ -246,8 +245,7 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
-                    title = "실험실",
-                    hint = "이 기기의 안드로이드 오디오 처리와 바로 연결됩니다"
+                    title = "실험실"
                 ) {
                     LabSection()
                 }
@@ -261,7 +259,7 @@ fun SettingsScreen(
         item { SettingsCategoryHeader(SettingsSpec.categories[3], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(3), onClick = { toggleCat(3) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
-                SettingGroup(title = "가사 표시", hint = "가사 화면이 움직이고 읽히는 방식") {
+                SettingGroup(title = "가사 표시") {
                     LyricStyleSection()
                     Spacer(Modifier.height(16.dp))
                     Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
@@ -294,8 +292,16 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
-                    title = "개인화",
-                    hint = "앱 전체는 라이트로 두고 재생 화면만 어둡게 볼 수 있습니다"
+                    title = "시작 로딩"
+                ) {
+                    StartupLoadSection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(
+                    title = "개인화"
                 ) {
                     PersonalizationSection()
                 }
@@ -304,8 +310,7 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
-                    title = "플레이어 페이지 순서",
-                    hint = "플레이어에서 좌우로 넘길 때의 순서"
+                    title = "플레이어 페이지 순서"
                 ) {
                     PlayerPageOrderSection()
                 }
@@ -314,8 +319,7 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
-                    title = "보관함 · 재생목록",
-                    hint = "페이지를 채우는 색과 보관함이 열리는 탭"
+                    title = "보관함 · 재생목록"
                 ) {
                     PlaylistBackdropSection()
                     Spacer(Modifier.height(16.dp))
@@ -345,8 +349,7 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
-                    title = "음악 검색 방식",
-                    hint = "한국 IP에서 VPN 없이 바로 동작하는 방식만 넣었습니다"
+                    title = "음악 검색 방식"
                 ) {
                     MusicSearchSection()
                 }
@@ -370,7 +373,7 @@ fun SettingsScreen(
         item { SettingsCategoryHeader(SettingsSpec.categories[6], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(6), onClick = { toggleCat(6) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
-                SettingGroup(title = "홈 배너", hint = "홈 맨 위 카드를 고릅니다") {
+                SettingGroup(title = "홈 배너") {
                     HomeBannerSection()
                 }
             }
@@ -378,8 +381,7 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
-                    title = "유튜브 · 팔로우",
-                    hint = "무엇을 청취로 세고, 무엇을 알려 줄지"
+                    title = "유튜브 · 팔로우"
                 ) {
                     YoutubeSettingsSection()
                 }
@@ -388,8 +390,7 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
-                    title = "추천 제외",
-                    hint = "차단한 곡은 추천·자동 재생·오늘의 믹스에서 빠집니다"
+                    title = "추천 제외"
                 ) {
                     BlocklistSection()
                 }
@@ -403,15 +404,22 @@ fun SettingsScreen(
         item { SettingsCategoryHeader(SettingsSpec.categories[7], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(7), onClick = { toggleCat(7) }) }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
-                SettingGroup(title = "데이터 관리", hint = "지운 내용은 되돌릴 수 없습니다") {
+                SettingGroup(title = "데이터 관리") {
                     DataSection()
                 }
             }
         }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
-                SettingGroup(title = "신고 기록", hint = "이 기기에 남긴 것만") {
+                SettingGroup(title = "신고 기록") {
                     ReportHistorySection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "재생 진단 로그") {
+                    PlaybackLogSection()
                 }
             }
         }
@@ -439,7 +447,7 @@ fun SettingsScreen(
                     InfoRow(
                         icon = VeloIcons.Queue,
                         title = "오픈소스 라이선스",
-                        subtitle = "라이선스 정보 보기",
+                        subtitle = null,
                         onClick = { licensesOpen = !licensesOpen }
                     )
                     if (licensesOpen) {
@@ -460,7 +468,7 @@ fun SettingsScreen(
                     InfoRow(
                         icon = VeloIcons.Check,
                         title = "개인정보 처리방침",
-                        subtitle = "이 기기에만 저장되는 정보",
+                        subtitle = null,
                         onClick = { privacyOpen = !privacyOpen }
                     )
                     if (privacyOpen) {

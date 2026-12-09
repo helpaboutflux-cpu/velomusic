@@ -92,6 +92,33 @@ object PlaybackManager {
     private var retried = HashSet<String>()
     private var connectAttempts = 0
 
+    /**
+     * Songs in a row that could not play (v2.9.2). Reset the moment a song reaches READY, so
+     * one bad stream in an evening never adds up to a stopped session; four in a row does.
+     */
+    @Volatile private var consecutiveFailures: Int = 0
+
+    /** Refills that came back empty, in a row, while the queue had nothing left to play. */
+    @Volatile private var emptyRefills: Int = 0
+
+    /** The error already acted on, so the two listeners never recover the same one twice. */
+    @Volatile private var lastErrorKey: String? = null
+
+    /** When the end of the queue was last handled, so both listeners do not handle it twice. */
+    @Volatile private var endedAt: Long = 0L
+    private var endedJob: Job? = null
+
+    /** Items a stall already moved past, so a truly broken stream is skipped once. */
+    private val stallSkips = HashSet<String>()
+    private val bufferingSkips = HashSet<String>()
+
+    /**
+     * How the app turns a catalogue row into a playable one, for a queue that reaches the end
+     * of everything that can play while rows waiting for their stream are still behind it
+     * (v2.9.2). The screen registers it; the player never needs the view model itself.
+     */
+    @Volatile var resolveTrack: (suspend (Track) -> Track?)? = null
+
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
@@ -252,7 +279,9 @@ object PlaybackManager {
     }
 
     private fun checkBuffering() {
-        val c = controller ?: return
+        // The service's own player, not the controller: the watchdog has to keep working
+        // while the app is in the background with no controller attached (v2.9.2).
+        val c = player ?: return
         val now = android.os.SystemClock.elapsedRealtime()
         // A player that was told to play and is doing nothing at all: not buffering, not
         // playing, no error reported. That is a stream that died quietly (a closed
@@ -270,18 +299,30 @@ object PlaybackManager {
             }
             val id = c.currentMediaItem?.mediaId ?: return
             val tries = stallTries[id] ?: 0
-            if (now - stalledSince >= 3_000L && tries < 2) {
-                stallTries[id] = tries + 1
-                stalledSince = 0L
-                val at = runCatching { c.currentPosition }.getOrDefault(0L)
-                StreamResolver.invalidate(id)
-                _state.value = _state.value.copy(buffering = true, error = null)
-                runCatching {
-                    c.prepare()
-                    if (at > 0) c.seekTo(at)
-                    c.play()
+            if (now - stalledSince >= 3_000L) {
+                if (tries < 2) {
+                    stallTries[id] = tries + 1
+                    stalledSince = 0L
+                    val at = runCatching { c.currentPosition }.getOrDefault(0L)
+                    StreamResolver.invalidate(id)
+                    _state.value = _state.value.copy(buffering = true, error = null)
+                    PlaybackLog.note("복구", "IDLE ${tries + 1}/2 · 새 URL · ${at / 1000}초 지점")
+                    runCatching {
+                        c.prepare()
+                        if (at > 0) c.seekTo(at)
+                        c.play()
+                    }
+                    return
                 }
-                return
+                // Two restarts did not help: this stream cannot play at all. The song is
+                // skipped instead of leaving the player silent and the bar frozen (v2.9.2).
+                if (stallSkips.add(id)) {
+                    stalledSince = 0L
+                    consecutiveFailures += 1
+                    PlaybackLog.note("복구", "IDLE 2회 복구 실패 → 다음 곡")
+                    skipToNextItem(id, reason = "정지된 스트림")
+                    return
+                }
             }
         } else {
             stalledSince = 0L
@@ -306,6 +347,7 @@ object PlaybackManager {
         val id = c.currentMediaItem?.mediaId ?: return
         if (stalled >= 8000 && unstickTried.add(id)) {
             StreamResolver.invalidate(id)
+            PlaybackLog.note("복구", "버퍼링 8초 · 새 URL")
             runCatching {
                 c.prepare()
                 if (c.playWhenReady) c.play()
@@ -314,6 +356,16 @@ object PlaybackManager {
         }
         if (stalled >= 26000) {
             bufferingSince = 0L
+            // A stream that has buffered for 26 seconds is not slow, it is not coming. The
+            // song is skipped once before the session stops, so one dead video does not end
+            // the listening (v2.9.2).
+            if (bufferingSkips.add(id)) {
+                consecutiveFailures += 1
+                PlaybackLog.note("복구", "버퍼링 26초 → 다음 곡")
+                skipToNextItem(id, reason = "버퍼링 시간 초과")
+                return
+            }
+            PlaybackLog.note("멈춤", "버퍼링 26초 · 건너뛸 곡도 없음")
             _state.value = _state.value.copy(
                 buffering = false,
                 playing = false,
@@ -609,6 +661,14 @@ object PlaybackManager {
         connectAttempts = 0
         unstickTried.clear()
         bufferingSince = 0L
+        // A new chain of songs starts with a clean slate: the failures counted before it are
+        // about songs that are no longer playing (v2.9.2).
+        consecutiveFailures = 0
+        emptyRefills = 0
+        endedAt = 0L
+        lastErrorKey = null
+        stallSkips.clear()
+        bufferingSkips.clear()
         // A press is a press: a gap held between songs and a pause that was still fading
         // out behind it belong to the song before this one. Left running, the fade reached
         // `pause()` a few hundred milliseconds after the new song had started, which is
@@ -676,6 +736,11 @@ object PlaybackManager {
             }
         }
         prefetchAround(plan.queue, plan.startIndex)
+            PlaybackLog.note(
+                "재생",
+                "${track.title.take(28)} · 대기열 ${plan.queue.size}곡 중 ${plan.startIndex + 1}번째 · " +
+                    "플레이어 ${items.size}곡" + if (radio) " · 라디오" else ""
+            )
             if (radio && plan.playerStartIndex >= 0) startRadio(track, plan.startIndex) else maybeAutoRadio()
         }.onFailure { error ->
             _state.value = _state.value.copy(
@@ -958,13 +1023,31 @@ object PlaybackManager {
             runCatching { c.volume = sanitizeVolume(lastVolume) }
             withController { player ->
                 guarded("재생 상태를 바꾸지 못했습니다") {
+                    // The queue played to its end and nothing followed it. `play()` alone
+                    // starts nothing on an ended player, which is the play key that "did
+                    // nothing" after the music stopped. The bar still names a song, so the
+                    // key starts that row again (v2.9.2).
+                    if (player.playbackState == Player.STATE_ENDED) {
+                        val st = _state.value
+                        if (st.queue.isNotEmpty()) {
+                            val row = st.index.coerceIn(0, st.queue.size - 1)
+                            PlaybackLog.note("재생", "끝난 대기열 다시 시작 · ${st.queue[row].title.take(24)}")
+                            reloadQueueAt(row, "재생 키")
+                            return@guarded
+                        }
+                    }
                     // A player that stopped on an error is idle: `play()` alone does nothing
                     // there, which is the button that "did not work" after a stream died.
-                    // Preparing the same item again asks the resolver for a fresh url.
+                    // Preparing the same item again asks the resolver for a fresh url, and
+                    // gives that song its one retry back.
                     if (player.playbackState == Player.STATE_IDLE ||
                         player.playerError != null
                     ) {
-                        player.currentMediaItem?.mediaId?.let { StreamResolver.invalidate(it) }
+                        player.currentMediaItem?.mediaId?.let {
+                            StreamResolver.invalidate(it)
+                            retried.remove(it)
+                            consecutiveFailures = 0
+                        }
                         player.prepare()
                     }
                     player.play()
@@ -1609,13 +1692,24 @@ object PlaybackManager {
     private fun maybeRefill(force: Boolean = false) {
         val st = _state.value
         if (st.current == null || st.queue.isEmpty()) return
-        if (!force && !QueuePolicy.shouldRefill(st.index, st.queue.size)) return
+        // What runs out is what can actually play, not the length of the list on screen: a
+        // chart or a playlist still holds catalogue rows waiting for their stream, and
+        // counting those as "songs left" is why a queue showed twenty rows and stopped after
+        // two songs without ever asking for more (v2.9.2).
+        val playableLeft = st.queue.asSequence()
+            .drop(st.index + 1)
+            .count { QueuePlan.isPlayable(it) }
+        if (!force && playableLeft > QueuePolicy.REFILL_THRESHOLD) return
         if (refillJob?.isActive == true) return
         val ctx = appContext ?: return
         refillJob = scope.launch {
             val more = runCatching { refillNow(st) }.getOrDefault(emptyList())
-            if (more.isEmpty()) return@launch
+            if (more.isEmpty()) {
+                PlaybackLog.note("리필", "빈손 · 남은 재생 가능 ${playableLeft}곡")
+                return@launch
+            }
             appendQueue(more)
+            PlaybackLog.note("리필", "+${more.size}곡 · 남은 재생 가능 ${playableLeft}곡에서")
             val now = _state.value
             prefetchAround(now.queue, now.index)
         }
@@ -1754,12 +1848,288 @@ object PlaybackManager {
     // Listeners
     // ------------------------------------------------------------------
 
+    // ------------------------------------------------------------------
+    // v2.9.2: a failing song and a finished queue are not the end of the music
+    // ------------------------------------------------------------------
+
+    /** Whether the player's own timeline holds a row after the one on screen. */
+    private fun hasNextTimelineItem(p: Player): Boolean =
+        runCatching { p.currentMediaItemIndex < p.mediaItemCount - 1 }.getOrDefault(false)
+
+    /**
+     * Moves to the next item the player holds, or - when it holds nothing more - to the next
+     * song of the app's queue, or to a refill. The failing song is left behind instead of
+     * taking the whole session with it (v2.9.2).
+     */
+    private fun skipToNextItem(id: String?, reason: String) {
+        val p = player ?: return
+        val advanced = runCatching {
+            if (p.currentMediaItemIndex < p.mediaItemCount - 1) {
+                id?.let { StreamResolver.invalidate(it) }
+                p.seekToNextMediaItem()
+                p.prepare()
+                p.play()
+                true
+            } else false
+        }.getOrDefault(false)
+        if (advanced) {
+            _state.value = _state.value.copy(buffering = true, error = null, playing = true)
+            PlaybackLog.note("건너뜀", "$reason → 다음 곡")
+            return
+        }
+        val st = _state.value
+        val row = QueuePlan.nextPlayableIndex(st.queue, st.index)
+        if (row >= 0) reloadQueueAt(row, reason) else refillAndContinue()
+    }
+
+    /**
+     * Lays the app's own queue back into the player, starting at [row].
+     *
+     * This is the case the stop after two songs was made of: the queue on screen still held
+     * songs (a chart list is mostly catalogue rows until each one finds its stream) while
+     * the player's timeline had run out, and nothing ever handed the rest over again.
+     */
+    private fun reloadQueueAt(row: Int, why: String) {
+        val ctx = appContext ?: return
+        val st = _state.value
+        val track = st.queue.getOrNull(row)
+        if (track == null || !QueuePlan.isPlayable(track)) {
+            refillAndContinue()
+            return
+        }
+        PlaybackLog.note("이어감", "$why · ${track.title.take(26)} (${row + 1}/${st.queue.size})")
+        play(ctx, st.queue, row, st.queueTitle, radio = radioMode, source = currentSource)
+    }
+
+    /** Asks for more rows and carries on with them; a queue may be refilled for ever. */
+    private fun refillAndContinue() {
+        if (recoveryJob?.isActive == true) return
+        recoveryJob = scope.launch { refillLoop() }
+    }
+
+    private var recoveryJob: Job? = null
+
+    private suspend fun refillLoop() {
+        var rounds = 0
+        while (rounds < PlaybackGuard.MAX_EMPTY_REFILLS) {
+            rounds++
+            val st = _state.value
+            val before = st.queue.size
+            val more = runCatching { refillNow(st) }.getOrDefault(emptyList())
+            if (more.isNotEmpty()) {
+                emptyRefills = 0
+                appendQueue(more)
+                PlaybackLog.note("리필", "+${more.size}곡 (${before}→${_state.value.queue.size})")
+                afterAppend(before)
+                return
+            }
+            emptyRefills = rounds
+            PlaybackLog.note("리필", "빈손 $rounds/${PlaybackGuard.MAX_EMPTY_REFILLS}")
+            delay(700)
+        }
+        stopAtQueueEnd()
+    }
+
+    /** Starts what the refill just appended, or the queue's next song when the player did not take it. */
+    private fun afterAppend(appendedFrom: Int) {
+        val p = player ?: return
+        val now = _state.value
+        val advanced = runCatching {
+            if (p.currentMediaItemIndex < p.mediaItemCount - 1) {
+                p.seekToNextMediaItem()
+                p.prepare()
+                p.play()
+                true
+            } else false
+        }.getOrDefault(false)
+        if (advanced) {
+            PlaybackLog.note("계속", "새로 붙은 곡으로 이동")
+            prefetchAround(now.queue, now.index)
+            return
+        }
+        val firstNew = (appendedFrom until now.queue.size)
+            .firstOrNull { QueuePlan.isPlayable(now.queue[it]) }
+            ?: QueuePlan.nextPlayableIndex(now.queue, now.index)
+        if (firstNew != null) reloadQueueAt(firstNew, "새로 붙은 곡부터") else stopAtQueueEnd()
+    }
+
+    /**
+     * The queue really has nothing behind it. Said as a notice, not an error: the app is not
+     * broken, and the play key starts the song on the bar again (v2.9.2).
+     */
+    private fun stopAtQueueEnd() {
+        PlaybackLog.note("멈춤", "다음 곡 없음 · 재생 키로 다시 시작")
+        _state.value = _state.value.copy(
+            playing = false,
+            buffering = false,
+            notice = "다음 곡을 찾지 못했습니다. 재생을 누르면 이 곡부터 다시 시작합니다"
+        )
+    }
+
+    /** What a queue that reached its end does next (v2.9.2). */
+    private fun handleEnded(p: Player) {
+        val st = _state.value
+        val row = QueuePlan.nextPlayableIndex(st.queue, st.index)
+        val pending = QueuePlan.nextPendingIndex(st.queue, st.index)
+        val hasNext = hasNextTimelineItem(p)
+        val step = PlaybackGuard.onEnded(hasNext, row >= 0)
+        PlaybackLog.note(
+            "끝",
+            "타임라인 다음=$hasNext · 대기열 다음=$row · 대기=$pending · ${st.queue.size}곡 중 ${st.index + 1}번째 → $step"
+        )
+        when (step) {
+            PlaybackGuard.Recovery.NextItem -> {
+                runCatching {
+                    p.seekToNextMediaItem()
+                    p.prepare()
+                    p.play()
+                }
+                _state.value = _state.value.copy(playing = true, buffering = true)
+            }
+            PlaybackGuard.Recovery.ReloadQueue -> reloadQueueAt(row, "대기열의 다음 곡")
+            else -> {
+                // The very next row is a catalogue song still looking for its stream: that is
+                // often what "두 곡 뒤에 멈춘다" was - the rest of the list was never resolved.
+                if (pending >= 0 && resolveTrack != null) resolvePendingThenContinue(pending)
+                else refillAndContinue()
+            }
+        }
+    }
+
+    /** Turns the next waiting row into a playable song, then carries on with it (v2.9.2). */
+    private fun resolvePendingThenContinue(row: Int) {
+        val resolver = resolveTrack ?: return refillAndContinue()
+        if (recoveryJob?.isActive == true) return
+        recoveryJob = scope.launch {
+            val rowTrack = _state.value.queue.getOrNull(row)
+            if (rowTrack == null) return@launch refillLoop()
+            PlaybackLog.note("음원", "대기 중인 행 확인: ${rowTrack.title.take(24)}")
+            val resolved = runCatching { resolver(rowTrack) }.getOrNull()
+            if (resolved == null || !QueuePlan.isPlayable(resolved)) {
+                PlaybackLog.note("음원", "찾지 못함 → 리필")
+                return@launch refillLoop()
+            }
+            val queue = _state.value.queue.toMutableList()
+            val at = queue.indexOfFirst { it.id == rowTrack.id }
+            if (at < 0) return@launch refillLoop()
+            queue[at] = resolved
+            tracksById[resolved.id] = resolved
+            _state.value = _state.value.copy(queue = queue)
+            reloadQueueAt(at, "음원을 찾은 다음 곡")
+        }
+    }
+
+    /**
+     * One song could not play. The same stream is tried once more, then the music moves on
+     * rather than stopping: next item, next playable row, refill - and only four songs in a
+     * row of failure ends the session (v2.9.2).
+     */
+    private fun handleFailure(error: PlaybackException) {
+        val p = player ?: return
+        val id = runCatching { p.currentMediaItem?.mediaId }.getOrNull()
+        // The controller and the service player both report this one error; the timestamp is
+        // what tells a repeat of the same failure from a new one.
+        val key = "${id.orEmpty()}:${error.errorCode}:${error.timestampMs}"
+        if (key == lastErrorKey) return
+        lastErrorKey = key
+        val retryable = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+        val canRetrySame = retryable && id != null && retried.add(id)
+        consecutiveFailures += 1
+        val st = _state.value
+        val row = QueuePlan.nextPlayableIndex(st.queue, st.index)
+        val step = PlaybackGuard.onError(
+            consecutiveFailures,
+            canRetrySame,
+            hasNextTimelineItem(p),
+            row >= 0
+        )
+        PlaybackLog.note(
+            "오류",
+            "${error.errorCodeName} 실패 $consecutiveFailures/${PlaybackGuard.MAX_CONSECUTIVE_FAILURES} → $step"
+        )
+        when (step) {
+            PlaybackGuard.Recovery.RetrySame -> {
+                // The stream url probably died (403 after a while, or a wrong agent).
+                // Drop it and try once more from a fresh player response.
+                id?.let { StreamResolver.invalidate(it) }
+                _state.value = st.copy(buffering = true, error = null)
+                mainHandler.post {
+                    runCatching {
+                        val at = p.currentPosition
+                        p.prepare()
+                        if (at > 0) p.seekTo(at)
+                        p.play()
+                    }
+                }
+            }
+            PlaybackGuard.Recovery.NextItem -> skipToNextItem(id, "재생 불가")
+            PlaybackGuard.Recovery.ReloadQueue -> reloadQueueAt(row, "재생 못한 곡 다음")
+            PlaybackGuard.Recovery.Refill -> refillAndContinue()
+            PlaybackGuard.Recovery.Stop -> stopOnFailure(error)
+        }
+    }
+
+    private fun stopOnFailure(error: PlaybackException) {
+        val cause = error.cause?.message?.takeIf { it.isNotBlank() }
+            ?: error.message?.takeIf { it.isNotBlank() }
+        // "Could not fetch any client streams" / "Sign in to confirm you're not a bot"
+        // is YouTube shutting its door for a while, not a broken song. Say so, so the
+        // listener waits a minute instead of believing the app is broken.
+        val refused = generateSequence(error as Throwable?) { it.cause }
+            .mapNotNull { it.message }
+            .any { InnerTube.isRefusal(it) }
+        PlaybackLog.note("멈춤", "연속 ${consecutiveFailures}곡 재생 불가 · ${error.errorCodeName}")
+        _state.value = _state.value.copy(
+            buffering = false,
+            playing = false,
+            error = if (refused) {
+                "재생할 수 없습니다: 유튜브가 지금 재생 요청을 잠시 막고 있어요. 1~2분 뒤 다시 시도해 주세요"
+            } else {
+                "재생할 수 없습니다: ${cause ?: error.errorCodeName}"
+            }
+        )
+        // A press after this is a fresh request, and gets a fresh count.
+        consecutiveFailures = 0
+    }
+
     private val serviceListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            // The controller listener keeps the queue state; nothing extra is needed
-            // here, but the service player still reports it so a missing controller
-            // never leaves the UI without a transition signal.
-            mediaItem?.mediaId?.let { id -> tracksById[id] }
+            // The controller listener keeps the queue state; the service player still reports
+            // the transition so a missing controller never leaves the UI without a signal -
+            // and the song's own counters start clean (v2.9.2).
+            mediaItem?.mediaId?.let { id ->
+                tracksById[id]
+                stalledSince = 0L
+                bufferingSince = 0L
+            }
+            lastTransitionReason = reason
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            // Counters that must not carry across songs: a stream that worked again is not a
+            // failure any more.
+            if (playbackState == Player.STATE_READY) {
+                consecutiveFailures = 0
+                emptyRefills = 0
+                runCatching { player?.currentMediaItem?.mediaId }?.getOrNull()?.let { id ->
+                    retried.remove(id)
+                    unstickTried.remove(id)
+                    stallTries.remove(id)
+                    stallSkips.remove(id)
+                    bufferingSkips.remove(id)
+                }
+            }
+            // With no controller attached nobody else would carry the music past the end of
+            // the queue (v2.9.2).
+            if (playbackState == Player.STATE_ENDED) maybeHandleEnded()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            runCatching { handleFailure(error) }
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -1771,6 +2141,17 @@ object PlaybackManager {
                 runCatching { com.velomusic.app.audio.SpatialLab.attach(ctx, audioSessionId) }
             }
         }
+    }
+
+    /** Ends the queue once per end, whichever listener saw it first. */
+    private fun maybeHandleEnded() {
+        val p = player ?: return
+        if (p.repeatMode != Player.REPEAT_MODE_OFF) return
+        if (p.playbackState != Player.STATE_ENDED) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (endedAt > 0L && now - endedAt < 1_200L) return
+        endedAt = now
+        runCatching { handleEnded(p) }
     }
 
     private val uiListener = object : Player.Listener {
@@ -1789,10 +2170,16 @@ object PlaybackManager {
                 // A fresh, working stream: allow one retry again for this item later.
                 player.currentMediaItem?.mediaId?.let { retried.remove(it) }
                 player.currentMediaItem?.mediaId?.let { earlyEnds.remove(it) }
+                // One song that played is not a run of failures (v2.9.2).
+                consecutiveFailures = 0
+                emptyRefills = 0
                 pendingSeekMs?.let { target ->
                     pendingSeekMs = null
                     runCatching { player.seekTo(target) }
                 }
+                // Keep the queue ahead of the player: a short timeline behind a long queue is
+                // what let the music stop after two songs while the screen showed more (v2.9.2).
+                maybeRefill()
             }
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                 val item = player.currentMediaItem
@@ -1827,85 +2214,31 @@ object PlaybackManager {
                     val at = runCatching { player.currentPosition }.getOrDefault(0L)
                     _state.value = _state.value.copy(playing = false, buffering = true)
                     StreamResolver.invalidate(itemId)
+                    PlaybackLog.note("복구", "일찍 끊긴 스트림 · ${at / 1000}초 지점에서 다시")
                     mainHandler.post {
                         runCatching {
-                            controller?.let { cc ->
-                                cc.prepare()
-                                if (at > 0) cc.seekTo(at)
-                                cc.play()
+                            val p = player
+                            if (p != null) {
+                                p.prepare()
+                                if (at > 0) p.seekTo(at)
+                                p.play()
                             }
                         }
                     }
                     return@onEvents
                 }
                 _state.value = _state.value.copy(playing = false)
-                // The queue ran dry before the refill got there (a slow network, or a tap
-                // straight onto its last row). Ask once more and carry on from the row that
-                // was appended, so reaching the bottom of a list never ends the music.
-                scope.launch {
-                    val before = _state.value.queue.size
-                    runCatching {
-                        val more = refillNow(_state.value)
-                        if (more.isNotEmpty()) {
-                            appendQueue(more)
-                        }
-                    }
-                    val now = _state.value
-                    if (now.queue.size > before) {
-                        withController { c ->
-                            guarded("다음 곡으로 이어가지 못했습니다") {
-                                if (c.currentMediaItemIndex < c.mediaItemCount - 1) {
-                                    c.seekToNextMediaItem()
-                                    c.play()
-                                }
-                            }
-                        }
-                        prefetchAround(now.queue, now.index)
-                    }
-                }
+                // The queue reached its end. Behind it there may still be songs the player
+                // does not hold (a timeline shorter than the queue), a waiting catalogue row
+                // to resolve, or room for a refill - all of which carry on (v2.9.2).
+                maybeHandleEnded()
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val c = controller
-            val id = c?.currentMediaItem?.mediaId
-            val retryable = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
-                error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
-                error.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE ||
-                error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
-            if (id != null && retryable && retried.add(id)) {
-                // The stream url probably died (403 after a while, or a wrong agent).
-                // Drop it and try once more from a fresh player response.
-                StreamResolver.invalidate(id)
-                _state.value = _state.value.copy(buffering = true, error = null)
-                mainHandler.post {
-                    controller?.let { cc ->
-                        val pos = cc.currentPosition
-                        cc.prepare()
-                        if (pos > 0) cc.seekTo(pos)
-                        cc.play()
-                    }
-                }
-                return
-            }
-            val cause = error.cause?.message?.takeIf { it.isNotBlank() }
-                ?: error.message?.takeIf { it.isNotBlank() }
-            // "Could not fetch any client streams" / "Sign in to confirm you're not a bot"
-            // is YouTube shutting its door for a while, not a broken song. Say so, so the
-            // listener waits a minute instead of believing the app is broken.
-            val refused = generateSequence(error as Throwable?) { it.cause }
-                .mapNotNull { it.message }
-                .any { InnerTube.isRefusal(it) }
-            _state.value = _state.value.copy(
-                buffering = false,
-                playing = false,
-                error = if (refused) {
-                    "재생할 수 없습니다: 유튜브가 지금 재생 요청을 잠시 막고 있어요. 1~2분 뒤 다시 시도해 주세요"
-                } else {
-                    "재생할 수 없습니다: ${cause ?: error.errorCodeName}"
-                }
-            )
+            // One song that cannot play must not end the session: the recovery decides
+            // between a retry, the next song, the queue's own next row and a refill.
+            runCatching { handleFailure(error) }
         }
     }
 }

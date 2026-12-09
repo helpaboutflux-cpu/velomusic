@@ -133,6 +133,30 @@ object HomeMerge {
     /** The row that makes the home's first screen; it is never left empty. */
     const val QUICK = "빠르게 선택"
 
+    /**
+     * Fills the page that is already on screen, in the order it is already in (v2.9.2).
+     *
+     * [merge] puts the new answer first, which is right when the two are one launch apart. A
+     * page that fills while the listener watches cannot move under their eyes, though: a row
+     * keeps its place and is replaced in it, and a title the page does not have yet is added
+     * at the end. A placeholder row (titled, no songs) is replaced by its own answer.
+     */
+    fun fill(shown: List<MusicSection>, incoming: List<MusicSection>): List<MusicSection> {
+        if (incoming.isEmpty()) return shown
+        if (shown.isEmpty()) return incoming
+        val byTitle = incoming.associateBy { it.title }
+        val out = ArrayList<MusicSection>(shown.size + incoming.size)
+        val used = HashSet<String>()
+        shown.forEach { row ->
+            used.add(row.title)
+            val fresh = byTitle[row.title]
+            val hasData = fresh != null && (fresh.tracks.isNotEmpty() || fresh.cards.isNotEmpty())
+            out.add(if (hasData) fresh!! else row)
+        }
+        incoming.forEach { row -> if (row.title !in used) out.add(row) }
+        return out
+    }
+
     fun merge(cached: List<MusicSection>, fresh: List<MusicSection>): List<MusicSection> {
         if (fresh.isEmpty()) return cached
         if (cached.isEmpty()) return fresh

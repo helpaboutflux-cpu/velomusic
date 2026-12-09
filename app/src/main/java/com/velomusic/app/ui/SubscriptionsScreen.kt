@@ -56,11 +56,13 @@ fun SubscriptionsScreen(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text("구독 채널", style = MaterialTheme.typography.headlineLarge, color = Velo.Text)
-                Text(
-                    if (channels.isEmpty()) "계정의 구독 채널" else "${channels.size}개 채널",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Velo.Muted2
-                )
+                if (channels.isNotEmpty()) {
+                    Text(
+                        "${channels.size}개 채널",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Velo.Muted2
+                    )
+                }
             }
         }
 

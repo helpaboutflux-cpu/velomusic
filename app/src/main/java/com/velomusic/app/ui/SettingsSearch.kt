@@ -72,6 +72,12 @@ object SettingsSearch {
         ),
         SettingEntry(
             category = 4,
+            group = "시작 로딩",
+            items = listOf("나눠 불러오기", "한 번에 모두 불러오기"),
+            keywords = listOf("시작", "로딩", "빠른 시작", "로딩 속도", "홈 로딩", "startup", "loading", "home")
+        ),
+        SettingEntry(
+            category = 4,
             group = "개인화",
             items = listOf("플레이어만 다크"),
             keywords = listOf("개인화", "플레이어", "다크 모드", "player")
@@ -117,6 +123,12 @@ object SettingsSearch {
             group = "데이터 관리",
             items = listOf("기록 삭제", "전체 초기화"),
             keywords = listOf("데이터", "삭제", "초기화", "백업", "data", "reset", "delete")
+        ),
+        SettingEntry(
+            category = 7,
+            group = "재생 진단 로그",
+            items = listOf("재생 기록 복사", "진단", "로그"),
+            keywords = listOf("진단", "로그", "재생", "끊김", "오류", "log", "diagnostics", "playback")
         ),
         SettingEntry(
             category = 7,

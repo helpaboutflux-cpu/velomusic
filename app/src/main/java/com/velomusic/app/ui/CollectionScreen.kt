@@ -227,7 +227,7 @@ fun CollectionScreen(
                         Collection(
                             id = "artist:" + route.name,
                             title = route.name,
-                            subtitle = "모든 노래 · ${rows.size}곡",
+                            subtitle = "${rows.size}곡",
                             thumbnail = page?.avatar ?: rows.firstOrNull()?.thumbnail,
                             tracks = rows
                         )
@@ -979,7 +979,7 @@ fun CollectionScreen(
                                     color = ink
                                 )
                                 Text(
-                                    "${local.name}의 아티스트와 분위기를 따라 골랐습니다 · +로 바로 추가",
+                                    "${local.name}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = ink.copy(alpha = 0.55f),
                                     maxLines = 2
@@ -1245,12 +1245,6 @@ private fun PlaylistEditDialog(
                             }.onFailure { }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "아래에서 곡의 커버를 골라 대표 이미지로 쓸 수도 있습니다.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Velo.Muted2
-                    )
                 }
             }
             Spacer(Modifier.height(14.dp))

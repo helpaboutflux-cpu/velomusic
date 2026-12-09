@@ -599,6 +599,24 @@ class SettingsStore private constructor(context: Context) {
     private val _chartSource = MutableStateFlow(ChartSource.of(prefs.getString("chart_source", null)))
     val chartSource: StateFlow<ChartSource> = _chartSource.asStateFlow()
 
+    // ---- v2.9.2: how the home fills itself on a launch --------------------
+
+    private val _startupLoad = MutableStateFlow(
+        StartupLoadMode.of(prefs.getString("startup_load", null))
+    )
+
+    /**
+     * 나눠 불러오기 (the default) or 한 번에 모두 불러오기: the listener's own choice, kept
+     * across launches. Read by the home's very first load and by the setting that changes it,
+     * so the choice applies on the next entry without a restart.
+     */
+    val startupLoad: StateFlow<StartupLoadMode> = _startupLoad.asStateFlow()
+
+    fun setStartupLoad(mode: StartupLoadMode) {
+        prefs.edit().putString("startup_load", mode.name).apply()
+        _startupLoad.value = mode
+    }
+
     fun setChartSource(source: ChartSource) {
         prefs.edit().putString("chart_source", source.name).apply()
         _chartSource.value = source

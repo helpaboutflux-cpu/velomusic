@@ -102,6 +102,41 @@ object QueuePlan {
     fun playerPositionOf(queue: List<Track>, index: Int): Int =
         queue.take(index.coerceIn(0, queue.size)).count { isPlayable(it) }
 
+    /**
+     * The first row after [index] that can play, or -1 when nothing behind it can.
+     *
+     * The app's queue is longer than the player's timeline whenever it still holds a
+     * catalogue row waiting for its stream, and until v2.9.2 nothing looked at the queue when
+     * the timeline ended: the music stopped while the screen still showed songs behind it.
+     * This is how the player finds the row it should lay back in (v2.9.2).
+     */
+    fun nextPlayableIndex(queue: List<Track>, index: Int): Int {
+        if (queue.isEmpty()) return -1
+        val from = (index + 1).coerceAtLeast(0)
+        if (from >= queue.size) return -1
+        for (i in from until queue.size) if (isPlayable(queue[i])) return i
+        return -1
+    }
+
+    /**
+     * The first row after [index] that still has to be turned into a playable song, or -1.
+     *
+     * A chart row from the catalogue carries an id the player cannot open until it is matched
+     * to a stream. When such a row is the next one in the queue, the player asks the screen to
+     * resolve it instead of ending there (v2.9.2).
+     */
+    fun nextPendingIndex(queue: List<Track>, index: Int): Int {
+        if (queue.isEmpty()) return -1
+        val from = (index + 1).coerceAtLeast(0)
+        if (from >= queue.size) return -1
+        for (i in from until queue.size) {
+            val row = queue[i]
+            if (isPlayable(row)) return -1
+            if (row.id.isNotBlank() && !row.isLocal) return i
+        }
+        return -1
+    }
+
     /** What the player shows behind the current row: recommendations, or the list itself. */
     fun recommendationsFor(queue: List<Track>, index: Int): List<Track> {
         val current = queue.getOrNull(index) ?: return emptyList()

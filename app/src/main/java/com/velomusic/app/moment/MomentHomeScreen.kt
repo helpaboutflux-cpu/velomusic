@@ -380,7 +380,7 @@ fun MomentHomeScreen(
             item {
                 SectionBar(
                     "Time Machine",
-                    subtitle = "시간을 넘나드는 나의 음악 차트"
+                    subtitle = null
                 )
             }
             item {
@@ -744,18 +744,18 @@ private fun MomentHero(
                     color = ink,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(Modifier.height(9.dp))
-                Text(
-                    if (summary.isEmpty) {
-                        "음악을 들으면 이곳에 이 기간의 순간이 쌓입니다."
-                    } else {
-                        "기억에 남은 음악의 순간을 한눈에 돌아보세요."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 12.sp,
-                    color = soft,
-                    lineHeight = 18.sp
-                )
+                // A plain page says only what is true of it: an empty hero explains how it
+                // fills, and a full one says nothing it does not show (v2.9.2).
+                if (summary.isEmpty) {
+                    Spacer(Modifier.height(9.dp))
+                    Text(
+                        "음악을 들으면 이곳에 이 기간의 순간이 쌓입니다.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 12.sp,
+                        color = soft,
+                        lineHeight = 18.sp
+                    )
+                }
                 }
                 }
                 Spacer(Modifier.weight(1f))
@@ -1411,11 +1411,6 @@ fun MomentShelfScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(4.dp))
-                        Text(
-                            "다른 기간을 골라 보세요. 듣는 대로 이 선반이 채워집니다.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Velo.Muted2
-                        )
                     }
                 }
             }

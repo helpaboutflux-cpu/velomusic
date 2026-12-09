@@ -192,7 +192,7 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
             item {
                 SectionHeader(
                     "이번 달 좋아요",
-                    subtitle = "${month.liked.size}곡 · 좋아요를 누른 순서"
+                    subtitle = "${month.liked.size}곡"
                 )
             }
             item {
@@ -285,12 +285,7 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
 
         if (stats.topArtists.isNotEmpty()) {
             item {
-                SectionHeader(
-                    "많이 들은 아티스트",
-                    subtitle = stats.topArtists.firstOrNull()?.let {
-                        "${it.name} · ${Listening.durationLabel(it.ms)}"
-                    }
-                )
+                SectionHeader("많이 들은 아티스트")
             }
             items(stats.topArtists, key = { "a-" + it.name }) { artist ->
                 Row(
@@ -366,7 +361,6 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Moment 보기", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
-                    Text("이 기록을 스토리처럼 넘겨 보세요", style = MaterialTheme.typography.bodyMedium, color = Velo.Muted)
                 }
                 Text("열기", style = MaterialTheme.typography.labelLarge, color = Velo.AccentSoft)
             }
@@ -897,11 +891,6 @@ private fun MonthCalendarSheet(
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp)) {
             Text(monthName, style = MaterialTheme.typography.titleLarge, color = Velo.Text)
-            Text(
-                "들을 날을 고르면 그 날의 통계만 보입니다",
-                style = MaterialTheme.typography.labelSmall,
-                color = Velo.Muted2
-            )
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth()) {
                 listOf("월", "화", "수", "목", "금", "토", "일").forEach { label ->
