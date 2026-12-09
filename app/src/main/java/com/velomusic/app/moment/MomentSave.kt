@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,155 +115,273 @@ suspend fun saveBitmap(context: Context, bitmap: Bitmap, name: String): Boolean 
 // ------------------------------------------------------------------ the poster
 
 /**
- * The Yearly poster: the top song's cover washed over the whole card, the cover itself at
- * the top left, the minutes at the top right, the two lists in the middle, the four albums
- * under them and the mark at the foot.
+ * The Yearly poster: the share card the listener keeps.
+ *
+ * v2.9.1 drew it again as an editorial recap rather than a list on a purple field: the
+ * period's own top cover washes the whole card and the colour it gives is the card's light,
+ * the words are set big, the covers fan out under the headline, and the ranking below is
+ * the year's five most played songs. Every colour comes from the artwork, so the picture and
+ * its background are one thing instead of two (the card used to float on a fixed purple
+ * gradient that belonged to no song at all).
  */
 @Composable
 fun MomentPoster(year: YearMoment, modifier: Modifier = Modifier) {
     val top = year.topSongs.firstOrNull()
+    // The representative colour of the card is the year's own number one, read from its
+    // cover: the wash, the light and the hairline all come from that one image.
+    val palette = com.velomusic.app.ui.rememberArtworkPalette(top?.art)
+    val base = androidx.compose.ui.graphics.Color(0xFF0A0910)
+    val ink = androidx.compose.ui.graphics.Color.White
+    val soft = ink.copy(alpha = 0.72f)
+    val fan = (year.topSongs.map { it.art } + year.covers).filterNotNull()
+        .filter { it.isNotBlank() }.distinct().take(4)
+    val hours = year.minutes / 60
+    val days = year.minutes % 60
     Box(
         modifier
             .width(360.dp)
             .height(640.dp)
-            .background(androidx.compose.ui.graphics.Color(0xFF1B1B3A))
+            .background(base)
     ) {
-        // The wash: the top song's own cover, softened into the card's colour.
-        ArtImage(top?.art, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 0.dp)
+        // The artwork as colour: one copy of the top cover behind everything, veiled, so the
+        // ground is the song's own and the words never sit on a foreign purple.
+        ArtImage(top?.art ?: fan.firstOrNull(), Modifier.fillMaxSize(), corner = 0.dp, iconSize = 0.dp)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = 0.55f }
+                .background(base)
+        )
+        // The light the artwork gives off, from the top right, and a second, quieter one at
+        // the foot - the card breathes in the record's colour without a flat gradient.
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 80.dp, y = (-90).dp)
+                .size(360.dp)
+                .background(
+                    androidx.compose.ui.graphics.Brush.radialGradient(
+                        listOf(palette.accent.copy(alpha = 0.55f), androidx.compose.ui.graphics.Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = (-90).dp, y = 120.dp)
+                .size(320.dp)
+                .background(
+                    androidx.compose.ui.graphics.Brush.radialGradient(
+                        listOf(palette.top.copy(alpha = 0.42f), androidx.compose.ui.graphics.Color.Transparent)
+                    )
+                )
+        )
+        // The veil that keeps every word legible over any cover: dark at both ends, and a
+        // little lighter where the fan sits.
         Box(
             Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            androidx.compose.ui.graphics.Color(0xFF4B3BC4).copy(alpha = 0.66f),
-                            androidx.compose.ui.graphics.Color(0xFF23239A).copy(alpha = 0.84f),
-                            androidx.compose.ui.graphics.Color(0xFF1A1A78).copy(alpha = 0.94f)
-                        )
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to base.copy(alpha = 0.70f),
+                        0.42f to base.copy(alpha = 0.38f),
+                        0.72f to base.copy(alpha = 0.80f),
+                        1f to base.copy(alpha = 0.97f)
                     )
                 )
         )
-        Column(Modifier.fillMaxSize().padding(20.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Box(Modifier.size(104.dp).clip(RoundedCornerShape(18.dp))) {
-                    ArtImage(top?.art, Modifier.fillMaxSize(), corner = 18.dp, iconSize = 26.dp)
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "${top?.artist ?: "VeloMusic"} | Yearly",
-                        color = androidx.compose.ui.graphics.Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        YearMomentBuilder.number(year.minutes),
-                        color = androidx.compose.ui.graphics.Color.White,
-                        fontSize = 52.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        lineHeight = 54.sp
-                    )
-                    Text(
-                        "minutes listened",
-                        color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.86f),
-                        fontSize = 11.sp
-                    )
-                }
+        Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 20.dp)) {
+            // ---- the banner: the period, the mark -------------------------------
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(22.dp).clip(RoundedCornerShape(7.dp)),
+                    contentAlignment = Alignment.Center
+                ) { VeloMark(Modifier.size(22.dp)) }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "MOMENT",
+                    color = ink,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 2.2.sp
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${year.year}",
+                    color = ink.copy(alpha = 0.86f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
-
             Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth()) {
-                PosterList("TOP SONGS", year.topSongs.take(5).map { it.title to it.art }, Modifier.weight(1f))
-                Spacer(Modifier.width(12.dp))
-                PosterList("TOP ARTISTS", year.topArtists.take(5).map { it.name to it.art }, Modifier.weight(1f))
-            }
-
-            Spacer(Modifier.height(16.dp))
             Text(
-                "TOP ALBUMS",
-                color = androidx.compose.ui.graphics.Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.ExtraBold
+                "올해, 당신의\n음악 순간들",
+                color = ink,
+                fontSize = 27.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 33.sp,
+                letterSpacing = (-0.9).sp
             )
-            Spacer(Modifier.height(7.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                year.topAlbums.take(4).forEach { album ->
-                    Column(Modifier.weight(1f)) {
-                        Box(Modifier.fillMaxWidth().height(74.dp).clip(RoundedCornerShape(10.dp))) {
-                            ArtImage(album.art, Modifier.fillMaxSize(), corner = 10.dp, iconSize = 18.dp)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                if (top != null) "가장 많이 들은 곡은 ${top.artist}의 ${top.title}" else "한 해의 음악을 모았습니다",
+                color = soft,
+                fontSize = 11.sp,
+                maxLines = 2,
+                lineHeight = 16.sp,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(14.dp))
+            // ---- the fan of covers ---------------------------------------------
+            Box(Modifier.fillMaxWidth().height(120.dp)) {
+                Row(
+                    Modifier.align(Alignment.CenterEnd),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    fan.forEachIndexed { i, art ->
+                        val size = when {
+                            fan.size == 1 -> 104.dp
+                            i == fan.lastIndex -> 96.dp
+                            i == 0 -> 60.dp
+                            else -> 78.dp
                         }
-                        Spacer(Modifier.height(4.dp))
+                        val angle = when {
+                            fan.size == 1 -> 4f
+                            i == 0 -> -10f
+                            i == fan.lastIndex -> 6f
+                            else -> -3f
+                        }
+                        val lift = when {
+                            fan.size == 1 -> 0.dp
+                            i == fan.lastIndex -> (-8).dp
+                            i == 0 -> 12.dp
+                            else -> 2.dp
+                        }
+                        Box(
+                            Modifier
+                                .offset(y = lift)
+                                .size(size)
+                                .graphicsLayer {
+                                    rotationZ = angle
+                                    shadowElevation = 12.dp.toPx()
+                                }
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(0.8.dp, ink.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
+                        ) {
+                            ArtImage(art, Modifier.fillMaxSize(), corner = 12.dp, iconSize = 20.dp)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            // ---- the year in numbers -------------------------------------------
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                PosterBadge("${year.songCount}곡")
+                PosterBadge("${hours}시간")
+                PosterBadge("${days}분")
+                PosterBadge("${year.artistCount} 아티스트")
+            }
+            Spacer(Modifier.height(18.dp))
+            // ---- the ranking ---------------------------------------------------
+            Text(
+                "TOP SONGS",
+                color = ink.copy(alpha = 0.62f),
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.8.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            year.topSongs.take(5).forEachIndexed { index, song ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${index + 1}",
+                        color = ink.copy(alpha = if (index == 0) 0.95f else 0.45f),
+                        fontSize = if (index == 0) 15.sp else 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.width(18.dp)
+                    )
+                    Box(Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))) {
+                        ArtImage(song.art, Modifier.fillMaxSize(), corner = 7.dp, iconSize = 9.dp)
+                    }
+                    Spacer(Modifier.width(9.dp))
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            album.title,
-                            color = androidx.compose.ui.graphics.Color.White,
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            song.title,
+                            color = ink,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (index == 0) FontWeight.ExtraBold else FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            album.artist,
-                            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.72f),
-                            fontSize = 7.5.sp,
+                            song.artist,
+                            color = soft,
+                            fontSize = 9.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Text(
+                        "${song.plays}회",
+                        color = ink.copy(alpha = 0.55f),
+                        fontSize = 9.sp
+                    )
                 }
             }
-
             Spacer(Modifier.weight(1f))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                VeloMark(Modifier.size(30.dp))
+            // ---- the artists, in one line, and the mark ------------------------
+            if (year.topArtists.isNotEmpty()) {
+                Text(
+                    year.topArtists.take(3).joinToString("  ·  ") { it.name },
+                    color = ink.copy(alpha = 0.80f),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            Box(Modifier.fillMaxWidth().height(0.8.dp).background(ink.copy(alpha = 0.14f)))
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                VeloMark(Modifier.size(18.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    "VeloMusic",
+                    color = ink.copy(alpha = 0.92f),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.4.sp
+                )
                 Spacer(Modifier.weight(1f))
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        "Moment",
-                        color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.8f),
-                        fontSize = 11.sp
-                    )
-                    Text(
-                        "26",
-                        color = androidx.compose.ui.graphics.Color.White,
-                        fontSize = 40.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        lineHeight = 40.sp
-                    )
-                }
+                Text(
+                    "moment.velomusic",
+                    color = ink.copy(alpha = 0.42f),
+                    fontSize = 9.sp
+                )
             }
         }
     }
 }
 
+/** One of the year's numbers, as a quiet pill on the artwork. */
 @Composable
-private fun PosterList(title: String, rows: List<Pair<String, String?>>, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(
-            title,
-            color = androidx.compose.ui.graphics.Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.ExtraBold
-        )
-        Spacer(Modifier.height(7.dp))
-        rows.forEachIndexed { index, (name, art) ->
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
-                Box(Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))) {
-                    ArtImage(art, Modifier.fillMaxSize(), corner = 4.dp, iconSize = 6.dp)
-                }
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    "${index + 1}. $name",
-                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.95f),
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
+private fun PosterBadge(label: String) {
+    Text(
+        label,
+        color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.90f),
+        fontSize = 9.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.12f))
+            .padding(horizontal = 9.dp, vertical = 5.dp)
+    )
 }
 
 // ------------------------------------------------------------------ the receipt

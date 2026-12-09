@@ -90,6 +90,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.velomusic.app.MainViewModel
+import com.velomusic.app.DeferredStart
 import com.velomusic.app.moment.MomentScreen
 import com.velomusic.app.SearchMode
 import com.velomusic.app.AppIntents
@@ -227,6 +228,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // sent). A door that opens straight onto a page lands late by at most a frame.
         IntroState.awaitLanded()
         runCatching { vm.loadHome() }
+        // The rest of the process start - the release watch, the notification channel, the
+        // account's sync, the lyric finder - is not needed to draw this screen: it runs here,
+        // once the opening has landed, instead of inside `Application.onCreate` before the
+        // first frame could be measured (v2.9.1).
+        runCatching { DeferredStart.run(context) }
     }
     // The player service may have moved on while the app was closed: read it back before
     // the first frame, and keep the account sync and the lyrics finder running.
@@ -889,7 +895,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         vm = vm,
                         name = route.name,
                         onBack = { detail = null },
-                        onPlay = { list, index -> playTracks(list, index, route.name, single = true, source = ListenSource.Search) },
+                        // The artist page's own lists play as themselves: a popular song
+                        // starts the five popular ones from where it was tapped, and the
+                        // endless queue picks up after them. `single = true` dropped the
+                        // other four and played the tapped song alone (v2.9.1).
+                        onPlay = { list, index -> playTracks(list, index, route.name, single = false, source = ListenSource.Search) },
                         onTrackMore = { actionTrack = it },
                         // `모든 노래` is the playlist design page, headed by the artist's
                         // own name, not a longer list on the artist page (v2.1.0).

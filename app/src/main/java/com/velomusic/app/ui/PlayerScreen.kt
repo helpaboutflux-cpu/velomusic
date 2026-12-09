@@ -458,7 +458,13 @@ fun PlayerOverlay(
                     track = track,
                     flow = animated,
                     header = header,
-                    miniCover = miniParts[MorphPart.COVER] ?: coverFrom,
+                    // The bar's own thumbnail, at the rectangle it really occupies: the bar
+                    // measures its cover with `onGloballyPositioned` for exactly this hand-
+                    // over. The computed parts start the tile 10dp in and the real row has
+                    // 12dp of padding, so the last frame of a collapse used to leave the
+                    // flying cover a couple of pixels off the picture underneath it - the
+                    // tiny jump the listener saw as the sheet landed (v2.9.1).
+                    miniCover = coverFrom,
                     fullCover = coverTarget,
                     headerCover = headerRect,
                     pauseScale = pauseScale,
@@ -4205,19 +4211,19 @@ private fun PhonePlayer(
                         nextTrack = state.queue.getOrNull(state.index + 1),
                         plays = track?.let { t -> library.playEvents.count { it.trackId == t.id } } ?: 0,
                         onOpen = { callbacks.onView(modeOf(target)) },
-                        // The sideways swipe between pages belongs to this pill alone now
+                        // A flick of the pill is one step of the tour, and the step is taken
+                        // from the page the player is actually on: the tour wraps, so the
+                        // last page's forward step is the player itself (v2.9.1).
+                        //
+                        // The sideways swipe between pages belongs to this pill alone
                         // (v2.8.0): a drag anywhere on the player used to turn the page,
                         // which fought the lyrics' own scrolling and the seek line.
-                        onSwipe = { dx ->
-                            when {
-                                dx < -70f -> callbacks.onView(modeOf(PlayerPages.next(view)))
-                                dx > 70f -> callbacks.onView(modeOf(PlayerPages.previous(view)))
-                            }
-                        }
+                        onStep = { step -> callbacks.onView(modeOf(PlayerPages.step(view, step))) }
                     )
                     // The extra room under the pill lifts the seek line and the three
-                    // keys by the same amount, away from the tab capsule.
-                    Spacer(Modifier.height(18.dp))
+                    // keys by the same amount, away from the tab capsule. The pill's own
+                    // touch strip already carries the air under the bar (v2.9.1).
+                    Spacer(Modifier.height(10.dp))
                 }
             }
         }
@@ -4252,12 +4258,23 @@ private fun PlayerHintPill(
     nextTrack: Track?,
     plays: Int,
     onOpen: () -> Unit,
-    /** How far the finger travelled sideways on the pill, at the moment it let go. */
-    onSwipe: (Float) -> Unit = {}
+    /** The step the pill turns: +1 forward (a leftward flick), -1 back (a rightward one). */
+    onStep: (Int) -> Unit = {}
 ) {
     // The pill is the page's own turnstile: a sideways drag on it walks the pages, while
     // the body of the player keeps its drags for the lyrics, the queue and the seek line.
+    //
+    // The gesture below is launched once and lives past every recomposition of this pill, so
+    // it must reach the *current* lambdas instead of the ones it was born with. Holding the
+    // old ones meant every flick was measured from the page the pill first appeared on: a
+    // rightward flick always came out as 자세히 and a leftward one never left 가사, whatever
+    // page was on screen - which is the bar that would not take the listener home (v2.9.1).
+    val currentStep by androidx.compose.runtime.rememberUpdatedState(onStep)
+    val currentOpen by androidx.compose.runtime.rememberUpdatedState(onOpen)
     var travelled by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    // When a flick last turned the page, so the lift that ends that same finger is not also
+    // read as a tap on the page it just turned to.
+    var turnedAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     val label = PlayerPages.label(target)
     // The line under the words: what the next page would show, in one line.
     val line = when (target) {
@@ -4268,18 +4285,23 @@ private fun PlayerHintPill(
         PhoneView.Info -> if (plays > 0) "내 재생 ${plays}회" else track?.album
         else -> null
     }
-    Row(
+    // The pill's own bar is 48dp tall, but the finger that reaches for it from the bottom
+    // of the screen lands anywhere in the strip. The whole strip is the target (v2.9.1):
+    // the drag, the tap and the 18dp of air under the bar all belong to the pill, so a thumb
+    // placed just under it turns the page instead of doing nothing.
+    Box(
         Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(Velo.PlayerChip.copy(alpha = 0.45f))
-            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
+            .height(PlayerPill.TOUCH_HEIGHT_DP.dp)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { travelled = 0f },
                     onDragEnd = {
-                        if (kotlin.math.abs(travelled) > 70f) onSwipe(travelled)
+                        val step = PlayerPill.step(travelled)
+                        if (step != 0) {
+                            turnedAt = android.os.SystemClock.uptimeMillis()
+                            currentStep(step)
+                        }
                         travelled = 0f
                     },
                     onDragCancel = { travelled = 0f }
@@ -4288,7 +4310,19 @@ private fun PlayerHintPill(
                     travelled += dx
                 }
             }
-            .clickable(onClick = onOpen)
+            .clickable {
+                val since = android.os.SystemClock.uptimeMillis() - turnedAt
+                if (PlayerPill.isTap(since)) currentOpen()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Velo.PlayerChip.copy(alpha = 0.45f))
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -4352,6 +4386,7 @@ private fun PlayerHintPill(
             tint = Velo.PlayerInk.copy(alpha = 0.45f),
             modifier = Modifier.size(14.dp)
         )
+    }
     }
 }
 
@@ -4457,7 +4492,11 @@ private fun LyricsView(
                 onChooseAuto = onChooseAuto,
                 onOffset = onOffset,
                 onReset = onResetOffset,
-                onRetry = onRetry
+                onRetry = onRetry,
+                // The panel's own X is the way out of it. It was left out of this call -
+                // the default closure did nothing - so the key took the ripple and the
+                // card stayed on the page (v2.9.1).
+                onClose = onSyncOpen
             )
             Spacer(Modifier.height(6.dp))
         }
@@ -4536,13 +4575,18 @@ private fun SwipeToRemove(
     content: @Composable () -> Unit
 ) {
     val maxPx = with(LocalDensity.current) { 88.dp.toPx() }
-    val threshold = maxPx * 0.55f
     var tx by remember(key) { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxWidth()) {
+        // The delete field belongs to the pull, not to the row: it is drawn only while the
+        // row is actually pushed aside, so a row at rest is just the row. It used to sit
+        // behind every row at all times, and because the row's own card is translucent the
+        // red "대기열에서 삭제" showed through under the ≡ handle of every song in the queue
+        // (v2.9.1). Read inside the layer, so the reveal costs no recomposition per frame.
         Box(
             Modifier
                 .matchParentSize()
+                .graphicsLayer { alpha = QueueSwipe.reveal(tx, maxPx) }
                 .clip(RoundedCornerShape(12.dp))
                 .background(Velo.Danger.copy(alpha = 0.14f)),
             contentAlignment = Alignment.CenterEnd
@@ -4571,7 +4615,7 @@ private fun SwipeToRemove(
                             tx = (tx + amount).coerceIn(-maxPx, 0f)
                         },
                         onDragEnd = {
-                            if (tx <= -threshold) {
+                            if (QueueSwipe.removes(tx, maxPx)) {
                                 tx = 0f
                                 onRemove()
                             } else {

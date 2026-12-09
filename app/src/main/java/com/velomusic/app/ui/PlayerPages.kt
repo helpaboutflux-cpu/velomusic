@@ -45,7 +45,13 @@ object PlayerPages {
             .split(',')
             .mapNotNull { name -> PhoneView.entries.firstOrNull { it.name == name.trim() } }
             .distinct()
-        return (picked + defaultOrder.filterNot { it in picked }).ifEmpty { defaultOrder }
+        val full = (picked + defaultOrder.filterNot { it in picked }).ifEmpty { defaultOrder }
+        // The player is the first page, whatever the saved string says. A value written by
+        // an older build, or edited by hand, may name it somewhere else - and then a forward
+        // step off the last page would arrive at that other page instead of coming home,
+        // which is the bar that would not take the listener back to the player (v2.9.1).
+        return if (full.first() == PhoneView.Player) full
+        else listOf(PhoneView.Player) + full.filterNot { it == PhoneView.Player }
     }
 
     /** The order with one page moved by [delta] places, clamped at both ends. */
@@ -62,11 +68,25 @@ object PlayerPages {
 
     fun index(view: PhoneView): Int = order.indexOf(view).coerceAtLeast(0)
 
+    /**
+     * One step of the tour: [step] of +1 walks forward, -1 back, and both ends wrap.
+     *
+     * The order's first page is always the player, so the step off the last page is the
+     * player itself - the one move the bar makes that must never be missed (v2.9.1).
+     */
+    fun step(view: PhoneView, step: Int): PhoneView {
+        val size = order.size
+        if (size <= 0) return PhoneView.Player
+        val from = index(view)
+        val to = (from + step).mod(size)
+        return order[to]
+    }
+
     /** The page a step forward arrives at; the last one wraps to the player. */
-    fun next(view: PhoneView): PhoneView = order[(index(view) + 1) % order.size]
+    fun next(view: PhoneView): PhoneView = step(view, 1)
 
     /** The page a step back arrives at; the player wraps to the last page. */
-    fun previous(view: PhoneView): PhoneView = order[(index(view) - 1 + order.size) % order.size]
+    fun previous(view: PhoneView): PhoneView = step(view, -1)
 
     /**
      * Whether the move from [from] to [to] is a step forward in the tour.
@@ -99,4 +119,65 @@ object PlayerPages {
         PhoneView.Artist -> VeloIcons.Person
         PhoneView.Info -> VeloIcons.Info
     }
+}
+
+/**
+ * What letting go of the player's bottom pill means.
+ *
+ * A sideways flick turns one page of the tour; anything shorter is a tap on the pill, which
+ * opens the page it names. The numbers live here, apart from the gesture, so the same rule
+ * can be checked without a screen (v2.9.1).
+ */
+object PlayerPill {
+
+    /** How far a finger has to travel (in drag pixels) for the flick to turn the page. */
+    const val SWIPE_PX = 70f
+
+    /** How long after a flick its own lift is not read as a tap on the pill. */
+    const val TAP_GUARD_MS = 260L
+
+    /**
+     * The height of the pill's touch strip, in dp.
+     *
+     * The bar itself is 48dp; the strip is taller so a thumb that reaches from the bottom
+     * of the screen - or lands just under the bar - still turns and opens the pages instead
+     * of hitting nothing (v2.9.1).
+     */
+    const val TOUCH_HEIGHT_DP = 64
+
+    /**
+     * The step a release carries: +1 forward (a leftward flick), -1 back (a rightward one),
+     * and 0 for a tap that should open the named page instead.
+     */
+    fun step(travelled: Float): Int = when {
+        travelled <= -SWIPE_PX -> 1
+        travelled >= SWIPE_PX -> -1
+        else -> 0
+    }
+
+    /** Whether a lift [elapsedMs] after a flick may still count as a tap. */
+    fun isTap(elapsedMs: Long): Boolean = elapsedMs > TAP_GUARD_MS
+}
+
+/**
+ * The maths of a queue row that is pulled aside to leave the queue.
+ *
+ * Two numbers decide the whole move: how much of the delete field is showing (it is the
+ * pull itself, so a row at rest shows none of it) and whether letting go removes the song.
+ * Kept here, beside the pill's own gesture, so both can be checked without a screen
+ * (v2.9.1).
+ */
+object QueueSwipe {
+
+    /** How much of a full pull removes the row. */
+    const val REMOVE_AT = 0.55f
+
+    /** How much of the delete field is shown for a pull of [tx] (0 at rest, 1 fully out). */
+    fun reveal(tx: Float, maxPx: Float): Float {
+        if (maxPx <= 0f) return 0f
+        return (-tx / maxPx).coerceIn(0f, 1f)
+    }
+
+    /** Whether letting go at [tx] takes the song out of the queue. */
+    fun removes(tx: Float, maxPx: Float): Boolean = reveal(tx, maxPx) >= REMOVE_AT
 }

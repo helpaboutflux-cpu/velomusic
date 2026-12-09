@@ -61,9 +61,13 @@ object SongIdentity {
     fun artistKey(artist: String): String {
         val trimmed = artist.trim()
         if (trimmed.isEmpty()) return ""
-        val learned = ITunes.koreanArtist(trimmed)
-        var a = remarks.replace(learned, " ")
-        a = feature.replace(a, " ")
+        // The bracketed other spelling a store puts beside the name comes off first, so the
+        // name that is looked up is the artist's own: "ILLIT (아일릿)" is ILLIT, and ILLIT is
+        // 아일릿 here (v2.9.1).
+        var base = remarks.replace(trimmed, " ")
+        base = feature.replace(base, " ")
+        val learned = ITunes.koreanArtist(base)
+        var a = learned
         // An artist's YouTube channel is named "Artist - Topic"; the person is the artist.
         a = a.replace(Regex("\\s+-\\s*topic$", RegexOption.IGNORE_CASE), " ")
         // "Artist Official", "Artist Music": the channel's decoration, not the name.

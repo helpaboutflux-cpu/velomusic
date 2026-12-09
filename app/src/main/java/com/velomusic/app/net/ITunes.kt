@@ -206,7 +206,10 @@ object ITunes {
     /** The Korean spelling of an artist name, when one was learned. */
     fun koreanArtist(name: String): String {
         val key = name.trim().lowercase().replace(Regex("\\s+"), " ")
-        return artistAliases[key] ?: name
+        // The store's own answer first, then the names this build already knows: a row from
+        // YouTube never goes through a lookup, and without the second step the same artist
+        // stood twice on the home - "SUPADOPA" by 아야츠노 유니 and by Ayatsuno Yuni (v2.9.1).
+        return artistAliases[key] ?: com.velomusic.app.data.ArtistNames.korean(name)
     }
 
     /** The Latin spelling an artist's Korean name was learned with, when there is one. */

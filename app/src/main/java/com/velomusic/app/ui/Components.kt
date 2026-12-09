@@ -782,12 +782,16 @@ fun MiniPlayer(
         // player's card grows out of this bar - and while it comes back down - the glass and
         // its backdrop blur dissolve instead of being switched on in the last frame. The
         // layer is read from the shared animation, so no frame of the move recomposes it.
+        //
+        // The curve is the water flow's own (WaterFlow.barGlassIn), which spreads the fade
+        // over the whole time the bar is on screen: a blur that arrived only in the last
+        // tenth of the collapse read as a bar that turned frosted in one step (v2.9.1).
         Box(
             Modifier
                 .matchParentSize()
                 .graphicsLayer {
                     val progress = expandProgress?.value ?: 0f
-                    alpha = 1f - smoothstep01(progress / 0.35f)
+                    alpha = WaterFlow.barGlassIn(progress)
                 }
                 .glass(
                     shape = VeloShapes.Bar,

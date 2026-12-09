@@ -110,6 +110,18 @@ object PlaybackManager {
     private val unstickTried = HashSet<String>()
 
     /**
+     * How many times each item was restarted from a dead player (v2.9.1).
+     *
+     * A stream that dies without an error leaves the player IDLE with `playWhenReady` still
+     * true - the app looks like it is playing and makes no sound. Two restarts per item is
+     * enough to ride out a url that expired; a third would be a song that simply cannot play.
+     */
+    private val stallTries = HashMap<String, Int>()
+
+    /** How long a "should be playing, is not" state is tolerated before the item restarts. */
+    private var stalledSince: Long = 0L
+
+    /**
      * Items whose stream was already recovered from an early end, so a stream that keeps
      * running out is allowed to end instead of re-preparing for ever. Cleared whenever the
      * item reaches READY again (v2.8.0).
@@ -242,6 +254,38 @@ object PlaybackManager {
     private fun checkBuffering() {
         val c = controller ?: return
         val now = android.os.SystemClock.elapsedRealtime()
+        // A player that was told to play and is doing nothing at all: not buffering, not
+        // playing, no error reported. That is a stream that died quietly (a closed
+        // response, a url that expired in a range request) - the song "switching itself
+        // off" the listener kept hearing. It is restarted from its own position with a
+        // freshly resolved url instead of waiting for a press (v2.9.1).
+        if (c.playWhenReady && !c.isPlaying && c.playbackState == Player.STATE_IDLE) {
+            if (now - lastSeekAt < SEEK_GRACE_MS) {
+                stalledSince = 0L
+                return
+            }
+            if (stalledSince == 0L) {
+                stalledSince = now
+                return
+            }
+            val id = c.currentMediaItem?.mediaId ?: return
+            val tries = stallTries[id] ?: 0
+            if (now - stalledSince >= 3_000L && tries < 2) {
+                stallTries[id] = tries + 1
+                stalledSince = 0L
+                val at = runCatching { c.currentPosition }.getOrDefault(0L)
+                StreamResolver.invalidate(id)
+                _state.value = _state.value.copy(buffering = true, error = null)
+                runCatching {
+                    c.prepare()
+                    if (at > 0) c.seekTo(at)
+                    c.play()
+                }
+                return
+            }
+        } else {
+            stalledSince = 0L
+        }
         if (c.playbackState != Player.STATE_BUFFERING) {
             bufferingSince = 0L
             return
@@ -273,7 +317,7 @@ object PlaybackManager {
             _state.value = _state.value.copy(
                 buffering = false,
                 playing = false,
-                error = "재생이 멈췄습니다. 다시 눌러 주세요"
+                error = "재생이 멈쳤습니다. 다시 눌러 주세요"
             )
         }
     }
@@ -358,6 +402,7 @@ object PlaybackManager {
             tracksById[mediaId] ?: PlaybackRestore.trackOf(item, videoMode)?.also { tracksById[it.id] = it }
         }
         val queue = queueFromTimeline(p, st.queue, videoMode)
+        val count = runCatching { p.mediaItemCount }.getOrDefault(0)
         // The timeline only holds playable rows, so its index is not the row on screen.
         // The media id is the one thing both lists share.
         val queueIndex = id?.let { mediaId -> queue.indexOfFirst { it.id == mediaId } } ?: -1
@@ -365,11 +410,15 @@ object PlaybackManager {
         _state.value = st.copy(
             current = track ?: st.current,
             queue = queue,
-            index = if (queueIndex >= 0) queueIndex else p.currentMediaItemIndex.coerceAtLeast(0),
+            index = if (count == 0) st.index
+            else if (queueIndex >= 0) queueIndex else p.currentMediaItemIndex.coerceAtLeast(0),
             playing = p.isPlaying,
             buffering = p.playbackState == Player.STATE_BUFFERING,
             durationMs = if (p.duration > 0 && p.duration != C.TIME_UNSET) p.duration else st.durationMs,
-            positionMs = runCatching { p.currentPosition }.getOrDefault(st.positionMs),
+            // An empty player sits at 0:00, and reading that back would wipe the place the
+            // restored song was left at on the bar the app opened on (v2.9.1).
+            positionMs = if (count == 0) st.positionMs
+            else runCatching { p.currentPosition }.getOrDefault(st.positionMs),
             repeatMode = p.repeatMode,
             shuffle = p.shuffleModeEnabled,
             videoMode = videoMode,
@@ -873,7 +922,12 @@ object PlaybackManager {
         pressCount++
         gapJob?.cancel()
         val c = controller
-        if (c == null) {
+        // Nothing in the player itself: on a cold process the song on the bar lives in the
+        // app's state only, and a play on an empty player does nothing at all. The key
+        // starts that song here instead of being swallowed (v2.9.1).
+        if (c == null || runCatching { c.mediaItemCount }.getOrDefault(0) == 0) {
+            val ctx = appContext
+            if (ctx != null && resumeFromState(ctx)) return
             withController { player ->
                 guarded("재생 상태를 바꾸지 못했습니다") {
                     if (player.isPlaying) player.pause() else player.play()
@@ -938,15 +992,39 @@ object PlaybackManager {
         // A cold process has no queue at all: the session on disk is read back first, so the
         // mini player's key resumes the song where it was left instead of doing nothing.
         restoreSession(context)
-        if (controller == null) {
-            val st = _state.value
-            val t = st.current ?: return
-            val resumeAt = savedPositionMs
-            savedPositionMs = 0L
-            play(context, st.queue.ifEmpty { listOf(t) }, st.index, st.queueTitle, startPositionMs = resumeAt)
-            return
+        // The state carrying the song is not the player holding it. After the app was
+        // closed and opened again (or its process was killed) the controller connects to a
+        // service with no media item, and every play/pause on that empty player is a no-op -
+        // the key that "did nothing" on the bar the app opened on (v2.9.1). The saved queue
+        // is laid into the player and started from where it was left.
+        if (controller == null || liveItems() == 0) {
+            if (resumeFromState(context)) return
         }
         toggle()
+    }
+
+    /** How many songs the player itself holds right now, 0 while it holds none. */
+    private fun liveItems(): Int =
+        runCatching { controller?.mediaItemCount ?: 0 }.getOrDefault(0)
+
+    /**
+     * Starts the song the bar is showing, from the app's own state.
+     *
+     * This is the one way back from a restored session: the queue, the row and the playhead
+     * live in the state (and on disk), and the player is empty until they are handed to it.
+     * Returns false when there is no song to start.
+     */
+    private fun resumeFromState(context: Context): Boolean {
+        val st = _state.value
+        val point = SessionResume.point(
+            current = st.current,
+            queue = st.queue,
+            index = st.index,
+            positionMs = savedPositionMs.takeIf { it > 0L } ?: st.positionMs
+        ) ?: return false
+        savedPositionMs = 0L
+        play(context, point.queue, point.index, st.queueTitle, startPositionMs = point.positionMs)
+        return true
     }
 
     fun next() {
@@ -1615,6 +1693,29 @@ object PlaybackManager {
             }.getOrDefault(emptyList())
             pools += EndlessQueue.Pool(chart)
             rows = pick()
+        }
+        if (rows.isEmpty()) {
+            // Nothing new anywhere. The music still goes on: every pool is asked again
+            // without its "already heard" rule, so a queue that has used everything this
+            // device knows keeps playing a row it has played before instead of falling
+            // silent at its last one (v2.9.1).
+            rows = EndlessQueue.pick(
+                pools = pools.map { it.copy(strict = false) },
+                queuedIds = queued,
+                recentIds = emptySet(),
+                seedId = seed.id
+            )
+        }
+        if (rows.isEmpty()) {
+            // Even the repeats are in the queue already: one of them again is what "never
+            // stops" means, and it is better than silence.
+            rows = EndlessQueue.pick(
+                pools = pools.map { it.copy(strict = false) },
+                queuedIds = emptySet(),
+                recentIds = emptySet(),
+                seedId = seed.id,
+                limit = 3
+            )
         }
         return rows
     }

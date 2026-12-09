@@ -285,6 +285,18 @@ object WaterFlow {
     /** The blurred album field that fills the sheet: in almost as soon as the card moves. */
     fun backdropAlpha(t: Float): Float = smoothstep(0f, 0.32f, t)
 
+    /**
+     * The bar's own frosted glass as the player comes down, and as it grows (v2.9.1).
+     *
+     * The bar only becomes visible once the sheet's card has shrunk past it, which is the
+     * last third of the collapse - so a blur that came in over the final tenth arrived as a
+     * single step: the listener saw the bar turn from flat to frosted. The fade now runs
+     * across the whole stretch the bar is on screen (1 at the bar, 0 by the time the card
+     * has left the bar behind), and the pull's own progress drives it, so the glass is
+     * already partly there the moment the card thins and no frame carries a jump.
+     */
+    fun barGlassIn(t: Float): Float = 1f - smoothstep(0.02f, 0.62f, t)
+
     /** The mini player's words ride the growing card, then hand over to the player's. */
     fun miniLayerAlpha(t: Float): Float = 1f - smoothstep(0.42f, 0.66f, t)
 
@@ -414,7 +426,10 @@ object WaterFlow {
 
     /** The small cover inside that fallback bar. */
     fun fallbackCover(card: WfRect, density: Float): WfRect {
-        val inset = 10f * density
+        // The bar's own row: 12dp of side padding, then the 44dp tile, centred in the card -
+        // the same numbers MiniPlayer lays out, so a bar that was never measured still lands
+        // the flying cover on the picture (v2.9.1).
+        val inset = 12f * density
         val size = 44f * density
         return WfRect.of(
             left = card.left + inset,

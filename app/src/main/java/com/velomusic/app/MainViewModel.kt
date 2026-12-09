@@ -348,6 +348,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun quickPickSongs(): List<Track> = coroutineScope {
         val out = ArrayList<Track>()
         val seen = HashSet<String>()
+        // The same song can arrive under two uploads, one named in Korean and one in Latin -
+        // "SUPADOPA" by 아야츠노 유니 and by Ayatsuno Yuni sat side by side as two tiles. The
+        // row is one song, whatever video it is played from (v2.9.1).
+        val seenSongs = HashSet<String>()
 
         fun add(list: List<Track>, max: Int) {
             var added = 0
@@ -355,6 +359,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (out.size >= 8 || added >= max) return
                 if (track.id.isBlank() || track.kind != TrackKind.MUSIC) continue
                 if (!seen.add(track.id)) continue
+                if (!seenSongs.add(SongIdentity.key(track.title, track.artist))) continue
                 out.add(track)
                 added++
             }

@@ -130,9 +130,12 @@ class V270Test {
     fun thePageOrderIsReadAndMoved() {
         // A fresh install: the five pages in the shipped order.
         assertEquals(PlayerPages.defaultOrder, PlayerPages.parse(null))
-        // A saved order keeps its own pages and appends any this build added.
+        // A saved order keeps its own pages and appends any this build added. The player is
+        // the first page whatever the saved string says (v2.9.1): a forward step off the last
+        // page has to come home, and it can only do that if home is the first page.
         val saved = PlayerPages.parse("Lyrics,Player,Queue")
-        assertEquals(PhoneView.Lyrics, saved.first())
+        assertEquals(PhoneView.Player, saved.first())
+        assertEquals(PhoneView.Lyrics, saved[1])
         assertEquals(5, saved.size)
         assertTrue(saved.contains(PhoneView.Artist) && saved.contains(PhoneView.Info))
         // An unknown name is skipped, and a duplicated one does not appear twice.

@@ -115,19 +115,28 @@ data class Track(
     }
 
     companion object {
+        /**
+         * A row read back from a session, a playlist, a cache or the library file.
+         *
+         * The words are decoded here, and not only where a row arrives from the network:
+         * a row saved by a build that did not yet decode them is read again on every
+         * launch, so `롤린 (Rollin&#x27;)` would come back in the queue for ever. Decoding at
+         * this one door means every stored row - the session the app reopens on, the
+         * queues, the playlists, the home cache and the synced copy - is clean (v2.9.1).
+         */
         fun fromJson(o: JSONObject): Track = Track(
             id = o.optString("id"),
-            title = o.optString("title"),
-            artist = o.optString("artist"),
-            album = o.optString("album").takeIf { it.isNotEmpty() },
+            title = HtmlText.decode(o.optString("title")),
+            artist = HtmlText.decode(o.optString("artist")),
+            album = HtmlText.decode(o.optString("album")).takeIf { it.isNotEmpty() },
             thumbnail = o.optString("thumbnail").takeIf { it.isNotEmpty() },
             durationSec = o.optLong("duration"),
             kind = runCatching { TrackKind.valueOf(o.optString("kind", "MUSIC")) }.getOrDefault(TrackKind.MUSIC),
             localPath = o.optString("local").takeIf { it.isNotEmpty() },
             explicit = o.optBoolean("explicit"),
             match = o.optString("match").takeIf { it.isNotEmpty() },
-            alias = o.optString("alias").takeIf { it.isNotEmpty() },
-            sourceChannel = o.optString("ch").takeIf { it.isNotEmpty() },
+            alias = HtmlText.decode(o.optString("alias")).takeIf { it.isNotEmpty() },
+            sourceChannel = HtmlText.decode(o.optString("ch")).takeIf { it.isNotEmpty() },
             releasedAt = o.optLong("rel", 0L),
             views = o.optLong("views", 0L),
             uploadedAt = o.optLong("up", 0L)
@@ -175,7 +184,9 @@ data class Playlist(
             }
             return Playlist(
                 id = o.optString("id"),
-                name = o.optString("name"),
+                // The playlist's name comes from a page as often as from a hand: "&amp;" and
+                // an encoded apostrophe belong in the store, not matched against the screen.
+                name = HtmlText.decode(o.optString("name")),
                 tracks = items,
                 createdAt = o.optLong("createdAt"),
                 sourceId = o.optString("sourceId").takeIf { it.isNotEmpty() },

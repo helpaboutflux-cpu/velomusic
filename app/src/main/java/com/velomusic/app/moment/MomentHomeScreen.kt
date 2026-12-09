@@ -564,8 +564,15 @@ private fun MomentHero(
     onLink: () -> Unit
 ) {
     val dark = Velo.isDark
-    val ink = if (dark) Color.White else Color(0xFF1B1826)
-    val soft = ink.copy(alpha = 0.66f)
+    // The hero is one editorial card in both themes: the music's own colour, pushed down to
+    // a deep charcoal, with white words on it. In a light app the ink used to stay dark on
+    // this dark card - "올해, 당신의 음악 순간들" was near-black on a mauve field, and the
+    // subtitle was unreadable over the covers (v2.9.1).
+    val base = Color(0xFF141119)
+    val depth = if (dark) 0.55f else 0.62f
+    fun deep(c: Color): Color = androidx.compose.ui.graphics.lerp(c, base, depth)
+    val ink = Color.White
+    val soft = Color.White.copy(alpha = 0.76f)
     val arts = (covers.filterNotNull() + listOfNotNull(summary.cover))
         .filter { it.isNotBlank() }
         .distinct()
@@ -583,10 +590,7 @@ private fun MomentHero(
                 .height(262.dp)
                 .background(
                     Brush.linearGradient(
-                        listOf(
-                            lerpSurface(palette.top, dark),
-                            lerpSurface(palette.mid, dark)
-                        )
+                        listOf(deep(palette.top), deep(palette.mid), base)
                     )
                 )
         ) {
@@ -690,15 +694,16 @@ private fun MomentHero(
                 }
             }
             // The scrim: dark from the left where the words are, and up from the bottom
-            // where the keys are, so the type keeps its contrast over any cover.
+            // where the keys are, so the type keeps its contrast over any cover. Both are
+            // black-on-dark, because this card is dark in both themes (v2.9.1).
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0f to lerpSurface(palette.mid, dark).copy(alpha = 0.97f),
-                            0.52f to lerpSurface(palette.mid, dark).copy(alpha = 0.78f),
-                            0.78f to lerpSurface(palette.mid, dark).copy(alpha = 0.28f),
+                            0f to base.copy(alpha = 0.92f),
+                            0.46f to base.copy(alpha = 0.70f),
+                            0.72f to base.copy(alpha = 0.22f),
                             1f to Color.Transparent
                         )
                     )
@@ -709,7 +714,7 @@ private fun MomentHero(
                     .background(
                         Brush.verticalGradient(
                             0.55f to Color.Transparent,
-                            1f to lerpSurface(palette.top, dark).copy(alpha = if (dark) 0.55f else 0.38f)
+                            1f to base.copy(alpha = if (dark) 0.55f else 0.48f)
                         )
                     )
             )
@@ -718,6 +723,10 @@ private fun MomentHero(
                     .fillMaxSize()
                     .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 18.dp)
             ) {
+                // The words keep to the left of the fan of covers: the subtitle used to run
+                // under the artwork and disappear into it (v2.9.1).
+                Box(Modifier.fillMaxWidth(0.66f)) {
+                Column {
                 Text(
                     "$periodLabel MY MUSIC MOMENT".uppercase(),
                     style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.2.sp),
@@ -747,12 +756,14 @@ private fun MomentHero(
                     color = soft,
                     lineHeight = 18.sp
                 )
+                }
+                }
                 Spacer(Modifier.weight(1f))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         Modifier
                             .clip(CircleShape)
-                            .background(ink.copy(alpha = if (dark) 0.16f else 0.10f))
+                            .background(Color.White.copy(alpha = 0.16f))
                             .clickable(onClick = onStory)
                             .padding(start = 12.dp, end = 16.dp, top = 9.dp, bottom = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -767,7 +778,9 @@ private fun MomentHero(
                             Icon(
                                 VeloIcons.Play,
                                 null,
-                                tint = if (dark) Color(0xFF141118) else Color.White,
+                                // The circle is white in both themes, so the glyph is the
+                                // card's own dark.
+                                tint = base,
                                 modifier = Modifier.size(11.dp)
                             )
                         }
@@ -785,10 +798,7 @@ private fun MomentHero(
                         Row(
                             Modifier
                                 .clip(CircleShape)
-                                .background(
-                                    if (dark) Color.White.copy(alpha = 0.14f)
-                                    else Color(0xFF1B1826).copy(alpha = 0.72f)
-                                )
+                                .background(Color.White.copy(alpha = 0.16f))
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -796,7 +806,7 @@ private fun MomentHero(
                                 "${summary.songs}곡 · ${summary.hours}시간",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 10.5.sp,
-                                color = if (dark) Color.White.copy(alpha = 0.92f) else Color.White,
+                                color = Color.White.copy(alpha = 0.94f),
                                 maxLines = 1
                             )
                         }
