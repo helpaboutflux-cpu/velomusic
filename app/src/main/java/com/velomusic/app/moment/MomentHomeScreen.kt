@@ -785,7 +785,10 @@ private fun MomentHero(
                         Row(
                             Modifier
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = if (dark) 0.26f else 0.18f))
+                                .background(
+                                    if (dark) Color.White.copy(alpha = 0.14f)
+                                    else Color(0xFF1B1826).copy(alpha = 0.72f)
+                                )
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -793,7 +796,7 @@ private fun MomentHero(
                                 "${summary.songs}곡 · ${summary.hours}시간",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 10.5.sp,
-                                color = Color.White.copy(alpha = 0.92f),
+                                color = if (dark) Color.White.copy(alpha = 0.92f) else Color.White,
                                 maxLines = 1
                             )
                         }
