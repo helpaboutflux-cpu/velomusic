@@ -68,16 +68,25 @@ object ArtistCatalog {
         artist: String,
         library: LibraryState,
         others: List<Track> = emptyList(),
+        /**
+         * The channels this account subscribes to. A subscription is a channel the listener
+         * chose to follow, not an artist this artist is like: a watched video's uploader sat
+         * in the library rows and surfaced here as a "similar artist", which is what the
+         * listener asked to stop (v2.9.0).
+         */
+        subscribed: Set<String> = emptySet(),
         limit: Int = 8
     ): List<ArtistRef> {
         val mine = artist.trim()
         if (mine.isBlank()) return emptyList()
         val score = LinkedHashMap<String, Int>()
         val image = HashMap<String, String?>()
+        val followed = subscribed.mapTo(HashSet()) { names(it) }
         fun add(name: String, weight: Int, cover: String?) {
             val clean = name.trim()
             if (clean.isBlank()) return
             if (names(clean) == names(mine)) return
+            if (names(clean) in followed) return
             if (clean.lowercase() in notAnArtist) return
             if (com.velomusic.app.net.OfficialAudio.isStageChannel(clean)) return
             if (clean.lowercase().endsWith(" - topic")) return
@@ -89,11 +98,14 @@ object ArtistCatalog {
             val hasMine = playlist.tracks.any { ArtistNames.matches(mine, it.artist) }
             if (!hasMine) return@forEach
             playlist.tracks.forEach { row ->
+                if (row.kind != TrackKind.MUSIC) return@forEach
                 if (!ArtistNames.matches(mine, row.artist)) add(row.artist, 3, row.thumbnail)
             }
         }
-        // 2. The artists of the liked and recently played songs.
+        // 2. The artists of the liked and recently played songs. A video row's "artist" is
+        //    the uploader, so only songs count here.
         (library.favorites + library.recent).forEach { row ->
+            if (row.kind != TrackKind.MUSIC) return@forEach
             if (!ArtistNames.matches(mine, row.artist)) add(row.artist, 1, row.thumbnail)
         }
         // 3. Whoever else the artist's own search answered with an official recording.

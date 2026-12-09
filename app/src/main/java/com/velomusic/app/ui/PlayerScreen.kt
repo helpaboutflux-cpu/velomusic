@@ -2825,9 +2825,7 @@ private fun QueuePane(
         )
 
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            val upcoming = (1..80).mapNotNull { offset ->
-                state.queue.getOrNull(state.index + offset)?.let { state.index + offset to it }
-            }
+            val upcoming = com.velomusic.app.player.QueuePlan.visibleUpcoming(state.queue, state.index, 80)
             val rowHeightPx = with(LocalDensity.current) { 58.dp.toPx() }
             var dragFrom by remember { mutableIntStateOf(-1) }
             var dragTo by remember { mutableIntStateOf(-1) }
@@ -2837,6 +2835,14 @@ private fun QueuePane(
                 items(upcoming.size, key = { "up-" + upcoming[it].first + "-" + it }) { index ->
                     val (rowIndex, item) = upcoming[index]
                     val dragging = rowIndex == dragFrom
+                    SwipeToRemove(key = item.id, onRemove = {
+                        if (item.id == state.current?.id) {
+                            PlaybackManager.setNotice("재생 중인 곡은 대기열에서 뺄 수 없습니다")
+                        } else {
+                            PlaybackManager.removeFromQueue(item.id)
+                            PlaybackManager.setNotice("대기열에서 삭제했습니다")
+                        }
+                    }) {
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -2928,6 +2934,7 @@ private fun QueuePane(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
+                    }
                     }
                 }
                 if (upcoming.size <= 2) {
@@ -4514,6 +4521,82 @@ private fun LyricsView(
     }
 }
 
+/**
+ * A queue row that slides to the left to leave the queue (v2.9.0).
+ *
+ * The field behind it says what the move does before the finger lets go, and only a real
+ * pull - more than half the width - removes the row; a short drag falls back into place.
+ * A vertical drag still scrolls the list, because this detector waits for horizontal
+ * movement before it takes the gesture.
+ */
+@Composable
+private fun SwipeToRemove(
+    key: String,
+    onRemove: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val maxPx = with(LocalDensity.current) { 88.dp.toPx() }
+    val threshold = maxPx * 0.55f
+    var tx by remember(key) { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Velo.Danger.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            Row(
+                Modifier.padding(end = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(VeloIcons.Close, null, tint = Velo.Danger, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    "대기열에서 삭제",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Velo.Danger,
+                    maxLines = 1
+                )
+            }
+        }
+        Box(
+            Modifier
+                .graphicsLayer { translationX = tx }
+                .pointerInput(key) {
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, amount ->
+                            change.consume()
+                            tx = (tx + amount).coerceIn(-maxPx, 0f)
+                        },
+                        onDragEnd = {
+                            if (tx <= -threshold) {
+                                tx = 0f
+                                onRemove()
+                            } else {
+                                scope.launch {
+                                    androidx.compose.animation.core.animate(
+                                        initialValue = tx,
+                                        targetValue = 0f
+                                    ) { value, _ -> tx = value }
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                androidx.compose.animation.core.animate(
+                                    initialValue = tx,
+                                    targetValue = 0f
+                                ) { value, _ -> tx = value }
+                            }
+                        }
+                    )
+                }
+        ) { content() }
+    }
+}
+
 /** The queue: what is playing, what comes after, and one line of the song under it. */
 @Composable
 private fun QueueView(
@@ -4540,12 +4623,14 @@ private fun QueueView(
         ) {
             Box(
                 Modifier
-                    .size(44.dp)
+                    .size(46.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Velo.PlayerInk.copy(alpha = 0.10f)),
                 contentAlignment = Alignment.Center
             ) {
-                PlayingBars(color = Velo.PlayerInk, animate = state.playing)
+                // The song's own cover, not a placeholder glyph: the card is about this
+                // song, and its artwork is the one thing that says which (v2.9.0).
+                ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 12.dp, iconSize = 18.dp)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -4565,6 +4650,7 @@ private fun QueueView(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            PlayingBars(color = Velo.PlayerInk, animate = state.playing)
         }
 
         Spacer(Modifier.height(14.dp))
@@ -4599,9 +4685,9 @@ private fun QueueView(
             }
         }
 
-        val upcoming = (1..60).mapNotNull { offset ->
-            state.queue.getOrNull(state.index + offset)?.let { state.index + offset to it }
-        }
+        // The same song listed twice is one row: a pending catalogue row whose song is
+        // already in the queue is not what the listener sees (v2.9.0).
+        val upcoming = com.velomusic.app.player.QueuePlan.visibleUpcoming(state.queue, state.index, 60)
         val rowHeightPx = with(LocalDensity.current) { 58.dp.toPx() }
         var dragFrom by remember { mutableIntStateOf(-1) }
         var dragTo by remember { mutableIntStateOf(-1) }
@@ -4613,6 +4699,16 @@ private fun QueueView(
             items(upcoming.size, key = { "up-" + upcoming[it].first + "-" + it }) { index ->
                 val (rowIndex, item) = upcoming[index]
                 val dragging = rowIndex == dragFrom
+                // Swipe a row to the left to take it out of the queue; the song that is
+                // playing is not in this list, and the manager refuses it even if it were.
+                SwipeToRemove(key = item.id, onRemove = {
+                    if (item.id == state.current?.id) {
+                        PlaybackManager.setNotice("재생 중인 곡은 대기열에서 뺄 수 없습니다")
+                    } else {
+                        PlaybackManager.removeFromQueue(item.id)
+                        PlaybackManager.setNotice("대기열에서 삭제했습니다")
+                    }
+                }) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -4674,6 +4770,7 @@ private fun QueueView(
                     ) {
                         Icon(VeloIcons.Menu, "순서 바꾸기", tint = Velo.PlayerInk.copy(alpha = 0.5f), modifier = Modifier.size(20.dp))
                     }
+                }
                 }
             }
             if (upcoming.isEmpty()) {

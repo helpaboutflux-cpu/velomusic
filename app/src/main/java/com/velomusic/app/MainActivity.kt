@@ -88,6 +88,22 @@ object AppIntents {
         creams += 1
         creamImport.value = Cream(payload, creams)
     }
+
+    /**
+     * A `music.youtube.com` link the system handed over: the app is one of the applications
+     * the chooser lists for it (v2.9.0). A counter, so the same link received twice is
+     * handled twice rather than swallowed as an equal value.
+     */
+    data class Link(val url: String, val n: Int)
+
+    val musicLink = MutableStateFlow<Link?>(null)
+    private var links = 0
+
+    fun requestMusicLink(url: String) {
+        if (url.isBlank()) return
+        links += 1
+        musicLink.value = Link(url, links)
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -166,6 +182,14 @@ class MainActivity : ComponentActivity() {
         // home on whichever device has the app (v2.6.0).
         if (data != null && "velomusic".equals(data.scheme, true) && "moment".equals(data.host, true)) {
             AppIntents.openMoment.value = AppIntents.openMoment.value + 1
+        }
+        // A YouTube Music link (v2.9.0): the system's chooser hands the whole address over,
+        // and the shape it has decides whether a song starts, a playlist opens or an artist
+        // page does.
+        if (data != null && "music.youtube.com".equals(data.host, true) &&
+            ("http".equals(data.scheme, true) || "https".equals(data.scheme, true))
+        ) {
+            AppIntents.requestMusicLink(data.toString())
         }
     }
 

@@ -102,8 +102,17 @@ object MomentShelf {
     /** The listens of the period, inside [startOf]..now, with real time heard. */
     fun eventsIn(events: List<PlayEvent>, range: ShelfRange, now: Long): List<PlayEvent> {
         val start = startOf(range, now)
-        return events.filter { it.startedAt in start..now && it.listenedMs > 0L }
+        // The shelf is a shelf of records: an ordinary YouTube video - a vlog, a stage cut,
+        // a short - that was watched in the 유튜브 tab is not an album and does not stand on
+        // it (v2.9.0). Its own listens stay in the statistics; only this shelf leaves it out.
+        return events.filter {
+            it.startedAt in start..now && it.listenedMs > 0L && isMusicRow(it)
+        }
     }
+
+    /** A song row: not an ordinary YouTube video, and not a short. */
+    fun isMusicRow(event: PlayEvent): Boolean =
+        event.kind == TrackKind.MUSIC.name && !event.isYoutubeVideo
 
     /** The shelf, most played first, one row per album. */
     fun albums(events: List<PlayEvent>, range: ShelfRange, now: Long): List<ShelfAlbum> {

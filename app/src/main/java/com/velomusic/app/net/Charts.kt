@@ -168,15 +168,12 @@ object Charts {
         return out
     }
 
-    private fun String.clean(): String = this
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&#39;", "'")
-        .replace("&quot;", "\"")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    /**
+     * The cell's text as a font draws it. Melon writes an apostrophe as a hex entity
+     * (`&#x27;`), which used to reach the title row as those eight characters (v2.9.0);
+     * the shared decoder knows every form the page uses.
+     */
+    private fun String.clean(): String = com.velomusic.app.data.HtmlText.decode(this)
 
     /**
      * The words under 인기 검색어, taken from the chart that is actually shown: the artists

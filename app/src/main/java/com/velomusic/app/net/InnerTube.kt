@@ -1488,11 +1488,12 @@ object InnerTube {
                 ?: return null
         if (id.length != 11) return null
         val meta = node.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
-        val title = meta?.optJSONObject("title")?.optString("content")?.takeIf { it.isNotBlank() }
-            ?: return null
+        val title = com.velomusic.app.data.HtmlText.decode(
+            meta?.optJSONObject("title")?.optString("content")
+        ).takeIf { it.isNotBlank() } ?: return null
         val thumbnail = lockupThumbnail(node)
         val duration = badgeText(node, "thumbnailBottomOverlayViewModel")?.let { parseDuration(it) } ?: 0L
-        val views = meta.optJSONObject("metadata")
+        val views = meta?.optJSONObject("metadata")
             ?.optJSONObject("contentMetadataViewModel")
             ?.optJSONArray("metadataRows")?.optJSONObject(0)
             ?.optJSONArray("metadataParts")?.optJSONObject(0)
@@ -1516,9 +1517,10 @@ object InnerTube {
         val id = endpoint?.optString("videoId")?.takeIf { it.isNotBlank() }
             ?: node.optString("entityId").removePrefix("shorts-shelf-item-").takeIf { it.isNotBlank() }
             ?: return null
-        val title = node.optJSONObject("overlayMetadata")
-            ?.optJSONObject("primaryText")?.optString("content")
-            ?.takeIf { it.isNotBlank() }
+        val title = com.velomusic.app.data.HtmlText.decode(
+            node.optJSONObject("overlayMetadata")
+                ?.optJSONObject("primaryText")?.optString("content")
+        ).takeIf { it.isNotBlank() }
             ?: node.optString("accessibilityText").substringBefore(",").takeIf { it.isNotBlank() }
             ?: id
         val thumb = largestThumb(
@@ -1559,8 +1561,9 @@ object InnerTube {
         }
         if (playlistId.isBlank()) return null
         val meta = node.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
-        val title = meta?.optJSONObject("title")?.optString("content")?.takeIf { it.isNotBlank() }
-            ?: return null
+        val title = com.velomusic.app.data.HtmlText.decode(
+            meta?.optJSONObject("title")?.optString("content")
+        ).takeIf { it.isNotBlank() } ?: return null
         val thumb = largestThumb(
             node.optJSONObject("contentImage")
                 ?.optJSONObject("collectionThumbnailViewModel")
@@ -1817,7 +1820,9 @@ object InnerTube {
         if (runs == null) return null
         val sb = StringBuilder()
         for (i in 0 until runs.length()) sb.append(runs.optJSONObject(i)?.optString("text").orEmpty())
-        return sb.toString().ifBlank { null }
+        // A name written with an entity (`&amp;`, `&#x27;`) is the character, not the code
+        // (v2.9.0).
+        return com.velomusic.app.data.HtmlText.decode(sb.toString()).ifBlank { null }
     }
 
     fun largestThumb(arr: JSONArray?): String? {

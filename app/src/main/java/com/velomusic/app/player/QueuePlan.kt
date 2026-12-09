@@ -38,15 +38,60 @@ object QueuePlan {
     }
 
     fun of(list: List<Track>, startIndex: Int): Plan {
-        val queue = list.filterIndexed { index, track ->
-            track.id.isNotBlank() && list.indexOfFirst { it.id == track.id } == index
-        }
+        // One row per id, and one row per song: the radio can hand over the same track as a
+        // finished YouTube row and as a catalogue row still waiting for its stream, and the
+        // queue then showed the song twice - once playing and once as "음원 찾는 중"
+        // (v2.9.0). The resolved row wins, because it is the one that can play.
+        val unique = list.filter { it.id.isNotBlank() }.distinctBy { it.id }
+        val playableKeys = unique.filter { isPlayable(it) }.mapTo(HashSet()) { songKey(it) }
+        val queue = unique.filterNot { track -> !isPlayable(track) && songKey(track) in playableKeys }
         if (queue.isEmpty()) return Plan(emptyList(), 0, -1)
-        val wanted = list.getOrNull(startIndex)?.id
-        val start = queue.indexOfFirst { it.id == wanted }.let { if (it >= 0) it else 0 }
+        val wanted = list.getOrNull(startIndex)
+        val start = queue.indexOfFirst { it.id == wanted?.id }
+            .takeIf { it >= 0 }
+            ?: wanted?.let { row -> queue.indexOfFirst { songKey(it) == songKey(row) } }
+                ?.takeIf { it >= 0 }
+            ?: 0
         val playableBefore = queue.take(start).count { isPlayable(it) }
         val playerStart = if (isPlayable(queue[start])) playableBefore else -1
         return Plan(queue, start, playerStart)
+    }
+
+    /**
+     * A row's song, spelled the same way whatever store or upload named it: the title and
+     * the artist with case, spacing and punctuation dropped.
+     */
+    fun songKey(track: Track): String {
+        fun clean(raw: String?): String = com.velomusic.app.data.HtmlText.decode(raw)
+            .lowercase()
+            .replace(Regex("[^0-9a-z가-힣]"), "")
+        val artist = track.artist.lowercase()
+            .substringBefore("feat.")
+            .substringBefore("&")
+            .substringBefore(',')
+        return clean(track.title) + "|" + clean(artist)
+    }
+
+    /**
+     * The rows a queue screen should draw, with the index each one has in the player's own
+     * queue. A pending row that is the same song as a resolved row (or as what is playing)
+     * is left out, so the list never shows one song twice.
+     */
+    fun visibleUpcoming(queue: List<Track>, index: Int, count: Int = 60): List<Pair<Int, Track>> {
+        val currentKey = queue.getOrNull(index)?.let { songKey(it) }
+        val resolved = queue.withIndex()
+            .filter { isPlayable(it.value) }
+            .mapTo(HashSet()) { songKey(it.value) }
+        val out = ArrayList<Pair<Int, Track>>(count)
+        for (i in (index + 1) until queue.size) {
+            if (out.size >= count) break
+            val row = queue[i]
+            if (!isPlayable(row) && (songKey(row) in resolved || songKey(row) == currentKey)) continue
+            // The same song listed twice within the rows still to come collapses too.
+            if (out.any { songKey(it.second) == songKey(row) }) continue
+            out.add(i to row)
+        }
+        return out
     }
 
     /**

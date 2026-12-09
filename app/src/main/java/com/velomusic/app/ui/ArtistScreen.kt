@@ -95,12 +95,16 @@ fun ArtistScreen(
     /** One of the artist's albums, opened as its own track list (v2.7.0). */
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
     /** A queue that keeps its own order, for the mix. */
-    onPlayQueue: (List<Track>, Int, String) -> Unit = { list, index, _ -> onPlay(list, index) }
+    onPlayQueue: (List<Track>, Int, String) -> Unit = { list, index, _ -> onPlay(list, index) },
+    /** A public YouTube playlist by someone else, opened as itself (v2.9.0). */
+    onOpenYouTubePlaylist: (String, String, String?) -> Unit = { _, _, _ -> }
 ) {
     val state by vm.artist.collectAsStateWithLifecycle()
     val library by vm.library.state.collectAsStateWithLifecycle()
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
     val photos by vm.artistPhotos.collectAsStateWithLifecycle()
+    val ytLibrary by vm.ytLibrary.collectAsStateWithLifecycle()
+    val publicPlaylists by vm.artistPlaylists.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val page = (state as? UiState.Ready)?.data
     val news by vm.artistNews.collectAsStateWithLifecycle()
@@ -131,13 +135,26 @@ fun ArtistScreen(
             playlist.tracks.any { com.velomusic.app.net.ArtistNames.matches(artistName, it.artist) }
         }.take(8)
     }
-    val similar = remember(page, library, artistName) {
+    // The channels this account subscribes to are not "similar artists": they were only
+    // there because a watched video's uploader is a channel (v2.9.0).
+    val subscribed = remember(ytLibrary) {
+        ((ytLibrary as? UiState.Ready)?.data?.subscriptions).orEmpty()
+            .map { it.name }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+    val similar = remember(page, library, artistName, subscribed) {
         ArtistCatalog.similarArtists(
             artist = artistName,
             library = library,
             others = page?.videos.orEmpty(),
+            subscribed = subscribed,
             limit = 8
         )
+    }
+    val publicWith = publicPlaylists[artistName].orEmpty()
+    LaunchedEffect(artistName, songs.firstOrNull()?.id) {
+        vm.loadArtistPlaylists(artistName, songs.firstOrNull())
     }
     LaunchedEffect(similar.map { it.name }) {
         vm.warmArtistPhotos(similar.map { it.name })
@@ -527,15 +544,41 @@ fun ArtistScreen(
             }
 
             // ---- ③ 이 노래가 들어간 플레이리스트 -----------------------------
-            if (playlistsWith.isNotEmpty()) {
-                item { SectionBar("이 노래가 들어간 플레이리스트", subtitle = "내 보관함에서") }
+            // The listener's own playlists and the public ones other people made: one
+            // section, because both answer the same question - where else does this song
+            // live (v2.9.0).
+            if (playlistsWith.isNotEmpty() || publicWith.isNotEmpty()) {
                 item {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = ScreenPad),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        items(playlistsWith, key = { "pw-" + it.id }) { playlist ->
-                            PlaylistWithCard(playlist) { onOpenPlaylist(playlist.id) }
+                    SectionBar(
+                        "이 노래가 들어간 플레이리스트",
+                        subtitle = if (publicWith.isNotEmpty()) "내 보관함과 유튜브에서" else "내 보관함에서"
+                    )
+                }
+                if (playlistsWith.isNotEmpty()) {
+                    item { ShelfCaption("내 보관함") }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = ScreenPad),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(playlistsWith, key = { "pw-" + it.id }) { playlist ->
+                                PlaylistWithCard(playlist) { onOpenPlaylist(playlist.id) }
+                            }
+                        }
+                    }
+                }
+                if (publicWith.isNotEmpty()) {
+                    item { ShelfCaption("다른 사람이 만든 재생목록", "유튜브 공개 재생목록") }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = ScreenPad),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(publicWith.distinctBy { it.url }, key = { "pub-" + it.url }) { card ->
+                                PublicPlaylistCard(card) {
+                                    onOpenYouTubePlaylist(card.url, card.title, card.thumbnail)
+                                }
+                            }
                         }
                     }
                 }
@@ -841,6 +884,59 @@ private fun ArtistButton(label: String, filled: Boolean, enabled: Boolean, onCli
 }
 
 /** One of the listener's playlists that already holds this artist. */
+/** A small caption above one shelf inside a section, so two kinds of row stay apart. */
+@Composable
+private fun ShelfCaption(title: String, note: String? = null) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = ScreenPad, end = ScreenPad, top = 10.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.labelMedium,
+            color = Velo.Muted,
+            fontWeight = FontWeight.SemiBold
+        )
+        if (note != null) {
+            Spacer(Modifier.width(7.dp))
+            Text(
+                note,
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/** A public YouTube playlist made by someone else, with its own cover and count. */
+@Composable
+private fun PublicPlaylistCard(
+    card: com.velomusic.app.data.PlaylistCard,
+    onClick: () -> Unit
+) {
+    Column(Modifier.width(140.dp).clickable(onClick = onClick)) {
+        ArtImage(card.thumbnail, Modifier.size(140.dp), corner = 14.dp, iconSize = 26.dp)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            card.title,
+            style = MaterialTheme.typography.titleMedium,
+            fontSize = 13.sp,
+            color = Velo.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            if (card.streamCount > 0) "재생목록 · ${card.streamCount}곡" else "유튜브 재생목록",
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.Muted2,
+            maxLines = 1
+        )
+    }
+}
+
 @Composable
 private fun PlaylistWithCard(playlist: Playlist, onClick: () -> Unit) {
     Column(Modifier.width(140.dp).clickable(onClick = onClick)) {

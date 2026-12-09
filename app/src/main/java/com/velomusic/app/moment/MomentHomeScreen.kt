@@ -242,6 +242,7 @@ fun MomentHomeScreen(
                         periodLabel = if (yearMode) "$thisYear" else range.label,
                         summary = summary,
                         palette = palette,
+                        covers = shelf.take(3).map { it.art },
                         onStory = onOpenStory,
                         onImage = saveImage,
                         onVideo = saveVideo,
@@ -542,8 +543,13 @@ private fun RangeChips(selected: ShelfRange, onSelect: (ShelfRange) -> Unit, mod
 }
 
 /**
- * The hero: the period's own summary over its artwork, the story's way in, and the three
- * keys that keep it - an image, a film, and a link (v2.6.0).
+ * The hero: the period's own summary over a collage of the covers it holds, the story's way
+ * in, and the three keys that keep it - an image, a film, and a link.
+ *
+ * v2.9.0 took the flat purple gradient out. The card is now built from the music itself: the
+ * period's top covers fan out on the right over a deep colour drawn from the artwork, one
+ * blurred copy of the top cover glows behind them, and the words sit on the left with room
+ * to breathe. When there is no music yet the card is the same shape with the colour alone.
  */
 @Composable
 private fun MomentHero(
@@ -551,6 +557,7 @@ private fun MomentHero(
     periodLabel: String,
     summary: com.velomusic.app.data.MomentSummary,
     palette: com.velomusic.app.ui.ArtworkPalette,
+    covers: List<String?> = emptyList(),
     onStory: () -> Unit,
     onImage: () -> Unit,
     onVideo: () -> Unit,
@@ -558,7 +565,11 @@ private fun MomentHero(
 ) {
     val dark = Velo.isDark
     val ink = if (dark) Color.White else Color(0xFF1B1826)
-    val soft = ink.copy(alpha = 0.68f)
+    val soft = ink.copy(alpha = 0.66f)
+    val arts = (covers.filterNotNull() + listOfNotNull(summary.cover))
+        .filter { it.isNotBlank() }
+        .distinct()
+        .take(3)
     Column(
         Modifier
             .fillMaxWidth()
@@ -569,7 +580,7 @@ private fun MomentHero(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(238.dp)
+                .height(262.dp)
                 .background(
                     Brush.linearGradient(
                         listOf(
@@ -579,55 +590,152 @@ private fun MomentHero(
                     )
                 )
         ) {
+            // The artwork as colour, not as a picture: one blurred copy of the top cover
+            // glows behind everything, so the card belongs to the season it describes.
             if (summary.cover != null) {
                 ArtImage(
                     summary.cover,
                     Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = 1.25f
-                            scaleY = 1.25f
-                            alpha = if (dark) 0.55f else 0.62f
+                            scaleX = 1.45f
+                            scaleY = 1.45f
+                            alpha = if (dark) 0.42f else 0.34f
                         }
                         .then(
                             if (Build.VERSION.SDK_INT >= 31) {
-                                Modifier.blur(38.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
+                                Modifier.blur(
+                                    52.dp,
+                                    edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded
+                                )
                             } else Modifier
                         ),
                     corner = 0.dp,
                     iconSize = 34.dp
                 )
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0f to lerpSurface(palette.mid, dark).copy(alpha = 0.94f),
-                                0.55f to lerpSurface(palette.mid, dark).copy(alpha = 0.55f),
-                                1f to Color.Transparent
-                            )
-                        )
-                )
             }
-            Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 16.dp)) {
+            // A soft light from the top left, and the covers' own colour washing up from
+            // the bottom right: two glows, no lines.
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = (-70).dp, y = (-90).dp)
+                    .size(230.dp)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(palette.accent.copy(alpha = if (dark) 0.34f else 0.26f), Color.Transparent)
+                        )
+                    )
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 70.dp, y = 80.dp)
+                    .size(250.dp)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(palette.top.copy(alpha = if (dark) 0.46f else 0.30f), Color.Transparent)
+                        )
+                    )
+            )
+            // The fan of covers: the period's newest and biggest records, fanned out on the
+            // right. They are decorative - the shelf below is where they are touched - so
+            // they sit under the scrim and never fight the words.
+            if (arts.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .offset(x = 26.dp, y = (-4).dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    arts.forEachIndexed { i, art ->
+                        val size = when {
+                            arts.size == 1 -> 116.dp
+                            i == arts.lastIndex -> 104.dp
+                            i == 0 -> 66.dp
+                            else -> 84.dp
+                        }
+                        val angle = when {
+                            arts.size == 1 -> 4f
+                            i == 0 -> -9f
+                            i == arts.lastIndex -> 5f
+                            else -> -2f
+                        }
+                        val lift = when {
+                            arts.size == 1 -> 0.dp
+                            i == arts.lastIndex -> (-10).dp
+                            i == 0 -> 14.dp
+                            else -> 3.dp
+                        }
+                        Box(
+                            Modifier
+                                .offset(y = lift)
+                                .size(size)
+                                .graphicsLayer {
+                                    rotationZ = angle
+                                    alpha = if (dark) 0.82f else 0.9f
+                                    shadowElevation = 10.dp.toPx()
+                                }
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(
+                                    0.8.dp,
+                                    Color.White.copy(alpha = if (dark) 0.16f else 0.55f),
+                                    RoundedCornerShape(12.dp)
+                                )
+                        ) {
+                            ArtImage(art, Modifier.fillMaxSize(), corner = 12.dp, iconSize = 22.dp)
+                        }
+                    }
+                }
+            }
+            // The scrim: dark from the left where the words are, and up from the bottom
+            // where the keys are, so the type keeps its contrast over any cover.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0f to lerpSurface(palette.mid, dark).copy(alpha = 0.97f),
+                            0.52f to lerpSurface(palette.mid, dark).copy(alpha = 0.78f),
+                            0.78f to lerpSurface(palette.mid, dark).copy(alpha = 0.28f),
+                            1f to Color.Transparent
+                        )
+                    )
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.55f to Color.Transparent,
+                            1f to lerpSurface(palette.top, dark).copy(alpha = if (dark) 0.55f else 0.38f)
+                        )
+                    )
+            )
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 18.dp)
+            ) {
                 Text(
                     "$periodLabel MY MUSIC MOMENT".uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
-                    color = ink.copy(alpha = 0.6f),
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.2.sp),
+                    color = ink.copy(alpha = 0.58f),
                     fontWeight = FontWeight.SemiBold
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
                 Text(
                     if (summary.isEmpty) "아직 담긴 순간이\n없어요" else momentHeadline(periodLabel),
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 27.sp,
+                        fontSize = 26.sp,
                         lineHeight = 33.sp,
-                        letterSpacing = (-0.8).sp
+                        letterSpacing = (-0.9).sp
                     ),
                     color = ink,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(9.dp))
                 Text(
                     if (summary.isEmpty) {
                         "음악을 들으면 이곳에 이 기간의 순간이 쌓입니다."
@@ -635,7 +743,7 @@ private fun MomentHero(
                         "기억에 남은 음악의 순간을 한눈에 돌아보세요."
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     color = soft,
                     lineHeight = 18.sp
                 )
@@ -644,9 +752,9 @@ private fun MomentHero(
                     Row(
                         Modifier
                             .clip(CircleShape)
-                            .background(ink.copy(alpha = if (dark) 0.18f else 0.10f))
+                            .background(ink.copy(alpha = if (dark) 0.16f else 0.10f))
                             .clickable(onClick = onStory)
-                            .padding(start = 12.dp, end = 15.dp, top = 9.dp, bottom = 9.dp),
+                            .padding(start = 12.dp, end = 16.dp, top = 9.dp, bottom = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -674,12 +782,21 @@ private fun MomentHero(
                     }
                     Spacer(Modifier.weight(1f))
                     if (!summary.isEmpty) {
-                        Text(
-                            "${summary.plays}곡 · ${summary.hours}시간",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = soft,
-                            maxLines = 1
-                        )
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = if (dark) 0.26f else 0.18f))
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${summary.songs}곡 · ${summary.hours}시간",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.5.sp,
+                                color = Color.White.copy(alpha = 0.92f),
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

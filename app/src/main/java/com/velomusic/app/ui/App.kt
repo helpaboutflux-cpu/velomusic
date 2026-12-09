@@ -95,6 +95,7 @@ import com.velomusic.app.SearchMode
 import com.velomusic.app.AppIntents
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.ListenSource
+import com.velomusic.app.net.InnerTube
 import com.velomusic.app.data.MoodPages
 import com.velomusic.app.data.VeloSync
 import com.velomusic.app.data.Playlist
@@ -326,6 +327,88 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             playerOpen = false
             videoOpen = false
             detail = Route.MomentHome
+        }
+    }
+
+    // A `music.youtube.com` link handed over by the system's chooser (v2.9.0). The address
+    // says what it is: a song starts on its own, a playlist or a channel opens on its own
+    // page, and a browse id names an artist, an album or a mood that is read before it is
+    // opened. A link that names none of those says so and changes nothing.
+    val musicLinkRequest by AppIntents.musicLink.collectAsStateWithLifecycle()
+    LaunchedEffect(musicLinkRequest) {
+        val request = musicLinkRequest ?: return@LaunchedEffect
+        val link = com.velomusic.app.data.MusicLink.parse(request.url)
+        when (link) {
+            is com.velomusic.app.data.MusicLink.Song -> {
+                playerOpen = false
+                videoOpen = false
+                PlaybackManager.setNotice("YouTube Music 링크의 곡을 여는 중…")
+                scope.launch {
+                    // The link names the video, not its title: the player's own answer has
+                    // the title, the artist, the length and the cover, and the song is put
+                    // on screen at once when that answer is in hand. A refused lookup
+                    // still plays the id, with the generic name the chooser already shows.
+                    val info = runCatching {
+                        withContext(Dispatchers.IO) { InnerTube.player(link.videoId) }
+                    }.getOrNull()
+                    val track = com.velomusic.app.data.Track(
+                        id = link.videoId,
+                        title = info?.title?.takeIf { it.isNotBlank() } ?: "YouTube Music",
+                        artist = info?.author.orEmpty(),
+                        thumbnail = info?.thumbnail,
+                        durationSec = info?.lengthSec ?: 0L,
+                        kind = com.velomusic.app.data.TrackKind.MUSIC
+                    )
+                    // The link named this song, so it is played as itself: no catalogue
+                    // lookup and no substitution for another upload. The player opens on
+                    // it, the way a tap on a search result does.
+                    playerOpen = true
+                    queueOnOpen = false
+                    PlaybackManager.play(
+                        context,
+                        listOf(track),
+                        0,
+                        "YouTube Music",
+                        radio = true,
+                        source = ListenSource.YouTube
+                    )                }
+            }
+            is com.velomusic.app.data.MusicLink.Playlist -> {
+                playerOpen = false
+                videoOpen = false
+                detail = Route.YtPlaylist(
+                    "https://music.youtube.com/playlist?list=${link.listId}"
+                )
+            }
+            is com.velomusic.app.data.MusicLink.Channel -> {
+                playerOpen = false
+                videoOpen = false
+                detail = Route.YtChannel(link.url, link.name)
+            }
+            is com.velomusic.app.data.MusicLink.Browse -> {
+                playerOpen = false
+                videoOpen = false
+                scope.launch {
+                    val collection = runCatching { InnerTube.musicBrowse(link.browseId) }.getOrNull()
+                    detail = when {
+                        collection != null && collection.tracks.isNotEmpty() ->
+                            Route.MusicBrowse(
+                                link.browseId,
+                                collection.title,
+                                collection.subtitle,
+                                collection.thumbnail
+                            )
+                        collection != null && collection.title.isNotBlank() ->
+                            Route.Artist(collection.title)
+                        else -> {
+                            PlaybackManager.setNotice("이 링크에서 열 수 있는 페이지를 찾지 못했습니다")
+                            detail
+                        }
+                    }
+                }
+            }
+            com.velomusic.app.data.MusicLink.Unknown ->
+                PlaybackManager.setNotice("이 링크에서 재생할 곡을 찾지 못했습니다")
         }
     }
 
@@ -814,6 +897,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
                         onOpenArtist = { other -> detail = Route.Artist(other) },
                         onOpenAlbum = { artist, album -> detail = Route.Album(artist, album) },
+                        onOpenYouTubePlaylist = { url, title, thumb ->
+                            detail = Route.YtPlaylist(url, title, thumb)
+                        },
                         onPlayQueue = { list, index, title ->
                             playTracks(list, index, title, single = false, source = ListenSource.Search)
                         }
@@ -1647,6 +1733,12 @@ private fun TrackActionsSheet(
                 }
                 SheetAction(VeloIcons.Queue, "대기열에 추가", Velo.Text) {
                     onPlayNext()
+                    onDismiss()
+                }
+                // 재생 중인 곡 바로 뒤에 놓기 (v2.9.0): what the queue screen's own order
+                // cannot say, because adding at the end is not the same as playing next.
+                SheetAction(VeloIcons.Next, "다음 순서로 재생", Velo.Text) {
+                    PlaybackManager.playNext(track)
                     onDismiss()
                 }
                 // Sending the song to the account's other device (v2.7.0). The key says

@@ -155,6 +155,9 @@ fun TimeMachineScreen(
                             val shuffled = memories.map { it.track }.shuffled()
                             onPlay(shuffled, 0, "그때 많이 듣던 노래")
                         },
+                        saved = library.playlists.any {
+                            it.name.trim() == TimeMachine.saveName()
+                        },
                         onSave = {
                             vm.saveTimeMachine()?.let { playlist -> onOpenPlaylist(playlist.id) }
                         }
@@ -253,6 +256,9 @@ fun TimeMachineScreen(
                                 onShuffle = {
                                     onPlay(state.tracks.shuffled(), 0, TimeMachine.chartName(state.year))
                                 },
+                                saved = library.playlists.any {
+                                    it.name.trim() == TimeMachine.chartName(state.year)
+                                },
                                 onSave = {
                                     vm.saveYearChart()?.let { playlist -> onOpenPlaylist(playlist.id) }
                                 }
@@ -305,6 +311,7 @@ private fun TimeMachineHeadCard(
     coverTrack: Track?,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
+    saved: Boolean,
     onSave: () -> Unit
 ) {
     Row(
@@ -360,17 +367,27 @@ private fun TimeMachineHeadCard(
                     Icon(VeloIcons.Shuffle, "셔플", tint = Velo.Text, modifier = Modifier.size(15.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    "보관함에 저장",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Velo.Text,
-                    maxLines = 1,
-                    modifier = Modifier
+                // 보관함에 저장: an icon, not a word. The word was cut to "보관함에 저" in a
+                // card that must hold a cover, a title and three keys (v2.9.0). The key
+                // says whether the chart is already kept, so pressing it twice cannot
+                // silently make a second copy that looks like the first.
+                Box(
+                    Modifier
+                        .size(36.dp)
                         .clip(CircleShape)
-                        .background(Velo.Surface2)
-                        .clickable(onClick = onSave)
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                )
+                        .background(
+                            if (saved) Velo.Teal.copy(alpha = 0.16f) else Velo.Surface2
+                        )
+                        .clickable(onClick = onSave),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (saved) VeloIcons.Check else VeloIcons.Plus,
+                        contentDescription = if (saved) "보관함에 저장됨" else "보관함에 저장",
+                        tint = if (saved) Velo.Teal else Velo.Text,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }

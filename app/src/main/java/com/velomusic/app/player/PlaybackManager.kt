@@ -737,8 +737,54 @@ object PlaybackManager {
         )
     }
 
-    fun enqueue(track: Track) {
+    /**
+     * 재생 중인 곡 바로 다음 자리로 한 곡을 넣는다 - the song sheet's "다음 순서로 재생"
+     * (v2.9.0).
+     *
+     * A song already in the queue is moved rather than added a second time: the header said
+     * "다음 순서" and the listener expects one copy of it, in that place. A song that is
+     * playing now cannot be put next to itself, so the key says so instead.
+     */
+    fun playNext(track: Track) {
         if (!QueuePlan.isPlayable(track)) {
+            _state.value = _state.value.copy(notice = "이 곡은 아직 재생할 수 있는 음원을 찾지 못했습니다")
+            return
+        }
+        val st = _state.value
+        if (st.current == null || st.queue.isEmpty()) {
+            appContext?.let { ctx -> play(ctx, listOf(track), 0, "", source = ListenSource.Other) }
+            return
+        }
+        if (st.current?.id == track.id) {
+            _state.value = st.copy(notice = "이미 재생 중인 곡입니다")
+            return
+        }
+        tracksById[track.id] = track
+        val existing = st.queue.indexOfFirst { it.id == track.id }
+        val at = st.index.coerceIn(0, (st.queue.size - 1).coerceAtLeast(0))
+        if (existing >= 0) {
+            if (existing == at + 1) {
+                _state.value = st.copy(notice = "이미 다음 순서에 있습니다")
+                return
+            }
+            // Removing a row above the playing one moves the playing one up by a place, so
+            // the row lands right after it either way.
+            val target = if (existing < at) at else at + 1
+            moveQueueItem(existing, target)
+            _state.value = _state.value.copy(notice = "대기열에서 다음 순서로 옮겼습니다")
+            return
+        }
+        val next = st.queue.toMutableList().also { it.add((at + 1).coerceAtMost(it.size), track) }
+        _state.value = st.copy(queue = next, notice = "다음 순서로 재생합니다")
+        withController { c ->
+            guarded("다음 순서에 넣지 못했습니다") {
+                val position = QueuePlan.playerPositionOf(next, at + 1).coerceIn(0, c.mediaItemCount)
+                c.addMediaItem(position, buildItem(track, video = st.videoMode && !track.isLocal))
+            }
+        }
+    }
+
+    fun enqueue(track: Track) {        if (!QueuePlan.isPlayable(track)) {
             _state.value = _state.value.copy(notice = "이 곡은 아직 재생할 수 있는 음원을 찾지 못했습니다")
             return
         }
@@ -1295,6 +1341,12 @@ object PlaybackManager {
         val st = _state.value
         val pos = st.queue.indexOfFirst { it.id == trackId }
         if (pos < 0) return
+        // The song that is playing is not a row the queue may take away: a swipe on it
+        // would stop the music with nothing to carry on from (v2.9.0).
+        if (st.current?.id == trackId) {
+            _state.value = st.copy(notice = "재생 중인 곡은 대기열에서 뺄 수 없습니다")
+            return
+        }
         val wasPlayable = QueuePlan.isPlayable(st.queue[pos])
         val q = st.queue.filterNot { it.id == trackId }
         _state.value = st.copy(queue = q)

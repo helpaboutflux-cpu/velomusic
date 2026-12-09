@@ -61,6 +61,23 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="velomusic" android:host="moment" />
             </intent-filter>
+            <!-- A YouTube Music link, so the system's "사용할 애플리케이션" sheet lists
+                 VeloMusic beside YouTube Music and Mochy, and a shared song, playlist or
+                 channel opens here (v2.9.0). Android matched the host case-sensitively
+                 until API 30 and is forgiving after it, so both spellings of the scheme
+                 are registered. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="music.youtube.com" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" android:host="music.youtube.com" />
+            </intent-filter>
         </activity>
 
         <service

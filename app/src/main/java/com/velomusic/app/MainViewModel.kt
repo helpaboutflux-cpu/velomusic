@@ -1372,6 +1372,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * videos YouTube has for it. All three are asked at the same time and each is allowed
      * a short budget, so a slow video search never keeps the songs off the screen.
      */
+    private val _artistPlaylists = MutableStateFlow<Map<String, List<com.velomusic.app.data.PlaylistCard>>>(emptyMap())
+
+    /** Public playlists by other people that hold an artist, per artist name (v2.9.0). */
+    val artistPlaylists: StateFlow<Map<String, List<com.velomusic.app.data.PlaylistCard>>> =
+        _artistPlaylists.asStateFlow()
+    private val artistPlaylistJobs = HashMap<String, Job>()
+
+    /**
+     * Finds the public playlists of YouTube that already hold this artist's song. Asked
+     * once per artist (and once more when the page's first song changes), on the page's own
+     * coroutine, so a slow search never holds the page up.
+     */
+    fun loadArtistPlaylists(artist: String, seed: com.velomusic.app.data.Track? = null) {
+        val key = artist.trim()
+        if (key.length < 2) return
+        if (_artistPlaylists.value.containsKey(key)) return
+        if (artistPlaylistJobs[key]?.isActive == true) return
+        artistPlaylistJobs[key] = viewModelScope.launch {
+            val rows = runCatching {
+                com.velomusic.app.net.PublicPlaylists.containing(key, seed, limit = 6)
+            }.getOrDefault(emptyList())
+            _artistPlaylists.value = _artistPlaylists.value + (key to rows)
+        }
+    }
+
     fun loadArtist(name: String, force: Boolean = false) {
         val key = name.trim()
         if (key.isEmpty()) return

@@ -122,14 +122,9 @@ fun FollowedArtistRail(
                 ) {
                     Box {
                         ArtImage(covers[name], Modifier.size(76.dp), corner = 38.dp, iconSize = 24.dp)
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(Velo.Teal)
-                                .border(2.dp, Velo.Bg, CircleShape)
-                        )
+                        // The blue presence dot that used to sit on the portrait is gone: it
+                        // read as an unread badge or an online light, neither of which a
+                        // followed artist is (v2.9.0).
                     }
                     Spacer(Modifier.height(7.dp))
                     Text(
