@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -215,21 +216,32 @@ fun ShelfRow(
     modifier: Modifier = Modifier
 ) {
     val slots = style.perRow
+    // The record comes out before the sheet arrives: the disc is given the moment it needs
+    // to leave the glass, and only then is its sheet opened - so the pull is seen instead of
+    // happening behind the sheet's own scrim (v2.12.0).
+    var pulling by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pulling) {
+        val key = pulling ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(230)
+        albums.firstOrNull { it.key == key }?.let(onTap)
+        pulling = null
+    }
     Column(modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
             albums.forEach { album ->
+                val lifted = album.key == opened || album.key == pulling
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (style == ShelfStyle.Cd) {
                         CdShelfCell(
                             album = album,
-                            pulled = album.key == opened,
-                            onClick = { onTap(album) }
+                            pulled = lifted,
+                            onClick = { pulling = album.key }
                         )
                     } else {
                         CoverShelfCell(
                             album = album,
-                            pulled = album.key == opened,
-                            onClick = { onTap(album) }
+                            pulled = lifted,
+                            onClick = { pulling = album.key }
                         )
                     }
                 }
@@ -261,9 +273,9 @@ private fun CdShelfCell(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
         label = "cd-lift"
     )
-    Box(
+    BoxWithConstraints(
         Modifier
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = 6.dp)
             .fillMaxWidth()
             .aspectRatio(1f)
             .graphicsLayer {
@@ -273,12 +285,13 @@ private fun CdShelfCell(
                 translationY = -20.dp.toPx() * l
                 rotationZ = 7f * l
                 shadowElevation = 14.dp.toPx() * l
-                // The disc is fully out of the glass while it is held.
-                alpha = 1f
             }
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        CdDisc(album.art, size = 84.dp)
+        // The disc fills its cell with three to a row, and grows with a tablet's width.
+        val discSize = (maxWidth * 0.84f).coerceIn(58.dp, 172.dp)
+        CdDisc(album.art, size = discSize)
         // The plays of the period, a small stamp on the glass at the disc's foot.
         Row(
             Modifier
