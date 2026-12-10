@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -61,29 +62,66 @@ object CanvasClips {
 }
 
 /**
- * The muted, looping backdrop. Drawn with its own player so the song's audio never pauses,
- * seeks or changes volume because of it; any failure simply leaves the still artwork.
+ * What a Canvas picture is, decided without a player (v2.11.0).
+ *
+ * The listener's request was exact: the moving picture belongs inside the cover image and
+ * fills it, even when its edges are cut - not a wash over the whole page. So the surface is
+ * always a fill-and-crop one, and only a row that really is a YouTube video has anything to
+ * show: a catalogue row has no video id yet and a local file has no picture at all.
+ */
+object CanvasSurface {
+    /** The picture is drawn to fill its box and cropped, never letterboxed. */
+    const val CROP = true
+
+    fun canLoop(track: Track?): Boolean {
+        val id = track?.id ?: return false
+        if (track.isLocal) return false
+        if (id.isBlank() || id.contains(":")) return false
+        return true
+    }
+}
+
+/**
+ * The muted, looping picture of the song, cropped to whatever space it is given.
+ *
+ * It is drawn inside the player's square cover (v2.11.0), so it is set to fill and crop:
+ * a music video is 16:9 and the cover is a square, and the listener asked for the picture to
+ * fill the artwork even when its edges are cut. It is drawn with its own player so the
+ * song's audio never pauses, seeks or changes volume because of it; any failure simply
+ * leaves the still artwork.
+ *
+ * The clip's own resolution follows the one 화질 설정 the rest of the app uses
+ * ([StreamResolver.VideoQuality]): Wi-Fi gets the sharpest stream the video has, a metered
+ * connection the standard one. A change in the settings re-resolves the clip, and the
+ * connection is read again each time, so the phone moving from the house to the street
+ * takes effect here too.
  */
 @UnstableApi
 @Composable
 fun CanvasVideoLoop(
     track: Track?,
     playing: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** How strong the picture is over what is behind it: 0.55 as a field, 1 inside the cover. */
+    dim: Float = 0.55f
 ) {
     val context = LocalContext.current
     val settings = remember { SettingsStore.get(context) }
-    val id = track?.id?.takeIf { it.isNotBlank() && !it.contains(":") && !track.isLocal }
+    val quality by settings.videoQuality.collectAsStateWithLifecycle()
+    val id = if (CanvasSurface.canLoop(track)) track?.id else null
 
     // A clip already known for this song needs no request at all.
     var clip by remember(id) { mutableStateOf(id?.let { CanvasClips.lookup(it) }) }
-    val uri by produceState<String?>(initialValue = clip, id, settings.canvasVideoFallback) {
+    val uri by produceState<String?>(initialValue = clip, id, settings.canvasVideoFallback, quality) {
         value = clip
         if (value != null) return@produceState
         if (id == null) return@produceState
         if (!settings.canvasVideoFallback) return@produceState
         value = withContext(Dispatchers.IO) {
             runCatching {
+                // The quality choice is read against this connection now, not the one the
+                // app saw when it started.
+                StreamResolver.refreshNetwork(context)
                 // Resolve the song once; a progressive file is the one a silent background
                 // loop can play with its own small decoder.
                 val data = StreamResolver.player(id)
@@ -143,6 +181,7 @@ fun CanvasVideoLoop(
         factory = { ctx ->
             PlayerView(ctx).apply {
                 useController = false
+                // Fill and crop: the picture always covers the whole square, edges and all.
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                 this.player = player
@@ -151,7 +190,7 @@ fun CanvasVideoLoop(
         update = { view -> view.player = player },
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = 0.55f * ready }
+            .graphicsLayer { alpha = dim * ready }
     )
 }
 

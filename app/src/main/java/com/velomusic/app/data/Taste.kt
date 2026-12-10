@@ -236,13 +236,31 @@ object Taste {
      * Sorts candidates by the profile, keeping the source's own order for anything the
      * profile does not know. Stable, so a shelf of equally-liked songs does not shuffle on
      * every recomposition.
+     *
+     * [signals] (v2.11.0) adds what the profile cannot say: how recently a song was played,
+     * how often it was finished, and how often it was skipped at its first seconds. It is
+     * scaled to the best candidate so it nudges the order, and a song that keeps being
+     * skipped early moves down even when its old minutes are high.
      */
-    fun orderTracks(profile: TasteProfile?, tracks: List<Track>): List<Track> {
-        if (profile == null || profile.isEmpty) return tracks
+    fun orderTracks(
+        profile: TasteProfile?,
+        tracks: List<Track>,
+        signals: Recommend.Signals? = null
+    ): List<Track> {
+        val hasProfile = profile != null && !profile.isEmpty
+        val hasSignals = signals != null && !signals.isEmpty
+        if (!hasProfile && !hasSignals) return tracks
+        val best = if (hasProfile) tracks.maxOfOrNull { profile!!.trackScore(it) } ?: 0.0 else 0.0
+        val bestSignal = if (hasSignals) tracks.maxOfOrNull { signals!!.score(it) } ?: 0.0 else 0.0
         return tracks.withIndex()
             .sortedWith(
-                compareByDescending<IndexedValue<Track>> { profile.trackScore(it.value) }
-                    .thenBy { it.index }
+                compareByDescending<IndexedValue<Track>> {
+                    val taste = if (hasProfile && best > 0.0) profile!!.trackScore(it.value) / best else 0.0
+                    val signal = if (hasSignals && bestSignal > 0.0) {
+                        (signals!!.score(it.value) / bestSignal).coerceIn(-1.0, 1.0)
+                    } else 0.0
+                    taste + 0.6 * signal
+                }.thenBy { it.index }
             )
             .map { it.value }
     }
@@ -267,11 +285,15 @@ object Taste {
      * Re-orders the sections of the home screen: the songs and cards the listener already
      * likes come first inside their own shelf. The public chart is never touched.
      */
-    fun orderSections(profile: TasteProfile?, sections: List<MusicSection>): List<MusicSection> {
-        if (profile == null || profile.isEmpty) return sections
+    fun orderSections(
+        profile: TasteProfile?,
+        sections: List<MusicSection>,
+        signals: Recommend.Signals? = null
+    ): List<MusicSection> {
+        if ((profile == null || profile.isEmpty) && (signals == null || signals.isEmpty)) return sections
         return sections.map { section ->
             section.copy(
-                tracks = orderTracks(profile, section.tracks),
+                tracks = orderTracks(profile, section.tracks, signals),
                 cards = orderCards(profile, section.cards)
             )
         }

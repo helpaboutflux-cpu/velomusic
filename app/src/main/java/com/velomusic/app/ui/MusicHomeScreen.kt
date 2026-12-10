@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.UiState
 import com.velomusic.app.data.BrowseCard
+import com.velomusic.app.data.HomeBanner
 import com.velomusic.app.data.LibraryState
 import com.velomusic.app.data.ListenCount
 import com.velomusic.app.data.Listening
@@ -99,6 +100,9 @@ private val HOME_SECTION_SPECS = listOf(
     HomeSectionSpec("most", "자주 듣는 곡"),
     HomeSectionSpec("chart", "TOP 100 차트"),
     HomeSectionSpec("quick", "빠르게 선택"),
+    // 새로 들어보기 sits right after the picks: a door to songs this listener has never
+    // played, drawn from the artists they already keep (v2.11.0).
+    HomeSectionSpec("fresh", "새로 들어보기"),
     HomeSectionSpec("curated", "큐레이션 플레이리스트")
 )
 
@@ -164,6 +168,10 @@ fun MusicHomeScreen(
     val quickCards = quickSection?.cards?.distinctBy { it.id }.orEmpty().ifEmpty { allCards }
     // "빠르게 선택" is songs now: a tile is the song itself and plays it in one tap.
     val quickTracks = quickSection?.tracks.orEmpty()
+    // 새로 들어보기: the home's own row of never-heard songs, and the banner's card for it
+    // (v2.11.0).
+    val freshSection = sections.firstOrNull { it.title == com.velomusic.app.data.FreshPicks.TITLE }
+    val freshTracks = freshSection?.tracks.orEmpty()
     val curatedSection = sections.firstOrNull { it.title == "큐레이션 플레이리스트" }
     val curatedCards = curatedSection?.cards?.distinctBy { it.id }.orEmpty().ifEmpty {
         allCards.filter { it !in quickCards }
@@ -209,18 +217,30 @@ fun MusicHomeScreen(
             } ?: library.favorites.firstOrNull()?.thumbnail
         )
     }
-    val heroDeck = remember(bannerIds, dailyMix, library.playlists, curatedCards, bannerStats) {
+    val heroDeck = remember(bannerIds, dailyMix, library.playlists, curatedCards, bannerStats, freshTracks) {
         heroSlides(
             ids = bannerIds,
             mix = dailyMix,
             playlists = library.playlists,
             curated = curatedCards,
-            stats = bannerStats
+            stats = bannerStats,
+            fresh = freshTracks
         )
     }
     val heroPager = androidx.compose.foundation.pager.rememberPagerState(
         pageCount = { heroDeck.size.coerceAtLeast(1) }
     )
+    // The banner turns by itself (v2.11.0): every card stays for the seconds the listener
+    // set in the settings, thirty by default, and the timer starts again whenever the card
+    // changes - a swipe resets it instead of racing the next turn.
+    val bannerAuto by settings.bannerAuto.collectAsStateWithLifecycle()
+    val bannerAutoSec by settings.bannerAutoSec.collectAsStateWithLifecycle()
+    LaunchedEffect(heroDeck.size, bannerAuto, bannerAutoSec, heroPager.currentPage) {
+        if (!bannerAuto || heroDeck.size < 2) return@LaunchedEffect
+        kotlinx.coroutines.delay(bannerAutoSec.coerceAtLeast(HomeBanner.AUTO_MIN_SEC) * 1_000L)
+        val next = HomeBanner.nextPage(heroPager.currentPage, heroDeck.size)
+        runCatching { heroPager.animateScrollToPage(next) }
+    }
     val heroNow = heroDeck.getOrNull(heroPager.currentPage.coerceIn(0, (heroDeck.size - 1).coerceAtLeast(0)))
     val heroPalette = rememberArtworkPalette(heroNow?.thumbnail)
     // Turning cards off in the settings can leave the pager past the new last card: it
@@ -645,6 +665,35 @@ fun MusicHomeScreen(
                                     }
                                 }
                                 if (row.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    "fresh" -> if (freshTracks.isNotEmpty()) {
+                        item {
+                            SectionBar(
+                                com.velomusic.app.data.FreshPicks.TITLE,
+                                action = "전체 보기",
+                                onAction = { onOpenFull("fresh") }
+                            )
+                        }
+                        item {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = pad.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(freshTracks.distinctBy { it.id }, key = { "fresh-" + it.id }) { track ->
+                                    RecommendCard(
+                                        track = track,
+                                        width = shelfCard,
+                                        current = track.id == currentId,
+                                        playing = player.playing,
+                                        onClick = {
+                                            val queue = freshTracks
+                                            onPlay(queue, queue.indexOf(track).coerceAtLeast(0), com.velomusic.app.data.FreshPicks.TITLE)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

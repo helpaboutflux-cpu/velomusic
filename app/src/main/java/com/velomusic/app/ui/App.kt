@@ -1037,6 +1037,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         onOpenCard = { card -> detail = cardRoute(card) },
                         onPlayTrack = { track ->
                             playTracks(listOf(track), 0, "빠르게 선택", single = true, source = ListenSource.Home)
+                        },
+                        onPlayList = { list, index ->
+                            playTracks(
+                                list,
+                                index,
+                                com.velomusic.app.data.FreshPicks.TITLE,
+                                source = ListenSource.Home
+                            )
                         }
                     )
                     route is Route.Playlists -> PlaylistsScreen(

@@ -54,7 +54,8 @@ internal fun heroSlides(
     mix: Playlist?,
     playlists: List<Playlist> = emptyList(),
     curated: List<BrowseCard> = emptyList(),
-    stats: HeroStats = HeroStats()
+    stats: HeroStats = HeroStats(),
+    fresh: List<Track> = emptyList()
 ): List<HeroSlide> {
     val out = ArrayList<HeroSlide>()
     HomeBanner.order(ids).forEach { kind ->
@@ -70,6 +71,19 @@ internal fun heroSlides(
                             ?: day.tracks.firstOrNull()?.thumbnail
                             ?: day.tracks.getOrNull(1)?.thumbnail,
                         tracks = day.tracks
+                    )
+                )
+            }
+
+            HomeBanner.FRESH -> if (fresh.isNotEmpty()) {
+                out.add(
+                    HeroSlide(
+                        id = "fresh:",
+                        badge = com.velomusic.app.data.FreshPicks.TITLE,
+                        title = "처음 듣는 곡 " + fresh.size + "곡",
+                        note = "좋아하는 아티스트에서, 아직 들어보지 않은 노래",
+                        thumbnail = fresh.firstOrNull()?.thumbnail,
+                        tracks = fresh
                     )
                 )
             }

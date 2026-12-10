@@ -149,17 +149,33 @@ object ListenFlow {
      * adds at most 1, and the source's own order keeps a hand in (1.6 / (index + 2)) so a
      * queue still starts near the song it grew from. An empty context leaves the order
      * exactly as the profile alone left it.
+     *
+     * [signals] (v2.11.0) adds the sharper half of the same history: how much of each play
+     * was heard, how often the song was finished or skipped at its first seconds, and how
+     * recently it was played. It is scaled to the best candidate like the profile, so it
+     * nudges an order rather than replacing it - and a song that keeps being skipped early
+     * carries a negative value, which is the one thing the profile alone could not say.
      */
-    fun rank(profile: TasteProfile?, list: List<Track>, context: ListenContext?): List<Track> {
+    fun rank(
+        profile: TasteProfile?,
+        list: List<Track>,
+        context: ListenContext?,
+        signals: Recommend.Signals? = null
+    ): List<Track> {
         val ctx = context ?: ListenContext.EMPTY
+        val hasSignals = signals != null && !signals.isEmpty
         if (list.size < 2) return list
-        if ((profile == null || profile.isEmpty) && ctx.isEmpty) return list
+        if ((profile == null || profile.isEmpty) && ctx.isEmpty && !hasSignals) return list
         val best = if (profile == null || profile.isEmpty) 0.0 else list.maxOf { profile.trackScore(it) }
+        val signalBest = if (hasSignals) list.maxOf { signals!!.score(it) } else 0.0
         return list.withIndex()
             .sortedWith(
                 compareByDescending<IndexedValue<Track>> {
                     val taste = if (best > 0.0) profile!!.trackScore(it.value) / best else 0.0
-                    taste + ctx.score(it.value) + 1.6 / (it.index + 2.0)
+                    val signal = if (hasSignals && signalBest > 0.0) {
+                        (signals!!.score(it.value) / signalBest).coerceIn(-1.0, 1.0)
+                    } else 0.0
+                    taste + ctx.score(it.value) + 0.55 * signal + 1.6 / (it.index + 2.0)
                 }.thenBy { it.index }
             )
             .map { it.value }

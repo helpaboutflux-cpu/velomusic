@@ -209,5 +209,89 @@ fun HomeBannerSection(modifier: Modifier = Modifier) {
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             )
         }
+        Spacer(Modifier.height(14.dp))
+        HomeBannerAutoSection()
     }
 }
+
+/**
+ * 배너 자동 넘김: whether the banner turns by itself, and how long each card stays (v2.11.0).
+ *
+ * Thirty seconds is the default the listener asked for. The seconds are chosen from a short
+ * row of chips - ten, twenty, thirty, one minute, two - instead of a slider, so the value is
+ * always one the banner can honour and one tap away; the same range is clamped in the store.
+ */
+@Composable
+private fun HomeBannerAutoSection() {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val auto by settings.bannerAuto.collectAsStateWithLifecycle()
+    val seconds by settings.bannerAutoSec.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { settings.setBannerAuto(!auto) }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "자동 넘김",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 14.sp,
+                    color = Velo.Text
+                )
+                Text(
+                    if (auto) {
+                        "배너가 ${seconds}초마다 다음 카드로 넘어갑니다."
+                    } else {
+                        "배너는 손으로 넘길 때만 움직입니다."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Velo.Muted2
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Box(
+                Modifier
+                    .width(48.dp)
+                    .height(28.dp)
+                    .clip(CircleShape)
+                    .background(if (auto) Velo.Text else Velo.Surface3)
+            ) {
+                Box(
+                    Modifier
+                        .padding(3.dp)
+                        .offset(x = if (auto) 20.dp else 0.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(if (auto) Velo.Bg else Velo.Muted2)
+                )
+            }
+        }
+        if (auto) {
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AutoSecondsChips.forEach { value ->
+                    val on = seconds == value
+                    Text(
+                        if (value >= 60) "${value / 60}분" else "${value}초",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (on) Velo.Bg else Velo.Muted,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (on) Velo.Text else Velo.Surface)
+                            .border(0.8.dp, if (on) Velo.Text else Velo.Line, CircleShape)
+                            .clickable { settings.setBannerAutoSec(value) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The seconds the banner offers, all inside [HomeBanner.AUTO_MIN_SEC]..[HomeBanner.AUTO_MAX_SEC]. */
+private val AutoSecondsChips = listOf(10, 20, 30, 60, 120)

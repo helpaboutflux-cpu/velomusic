@@ -253,18 +253,51 @@ class SettingsStore private constructor(context: Context) {
      * The order and visibility of the home sections, as "id,id,id" of the visible ones.
      * An empty string means "the default order, everything visible", so a fresh install
      * never has to migrate anything.
+     *
+     * 새로 들어보기 (v2.11.0) is added once for a listener whose page was already ordered by
+     * hand: the id did not exist before, so it cannot have been hidden on purpose, and the
+     * write happens once so hiding it afterwards sticks.
      */
     var homeSections: String
-        get() = prefs.getString("home_sections", "").orEmpty()
+        get() = homeSectionsStored()
         set(value) {
             prefs.edit().putString("home_sections", value).apply()
         }
 
+    private fun homeSectionsStored(): String {
+        val raw = prefs.getString("home_sections", "").orEmpty()
+        if (prefs.getBoolean("home_sections_v2110", false)) return raw
+        prefs.edit().putBoolean("home_sections_v2110", true).apply()
+        if (raw.isBlank()) return raw
+        val ids = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        if (ids.isEmpty() || "fresh" in ids) return raw
+        val next = (ids + "fresh").joinToString(",")
+        prefs.edit().putString("home_sections", next).apply()
+        return next
+    }
+
     // ---- v2.1.0: the home's banner ---------------------------------------
 
     private val _homeBanner = MutableStateFlow(
-        HomeBanner.parse(prefs.getString("home_banner", null))
+        HomeBanner.parse(bannerStoredWithFresh())
     )
+
+    /**
+     * The stored banner choice, with 새로 들어보기 added on the first launch after it existed
+     * (v2.11.0). The write happens once, so turning the card off afterwards sticks.
+     */
+    private fun bannerStoredWithFresh(): String? {
+        val moved = prefs.getBoolean("home_banner_v2110", false)
+        val raw = prefs.getString("home_banner", null)
+        if (moved) return raw
+        if (raw == HomeBanner.NONE) {
+            prefs.edit().putBoolean("home_banner_v2110", true).apply()
+            return raw
+        }
+        val next = HomeBanner.encode(HomeBanner.withFresh(HomeBanner.parse(raw)))
+        prefs.edit().putString("home_banner", next).putBoolean("home_banner_v2110", true).apply()
+        return next
+    }
 
     /**
      * The cards the home's banner may show: the day's mix, the listener's own playlists,
@@ -279,10 +312,35 @@ class SettingsStore private constructor(context: Context) {
         _homeBanner.value = HomeBanner.parse(stored)
     }
 
-    /** Back to the three the listener named: the mix, their playlists, the numbers. */
+    /** Back to the ones the listener named: the mix, new songs, their playlists, the numbers. */
     fun setHomeBannerDefault() {
         prefs.edit().putString("home_banner", HomeBanner.encode(HomeBanner.default)).apply()
         _homeBanner.value = HomeBanner.default
+    }
+
+    // ---- v2.11.0: the banner turns by itself -----------------------------
+
+    private val _bannerAuto = MutableStateFlow(prefs.getBoolean("banner_auto", true))
+
+    /** Whether the banner moves to the next card on its own. On by default. */
+    val bannerAuto: StateFlow<Boolean> = _bannerAuto.asStateFlow()
+
+    fun setBannerAuto(on: Boolean) {
+        prefs.edit().putBoolean("banner_auto", on).apply()
+        _bannerAuto.value = on
+    }
+
+    private val _bannerAutoSec = MutableStateFlow(
+        HomeBanner.clampAutoSec(prefs.getInt("banner_auto_sec", HomeBanner.AUTO_DEFAULT_SEC))
+    )
+
+    /** Seconds each card stays before the banner turns: [HomeBanner.AUTO_DEFAULT_SEC] by default. */
+    val bannerAutoSec: StateFlow<Int> = _bannerAutoSec.asStateFlow()
+
+    fun setBannerAutoSec(sec: Int) {
+        val value = HomeBanner.clampAutoSec(sec)
+        prefs.edit().putInt("banner_auto_sec", value).apply()
+        _bannerAutoSec.value = value
     }
 
     // ---- v2.2.0: playlist pages and the library's opening shelf ------

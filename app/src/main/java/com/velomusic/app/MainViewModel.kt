@@ -17,9 +17,13 @@ import com.velomusic.app.data.HomeCache
 import com.velomusic.app.data.ChartCache
 import com.velomusic.app.data.HomeMerge
 import com.velomusic.app.data.HomeRows
+import com.velomusic.app.data.FreshPicks
 import com.velomusic.app.data.LibraryStore
+import com.velomusic.app.data.QuickPicks
+import com.velomusic.app.data.RecommendCenter
 import com.velomusic.app.data.Taste
 import com.velomusic.app.data.TasteCenter
+import com.velomusic.app.data.TasteProfile
 import com.velomusic.app.data.MusicSearch
 import com.velomusic.app.data.MusicSection
 import com.velomusic.app.data.OfficialSources
@@ -234,7 +238,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             var published = shown
             suspend fun publish(stage: List<MusicSection>) {
                 if (stage.isEmpty()) return
-                val orderedStage = Taste.orderSections(TasteCenter.profile.value, stage)
+                val orderedStage = Taste.orderSections(
+                    TasteCenter.profile.value,
+                    stage,
+                    RecommendCenter.current()
+                )
                 // Rows keep their place and are filled in it, so the page does not move
                 // under the listener's eyes as the answers arrive (v2.9.2).
                 published = HomeMerge.fill(published, orderedStage)
@@ -248,7 +256,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .getOrDefault(emptyList())
             // The shelves are re-ordered with the listener's own taste profile before they
             // are drawn, so the songs and playlists already loved come first.
-            val ordered = Taste.orderSections(TasteCenter.profile.value, fetched)
+            val ordered = Taste.orderSections(
+                TasteCenter.profile.value,
+                fetched,
+                RecommendCenter.current()
+            )
             // A row that answered with nothing is taken off the page now; a row nobody
             // answered for keeps its place only while nothing has been confirmed.
             val confirmed = ordered
@@ -372,10 +384,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // itself, so the home is full whether or not the music home answered.
         // "빠르게 선택" is songs, not artists: a tile is a song, and one tap plays it and
         // starts its radio in the same moment. The row is always there, so the first
-        // screen after a fresh install has something to play with one tap.
+        // screen after a fresh install has something to play with one tap. It is a mix of
+        // recent, liked and unheard songs now, and holds the whole 30-song page the 전체 보기
+        // opens (v2.11.0).
         val quick = runCatching { quickPickSongs() }.getOrDefault(emptyList())
             .let { quickBlocked.filter(it) }
-        if (quick.isNotEmpty()) out.add(0, MusicSection("빠르게 선택", tracks = quick))
+        if (quick.isNotEmpty()) out.add(0, MusicSection(QuickPicks.TITLE, tracks = quick))
+        // 새로 들어보기: songs this listener has never played, from the artists and the
+        // chart they already like (v2.11.0). It sits right under the picks, so the first
+        // thing offered after the row of familiar songs is a door to something new. The
+        // profile may not have been published yet on the first page of a launch, so it is
+        // read from the library's own listens when the flow is still empty.
+        val tasteNow = TasteCenter.profile.value
+            ?: Taste.compute(library.state.value.playEvents)
+        if (!tasteNow.isEmpty) {
+            val fresh = runCatching { freshPickSongs() }.getOrDefault(emptyList())
+                .let { quickBlocked.filter(it) }
+            if (fresh.isNotEmpty()) {
+                out.add(minOf(1, out.size), MusicSection(FreshPicks.TITLE, tracks = fresh))
+            }
+        }
         // The curated shelf is rebuilt every launch, whatever else the home answered:
         // its whole point is that it is not the same list twice (v2.5.0).
         if (out.none { it.title == CURATION_TITLE }) {
@@ -463,50 +491,110 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * The songs of "빠르게 선택": the songs the profile says are loved, then what was heard
-     * lately, then the chart's own songs for someone who is new. Songs, not artists - a
-     * tile is the thing itself, so one tap plays it and sets its recommendations behind it.
+     * The songs of [QuickPicks.TITLE]: the songs the profile says are loved, what was heard
+     * lately, the rest of the library, and then the catalogue - interleaved so one artist or
+     * one source cannot fill the row (v2.11.0).
+     *
+     * Songs, not artists - a tile is the thing itself, so one tap plays it and sets its
+     * recommendations behind it. [QuickPicks.balanced] takes one song from each pool in turn,
+     * never more than two of one artist, up to the 30 the 전체 보기 page holds; the home row
+     * simply draws the first five of them.
      */
     private suspend fun quickPickSongs(network: Boolean = true): List<Track> = coroutineScope {
-        val out = ArrayList<Track>()
-        val seen = HashSet<String>()
-        // The same song can arrive under two uploads, one named in Korean and one in Latin -
-        // "SUPADOPA" by 아야츠노 유니 and by Ayatsuno Yuni sat side by side as two tiles. The
-        // row is one song, whatever video it is played from (v2.9.1).
-        val seenSongs = HashSet<String>()
-
-        fun add(list: List<Track>, max: Int) {
-            var added = 0
-            for (track in list) {
-                if (out.size >= 8 || added >= max) return
-                if (track.id.isBlank() || track.kind != TrackKind.MUSIC) continue
-                if (!seen.add(track.id)) continue
-                if (!seenSongs.add(SongIdentity.key(track.title, track.artist))) continue
-                out.add(track)
-                added++
-            }
-        }
-
-        // The songs that filled this row the last time the app was open. A fresh install
-        // has nothing else to start from until the chart answers, and waiting for it is
-        // exactly the empty 빠르게 선택 the listener kept seeing (v2.8.0).
-        runCatching {
-            HomeCache.load(context).firstOrNull { it.title == HomeMerge.QUICK }?.tracks.orEmpty()
-        }.getOrDefault(emptyList()).let { add(it, 8) }
-
+        val signals = RecommendCenter.current()
         val state = library.state.value
         val profile = TasteCenter.profile.value
-        val loved = if (profile != null && !profile.isEmpty) {
-            state.favorites.sortedByDescending { profile.trackScore(it) }
-        } else {
-            state.favorites
+
+        // What was heard lately, most recent first, the song that just played not repeated.
+        // This is the pool that makes the row answer "what am I in the mood for now".
+        val recent = state.recent
+            .filter { it.kind == TrackKind.MUSIC }
+            .distinctBy { SongIdentity.key(it) }
+            .let { if (signals != null) signals.rank(it) else it }
+
+        // The songs that were liked, with the ones that are still being played first and
+        // the ones that keep being skipped early last.
+        val loved = state.favorites
+            .filter { it.kind == TrackKind.MUSIC }
+            .distinctBy { SongIdentity.key(it) }
+            .sortedByDescending { profile?.trackScore(it) ?: 0.0 }
+            .let { if (signals != null) signals.rank(it) else it }
+
+        // The rest of the library: playlists the listener made, and the songs of theirs that
+        // are not already in the two pools above. This is what makes the row feel like it is
+        // drawn from the whole library instead of from its top ten.
+        val inPools = (recent + loved).mapTo(HashSet()) { SongIdentity.key(it) }
+        val libraryRest = (state.playlists.flatMap { it.tracks })
+            .filter { it.kind == TrackKind.MUSIC }
+            .filter { QueuePlan.isPlayable(it) }
+            .distinctBy { SongIdentity.key(it) }
+            .filter { SongIdentity.key(it) !in inPools }
+            .let { if (signals != null) signals.rank(it) else it }
+
+        val pools = ArrayList<QuickPicks.Pool>()
+        // The row that filled this shelf the last time the app was open: a fresh install
+        // has nothing else to start from until the rest answers (v2.8.0).
+        val remembered = runCatching {
+            HomeCache.load(context).firstOrNull { it.title == HomeMerge.QUICK }?.tracks.orEmpty()
+        }.getOrDefault(emptyList())
+        if (remembered.isNotEmpty()) pools += QuickPicks.Pool("기억", remembered)
+        if (loved.isNotEmpty()) pools += QuickPicks.Pool("좋아요", loved)
+        if (recent.isNotEmpty()) pools += QuickPicks.Pool("최근", recent)
+        if (libraryRest.isNotEmpty()) pools += QuickPicks.Pool("보관함", libraryRest)
+        if (network) {
+            val chart = runCatching { cachedTop(settings.chartSource.value, 30) }.getOrDefault(emptyList())
+            if (chart.isNotEmpty()) pools += QuickPicks.Pool("차트", chart)
         }
-        add(loved, 3)
-        add(state.recent.filter { it.kind == TrackKind.MUSIC }, 3)
-        if (network && out.size < 6) {
-            add(cachedTop(settings.chartSource.value, 20), 8)
+        val mixed = QuickPicks.balanced(pools, limit = QuickPicks.PAGE)
+        // Nothing on this device at all: the chart alone is still a row to play from.
+        if (mixed.isEmpty() && network) {
+            return@coroutineScope runCatching { cachedTop(settings.chartSource.value, QuickPicks.PAGE) }
+                .getOrDefault(emptyList())
+                .filter { it.kind == TrackKind.MUSIC && it.id.isNotBlank() }
+                .take(QuickPicks.PAGE)
         }
-        out.take(8)
+        mixed
+    }
+
+    /**
+     * The songs of 새로 들어보기: never-heard songs from the artists this listener plays most,
+     * matched to the chart of the moment and ranked by the same signals (v2.11.0).
+     *
+     * A listener with no history gets no row: there is nothing to point the taste at, and a
+     * random shelf would not be what the row promises.
+     */
+    private suspend fun freshPickSongs(): List<Track> = coroutineScope {
+        val profile = TasteCenter.profile.value
+            ?: Taste.compute(library.state.value.playEvents)
+        if (profile.isEmpty) return@coroutineScope emptyList()
+        val signals = RecommendCenter.current()
+        val heard = signals?.heardKeys() ?: heardKeysFromLibrary()
+        val artists = profile.topArtists(4).map { it.first }.filter { it.length >= 2 }
+        val candidates = ArrayList<Track>()
+        artists.map { name ->
+            async { runCatching { withTimeout(6_000) { ITunes.artistSongs(name, 12) } }.getOrDefault(emptyList()) }
+        }.awaitAll().forEach { candidates += it }
+        // The chart of the moment fills the row when the artists' own catalogues are thin.
+        candidates += runCatching { cachedTop(settings.chartSource.value, 40) }.getOrDefault(emptyList())
+        val ranked = if (signals != null) signals.rank(candidates) else candidates
+        FreshPicks.select(
+            candidates = ranked,
+            heard = heard,
+            limit = FreshPicks.LIMIT
+        )
+    }
+
+    /** Every title and id this device's listens hold, when the signals are not ready yet. */
+    private fun heardKeysFromLibrary(): Set<String> {
+        val out = HashSet<String>()
+        library.state.value.playEvents.forEach { event ->
+            if (event.trackId.isNotBlank()) out.add(event.trackId)
+            val title = TasteProfile.normalize(event.title)
+            if (title.isNotBlank()) out.add(title)
+            val folded = SongIdentity.key(event.title, event.artist)
+            if (folded.isNotBlank()) out.add(folded)
+        }
+        return out
     }
 
     /**

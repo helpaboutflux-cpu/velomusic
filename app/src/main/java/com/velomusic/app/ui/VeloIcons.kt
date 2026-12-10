@@ -141,6 +141,16 @@ object VeloIcons {
     val Plus by lazy { strokeIcon("plus", "M12 5v14", "M5 12h14") }
     val Check by lazy { strokeIcon("check", "M4.5 12.5l5 5 10 -11") }
 
+    /** A battery cell, for the background-playback page of the tour (v2.11.0). */
+    val Battery by lazy {
+        strokeIcon(
+            "battery",
+            "M4 8h11a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2H4a2 2 0 0 1 -2 -2v-4a2 2 0 0 1 2 -2z",
+            "M20 10v4",
+            "M5 11v2"
+        )
+    }
+
     /** A pencil for renaming, drawn as a rounded stroke. */
     val Edit by lazy {
         strokeIcon(

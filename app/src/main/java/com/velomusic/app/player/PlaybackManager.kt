@@ -88,6 +88,9 @@ object PlaybackManager {
     /** A chart, a playlist or the library: its own order runs first, then recommendations. */
     @Volatile private var listMode: Boolean = false
     private var refillJob: Job? = null
+
+    /** When a top-up was last asked for, so a short answer is not retried on every event. */
+    @Volatile private var lastRefillAt: Long = 0L
     /** Playhead seen by the listen ticker, so a transition can tell "finished" from "skipped". */
     @Volatile private var lastPositionMs: Long = 0L
     private var retried = HashSet<String>()
@@ -814,6 +817,12 @@ object PlaybackManager {
                 "${track.title.take(28)} · 대기열 ${plan.queue.size}곡 중 ${plan.startIndex + 1}번째 · " +
                     "플레이어 ${items.size}곡" + if (radio) " · 라디오" else ""
             )
+            // One song tapped: the queue screen had nothing behind it until the radio's
+            // answer arrived - a second of empty list on a good network, nothing at all on
+            // a slow one. The device's own songs fill it in the same moment, and the
+            // radio's answer is added after them (v2.11.0). A video or Loop's feed is not
+            // this: its queue is pictures, and a shelf of songs does not belong behind it.
+            if (radio && !video) appendQueue(instantQueue(track))
             if (radio && plan.playerStartIndex >= 0) startRadio(track, plan.startIndex) else maybeAutoRadio()
         }.onFailure { error ->
             _state.value = _state.value.copy(
@@ -826,8 +835,8 @@ object PlaybackManager {
 
     /**
      * Fills what plays after a single tapped song with its recommendations. The tapped song
-     * starts at once; the recommendation list arrives a moment later and replaces whatever
-     * list the tap came from behind it.
+     * starts at once; the recommendation list arrives a moment later and is added behind the
+     * rows the queue already has, up to [QueueDepth.TARGET] songs (v2.11.0).
      */
     fun startRadio(track: Track, queueIndex: Int) {
         if (track.isLocal || track.needsMatch || track.id.isBlank()) return
@@ -838,29 +847,70 @@ object PlaybackManager {
         radioJob?.cancel()
         radioJob = scope.launch {
             val items = runCatching { Radio.related(track, taste = autoPlayTaste()) }.getOrDefault(emptyList())
-            if (items.isEmpty()) return@launch
+            if (items.isEmpty()) {
+                // The radio came back with nothing: what the device filled in at the tap is
+                // the queue, topped up to its depth.
+                maybeRefill()
+                return@launch
+            }
             val st = _state.value
             if (st.current?.id != track.id) return@launch
             val head = st.queue.take(queueIndex + 1)
+            val behind = st.queue.drop(queueIndex + 1)
             val fresh = items.filter { it.id != track.id && it.id.isNotBlank() }
                 .filter { QueuePlan.isPlayable(it) }
                 // One row per song: a recommendation that came back as the same song under
                 // another upload, or under its English title, is not a second song (v2.10.0).
                 .distinctBy { QueuePlan.songKey(it) }
                 .filter { QueuePlan.songKey(it) != QueuePlan.songKey(track) }
-            val next = head + fresh
-            _state.value = st.copy(queue = next)
+            // The rows that filled the queue at the tap stay (they were taste-ranked on this
+            // device); the radio's own answer follows them, one row per song, and the queue
+            // stops at its depth.
+            val seen = head.mapTo(HashSet()) { QueuePlan.songKey(it) }
+            val merged = ArrayList<Track>(head)
+            val room = QueueDepth.TARGET
+            for (row in behind + fresh) {
+                if (merged.size >= head.size + room) break
+                if (seen.add(QueuePlan.songKey(row))) merged.add(row)
+            }
+            _state.value = st.copy(queue = merged)
             withController { c ->
                 guarded("추천 목록을 대기열에 넣지 못했습니다") {
                     val from = QueuePlan.playerPositionOf(st.queue, queueIndex + 1).coerceIn(0, c.mediaItemCount)
-                    c.removeMediaItems(from, c.mediaItemCount)
-                    val add = fresh.map { buildItem(it, video = false) }
+                    runCatching { c.removeMediaItems(from, c.mediaItemCount) }
+                    val add = merged.drop(queueIndex + 1)
+                        .filter { QueuePlan.isPlayable(it) }
+                        .map { buildItem(it, video = false) }
                     if (add.isNotEmpty()) c.addMediaItems(add)
                 }
             }
-            prefetchAround(next, queueIndex)
+            prefetchAround(merged, queueIndex)
+            maybeRefill()
         }
     }
+
+    /**
+     * The rows a single tapped song shows behind it at once, with no network (v2.11.0).
+     *
+     * The liked and recently heard songs of this device, ordered by the sharper signals, so
+     * the queue screen is a real list from the first frame and a radio answer that is slow
+     * or empty never leaves the listener looking at one row.
+     */
+    private fun instantQueue(seed: Track): List<Track> {
+        val ctx = appContext ?: return emptyList()
+        val state = runCatching { LibraryStore.get(ctx).state.value }.getOrNull() ?: return emptyList()
+        val signals = com.velomusic.app.data.RecommendCenter.current()
+        val seedKey = QueuePlan.songKey(seed)
+        val pool = (state.favorites + state.recent)
+            .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
+            .distinctBy { QueuePlan.songKey(it) }
+            .filter { QueuePlan.songKey(it) != seedKey }
+        val ranked = if (signals != null) signals.rank(pool) else pool
+        return ranked.take(INSTANT_ROWS)
+    }
+
+    /** How many of the device's own songs stand in behind a single tapped song at once. */
+    private val INSTANT_ROWS = 12
 
     /** Tracks whose recommendations were already asked for, so a repeat play does not redo it. */
     private val radioAsked = HashSet<String>()
@@ -1828,16 +1878,23 @@ object PlaybackManager {
     }
 
     private fun prefetchAround(list: List<Track>, index: Int) {
-        // The next few songs, not only one (v2.9.3). A chart or a search answer is mostly
-        // catalogues rows still waiting for their stream, so a single playable row was
-        // usually not found and the queue was never warmed at all. The window stays small
-        // and sequential: asking for a whole list at once is what gets an address refused.
+        // The songs behind the one that is playing, not only one (v2.9.3) and not only four
+        // (v2.11.0): the queue is thirty deep now, and its rows are matched, given a stream
+        // url and a first chunk while the current song still plays, one row at a time on a
+        // quiet thread. The first few rows are asked for quickly; the rest follow slowly, so
+        // the walk never looks like a burst of requests to YouTube and never eats a data
+        // plan whole. A chart or a search answer is mostly catalogue rows still waiting for
+        // their stream, so a single playable row was usually not found and the queue was
+        // never warmed at all.
         val ctx = appContext ?: return
-        val rows = Prefetch.upcoming(list, index)
+        val rows = Prefetch.upcoming(list, index, PREFETCH_QUEUE)
         if (rows.isEmpty()) return
         rows.forEach { ArtworkCache.request(it.thumbnail) }
         Prefetch.warm(ctx, rows, resolve = resolveTrack)
     }
+
+    /** How many rows behind the playing song are warmed in the background. */
+    private val PREFETCH_QUEUE = 15
 
     /** Warms a shelf the listener is about to tap, for a first play that starts at once. */
     fun prefetchRows(context: Context, rows: List<Track>) {
@@ -1907,20 +1964,35 @@ object PlaybackManager {
         // chart or a playlist still holds catalogue rows waiting for their stream, and
         // counting those as "songs left" is why a queue showed twenty rows and stopped after
         // two songs without ever asking for more (v2.9.2).
-        val playableLeft = st.queue.asSequence()
-            .drop(st.index + 1)
-            .count { QueuePlan.isPlayable(it) }
-        if (!force && playableLeft > QueuePolicy.REFILL_THRESHOLD) return
+        //
+        // The depth is the listener's own: the queue keeps 30 songs behind the one playing,
+        // and a single song that just went by is asked for at once instead of three songs
+        // before the end (v2.11.0).
+        val playableLeft = QueueDepth.ahead(st.queue, st.index)
+        val wanted = if (force) maxOf(QueueDepth.ask(playableLeft), EndlessQueue.REFILL_SIZE)
+        else QueueDepth.ask(playableLeft)
+        if (!force && !QueueDepth.needsTopUp(playableLeft)) return
+        if (wanted <= 0) return
         if (refillJob?.isActive == true) return
+        // A queue that a short answer left below its depth is asked again on the next song,
+        // not on every player event: the same second used to fire the request a dozen
+        // times, which is exactly the burst of lookups YouTube refuses.
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - lastRefillAt < 2_500L) return
+        lastRefillAt = now
         val ctx = appContext ?: return
         refillJob = scope.launch {
-            val more = runCatching { refillNow(st) }.getOrDefault(emptyList())
+            val more = runCatching { refillNow(st, wanted) }.getOrDefault(emptyList())
             if (more.isEmpty()) {
-                PlaybackLog.note("리필", "빈손 · 남은 재생 가능 ${playableLeft}곡")
+                PlaybackLog.note("리필", "빈손 · 남은 재생 가능 ${playableLeft}곡 · ${wanted}곡 요청")
                 return@launch
             }
             appendQueue(more)
-            PlaybackLog.note("리필", "+${more.size}곡 · 남은 재생 가능 ${playableLeft}곡에서")
+            PlaybackLog.note(
+                "리필",
+                "+${more.size}곡 · 남은 재생 가능 ${playableLeft}곡에서 → " +
+                    "${QueueDepth.ahead(_state.value.queue, _state.value.index)}곡"
+            )
             val now = _state.value
             prefetchAround(now.queue, now.index)
         }
@@ -1934,7 +2006,7 @@ object PlaybackManager {
      * pays for the chart to be matched, and the expensive answers (the rows around it, then
      * the chart) are only asked when the cheap ones came back short.
      */
-    private suspend fun refillNow(st: PlayerState): List<Track> {
+    private suspend fun refillNow(st: PlayerState, need: Int = EndlessQueue.REFILL_SIZE): List<Track> {
         val ctx = appContext ?: return emptyList()
         val seed = st.current ?: return emptyList()
         val video = st.videoMode
@@ -1945,20 +2017,20 @@ object PlaybackManager {
         val taste = autoPlayTaste()
 
         val pools = ArrayList<EndlessQueue.Pool>()
-        fun pick(): List<Track> = EndlessQueue.pick(pools, queued, recent, seed.id)
+        fun pick(): List<Track> = EndlessQueue.pick(pools, queued, recent, seed.id, limit = need)
 
         // 1. The song's own radio: YouTube Music's related songs (or, for a video, YouTube's
         //    related videos), then the same artist. This is the answer that belongs here.
         val radio = runCatching {
-            if (video) Radio.relatedVideos(seed, EndlessQueue.REFILL_SIZE)
-            else Radio.extend(seed, st.queue, recent, EndlessQueue.REFILL_SIZE, taste = taste)
+            if (video) Radio.relatedVideos(seed, QueueDepth.BATCH)
+            else Radio.extend(seed, st.queue, recent, need, taste = taste)
         }.getOrDefault(emptyList())
         pools += EndlessQueue.Pool(radio)
         var rows = pick()
 
         // 2. The rows around it: a seed with nothing of its own (a very new or very small
         //    release) still sits next to songs the listener chose to hear.
-        if (rows.size < MIN_REFILL) {
+        if (rows.size < need) {
             val neighbours = runCatching {
                 st.queue.asSequence()
                     .filter { it.id != seed.id && QueuePlan.isPlayable(it) && !it.isLocal }
@@ -1974,7 +2046,7 @@ object PlaybackManager {
         }
 
         // 3. The device's own music, which plays with no network at all.
-        if (rows.size < MIN_REFILL) {
+        if (rows.size < need) {
             val library = LibraryStore.get(ctx).state.value.let { lib ->
                 (lib.favorites + lib.recent)
                     .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
@@ -1991,7 +2063,7 @@ object PlaybackManager {
         }
 
         // 4. The chart, matched to a stream: the last real answer before a repeat.
-        if (rows.size < MIN_REFILL) {
+        if (rows.size < need) {
             val chart = runCatching {
                 ITunes.topSongs(20).mapNotNull { song -> runCatching { ITunes.match(song) }.getOrNull() }
                     .filter { it.id.isNotBlank() && !it.needsMatch }
@@ -2008,7 +2080,8 @@ object PlaybackManager {
                 pools = pools.map { it.copy(strict = false) },
                 queuedIds = queued,
                 recentIds = emptySet(),
-                seedId = seed.id
+                seedId = seed.id,
+                limit = need
             )
         }
         if (rows.isEmpty()) {
@@ -2019,7 +2092,7 @@ object PlaybackManager {
                 queuedIds = emptySet(),
                 recentIds = emptySet(),
                 seedId = seed.id,
-                limit = 3
+                limit = need.coerceAtLeast(1)
             )
         }
         return rows

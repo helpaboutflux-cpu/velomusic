@@ -55,7 +55,9 @@ fun BrowseListScreen(
     onBack: () -> Unit,
     onOpenCard: (BrowseCard) -> Unit,
     /** A quick pick is a song: one tap plays it and starts its recommendations. */
-    onPlayTrack: (Track) -> Unit = {}
+    onPlayTrack: (Track) -> Unit = {},
+    /** 새로 들어보기 is a shelf: a tap plays that song and the rest of the row after it. */
+    onPlayList: (List<Track>, Int) -> Unit = { _, _ -> }
 ) {
     val home by vm.home.collectAsStateWithLifecycle()
     val library by vm.library.state.collectAsStateWithLifecycle()
@@ -63,6 +65,11 @@ fun BrowseListScreen(
     val all = sections.flatMap { it.cards }.distinctBy { it.id }
     val quickTracks = sections.firstOrNull { it.title == "빠르게 선택" }?.tracks.orEmpty()
         .distinctBy { it.id }
+    // 새로 들어보기 has its own page now: every never-heard song the home holds, not only
+    // the row's first tiles (v2.11.0).
+    val freshTracks = sections.firstOrNull { it.title == com.velomusic.app.data.FreshPicks.TITLE }
+        ?.tracks.orEmpty().distinctBy { it.id }
+    val trackList = if (which == "fresh") freshTracks else quickTracks
     val cards = remember(sections, which) {
         if (which == "quick") {
             sections.firstOrNull { it.title == "빠르게 선택" }?.cards?.distinctBy { it.id }.orEmpty()
@@ -73,7 +80,11 @@ fun BrowseListScreen(
                 .ifEmpty { all.filterNot { it.id in quick } }
         }
     }
-    val title = if (which == "quick") "빠르게 선택" else "큐레이션 플레이리스트"
+    val title = when (which) {
+        "quick" -> "빠르게 선택"
+        "fresh" -> com.velomusic.app.data.FreshPicks.TITLE
+        else -> "큐레이션 플레이리스트"
+    }
     // The curated page is a place to browse, not only a longer shelf: a mood or a keyword
     // asks the catalogue for playlists of its own (v2.5.0).
     var category by remember { mutableStateOf<String?>(null) }
@@ -88,7 +99,7 @@ fun BrowseListScreen(
         }.getOrDefault(emptyList())
         finding = false
     }
-    val count = if (which == "quick" && quickTracks.isNotEmpty()) quickTracks.size else cards.size
+    val count = if (trackList.isNotEmpty()) trackList.size else cards.size
 
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     TrackTopBlur(gridState)
@@ -109,7 +120,7 @@ fun BrowseListScreen(
                 )
             }
         }
-        if (which != "quick") {
+        if (which != "quick" && which != "fresh") {
             // 분위기 and 키워드: one row of words, and the playlists they answer with.
             Row(
                 Modifier
@@ -179,11 +190,11 @@ fun BrowseListScreen(
                 }
             }
         }
-        if (cards.isEmpty() && quickTracks.isEmpty()) {
+        if (cards.isEmpty() && trackList.isEmpty()) {
             EmptyBox(VeloIcons.Queue, "목록이 비어 있어요", "홈을 새로고침해 보세요")
             return@Column
         }
-        if (which == "quick" && quickTracks.isNotEmpty()) {
+        if (trackList.isNotEmpty() && (which == "quick" || which == "fresh")) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(1),
                 state = gridState,
@@ -191,12 +202,18 @@ fun BrowseListScreen(
                 contentPadding = PaddingValues(start = ScreenPad, end = ScreenPad, top = 8.dp, bottom = NavStackInset),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(quickTracks, key = { "qt-" + it.id }) { track ->
+                items(trackList, key = { "qt-" + it.id }) { track ->
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .magazineCard(radius = 16.dp)
-                            .clickable { onPlayTrack(track) }
+                            .clickable {
+                                if (which == "fresh") {
+                                    onPlayList(trackList, trackList.indexOf(track).coerceAtLeast(0))
+                                } else {
+                                    onPlayTrack(track)
+                                }
+                            }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

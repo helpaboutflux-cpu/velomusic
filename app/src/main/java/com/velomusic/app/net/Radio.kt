@@ -105,7 +105,7 @@ object Radio {
      * take over the queue.
      */
     fun rank(profile: TasteProfile?, list: List<Track>): List<Track> {
-        return ListenFlow.rank(profile, list, FlowCenter.current())
+        return ListenFlow.rank(profile, list, FlowCenter.current(), com.velomusic.app.data.RecommendCenter.current())
     }
 
 
@@ -152,6 +152,13 @@ object Radio {
         val queueIds = queue.mapTo(HashSet()) { it.id }
         val blocked = com.velomusic.app.data.BlockStore.currentOrEmpty()
         val out = ArrayList<Track>()
+        // The songs this listener keeps skipping early are not this queue's next rows
+        // (v2.11.0): the signal is the listener's own "not this one", so it wins over a
+        // source that happens to offer the song again.
+        val signals = com.velomusic.app.data.RecommendCenter.current()
+        val rejected: Set<String> = if (signals == null) emptySet() else candidates
+            .filter { (signals.song(it)?.earlySkipRate ?: 0.0) >= 0.5 }
+            .mapTo(HashSet()) { com.velomusic.app.player.QueuePlan.songKey(it) }
         // The seed's own artist may come back, but never as the whole queue: two rows per
         // refill at most, so a radio is a row of similar songs rather than one artist's
         // discography back to back (v2.5.0).
@@ -165,6 +172,7 @@ object Radio {
             if (playable.needsMatch) continue
             if (playable.kind == TrackKind.SHORT) continue
             if (blocked.blocks(playable)) continue
+            if (com.velomusic.app.player.QueuePlan.songKey(playable) in rejected) continue
             if (!QueuePolicy.accepts(playable.id, queueIds, recentIds, seed.id)) continue
             if (queue.any { RadioFilter.isSameSong(it, playable) }) continue
             if (!OfficialAudio.isOfficialRecording(playable, seed.title)) continue

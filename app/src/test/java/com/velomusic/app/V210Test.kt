@@ -58,9 +58,14 @@ class V210Test {
     // ---- the home banner -------------------------------------------------
 
     @Test
-    fun aFreshInstallShowsTheThreeTheListenerNamed() {
-        assertEquals(listOf("mix", "playlists", "stats"), HomeBanner.parse(null))
-        assertEquals(listOf("mix", "playlists", "stats"), HomeBanner.parse(""))
+    fun aFreshInstallShowsTheCardsTheListenerNamed() {
+        // v2.11.0 added the door to new songs as a default card, right behind the mix: the
+        // listener asked for 새로 들어보기 in the banner as well as on the home.
+        assertEquals(listOf("mix", "fresh", "playlists", "stats"), HomeBanner.parse(null))
+        assertEquals(listOf("mix", "fresh", "playlists", "stats"), HomeBanner.parse(""))
+        // A banner that was already chosen by hand keeps exactly what it had, plus the new
+        // card, in the banner's own order.
+        assertEquals(listOf("mix", "fresh", "stats"), HomeBanner.withFresh(HomeBanner.parse("mix,stats")))
     }
 
     @Test

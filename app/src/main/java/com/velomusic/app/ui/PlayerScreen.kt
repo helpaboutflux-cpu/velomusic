@@ -881,16 +881,10 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
             )
         }
         // The song's own moving picture, when it has one: a kept Canvas loop first, then -
-        // if the listener kept the switch on - the official music video, muted and
-        // looping, under the words. It settles over the still artwork, so a slow network
-        // simply shows the blurred cover until the video is ready (v2.0.1).
-        if (art != null && moving) {
-            CanvasVideoLoop(
-                track = track,
-                playing = playing,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+        // if the listener kept the switch on - the official music video, muted and looping.
+        // It lives inside the square cover now (v2.11.0), not over the whole field: the
+        // listener asked for the motion to fill the artwork, cropped, with the field behind
+        // it left as the blurred cover it was.
         // A band of light that crosses the field, the way a Canvas clip catches the light.
         if (art != null && moving) {
             val sweep = (drift + 0.35f) % 1f
@@ -1112,6 +1106,15 @@ private fun PlayerCoverArt(
                 },
             corner = MagazineSpec.COVER_RADIUS_DP.dp,
             iconSize = 52.dp
+        )
+        // The song's moving picture fills the cover itself (v2.11.0): cropped to the square,
+        // at full strength, over the still artwork it replaces. A slow network simply leaves
+        // the cover as it was until the first frame is ready.
+        CanvasVideoLoop(
+            track = track,
+            playing = playing,
+            dim = 1f,
+            modifier = Modifier.fillMaxSize()
         )
     }
 }

@@ -21,8 +21,11 @@ import kotlinx.coroutines.runBlocking
  */
 object Prefetch {
 
-    /** How many rows behind the playing one are kept warm. */
+    /** How many rows behind the playing one are kept warm by a single call. */
     const val AHEAD = 4
+
+    /** How many of a long window are given a first chunk of audio, not only a stream url. */
+    const val AUDIO_AHEAD = 6
 
     /** How many rows of the first home shelf are warmed for the first tap. */
     const val HOME_ROWS = 3
@@ -63,6 +66,12 @@ object Prefetch {
      * Warms [rows] now, on one daemon thread. A newer call replaces the work of an older
      * one: the rows of the queue the listener is on are the ones worth warming.
      *
+     * The first [AUDIO_AHEAD] rows are matched, given a stream url and a first chunk of
+     * audio with a short gap between them; the rest of a long window (the queue's own
+     * thirty) are only matched and given their url, at a slower pace. A queued song's url is
+     * the expensive half, and its bytes would be spent again when it actually plays - so the
+     * wide walk stays cheap and the near rows stay instant (v2.11.0).
+     *
      * [resolve] turns a catalogue row into a playable one (the app's own playback resolver);
      * without it a catalogue row is only asked for its player answer, which is still the
      * expensive half.
@@ -85,9 +94,9 @@ object Prefetch {
                 runCatching { ArtworkCache.request(playable.thumbnail) }
                 if (!playable.isLocal && playable.id.isNotBlank() && !playable.needsMatch) {
                     runCatching { StreamResolver.prefetch(playable.id) }
-                    runCatching { PlaybackCache.prefetch(ctx, playable.id) }
+                    if (at < AUDIO_AHEAD) runCatching { PlaybackCache.prefetch(ctx, playable.id) }
                 }
-                if (at < rows.lastIndex) runCatching { Thread.sleep(180) }
+                if (at < rows.lastIndex) runCatching { Thread.sleep(if (at < AUDIO_AHEAD) 180L else 900L) }
             }
         }
     }

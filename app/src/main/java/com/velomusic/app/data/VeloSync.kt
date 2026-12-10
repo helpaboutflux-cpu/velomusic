@@ -305,6 +305,9 @@ object TasteCenter {
         job = scope.launch {
             store.state.collect { state ->
                 _profile.value = Taste.compute(state.playEvents)
+                // The sharper picture of the same listens: completion, early skips and how
+                // recently each song was played (v2.11.0).
+                RecommendCenter.refresh(state.playEvents)
                 // The hour and the last two hours move with the same history, so the radio
                 // answers the session the listener is actually in (v2.6.0).
                 FlowCenter.refresh(state.playEvents)
@@ -314,6 +317,7 @@ object TasteCenter {
 
     fun refresh(events: List<PlayEvent>) {
         _profile.value = Taste.compute(events)
+        RecommendCenter.refresh(events)
         FlowCenter.refresh(events)
     }
 

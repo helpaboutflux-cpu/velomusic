@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.data.LkAuth
+import com.velomusic.app.util.BatteryGuard
+import kotlinx.coroutines.launch
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.ThemeMode
 import com.velomusic.app.data.VeloSync
@@ -58,10 +61,16 @@ import com.velomusic.app.ui.theme.Velo
  * The first-run tour: who the app is, how to sign in, which theme, and how it moves
  * (v2.7.0, the listener's request).
  *
- * Five full-screen pages, no dialogs: a welcome, the LK account (the same inline form the
- * 나 tab uses, so signing in here really signs in), the Google/YouTube door, the theme, and
- * the two gestures the app is built on - the swipe between player pages and the pull that
- * opens Velo Connect. It is shown once; 설정 > 앱 정보 > 온보딩 다시 보기 brings it back.
+ * Six full-screen pages, no dialogs: a welcome, the LK account (the same inline form the
+ * 나 tab uses, so signing in here really signs in), the Google/YouTube door, the theme, the
+ * gestures the app is built on, and the battery setting that keeps the music alive when the
+ * screen is off. It is shown once; 설정 > 앱 정보 > 온보딩 다시 보기 brings it back.
+ *
+ * The pages sit in a pager, so they move when swiped as well as when the button is pressed
+ * (v2.11.0). Until v2.10.0 the tour was a stack of AnimatedContent panels with two buttons
+ * and no swipe at all: the listener reported "튜토리얼이 옆으로 안 넘어가요", which was
+ * exactly true - the gesture they tried did nothing. Each page now also eases in with its
+ * own small motion, and the keys answer a press with a scale.
  *
  * [onOpenYouTubeLogin] leaves the tour for the web sign-in and comes back to the next page;
  * every other move is inside this screen.
@@ -74,8 +83,13 @@ fun OnboardingScreen(
 ) {
     val context = LocalContext.current
     val settings = remember { SettingsStore.get(context) }
-    var page by remember { mutableIntStateOf(0) }
-    val pages = 5
+    val pages = OnboardingSpec.PAGES
+    val pager = androidx.compose.foundation.pager.rememberPagerState(
+        initialPage = 0,
+        pageCount = { pages }
+    )
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val page = pager.currentPage
     val lk by LkAuth.session.collectAsStateWithLifecycle()
     val sync by VeloSync.state.collectAsStateWithLifecycle()
     var theme by remember { mutableStateOf(settings.theme.value) }
@@ -83,6 +97,11 @@ fun OnboardingScreen(
     fun finish() {
         settings.onboarded = true
         onDone()
+    }
+
+    fun go(target: Int) {
+        val clamped = target.coerceIn(0, pages - 1)
+        scope.launch { pager.animateScrollToPage(clamped) }
     }
 
     Box(
@@ -115,6 +134,7 @@ fun OnboardingScreen(
                                 .size(width = if (index == page) 22.dp else 7.dp, height = 7.dp)
                                 .clip(CircleShape)
                                 .background(if (index == page) Velo.Text else Velo.wash(0.14f))
+                                .clickable { go(index) }
                         )
                     }
                 }
@@ -130,19 +150,32 @@ fun OnboardingScreen(
                 )
             }
 
-            AnimatedContent(
-                targetState = page,
-                transitionSpec = {
-                    (
-                        fadeIn(tween(240)) + slideInHorizontally(tween(280)) { it / 5 }
-                        ).togetherWith(
-                        fadeOut(tween(160)) + slideOutHorizontally(tween(220)) { -it / 5 }
-                    )
-                },
-                label = "onboarding"
-            ) { step ->
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    when (step) {
+            // The pages are a pager, so they move with a finger as well as with the key at
+            // the foot (v2.11.0). The page that is arriving eases in from a little further
+            // back and a touch smaller, which is the motion the listener asked the whole
+            // app to use more of.
+            androidx.compose.foundation.pager.HorizontalPager(
+                state = pager,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                pageSpacing = 8.dp,
+                beyondViewportPageCount = 1
+            ) { index ->
+                val settle = androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (index == page) 1f else 0.92f,
+                    animationSpec = tween(320),
+                    label = "onboardingSettle"
+                )
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = settle.value
+                            scaleY = settle.value
+                            alpha = 0.35f + 0.65f * settle.value
+                        }
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    when (index) {
                         0 -> WelcomePage()
                         1 -> LkPage(
                             signedIn = lk != null,
@@ -159,7 +192,8 @@ fun OnboardingScreen(
                             theme = it
                             settings.setTheme(it)
                         }
-                        else -> GesturePage()
+                        4 -> GesturePage()
+                        else -> BatteryPage()
                     }
                     Spacer(Modifier.height(20.dp))
                 }
@@ -170,7 +204,11 @@ fun OnboardingScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (page > 0) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = page > 0,
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(120))
+                ) {
                     Text(
                         "이전",
                         style = MaterialTheme.typography.labelLarge,
@@ -178,46 +216,32 @@ fun OnboardingScreen(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(Velo.Surface2)
-                            .clickable { page -= 1 }
+                            .clickable { go(page - 1) }
                             .padding(horizontal = 18.dp, vertical = 12.dp)
                     )
                 }
-                if (page < pages - 1) {
-                    Row(
-                        Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .clip(CircleShape)
-                            .background(Velo.Text)
-                            .clickable { page += 1 },
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            if (page == 0) "시작하기" else "다음",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Velo.Bg,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                } else {
-                    Row(
-                        Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .clip(CircleShape)
-                            .background(Velo.Text)
-                            .clickable { finish() },
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "VeloMusic 시작하기",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Velo.Bg,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                val last = page >= pages - 1
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .clip(CircleShape)
+                        .background(Velo.Text)
+                        .pressScale(onClick = { if (last) finish() else go(page + 1) }),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        when {
+                            last -> "VeloMusic 시작하기"
+                            page == 0 -> "시작하기"
+                            page == pages - 2 -> "다음 · 마지막"
+                            else -> "다음"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Velo.Bg,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -399,6 +423,123 @@ private fun ThemePage(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
             }
         }
     }
+}
+
+/**
+ * The pages of the first-run tour, in order (v2.11.0).
+ *
+ * A pure list so the test can read how many pages there are and which one holds the battery
+ * setting without composing the screen.
+ */
+object OnboardingSpec {
+    const val PAGES = 6
+    const val WELCOME = 0
+    const val ACCOUNT = 1
+    const val YOUTUBE = 2
+    const val THEME = 3
+    const val GESTURE = 4
+    const val BATTERY = 5
+
+    /** The last page is the one whose key starts the app. */
+    fun isLast(page: Int): Boolean = page >= PAGES - 1
+
+    /** Where a swipe or the key leads, kept inside the tour. */
+    fun next(page: Int): Int = (page + 1).coerceIn(0, PAGES - 1)
+
+    fun previous(page: Int): Int = (page - 1).coerceIn(0, PAGES - 1)
+}
+
+/**
+ * 배터리 최적화: the one phone setting that decides whether the music survives a locked
+ * screen (v2.11.0).
+ *
+ * The tour is where it belongs: a listener who never finds 설정 > 배터리 최적화 hears a song
+ * stop by itself and blames the app. The page says which state the phone is in, and its key
+ * opens the system's own confirmation - the app never changes this setting by itself.
+ */
+@Composable
+private fun BatteryPage() {
+    val context = LocalContext.current
+    // Read each time the page is opened: the listener may have changed it in the system
+    // screen and come back to the tour.
+    val unrestricted = remember { mutableStateOf(BatteryGuard.isUnrestricted(context)) }
+    PageHeader(
+        title = "음악이 잠들지 않게",
+        body = "삼성 One UI는 한동안 쓰지 않은 앱을 재우는데, 그러면 화면이 꺼진 뒤 음악이 끊깁니다. 이 설정 하나만 바꿔 두면 백그라운드 재생이 계속됩니다."
+    )
+    Spacer(Modifier.height(16.dp))
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Velo.Surface)
+            .border(0.8.dp, Velo.Line, RoundedCornerShape(20.dp))
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (unrestricted.value) Velo.Teal.copy(alpha = 0.16f) else Velo.wash(0.08f)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (unrestricted.value) VeloIcons.Check else VeloIcons.Battery,
+                    null,
+                    tint = if (unrestricted.value) Velo.Teal else Velo.Text,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    BatteryGuard.label(unrestricted.value),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Velo.Text
+                )
+                Text(
+                    BatteryGuard.detail(unrestricted.value),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Velo.Muted2,
+                    lineHeight = 18.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(CircleShape)
+                .background(if (unrestricted.value) Velo.Surface2 else Velo.Text)
+                .pressScale(onClick = {
+                    if (!unrestricted.value) {
+                        BatteryGuard.open(context)
+                        // The system screen is what changes it; the page reads the state
+                        // again so a return to the tour shows the new one.
+                        unrestricted.value = BatteryGuard.isUnrestricted(context)
+                    }
+                }),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (unrestricted.value) "제한 없음 · 준비됐어요" else "배터리 최적화 해제하기",
+                style = MaterialTheme.typography.titleMedium,
+                color = if (unrestricted.value) Velo.Muted else Velo.Bg,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    Text(
+        "나중에 설정 > 재생에서도 바꿀 수 있습니다. 지금 건너뛰어도 앱은 그대로 쓸 수 있어요.",
+        style = MaterialTheme.typography.labelSmall,
+        color = Velo.Muted2
+    )
 }
 
 @Composable
