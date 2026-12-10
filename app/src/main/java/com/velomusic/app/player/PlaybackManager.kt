@@ -138,7 +138,9 @@ object PlaybackManager {
         val title: String,
         val videoItemIndex: Int?,
         val radio: Boolean,
-        val source: ListenSource
+        val source: ListenSource,
+        /** Loop's feed: its rows are already the pictures to play (v2.13.0). */
+        val musicVideo: Boolean = false
     )
 
     @Volatile private var pendingStart: PendingStart? = null
@@ -182,6 +184,17 @@ object PlaybackManager {
     /** The item whose finished cover was already written into its metadata. */
     @Volatile private var artworkPushedFor: String? = null
     private var bufferingSince = 0L
+
+    /**
+     * The last press on the play key, and what it asked for, for the few hundred
+     * milliseconds the player itself needs to report it back.
+     *
+     * A press writes the new state before the player is asked to change anything, so the
+     * icon, the bar and the notification flip inside the tap; a report from the player that
+     * still carries the old answer during that window must not flip them back (v2.13.0).
+     */
+    @Volatile private var pressAt: Long = 0L
+    @Volatile private var pressPlaying: Boolean = false
     /** When the listener last moved the playhead, and the position waiting for READY. */
     @Volatile private var lastSeekAt = 0L
     @Volatile private var pendingSeekMs: Long? = null
@@ -294,10 +307,15 @@ object PlaybackManager {
                     runCatching { c?.currentPosition?.let { lastPositionMs = it } }
                 }
                 // The library file is rewritten on every save, so the count is flushed
-                // every ten seconds (and as soon as playback pauses).
+                // every ten seconds (and as soon as playback pauses). The write is a JSON
+                // of the whole history on the IO lane: on the main thread it was a visible
+                // pause in the middle of a song (v2.13.0).
                 if (pending > 0L && (pending >= 10_000L || !playing)) {
-                    runCatching { appContext?.let { LibraryStore.get(it).addListened(pending) } }
+                    val heard = pending
                     pending = 0L
+                    kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        runCatching { appContext?.let { LibraryStore.get(it).addListened(heard) } }
+                    }
                 }
             }
         }
@@ -502,18 +520,28 @@ object PlaybackManager {
         // The media id is the one thing both lists share.
         val queueIndex = id?.let { mediaId -> queue.indexOfFirst { it.id == mediaId } } ?: -1
         val healthy = p.isPlaying || p.playbackState == Player.STATE_READY
+        val sameItem = id == lastMediaId
+        // A press on the play key is answered before the player reports it; that report
+        // arrives a moment later and still carries the old answer (v2.13.0).
+        val pressed = android.os.SystemClock.elapsedRealtime() - pressAt < 600L
+        val playingNow = if (pressed && pressPlaying != p.isPlaying) pressPlaying else p.isPlaying
+        // The playhead is read for the session and the other device, not for the screen
+        // (the player and the bar animate it themselves), so the state carries it to the
+        // nearest second: a fresher number here redrew the whole app several times a second.
+        val position = if (count == 0) st.positionMs
+        else runCatching { p.currentPosition }.getOrDefault(st.positionMs)
+        val positionChanged = !sameItem || kotlin.math.abs(position - st.positionMs) >= 1_000L
         _state.value = st.copy(
             current = track ?: st.current,
             queue = queue,
             index = if (count == 0) st.index
             else if (queueIndex >= 0) queueIndex else p.currentMediaItemIndex.coerceAtLeast(0),
-            playing = p.isPlaying,
+            playing = playingNow,
             buffering = p.playbackState == Player.STATE_BUFFERING,
             durationMs = if (p.duration > 0 && p.duration != C.TIME_UNSET) p.duration else st.durationMs,
             // An empty player sits at 0:00, and reading that back would wipe the place the
             // restored song was left at on the bar the app opened on (v2.9.1).
-            positionMs = if (count == 0) st.positionMs
-            else runCatching { p.currentPosition }.getOrDefault(st.positionMs),
+            positionMs = if (positionChanged) position else st.positionMs,
             repeatMode = p.repeatMode,
             shuffle = p.shuffleModeEnabled,
             videoMode = videoMode,
@@ -689,7 +717,14 @@ object PlaybackManager {
          * Show the song without starting it: putting the player back the way it was left
          * (Loop's own sound ends and the song before it resumes, v2.10.0).
          */
-        startPaused: Boolean = false
+        startPaused: Boolean = false,
+        /**
+         * The rows are already what should play - Loop's feed, whose every row was moved to
+         * the song's music video before it was handed here (v2.13.0). A normal play folds
+         * each row to the one official *audio* upload the app settled on for its song;
+         * doing that to a feed of videos would put the still covers back.
+         */
+        musicVideo: Boolean = false
     ) {
         // One tap starts a whole chain - a queue plan, media items, the controller, the
         // artwork, the recommendations - and any one of them refusing used to close the
@@ -698,7 +733,8 @@ object PlaybackManager {
         // Every row is moved to the one upload the app has settled on for its song, so a
         // list handed in by a radio, a restore or a widget plays the same recording as the
         // search result and the library row for it (v2.0.0).
-        val rows = list.map { runCatching { com.velomusic.app.data.OfficialSources.canonical(it) }
+        val rows = if (musicVideo) list
+        else list.map { runCatching { com.velomusic.app.data.OfficialSources.canonical(it) }
             .getOrDefault(it) }
         val plan = QueuePlan.of(rows, startIndex)
         val track = plan.startTrack ?: return
@@ -706,7 +742,7 @@ object PlaybackManager {
         // to the foreground where that is forbidden, and the app closed with it. The request
         // is kept and played when a screen is back (v2.9.3).
         if (!StartGate.mayStart(AppForeground.visible, player != null)) {
-            pendingStart = PendingStart(rows, startIndex, title, videoItemIndex, radio, source)
+            pendingStart = PendingStart(rows, startIndex, title, videoItemIndex, radio, source, musicVideo)
             PlaybackLog.note("보류", StartGate.deferredLine(track.title, "백그라운드 재생 요청"))
             _state.value = _state.value.copy(
                 queue = plan.queue,
@@ -1138,25 +1174,24 @@ object PlaybackManager {
             return
         }
         val playing = runCatching { c.isPlaying }.getOrDefault(false)
+        // The key answers on the frame it is pressed: the state is written first, so the
+        // icon, the bar and the notification change at once and the player follows. The
+        // 480ms volume fade that used to sit in front of `pause()` made every pause feel
+        // like a slow app - the listener's report of v2.13.0 - and the fade is gone: a
+        // pause is now the press itself.
+        pressAt = android.os.SystemClock.elapsedRealtime()
+        pressPlaying = !playing
+        fadeJob?.cancel()
+        _state.value = _state.value.copy(playing = !playing, buffering = false, error = null)
         if (playing) {
-            if (fadeJob?.isActive == true) return
-            val start = sanitizeVolume(runCatching { c.volume }.getOrDefault(lastVolume))
-            lastVolume = start
-            fadeJob = scope.launch {
-                runCatching {
-                    val steps = 10
-                    for (i in 1..steps) {
-                        if (controller !== c) return@runCatching
-                        c.volume = sanitizeVolume(start * (1f - i / steps.toFloat()), start)
-                        delay(48)
-                    }
-                    if (controller !== c) return@runCatching
-                    guarded("재생 상태를 바꾸지 못했습니다") { c.pause() }
+            runCatching { lastVolume = sanitizeVolume(c.volume, lastVolume) }
+            withController { player ->
+                guarded("재생 상태를 바꾸지 못했습니다") {
+                    runCatching { player.volume = sanitizeVolume(lastVolume) }
+                    player.pause()
                 }
-                runCatching { if (controller === c) c.volume = start }
             }
         } else {
-            fadeJob?.cancel()
             runCatching { c.volume = sanitizeVolume(lastVolume) }
             withController { player ->
                 guarded("재생 상태를 바꾸지 못했습니다") {
@@ -1291,7 +1326,13 @@ object PlaybackManager {
         sessionJob = scope.launch {
             while (true) {
                 delay(4_000)
-                runCatching { persistSession() }
+                // The whole queue is serialised and written here. On the main thread it was
+                // a stutter every four seconds - a frame drop the listener felt as the app
+                // being slow (v2.13.0) - so the write now happens on the IO lane, one at a
+                // time, in the order the ticks were made.
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching { persistSession() }
+                }
             }
         }
     }
@@ -1931,7 +1972,7 @@ object PlaybackManager {
         val pending = pendingStart ?: return
         pendingStart = null
         PlaybackLog.note("재개", StartGate.deferredLine(pending.rows.getOrNull(pending.index)?.title.orEmpty(), "앱 복귀"))
-        play(context, pending.rows, pending.index, pending.title, pending.videoItemIndex, pending.radio, pending.source)
+        play(context, pending.rows, pending.index, pending.title, pending.videoItemIndex, pending.radio, pending.source, musicVideo = pending.musicVideo)
     }
 
     /** Whether a play is waiting for a screen (a test reads it). */

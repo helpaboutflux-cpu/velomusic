@@ -221,6 +221,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     // Every tap that starts a song takes a number; a slower lookup from an earlier tap sees
     // that a newer one owns the player and stops instead of starting its own song over it.
     val playSeq = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    // The same for the feed: Loop opened twice quickly must not start its first song twice.
+    val loopSeq = remember { java.util.concurrent.atomic.AtomicInteger(0) }
     // The sign-in screen returns to settings when it was opened from there.
     var loginFromSettings by remember { mutableStateOf(false) }
     // The first-run tour (v2.7.0): shown once, after the opening has landed, and brought
@@ -645,15 +647,27 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         videoOpen = false
         playerOpen = false
         PlaybackManager.loopFeed = true
-        PlaybackManager.play(
-            context,
-            rows,
-            0,
-            "Loop",
-            videoItemIndex = 0,
-            radio = true,
-            source = ListenSource.Home
-        )
+        // The feed's first song is looked up for its music video before the feed starts: the
+        // cache answers at once, and a search is given a short budget so the audio row is
+        // played rather than a spinner (v2.13.0). A second tap on Loop while this runs owns
+        // the feed, and this one stands down.
+        val seq = loopSeq.incrementAndGet()
+        scope.launch {
+            val first = kotlinx.coroutines.withTimeoutOrNull(2_800L) {
+                runCatching { com.velomusic.app.data.LoopVideos.resolve(rows.first()) }.getOrNull()
+            } ?: rows.first()
+            if (!loopOpen || seq != loopSeq.get()) return@launch
+            PlaybackManager.play(
+                context,
+                listOf(first) + rows.drop(1),
+                0,
+                "Loop",
+                videoItemIndex = 0,
+                radio = true,
+                source = ListenSource.Home,
+                musicVideo = true
+            )
+        }
     }
 
     fun playTracks(
@@ -1123,12 +1137,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         targetState = tab,
                         transitionSpec = {
                             val forward = targetState.ordinal >= initialState.ordinal
-                            (fadeIn(tween(230)) + slideInHorizontally(
-                                animationSpec = tween(280, easing = FastOutSlowInEasing)
+                            // A tab change is two full screens on the glass at once: the
+                            // shorter the overlap, the less of both is drawn on every
+                            // frame of it (v2.13.0).
+                            (fadeIn(tween(190)) + slideInHorizontally(
+                                animationSpec = tween(230, easing = FastOutSlowInEasing)
                             ) { width -> if (forward) width / 14 else -width / 14 })
                                 .togetherWith(
-                                    fadeOut(tween(170)) + slideOutHorizontally(
-                                        animationSpec = tween(240, easing = FastOutSlowInEasing)
+                                    fadeOut(tween(140)) + slideOutHorizontally(
+                                        animationSpec = tween(200, easing = FastOutSlowInEasing)
                                     ) { width -> if (forward) -width / 14 else width / 14 }
                                 )
                         },
@@ -1170,9 +1187,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                                 playTracks(list, index, title, single = false, source = ListenSource.Home)
                             },
                             // The dice of 빠르게 선택: the taste list shuffled, playing on
-                            // and recommending as it goes (v2.5.0).
+                            // and recommending as it goes (v2.5.0). Only released songs go
+                            // in - a saved YouTube video is not one of them (v2.13.0).
                             onPlayRandom = {
-                                val rows = vm.loopQueue(30).shuffled()
+                                val pool = vm.loopQueue(30)
+                                val songs = pool.filter {
+                                    com.velomusic.app.data.QuickPicks.isOfficialSong(it)
+                                }.ifEmpty { pool }
+                                val rows = songs.shuffled()
                                 if (rows.isEmpty()) {
                                     PlaybackManager.setNotice("추천할 곡이 아직 없습니다")
                                 } else {
@@ -1213,6 +1235,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             onOpenChannel = { channel -> detail = Route.YtChannel(channel.url, channel.name) },
                             onOpenPlaylist = { playlist -> detail = Route.YtPlaylist(playlist.url, playlist.title, playlist.thumbnail) },
                             onTrackMore = { actionTrack = it },
+                            // A tap on an artist's face or name in the results opens the
+                            // artist's page (v2.13.0, the listener's request).
+                            onOpenArtist = { name -> detail = Route.Artist(name) },
                             onOpenSettings = { detail = Route.Settings },
                             onOpenMood = { detail = Route.Mood(it) },
                             onOpenMoods = { detail = Route.Moods },
@@ -1309,7 +1334,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // tab or a detail, with the page's own name written small on it (v2.1.0).
         TopBlurOverlay(
             hazeState = hazeState,
-            strength = if (!playerOpen && !videoOpen && shorts == null) TopBlur.value else 0f,
+            // A yes/no question, not the scroll offset: the band reads its own strength, so
+            // a scroll no longer recomposes the shell around every screen (v2.13.0).
+            enabled = !playerOpen && !videoOpen && shorts == null,
             title = StickyTitle.of(
                 tabLabel = when (tab) {
                     Tab.Music -> "Home"
@@ -2377,25 +2404,33 @@ internal object StickyTitle {
 @Composable
 private fun TopBlurOverlay(
     hazeState: HazeState,
-    strength: Float,
+    /** False while a full-screen page owns the window: nothing scrolls under the band. */
+    enabled: Boolean,
     title: String,
     onBack: (() -> Unit)? = null,
     scrim: Color = Velo.Bg
 ) {
+    // The scroll position is read here, inside the band itself, and not in the shell that
+    // draws the whole app: reading it up there recomposed every screen on every pixel of a
+    // scroll - the stutter the listener reported while a list moved (v2.13.0).
+    val strength = if (enabled) TopBlur.value else 0f
     if (strength <= 0.01f) return
+    val blur = !VeloEffects.lite
     Box(
         Modifier
             .fillMaxWidth()
             .height(96.dp)
-            .hazeChild(
-                state = hazeState,
-                shape = androidx.compose.ui.graphics.RectangleShape,
-                style = HazeStyle(
-                    backgroundColor = scrim,
-                    tints = listOf(HazeTint(scrim.copy(alpha = 0.58f))),
-                    blurRadius = 26.dp,
-                    noiseFactor = 0.03f
-                )
+            .then(
+                if (blur) Modifier.hazeChild(
+                    state = hazeState,
+                    shape = androidx.compose.ui.graphics.RectangleShape,
+                    style = HazeStyle(
+                        backgroundColor = scrim,
+                        tints = listOf(HazeTint(scrim.copy(alpha = 0.58f))),
+                        blurRadius = 18.dp,
+                        noiseFactor = 0f
+                    )
+                ) else Modifier
             )
             .background(
                 Brush.verticalGradient(

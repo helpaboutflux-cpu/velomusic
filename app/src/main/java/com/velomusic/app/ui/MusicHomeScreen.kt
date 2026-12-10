@@ -177,7 +177,7 @@ fun MusicHomeScreen(
         allCards.filter { it !in quickCards }
     }
     val blocked by remember { com.velomusic.app.data.BlockStore.get(context).state }.collectAsStateWithLifecycle()
-    val stats = remember(library.playEvents) { Listening.aggregate(library.playEvents) }
+    val stats = rememberStats(library.playEvents)
     val chartTracks = (top100State as? UiState.Ready)?.data.orEmpty()
     // The official channel portrait of each artist, filled in the background as the row is
     // drawn; a song's own cover is only the fallback (v2.0.0).
@@ -204,7 +204,7 @@ fun MusicHomeScreen(
     // The banner is the listener's own now: the day's mix, their playlists, this month's
     // numbers and the curated cards, in whatever the settings keep switched on (v2.1.0).
     val bannerIds by settings.homeBannerIds.collectAsStateWithLifecycle()
-    val month = remember(library.playEvents) { com.velomusic.app.data.Monthly.of(library) }
+    val month = rememberMonth(library)
     val bannerStats = remember(month, library) {
         HeroStats(
             monthLabel = month.label,

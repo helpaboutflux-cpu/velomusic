@@ -88,7 +88,22 @@ class LibraryStore private constructor(private val context: Context) {
      */
     private val writes = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val file = File(context.filesDir, "library.json")
-    private val lock = Any()
+
+    /**
+     * The state's own lock, and the file's.
+     *
+     * They used to be one. A change made from a screen waited on the same lock the writer
+     * held while it serialised and wrote the whole library - up to two thousand listens -
+     * so a heart, a like or the end of a song could stand still for the length of a file
+     * write (v2.13.0). A screen now only ever waits for the microsecond the copy takes.
+     */
+    private val stateLock = Any()
+    private val fileLock = Any()
+
+    /** The newest snapshot waiting to be written, and whether the lane is already on it. */
+    @Volatile private var queued: LibraryState? = null
+    private val lane = Any()
+    private var writing = false
 
     private val _state = MutableStateFlow(LibraryState())
     val state: StateFlow<LibraryState> = _state.asStateFlow()
@@ -317,11 +332,43 @@ class LibraryStore private constructor(private val context: Context) {
             })
             put("hiddenHistoryArtists", JSONArray().apply { snapshot.hiddenHistoryArtists.forEach { put(it) } })
         }
-        synchronized(lock) {
+        synchronized(fileLock) {
             val tmp = File(context.filesDir, "library.json.tmp")
             tmp.writeText(root.toString())
             if (file.exists()) file.delete()
             tmp.renameTo(file)
+        }
+    }
+
+    /**
+     * Queues [snapshot] for the one write lane.
+     *
+     * A burst of changes - a song ending writes three of them at once - collapses into the
+     * newest snapshot: the lane writes what is current and never a queue of older copies.
+     */
+    private fun enqueue(snapshot: LibraryState) {
+        queued = snapshot
+        synchronized(lane) {
+            if (writing) return
+            writing = true
+        }
+        writes.launch {
+            while (true) {
+                val next = queued
+                if (next == null) {
+                    // Nothing left: give the flag back, unless something arrived in the
+                    // moment between the read and the flag - then the next pass writes it.
+                    synchronized(lane) {
+                        if (queued == null) {
+                            writing = false
+                            return@launch
+                        }
+                    }
+                    continue
+                }
+                queued = null
+                persist(next)
+            }
         }
     }
 
@@ -364,10 +411,10 @@ class LibraryStore private constructor(private val context: Context) {
     }
 
     private fun mutate(block: (LibraryState) -> LibraryState) {
-        val next = synchronized(lock) {
+        val next = synchronized(stateLock) {
             block(_state.value).also { _state.value = it }
         }
-        writes.launch { persist(next) }
+        enqueue(next)
     }
 
     /**
@@ -897,8 +944,8 @@ class LibraryStore private constructor(private val context: Context) {
 
     /** Replaces the whole library with a merged snapshot (used by the LK sync). */
     fun replaceAll(next: LibraryState) {
-        synchronized(lock) { _state.value = next }
-        writes.launch { persist(next) }
+        synchronized(stateLock) { _state.value = next }
+        enqueue(next)
     }
 
     fun clearListening() = mutate { it.copy(playEvents = emptyList()) }

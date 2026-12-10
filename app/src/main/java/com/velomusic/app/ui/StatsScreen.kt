@@ -63,16 +63,17 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
     // null = every listen; otherwise the start of the chosen day.
     var dayStart by remember { mutableStateOf<Long?>(null) }
     var calendarOpen by remember { mutableStateOf(false) }
+    // The day's own numbers: the whole history is the shared, already-summed answer; a
+    // single day is filtered first and summed through the same memo (v2.13.0).
     val stats = remember(library.playEvents, dayStart) {
         val start = dayStart
-        if (start == null) Listening.aggregate(library.playEvents)
-        else Listening.aggregate(
-            library.playEvents.filter { it.startedAt >= start && it.startedAt < start + 24L * 60 * 60 * 1000 }
-        )
+        val scoped = if (start == null) library.playEvents
+        else library.playEvents.filter {
+            it.startedAt >= start && it.startedAt < start + 24L * 60 * 60 * 1000
+        }
+        com.velomusic.app.data.StatsMemo.of(scoped)
     }
-    val month = remember(library.playEvents, library.favorites, library.playlists, library.likedTimes) {
-        Monthly.of(library)
-    }
+    val month = rememberMonth(library)
 
     // 많이 들은 장르: the words of the songs, grouped and summed.
     val genres = remember(library.playEvents, dayStart) {
@@ -745,11 +746,15 @@ private fun SourceChart(stats: ListeningStats) {
     }
 }
 
-private fun dayLabel(at: Long): String =
-    SimpleDateFormat("M월 d일", Locale.KOREA).format(Date(at))
+// Two formatters for the whole screen: a `SimpleDateFormat` built per row was a new
+// pattern compile on every frame of a scroll (v2.13.0). The screen only formats on the
+// main thread, so one instance each is safe.
+private val dayFormat = SimpleDateFormat("M월 d일", Locale.KOREA)
+private val fullDateFormat = SimpleDateFormat("yyyy년 M월 d일", Locale.KOREA)
 
-private fun fullDate(at: Long): String =
-    SimpleDateFormat("yyyy년 M월 d일", Locale.KOREA).format(Date(at))
+private fun dayLabel(at: Long): String = dayFormat.format(Date(at))
+
+private fun fullDate(at: Long): String = fullDateFormat.format(Date(at))
 
 /** The tiny label style used inside a card, kept here so the screen reads as one. */
 @Composable

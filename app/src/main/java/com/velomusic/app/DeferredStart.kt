@@ -73,6 +73,9 @@ object DeferredStart {
         step("account") { LkAuth.init(app) }
         step("sync") { VeloSync.start(app) }
         step("blocks") { BlockStore.get(app) }
+        // Loop's remembered music videos (v2.13.0): read once, in the background, so the
+        // first swipe of the feed does not parse the file on the main thread.
+        step("loopVideos") { com.velomusic.app.data.LoopVideos.attach(app) }
         step("remote") { RemoteControl.start(app) }
         step("followNews") { FollowNews.start(app) }
         step("lyrics") { LyricsSync.start(app) }

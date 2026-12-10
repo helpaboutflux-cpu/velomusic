@@ -118,7 +118,11 @@ fun MomentFlowBanner(
                             Modifier
                                 .size(88.dp)
                                 .graphicsLayer {
-                                    val raw = (phase + offset) % 1f
+                                    // The covers still flow here; on a device without the
+                                    // budget for it they hold a still arrangement instead of
+                                    // invalidating the card sixty times a second (v2.13.0).
+                                    val raw = (if (VeloEffects.lite) 0.14f + offset * 0.72f
+                                    else phase + offset) % 1f
                                     val travel = 1f - raw
                                     // A gentle sway around the column's centre, never so far
                                     // that a cover is cut by the card's own edge.

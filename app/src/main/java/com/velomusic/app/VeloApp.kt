@@ -1,12 +1,40 @@
 package com.velomusic.app
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.net.YouTubeAuth
 import com.velomusic.app.net.YouTubeSource
 
-class VeloApp : Application() {
+class VeloApp : Application(), ImageLoaderFactory {
+
+    /**
+     * The one image loader of the process (v2.13.0).
+     *
+     * Every cover in the app - a shelf of 30 discs, a search page of 100 rows - is a
+     * network image, and on a phone that scrolls them the cost is not the download but the
+     * decode: a default loader keeps a small cache, so a row that scrolls out and back is
+     * fetched and decoded again while the finger is still moving. This one keeps a fifth
+     * of the app's memory for decoded covers, a disk cache of 128MB across launches, and
+     * no crossfade - a fade keeps a frame's work alive after the row has already left.
+     */
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .memoryCache {
+            MemoryCache.Builder(this).maxSizePercent(0.20).build()
+        }
+        .diskCache {
+            DiskCache.Builder()
+                .directory(cacheDir.resolve("covers"))
+                .maxSizeBytes(128L * 1024 * 1024)
+                .build()
+        }
+        .crossfade(false)
+        .respectCacheHeaders(false)
+        .build()
 
     override fun onCreate() {
         super.onCreate()
@@ -53,6 +81,10 @@ class VeloApp : Application() {
         // start from the background, and the player needs to know which side of that line
         // it is on before it starts one.
         runCatching { AppForeground.install(this) }
+        // The effects budget of this device is read once, before any bar is drawn: a low-RAM
+        // phone keeps the same glass as a translucent sheet rather than a live backdrop blur
+        // on every frame (v2.13.0).
+        runCatching { com.velomusic.app.ui.VeloEffects.attach(this) }
         // The playback log is pointed at its file before anything can write a line, so the
         // lines of the previous run are back at the top of the settings' diagnosis screen.
         runCatching { com.velomusic.app.player.PlaybackLog.attach(this) }

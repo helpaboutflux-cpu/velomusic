@@ -82,10 +82,10 @@ fun MeScreen(
     val sync by VeloSync.state.collectAsStateWithLifecycle()
     val lk by LkAuth.session.collectAsStateWithLifecycle()
     val connect by com.velomusic.app.data.RemoteControl.state.collectAsStateWithLifecycle()
-    val stats = remember(library.playEvents) { Listening.aggregate(library.playEvents) }
-    val month = remember(library.playEvents, library.favorites, library.playlists, library.likedTimes) {
-        Monthly.of(library)
-    }
+    // The numbers are summed once per history, off the main thread: this page used to walk
+    // 925 listens inside its own composition (v2.13.0).
+    val stats = rememberStats(library.playEvents)
+    val month = rememberMonth(library)
     var connectOpen by remember { mutableStateOf(false) }
     var castOpen by remember { mutableStateOf(false) }
 

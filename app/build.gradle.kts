@@ -26,8 +26,8 @@ android {
         applicationId = "com.velomusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "2.12.0"
+        versionCode = 44
+        versionName = "2.13.0"
     }
 
     signingConfigs {
@@ -73,8 +73,10 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             // The Robolectric classes plus the live-network tests need more room than the
-            // default half-gigabyte heap of a forked test worker.
-            it.maxHeapSize = "1400m"
+            // default half-gigabyte heap of a forked test worker. A machine that is already
+            // short of memory can be given a smaller worker with VELO_TEST_HEAP=900m
+            // instead of failing to create the worker's own threads (v2.13.0).
+            it.maxHeapSize = System.getenv("VELO_TEST_HEAP") ?: "1400m"
             // The build sandbox leaves user.home as "?" and mounts /tmp on 128MB, which
             // Robolectric's jar cache cannot work with; keep both inside the build dir.
             val scratch = layout.buildDirectory.dir("test-scratch").get().asFile

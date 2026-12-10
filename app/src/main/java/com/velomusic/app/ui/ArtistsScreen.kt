@@ -47,7 +47,7 @@ fun ArtistsScreen(
     onOpenArtist: (String) -> Unit
 ) {
     val library by vm.library.state.collectAsStateWithLifecycle()
-    val stats = remember(library.playEvents) { Listening.aggregate(library.playEvents) }
+    val stats = rememberStats(library.playEvents)
     // Everyone, or only the ones followed: the same page is the "followed artists" list the
     // 나 tab's 모두 보기 opens (v2.7.0).
     var onlyFollowed by remember { mutableStateOf(false) }

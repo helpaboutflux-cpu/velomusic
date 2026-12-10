@@ -46,10 +46,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.velomusic.app.data.LibraryStore
+import com.velomusic.app.data.LoopVideos
 import com.velomusic.app.data.Track
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.ui.theme.Velo
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Loop: the music video feed.
@@ -99,6 +102,28 @@ fun LoopScreen(
         val row = queue.getOrNull(pager.settledPage) ?: return@LaunchedEffect
         if (row.id != state.current?.id) PlaybackManager.jumpTo(row.id)
         if (pager.settledPage >= queue.size - 3) onNeedMore()
+    }
+
+    // The pictures ahead: the two rows behind the one on screen are looked up for their
+    // music video now, so the swipe that reaches one lands on a video instead of a still
+    // cover (v2.13.0). The row that is playing is not swapped here - its place on the
+    // player's timeline is the sound the listener is hearing - and the feed's first row is
+    // already resolved before it starts (App.openLoop). Every answer is remembered, so a
+    // row that comes back costs nothing.
+    LaunchedEffect(state.index, queue.size) {
+        val from = state.index.coerceIn(0, queue.lastIndex)
+        val ahead = queue.drop(from + 1).take(2)
+        if (ahead.isEmpty()) return@LaunchedEffect
+        ahead.forEach { row ->
+            // The search runs off the main thread; the player is told about the answer on
+            // it, because a MediaController is a main-thread object.
+            val video = withContext(Dispatchers.Default) {
+                runCatching { LoopVideos.resolve(row) }.getOrNull()
+            } ?: return@forEach
+            if (video.id != row.id) {
+                runCatching { PlaybackManager.replaceTrack(row.id, video) }
+            }
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -170,15 +195,19 @@ private fun LoopPage(
 ) {
     Box(Modifier.fillMaxSize().clickable(onClick = onTap)) {
         // The still of the video behind everything, so the page is never black for the
-        // frame the picture needs to arrive.
+        // frame the picture needs to arrive. A 60dp live blur is a full-screen texture on
+        // every frame; a device without the budget for it gets a dim wash instead (v2.13.0).
         AsyncImage(
             model = track.thumbnail,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .blur(60.dp)
-                .background(Color.Black.copy(alpha = 0.35f))
+                .then(
+                    if (VeloEffects.lite) Modifier
+                    else Modifier.blur(60.dp)
+                )
+                .background(Color.Black.copy(alpha = if (VeloEffects.lite) 0.55f else 0.35f))
         )
         if (live) {
             VideoSurface(player, Modifier.fillMaxSize())
@@ -197,7 +226,10 @@ private fun LoopPage(
                         scaleX = 1.18f
                         scaleY = 1.18f
                     }
-                    .blur(48.dp)
+                    .then(
+                        if (VeloEffects.lite) Modifier
+                        else Modifier.blur(48.dp)
+                    )
             )
             // The song's own square, small enough to be a cover rather than a background.
             AsyncImage(

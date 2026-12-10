@@ -304,7 +304,14 @@ object TasteCenter {
     fun observe(store: LibraryStore) {
         job?.cancel()
         job = scope.launch {
-            store.state.collect { state ->
+            store.state.collect {
+                // A song change writes the library several times in one breath, and a tick
+                // of the play counter rewrites one event every ten seconds. The profile only
+                // has to be right, not instant, so one pass runs after a short pause and
+                // reads whatever the library is by then - instead of three scoring passes
+                // over the whole history per song (v2.13.0).
+                delay(COALESCE_MS)
+                val state = store.state.value
                 _profile.value = Taste.compute(state.playEvents)
                 // The sharper picture of the same listens: completion, early skips and how
                 // recently each song was played (v2.11.0).
@@ -315,6 +322,9 @@ object TasteCenter {
             }
         }
     }
+
+    /** How long a burst of library writes is allowed to collect before one pass reads it. */
+    private const val COALESCE_MS = 350L
 
     fun refresh(events: List<PlayEvent>) {
         _profile.value = Taste.compute(events)

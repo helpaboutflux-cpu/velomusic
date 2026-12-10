@@ -568,6 +568,12 @@ fun CardSongRow(
     /** Whether the song is already in the library, so the heart is drawn filled. */
     saved: Boolean = false,
     subtitle: String? = null,
+    /**
+     * The artist line under the title, when it is a way into the artist's page (v2.13.0):
+     * the listener asked for a tap on a search result's artist name to open the artist.
+     * The line keeps its look; only its own width becomes a target.
+     */
+    onSubtitleClick: (() -> Unit)? = null,
     current: Boolean = false,
     playing: Boolean = false,
     showDivider: Boolean = true,
@@ -643,7 +649,15 @@ fun CardSongRow(
                     fontSize = 12.sp,
                     color = Velo.Muted2,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (onSubtitleClick != null) {
+                        // Some height and width of its own, or the target is the thin line
+                        // of 12sp text and nothing else.
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onSubtitleClick)
+                            .padding(horizontal = 2.dp, vertical = 3.dp)
+                    } else Modifier
                 )
             }
             if (onSave != null) {

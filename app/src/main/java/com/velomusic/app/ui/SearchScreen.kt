@@ -1038,6 +1038,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
     // first, and the songs fill the rest when that one request was slow or refused (v2.8.0).
     val artists = SearchArrangement.artists(payload.artists, all, 6)
     val genres = all.map { com.velomusic.app.data.Genres.of(it) }.filter { it != "기타" }.distinct().take(5)
+    // The genre of every row is read from its own words; the page builds the map once when
+    // it is composed, not once per row per frame while it scrolls (v2.13.0).
+    val genreOf = all.associateWith { com.velomusic.app.data.Genres.of(it) }
     val filtered = all.filter { track ->
         (artistFilter == null || track.artist.equals(artistFilter, true)) &&
             when (lengthFilter) {
@@ -1046,7 +1049,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
                 3 -> track.durationSec > 300
                 else -> true
             } &&
-            (genreFilter == null || com.velomusic.app.data.Genres.of(track) == genreFilter)
+            (genreFilter == null || genreOf[track] == genreFilter)
     }
     if (correction != null && (exact == null || all.isEmpty())) {
         item { CorrectionRow(correction, onSearch = { }, pad = pad) }
@@ -1177,6 +1180,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
                         current = track.id == player.current?.id,
                         playing = player.playing,
                         saved = track.id in savedIds,
+                        // A tap on "이세계아이돌" opens the artist, not the song (v2.13.0).
+                        onSubtitleClick = track.artist
+                            .takeIf { it.isNotBlank() && !it.endsWith("- Topic", ignoreCase = true) }
+                            ?.let { artist -> { onOpenArtist(artist) } },
                         onSave = { onSaveTrack(track) },
                         onClick = {
                             onPlay(filtered, filtered.indexOf(track).coerceAtLeast(0))

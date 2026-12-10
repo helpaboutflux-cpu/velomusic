@@ -90,20 +90,26 @@ fun Modifier.glass(
     val frost = if (Velo.isDark) {
         fill.copy(alpha = fill.alpha.coerceIn(0.32f, 0.62f))
     } else {
-        Color.White.copy(alpha = 0.90f)
+        Color.White.copy(alpha = 0.92f)
     }
-    val radius = blurRadius
-    val base = if (state != null) {
+    // A live backdrop blur is a full-frame texture and a blur pass per bar per frame. A
+    // low-RAM device, a build without RenderEffect, or the listener's "효과 줄이기" keeps
+    // the same bar as an opaque frost instead (v2.13.0).
+    val blur = state != null && !VeloEffects.lite
+    val radius = if (VeloEffects.lite) blurRadius * 0.5f else blurRadius
+    val base = if (blur) {
         // The shape overload clips to [shape] internally (`clip(shape).hazeChild(...)`), so
         // no extra .clip() is applied here: the previous double clip is gone.
         this.hazeChild(
-            state = state,
+            state = state!!,
             shape = shape,
             style = HazeStyle(
                 backgroundColor = if (Velo.isDark) Velo.Bg else Color.White,
                 tints = listOf(HazeTint(frost)),
                 blurRadius = radius,
-                noiseFactor = 0.04f
+                // No grain shader on top of the blur: it is a second pass over the same
+                // pixels for a texture nobody can see while the list moves (v2.13.0).
+                noiseFactor = 0f
             )
         )
     } else {

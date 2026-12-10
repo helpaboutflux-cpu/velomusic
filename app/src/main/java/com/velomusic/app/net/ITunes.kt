@@ -144,7 +144,10 @@ object ITunes {
     suspend fun search(term: String, limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
         val q = term.trim()
         if (q.isEmpty()) return@withContext emptyList()
-        val cacheKey = "$limit|$q"
+        // One answer for one search, whatever case it was typed in: the store does not care
+        // about case, and two cache rows for `rebels` and `REBELS` only made the second look
+        // like a different search (v2.13.0).
+        val cacheKey = "$limit|${q.lowercase()}"
         cache[cacheKey]?.let { return@withContext it }
         var result = emptyList<Track>()
         var failure: Throwable? = null

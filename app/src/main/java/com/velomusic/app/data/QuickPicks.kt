@@ -30,6 +30,26 @@ object QuickPicks {
     data class Pool(val name: String, val tracks: List<Track>)
 
     /**
+     * True when this row is a released recording rather than a video of one (v2.13.0).
+     *
+     * 빠르게 선택 and its dice are a shelf of songs, and a saved YouTube video - a stage, a
+     * clip, an upload nobody vouched for - is not one. The app's own official gate decides,
+     * so a row that arrived as a video, a short, a local file or an unmatched catalogue row
+     * never reaches the row.
+     */
+    fun isOfficialSong(track: Track): Boolean {
+        if (track.isLocal || track.id.length != 11) return false
+        if (track.kind != TrackKind.MUSIC) return false
+        if (track.needsMatch) return false
+        return com.velomusic.app.net.OfficialAudio.isOfficialMusic(
+            track.title,
+            track.sourceChannel ?: track.artist,
+            track.artist,
+            ""
+        )
+    }
+
+    /**
      * Interleaves [pools] one song at a time, in pool order, until [limit] songs are taken.
      *
      * A song is taken once: the same upload twice, or one song under its Korean and its
@@ -46,7 +66,10 @@ object QuickPicks {
     ): List<Track> {
         if (limit <= 0) return emptyList()
         val usable = pools.map { pool ->
-            pool to pool.tracks.filter { it.id.isNotBlank() && it.kind == TrackKind.MUSIC && allow(it) }
+            pool to pool.tracks.filter {
+                it.id.isNotBlank() && it.kind == TrackKind.MUSIC &&
+                    isOfficialSong(it) && allow(it)
+            }
         }.filter { it.second.isNotEmpty() }
         if (usable.isEmpty()) return emptyList()
 
