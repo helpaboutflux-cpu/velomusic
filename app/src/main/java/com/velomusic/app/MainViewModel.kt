@@ -101,6 +101,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // runs in the background: the app is usable while it walks the library, and a pass
         // that is interrupted is simply run again next launch.
         OfficialSources.attach(app)
+        // The titles the store taught in both languages, read once for this process.
+        com.velomusic.app.data.SongIdentity.attach(app)
         maintainLibrary()
     }
 
@@ -862,6 +864,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _search.value = UiState.Idle
             return
         }
+        // The artists of the listener's own shelves, read once per search: the rows they play
+        // are what a one-word search for a song is really asking for (v2.10.0).
+        val tasteKeys = runCatching {
+            com.velomusic.app.data.SearchFill.tasteKeys(
+                library.state.value.favorites,
+                library.state.value.recent
+            )
+        }.getOrDefault(emptySet())
         matchJob?.cancel()
         searchJob = viewModelScope.launch {
             if (!immediate) delay(420)
@@ -888,14 +898,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         val initial = when (method) {
                             MusicSearch.ITUNES_MATCH -> {
+                                // The taste pass runs beside the store's own answer: the words
+                                // typed plus an artist of the listener's own library finds a
+                                // song the store's popularity order leaves out (v2.10.0).
+                                val taste = async {
+                                    runCatching {
+                                        withTimeout(8_000) {
+                                            val phrases = com.velomusic.app.data.SearchFill
+                                                .tastePhrases(q, tasteLibrary())
+                                            if (phrases.isEmpty()) emptyList()
+                                            else phrases.flatMap { phrase ->
+                                                runCatching { youtubeMusicSearch(phrase) }
+                                                    .getOrDefault(emptyList())
+                                            }
+                                        }
+                                    }.getOrDefault(emptyList())
+                                }
                                 // The song has to be found even when one store is having a bad
                                 // minute. The catalogue is asked first; a failure or an empty
                                 // answer is not the end of the search, it is the reason to ask
                                 // YouTube - which is where the song would be played from anyway.
-                                val store = runCatching { withTimeout(12_000) { ITunes.search(q) } }
+                                val store = runCatching { withTimeout(15_000) { ITunes.search(q, 50) } }
                                 val fromStore = store.getOrNull().orEmpty()
                                 if (fromStore.isNotEmpty()) {
-                                    SearchPayload(music = fromStore, artists = artists)
+                                    SearchPayload(music = fromStore + fillExact(q, fromStore, taste.await()), artists = artists)
                                 } else {
                                     val fromYouTube = youtubeMusicSearch(q)
                                     when {
@@ -960,6 +986,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             // the Japanese version, which reads right and sounds foreign
                             // (v2.8.0).
                             .let { com.velomusic.app.net.OfficialAudio.preferOriginal(it) }
+                            // One row per song: the store and YouTube answered the same title
+                            // in two languages, and both belong to one song (v2.10.0).
+                            .let { com.velomusic.app.data.SongIdentity.distinct(it) }
+                            // The artists the listener plays come first among the rows whose
+                            // title is the words typed: the song was found, and it is here.
+                            .let { com.velomusic.app.data.SearchFill.promote(it, q, tasteKeys) }
                         initial.copy(music = merged, playlists = people.await())
                     }
                 } else if (mode == SearchMode.PLAYLISTS) {
@@ -998,6 +1030,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun youtubeMusicSearch(q: String): List<Track> = runCatching {
         withTimeout(15_000) { YouTubeSource.musicSearch(q) }
     }.getOrDefault(emptyList())
+
+    /** The rows of the listener's library the taste pass reads: liked first, then recent. */
+    private fun tasteLibrary(): List<Track> {
+        val st = library.state.value
+        return (st.favorites + st.recent).distinctBy { it.id }.take(120)
+    }
+
+    /** The rows of [extra] whose title is exactly the words typed, for the results list. */
+    private fun fillExact(query: String, rows: List<Track>, extra: List<Track>): List<Track> =
+        com.velomusic.app.data.SearchFill.exactTitle(query, rows, extra)
 
     /**
      * The YouTube tab's search, tried twice.
@@ -1063,6 +1105,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val korean = runCatching { ITunes.koreanVersion(row) }.getOrNull() ?: continue
                 if (needsKorean(korean.title)) continue
                 library.retitle(row.id, korean.title, korean.artist, korean.album, korean.thumbnail)
+                com.velomusic.app.data.SongIdentity.learnTitles(
+                    row.title, korean.title, row.artist, korean.artist
+                )
                 delay(220)
             }
         }
@@ -1103,6 +1148,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         match = row.match
                     )
                     OfficialSources.remember(korean)
+                    com.velomusic.app.data.SongIdentity.learnTitles(
+                        row.title, korean.title, row.artist, korean.artist
+                    )
                 }
                 delay(120)
             }

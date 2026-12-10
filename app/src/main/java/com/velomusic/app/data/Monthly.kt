@@ -73,6 +73,8 @@ object Monthly {
 
         val byTrack = LinkedHashMap<String, ListenCount>()
         for (e in thisMonth) {
+            // Only official music is ranked; a general YouTube video is not this month's song.
+            if (!OfficialMusic.isSong(e)) continue
             val key = e.trackId.ifBlank { e.title }
             val current = byTrack[key]
             byTrack[key] = if (current == null) {
@@ -92,6 +94,9 @@ object Monthly {
 
         val liked = state.favorites
             .filter { (state.likedTimes[it.id] ?: 0L) >= start }
+            // 좋아하는 곡은 공식 음악만: a YouTube video that was liked is the listener's
+            // bookmark, not a song of this month's list (v2.10.0).
+            .filter { OfficialMusic.isSong(it) }
             .sortedByDescending { state.likedTimes[it.id] ?: 0L }
         val newPlaylists = state.playlists
             .filter { it.createdAt >= start }

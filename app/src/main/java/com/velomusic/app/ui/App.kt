@@ -131,6 +131,20 @@ private fun cardRoute(card: com.velomusic.app.data.BrowseCard): Route = when {
     else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
 }
 
+/**
+ * The page a detail page was opened from, when it is not the home.
+ *
+ * The shell keeps one route, not a stack, so the back gesture went to the home from every
+ * page - including an artist's whole song list, which is a page of the artist's own
+ * (v2.10.0).
+ */
+private fun previousOf(route: Route): Route? = when (route) {
+    is Route.ArtistSongs -> Route.Artist(route.name)
+    is Route.Album -> Route.Artist(route.artist)
+    is Route.MomentShelfPage -> Route.MomentHome
+    else -> null
+}
+
 /** Which list the track sheet was opened from, so its delete action is the right one. */
 sealed interface SheetContext {
     data object Shelf : SheetContext
@@ -201,6 +215,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     var shorts by remember { mutableStateOf<Pair<List<Track>, Int>?>(null) }
     // Loop is a full screen of its own as well: a feed cannot live under a tab bar.
     var loopOpen by remember { mutableStateOf(false) }
+    // The song the feed interrupted: Loop has its own queue, and the listen it replaced is
+    // put back when the feed closes (v2.10.0).
+    var loopBack by remember { mutableStateOf<PlaybackManager.ListeningSnapshot?>(null) }
+    // Every tap that starts a song takes a number; a slower lookup from an earlier tap sees
+    // that a newer one owns the player and stops instead of starting its own song over it.
+    val playSeq = remember { java.util.concurrent.atomic.AtomicInteger(0) }
     // The sign-in screen returns to settings when it was opened from there.
     var loginFromSettings by remember { mutableStateOf(false) }
     // The first-run tour (v2.7.0): shown once, after the opening has landed, and brought
@@ -463,6 +483,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     runCatching { com.velomusic.app.data.RemoteControl.setForeground(false) }
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
                     UpdateCenter.recheckPermission(context)
+                    // The picture's quality follows the connection the phone is on now.
+                    runCatching { com.velomusic.app.player.StreamResolver.refreshNetwork(context) }
                     // The song on screen must be the song that is playing, even when the app
                     // spent time in the background and the queue moved on without it. A play
                     // that was held back while the app was away is carried out here
@@ -506,6 +528,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     }
 
     LaunchedEffect(state.videoMode) {
+        // While the feed is open the picture belongs to Loop's own page: opening the watch
+        // screen over it was the "Loop를 누르면 유튜브 플레이어로 튀는" report (v2.10.0).
+        if (loopOpen) {
+            videoOpen = false
+            return@LaunchedEffect
+        }
         if (state.videoMode && !videoOpen) {
             playerOpen = false
             videoOpen = true
@@ -531,22 +559,51 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
-    BackHandler(enabled = videoOpen || playerOpen || detail != null || shorts != null || loopOpen) {
+    /**
+     * Closes Loop and hands back the listen it interrupted.
+     *
+     * Loop plays its own queue, so the song that was playing is set aside when the feed
+     * opens; closing the feed puts it back at the second it left, paused if it was paused
+     * (v2.10.0).
+     */
+    val closeLoop: () -> Unit = {
+        loopOpen = false
+        PlaybackManager.loopFeed = false
+        runCatching { PlaybackManager.setVideoMode(context, false) }
+        val back = loopBack
+        loopBack = null
+        if (back != null) {
+            runCatching { PlaybackManager.resume(context, back) }
+        } else {
+            // Nothing was playing before the feed: its own sound ends with it.
+            runCatching { PlaybackManager.controller()?.pause() }
+        }
+    }
+
+    BackHandler(
+        enabled = videoOpen || playerOpen || detail != null || shorts != null || loopOpen || onboardingOpen
+    ) {
         when {
+            // The first-run tour closes before anything else, and never takes the app with it.
+            onboardingOpen -> onboardingOpen = false
             // Loop is a full screen of its own, outside the detail stack, so the system back
             // gesture has to close it here: without this it fell through to the activity and
-            // took the app down (the listener's v2.6.0 report).
-            loopOpen -> {
-                loopOpen = false
-                runCatching { PlaybackManager.setVideoMode(context, false) }
-            }
+            // took the app down (the listener's v2.6.0 report). Closing it hands the listen it
+            // interrupted back (v2.10.0).
+            loopOpen -> closeLoop()
             shorts != null -> shorts = null
             videoOpen -> {
                 PlaybackManager.setVideoMode(context, false)
                 videoOpen = false
             }
             playerOpen -> playerOpen = false
-            else -> closeDetail()
+            // A page opened from another page goes back to that page, not to the home: the
+            // artist's songs belong to the artist, an album to its artist, the shelf's list
+            // to Moment (v2.10.0).
+            else -> {
+                val parent = detail?.let { previousOf(it) }
+                if (parent != null) detail = parent else closeDetail()
+            }
         }
     }
 
@@ -570,8 +627,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     }
 
     /**
-     * Opens Loop: the feed is built from the listener's own taste, put behind the player as
-     * a radio queue, and the first row starts as the video (v2.5.0).
+     * Opens Loop: the feed is built from the listener's own taste, and it plays on its own.
+     *
+     * The feed used to be laid into the main queue and switched to video, which opened the
+     * watch screen over it - the listener tapped Loop and landed in a YouTube player while
+     * the feed stayed black underneath. Now the listen that is playing is set aside, the feed
+     * builds its own queue of pictures, and closing it puts the song back (v2.10.0).
      */
     fun openLoop() {
         val rows = vm.loopQueue()
@@ -579,7 +640,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             PlaybackManager.setNotice("Loop에 채울 곡이 아직 없습니다")
             return
         }
+        if (!loopOpen) loopBack = runCatching { PlaybackManager.snapshot() }.getOrNull()
         loopOpen = true
+        videoOpen = false
+        playerOpen = false
+        PlaybackManager.loopFeed = true
         PlaybackManager.play(
             context,
             rows,
@@ -600,6 +665,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     ) {
         if (list.isEmpty()) return
         val start = index.coerceIn(0, list.size - 1)
+        // This tap is the newest one; a lookup still running for an earlier tap is not
+        // allowed to start its song on top of this one (v2.10.0).
+        val seq = playSeq.incrementAndGet()
         videoOpen = false
         queueOnOpen = false
         playerOpen = true
@@ -627,6 +695,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 // close the app from a coroutine instead of saying so in the player.
                 runCatching {
                     val resolved = vm.resolveForPlayback(selected)
+                    // A song tapped after this one owns the player now: the answer to the old
+                    // tap must not replace it (the "이전 곡이 계속 나오는" report, v2.10.0).
+                    if (seq != playSeq.get()) return@launch
                     if (resolved.needsMatch) {
                         PlaybackManager.setNotice("재생할 음원을 찾지 못했습니다")
                         return@launch
@@ -635,6 +706,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     PlaybackManager.play(context, updated, queueStart, title, radio = single, source = source)
                     if (!single) resolveQueue(updated, resolved)
                 }.onFailure { error ->
+                    if (seq != playSeq.get()) return@launch
                     PlaybackManager.setNotice(
                         "재생을 시작하지 못했습니다: " + (error.message ?: error.javaClass.simpleName)
                     )
@@ -1250,17 +1322,16 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             derivedStateOf { !videoOpen && shorts == null && (!playerOpen || playerExpand.value < 0.999f) }
         }
         // The player's own card carries the bar's cover, words and keys while it grows and
-        // shrinks. The real mini player is put away for that whole move, so the two copies
-        // of the title and the transport can never be seen at once - it is the bar's slot
-        // that stays, empty, so the tab capsule does not jump (v2.0.2).
-        val miniHidden by remember(playerOpen) {
-            // The sheet draws the bar's own cover, words and keys inside its card, so the
-            // real bar's *content* is faded out by [MiniPlayerRow] for the whole move. The
-            // bar itself is now kept composed - glass, blur and its already-loaded cover -
-            // until the sheet has almost fully landed: dropping it for the whole move meant
-            // its backdrop blur and its cover arrived in one frame at the end, which is the
-            // flash and the "blur that pops" the listener saw on every collapse (v2.8.0).
-            derivedStateOf { playerOpen && playerExpand.value > 0.55f }
+        // shrinks. The real mini player is kept composed for the whole move, behind the card:
+        // its glass and its backdrop blur are already live when the card comes back down, so
+        // the blur fades in with the bar instead of arriving in one frame at the end (the
+        // "블러가 끊기는" report, v2.10.0). Its content has its own fade ([MiniPlayerRow]), so the
+        // two copies of the title can never be seen at once.
+        val miniFade by remember(playerOpen) {
+            derivedStateOf {
+                if (!playerOpen) 1f
+                else com.velomusic.app.ui.WaterFlow.barPresence(playerExpand.value)
+            }
         }
         if (!tablet && floatingRowNeeded) {
             Column(
@@ -1284,11 +1355,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         modifier = Modifier.padding(bottom = if (state.current != null) 9.dp else 0.dp)
                     )
                     if (state.current != null) {
-                        if (miniHidden) {
-                            // The bar's own slot, kept for the height it takes so the tab
-                            // capsule underneath does not move during the move.
-                            Spacer(Modifier.height(62.dp))
-                        } else {
+                        // The bar is always composed while a song is on it, and its presence
+                        // follows the player's own move: at rest it is the bar, and behind the
+                        // growing card it dissolves rather than switching off (v2.10.0).
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer { alpha = miniFade }
+                        ) {
                             MiniPlayer(
                                 state = state,
                                 onOpen = {
@@ -1354,23 +1428,24 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             openAtQueue = queueOnOpen
         )
 
-        // Loop plays pictures: every row the feed lands on is switched to its video, and
-        // leaving the feed puts the sound back to audio only (v2.5.0).
+        // Loop plays pictures: every row the feed lands on is a video, and the surface is
+        // Loop's own. Only a row that arrived without the picture is asked for again; the
+        // item of a normal transition is already built as video (v2.10.0).
         LaunchedEffect(loopOpen, state.current?.id) {
-            if (loopOpen) runCatching { PlaybackManager.setVideoMode(context, true) }
+            if (loopOpen && !PlaybackManager.state.value.videoMode) {
+                runCatching { PlaybackManager.setVideoMode(context, true) }
+            }
         }
         if (loopOpen) {
             LoopScreen(
-                onClose = {
-                    loopOpen = false
-                    runCatching { PlaybackManager.setVideoMode(context, false) }
-                },
+                onClose = closeLoop,
                 onToggleFavorite = { vm.toggleFavorite(it) },
                 onTrackMore = { track ->
                     actionPage = 0
                     actionContext = SheetContext.Queue
                     actionTrack = track
                 },
+                onOpenComments = { track -> commentsTrack = track },
                 onNeedMore = { PlaybackManager.ensureQueueFilled() }
             )
         }

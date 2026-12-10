@@ -1,9 +1,11 @@
 package com.velomusic.app.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.velomusic.app.net.ITunes
 import com.velomusic.app.net.OfficialAudio
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A song's identity across the app's many shelves.
@@ -16,6 +18,90 @@ import org.json.JSONObject
  * recording.
  */
 object SongIdentity {
+
+    private const val PREFS = "velo_song_identity"
+    private const val KEY_TITLES = "titles_v1"
+
+    @Volatile private var prefs: SharedPreferences? = null
+
+    /**
+     * Two spellings of one song's title, folded onto one.
+     *
+     * The same recording is listed as "How to be mine" by the store's English catalogue and
+     * as "내꺼 하는 법" by its Korean one. The app retitles the row it plays, but a row saved
+     * before that, a recommendation that came back in the other language, and a queue built
+     * from both shelves each kept their own spelling - so one song stood twice in the home,
+     * twice in the queue, and the lyrics of one did not belong to the other (v2.10.0). The
+     * store teaches the pair whenever it answers both names for one id; from then on the two
+     * spellings are one key. Held here, in memory and in a small JSON map, so every shelf of
+     * the app agrees, and kept across launches.
+     */
+    private val titleAliases = ConcurrentHashMap<String, String>()
+
+    /** The app's context, once, before any read of the learned titles. */
+    fun attach(context: Context) {
+        if (prefs != null) return
+        synchronized(this) {
+            if (prefs != null) return
+            val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            runCatching {
+                val raw = p.getString(KEY_TITLES, null) ?: return@runCatching
+                val root = JSONObject(raw)
+                root.keys().forEach { k ->
+                    root.optString(k).takeIf { it.isNotBlank() }?.let { v -> titleAliases[k] = v }
+                }
+            }
+            prefs = p
+        }
+    }
+
+    /**
+     * Remembers that [a] and [b] are the same song's title.
+     *
+     * The Hangul spelling becomes the one key, because the app shows Korean titles when it
+     * can; when both or neither are Hangul, the first is kept. Nothing is learned from a
+     * title with a remark in it ("(Japanese Ver.)"): that is a different release, not the
+     * same name in another language.
+     */
+    fun learnTitles(a: String, b: String, artistA: String = "", artistB: String = "") {
+        // The two shelves' names for the singer are learned beside the titles, so the artist
+        // key of a song does not depend on the script it was spelled in (v2.10.0).
+        if (artistA.isNotBlank() && artistB.isNotBlank()) ITunes.learnArtistPair(artistA, artistB)
+        val ka = rawTitleKey(a)
+        val kb = rawTitleKey(b)
+        if (ka.isEmpty() || kb.isEmpty() || ka == kb) return
+        if (OfficialAudio.isLocalized(a) || OfficialAudio.isLocalized(b)) return
+        val hangulA = hasHangul(a)
+        val hangulB = hasHangul(b)
+        // A pair that is Hangul on one side and Latin on the other is the two catalogues'
+        // spellings of one song. Two Latin names ("Remember Me" / "Remember Me (feat. X)")
+        // are already one key, and two Hangul names are two Korean songs.
+        if (hangulA == hangulB) return
+        val canonical = if (hangulB && !hangulA) kb else ka
+        titleAliases[ka] = canonical
+        titleAliases[kb] = canonical
+        persist()
+    }
+
+    private fun hasHangul(text: String): Boolean =
+        text.any { it in '\uAC00'..'\uD7A3' || it in '\u3131'..'\u318E' }
+
+    private fun persist() {
+        val p = prefs ?: return
+        runCatching {
+            val root = JSONObject()
+            titleAliases.forEach { (k, v) -> root.put(k, v) }
+            p.edit().putString(KEY_TITLES, root.toString()).apply()
+        }
+    }
+
+    /** How many spellings were folded, for the diagnostics and the tests. */
+    fun learnedCount(): Int = titleAliases.size
+
+    fun clearLearnedForTest() {
+        titleAliases.clear()
+        prefs = null
+    }
 
     /** Words a title carries around the song itself, not part of its name. */
     private val remarks = Regex("\\([^)]*\\)|\\[[^\\]]*\\]|【[^】]*】")
@@ -42,6 +128,20 @@ object SongIdentity {
      * You (Live at Wembley)" and "All I Want For Christmas Is You" meet here.
      */
     fun titleKey(title: String): String {
+        var key = rawTitleKey(title)
+        // The other catalogues' spelling of this title, when the store taught it: the same
+        // song must not be two rows because one shelf named it in English (v2.10.0).
+        var hops = 0
+        while (hops++ < 4) {
+            val next = titleAliases[key] ?: break
+            if (next == key) break
+            key = next
+        }
+        return key
+    }
+
+    /** The key of this title alone, before any learned spelling is applied. */
+    fun rawTitleKey(title: String): String {
         var t = remarks.replace(title, " ")
         t = feature.replace(t, " ")
         t = releaseTail.replace(t, " ")
@@ -66,10 +166,16 @@ object SongIdentity {
         // 아일릿 here (v2.9.1).
         var base = remarks.replace(trimmed, " ")
         base = feature.replace(base, " ")
-        val learned = ITunes.koreanArtist(base)
-        var a = learned
-        // An artist's YouTube channel is named "Artist - Topic"; the person is the artist.
-        a = a.replace(Regex("\\s+-\\s*topic$", RegexOption.IGNORE_CASE), " ")
+        // The channel decoration comes off before the name is looked up: the store taught
+        // "Ayatsuno Yuni", and a Topic channel spells it "Ayatsuno Yuni - Topic" (v2.10.0).
+        base = base.replace(Regex("\\s+-\\s*topic$", RegexOption.IGNORE_CASE), " ")
+        base = base.replace(Regex("\\s+(official|music|vevo)$", RegexOption.IGNORE_CASE), " ")
+        // The key is the Korean spelling when there is one, whichever script this row came
+        // in: a Korean name is already the key, and a Latin one is looked up in what the
+        // store taught. Without that step the two shelves' rows for one artist were two
+        // keys, and one song stood twice (v2.10.0).
+        val hangul = base.any { it in '\uAC00'..'\uD7A3' || it in '\u3131'..'\u318E' }
+        var a = if (hangul) base else ITunes.koreanArtist(base)
         // "Artist Official", "Artist Music": the channel's decoration, not the name.
         a = a.replace(Regex("\\s+(official|music|vevo)$", RegexOption.IGNORE_CASE), " ")
         a = a.lowercase()
@@ -83,6 +189,25 @@ object SongIdentity {
         artistKey(artist) + "|" + titleKey(title)
 
     fun key(track: Track): String = key(track.title, track.artist)
+
+    /**
+     * One row per song, first one kept.
+     *
+     * Every shelf that built a list from more than one answer - a home merged from two
+     * caches, a search that asked a store and YouTube, a queue that was refilled - could
+     * hold the same song twice when the two answers spelled its title in different
+     * languages. They all pass their rows through here (v2.10.0).
+     */
+    fun distinct(rows: List<Track>): List<Track> {
+        if (rows.size < 2) return rows
+        val seen = HashSet<String>(rows.size)
+        val out = ArrayList<Track>(rows.size)
+        rows.forEach { row ->
+            val key = key(row)
+            if (seen.add(key)) out.add(row)
+        }
+        return out
+    }
 
     /** Every key a row may have been saved under: its own name, and the name it came in as. */
     fun keysOf(track: Track): List<String> {
@@ -118,7 +243,9 @@ object OfficialSources {
     // v4: the pass runs again at 2.4.0, because the identity of a song was widened (a guest
     // credit, a "- Single" tail, an artist's channel decoration) and a row saved as a live
     // stage has to be re-matched to the label's recording and its cached audio dropped.
-    private const val KEY_MIGRATED = "migrated_v4"
+    // v5: 2.10.0, because a remembered upload may belong to another artist with the same
+    // title, and every row is looked up again so the wrong one is never played.
+    private const val KEY_MIGRATED = "migrated_v5"
 
     /** One official upload: only the fields a playable row needs. */
     data class Entry(
@@ -203,7 +330,17 @@ object OfficialSources {
             !OfficialAudio.isLocalized(entry.title)
     }
 
-    fun entryFor(track: Track): Entry? = SongIdentity.keysOf(track).firstNotNullOfOrNull { get(it) }
+    /**
+     * The remembered recording for this row, if it is really this row's song.
+     *
+     * A map written by an older build may hold another artist's upload for the same title -
+     * "Monster" by eldon keyed to a pop hit's video, which is what played a different song
+     * whenever that row was tapped. An entry whose artist is clearly someone else is not an
+     * answer and is looked up again instead (v2.10.0).
+     */
+    fun entryFor(track: Track): Entry? = SongIdentity.keysOf(track).firstNotNullOfOrNull { k ->
+        get(k)?.takeIf { e -> !OfficialAudio.contradicts(track.artist, e.artist, track.durationSec, e.durationSec) }
+    }
 
     fun isMigrated(): Boolean = prefs?.getBoolean(KEY_MIGRATED, false) ?: false
 
@@ -291,6 +428,8 @@ object OfficialSources {
         val scored = candidates
             .asSequence()
             .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
+            // This song's artist, not somebody else's recording of the same title.
+            .filterNot { OfficialAudio.contradictedBy(song, it) }
             // The recording itself, or nothing: a stage, a cover, an instrumental and a
             // re-upload the app cannot vouch for are never the answer (v2.0.2).
             .filter {
@@ -320,6 +459,7 @@ object OfficialSources {
             // still the song, and silence is the worse answer.
             ?: candidates.asSequence()
                 .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
+                .filterNot { OfficialAudio.contradictedBy(song, it) }
                 .filter {
                     OfficialAudio.isOfficialMusic(
                         it.title,

@@ -64,6 +64,8 @@ fun LoopScreen(
     onClose: () -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onTrackMore: (Track) -> Unit,
+    /** The comments of the video on screen - the feed's own, not only the watch screen's. */
+    onOpenComments: (Track) -> Unit = {},
     /** Asks the player for more rows when the feed nears its end. */
     onNeedMore: () -> Unit = {}
 ) {
@@ -116,6 +118,7 @@ fun LoopScreen(
                 onPlayPause = { PlaybackManager.playPause(context) },
                 onNext = { PlaybackManager.next() },
                 onToggleFavorite = { onToggleFavorite(track) },
+                onComments = { onOpenComments(track) },
                 onMore = { onTrackMore(track) },
                 onTap = { if (live) PlaybackManager.playPause(context) }
             )
@@ -161,6 +164,7 @@ private fun LoopPage(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onComments: () -> Unit,
     onMore: () -> Unit,
     onTap: () -> Unit
 ) {
@@ -258,6 +262,8 @@ private fun LoopPage(
                     if (favorite) "보관함에서 빼기" else "보관함에 추가",
                     onToggleFavorite
                 )
+                Spacer(Modifier.width(8.dp))
+                LoopKey(VeloIcons.Comment, "댓글", onComments)
                 Spacer(Modifier.width(8.dp))
                 LoopKey(if (playing) VeloIcons.Pause else VeloIcons.Play, "재생", onPlayPause)
                 Spacer(Modifier.width(8.dp))

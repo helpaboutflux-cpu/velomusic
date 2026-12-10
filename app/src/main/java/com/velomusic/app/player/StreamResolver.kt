@@ -315,20 +315,73 @@ object StreamResolver {
         val progressive = data.progressive.filter { it.url != null && it.height > 0 }
         if (progressive.isNotEmpty()) {
             val sorted = progressive.sortedBy { it.height }
-            return sorted.lastOrNull { it.height <= 720 } ?: sorted.first()
+            val cap = VideoQuality.capFor(VideoQuality.current, VideoQuality.onWifi)
+            val within = sorted.filter { cap <= 0 || it.height <= cap }
+            return within.lastOrNull() ?: sorted.first()
         }
         // A video-only stream cannot be played with sound on its own; the player merges it
         // with the audio stream instead (see [canPlayVideo]).
         return null
     }
 
-    /** The picture-only half of a video this app has to merge (highest up to 1080p). */
+    /** The picture-only half of a video this app has to merge, under the chosen quality. */
     fun chooseVideoOnly(data: PlayerData): Format? {
         val videos = data.video.filter { it.url != null && it.height > 0 }
         if (videos.isEmpty()) return null
-        val capped = videos.filter { it.height <= 1080 }
-        val pool = if (capped.isNotEmpty()) capped else videos
+        val cap = VideoQuality.capFor(VideoQuality.current, VideoQuality.onWifi)
+        val within = videos.filter { cap <= 0 || it.height <= cap }
+        val pool = if (within.isNotEmpty()) within else videos
         return pool.maxByOrNull { it.height }
+    }
+
+    /**
+     * 화질 설정 (v2.10.0): Loop's pictures, the watch screen and the shorts player all read
+     * one choice.
+     *
+     * The default is automatic: a Wi-Fi connection may use the sharpest picture the video
+     * has (up to 1080p), a metered one the standard 480p, because a feed of music videos
+     * eats a data plan quickly. The listener can pin either extreme, or take the lightest
+     * stream. [onWifi] is refreshed when a picture is asked for, so the choice follows the
+     * phone from the house to the street without a restart.
+     */
+    enum class VideoQuality(val label: String, val detail: String) {
+        Auto("자동", "Wi-Fi는 고화질(1080p까지), 모바일 데이터는 표준(480p)"),
+        High("고화질", "1080p까지. Wi-Fi에서 가장 선명합니다"),
+        Standard("표준", "480p. 화면과 데이터의 균형"),
+        Saver("데이터 절약", "240p. 데이터를 가장 적게 씁니다");
+
+        companion object {
+            const val HIGH_CAP = 1080
+            const val STANDARD_CAP = 480
+            const val SAVER_CAP = 240
+
+            fun of(name: String?): VideoQuality = entries.firstOrNull { it.name == name } ?: Auto
+
+            /** The listener's choice, read by the resolver without a Context. */
+            @Volatile
+            var current: VideoQuality = Auto
+
+            /** The last connection the app saw: Wi-Fi or wired is not metered. */
+            @Volatile
+            var onWifi: Boolean = true
+
+            /** The tallest picture this choice may use on this connection; 0 means any. */
+            fun capFor(choice: VideoQuality, wifi: Boolean): Int = when (choice) {
+                Auto -> if (wifi) HIGH_CAP else STANDARD_CAP
+                High -> HIGH_CAP
+                Standard -> STANDARD_CAP
+                Saver -> SAVER_CAP
+            }
+        }
+    }
+
+    /** Reads the phone's connection, so the automatic quality is the right one now. */
+    fun refreshNetwork(context: android.content.Context) {
+        VideoQuality.onWifi = runCatching {
+            val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager
+            cm == null || !cm.isActiveNetworkMetered
+        }.getOrDefault(true)
     }
 
     /**

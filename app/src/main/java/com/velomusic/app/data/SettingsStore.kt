@@ -170,8 +170,25 @@ class SettingsStore private constructor(context: Context) {
         com.velomusic.app.player.StreamResolver.AudioQuality.current = quality
     }
 
+    /**
+     * 화질 설정 (v2.10.0): Loop's music videos, the watch screen and the shorts player.
+     * Automatic is Wi-Fi sharp and mobile data standard, which is what the listener asked for.
+     */
+    private val _videoQuality = MutableStateFlow(
+        com.velomusic.app.player.StreamResolver.VideoQuality.of(prefs.getString("video_quality", null))
+    )
+    val videoQuality: StateFlow<com.velomusic.app.player.StreamResolver.VideoQuality> =
+        _videoQuality.asStateFlow()
+
+    fun setVideoQuality(quality: com.velomusic.app.player.StreamResolver.VideoQuality) {
+        prefs.edit().putString("video_quality", quality.name).apply()
+        _videoQuality.value = quality
+        com.velomusic.app.player.StreamResolver.VideoQuality.current = quality
+    }
+
     init {
         com.velomusic.app.player.StreamResolver.AudioQuality.current = _quality.value
+        com.velomusic.app.player.StreamResolver.VideoQuality.current = _videoQuality.value
     }
 
     /** The player's own volume, 0..1, kept across a restart like the other settings. */

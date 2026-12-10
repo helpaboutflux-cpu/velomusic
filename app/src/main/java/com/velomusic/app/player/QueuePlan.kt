@@ -44,7 +44,21 @@ object QueuePlan {
         // (v2.9.0). The resolved row wins, because it is the one that can play.
         val unique = list.filter { it.id.isNotBlank() }.distinctBy { it.id }
         val playableKeys = unique.filter { isPlayable(it) }.mapTo(HashSet()) { songKey(it) }
-        val queue = unique.filterNot { track -> !isPlayable(track) && songKey(track) in playableKeys }
+        // One row per song, played rows included: a queue built from two shelves - an
+        // English title from the store and its Korean spelling from YouTube - held one song
+        // twice, and the list showed it twice (v2.10.0). The first row of a song is kept, and
+        // the row that was tapped is found by its song when its own copy was the second one.
+        val queue = ArrayList<Track>(unique.size)
+        val seen = HashSet<String>(unique.size)
+        for (row in unique) {
+            val key = songKey(row)
+            if (isPlayable(row)) {
+                if (!seen.add(key)) continue
+            } else if (key in playableKeys) {
+                continue
+            }
+            queue.add(row)
+        }
         if (queue.isEmpty()) return Plan(emptyList(), 0, -1)
         val wanted = list.getOrNull(startIndex)
         val start = queue.indexOfFirst { it.id == wanted?.id }
@@ -59,18 +73,10 @@ object QueuePlan {
 
     /**
      * A row's song, spelled the same way whatever store or upload named it: the title and
-     * the artist with case, spacing and punctuation dropped.
+     * the artist as [com.velomusic.app.data.SongIdentity] keys them, so a title the store
+     * taught in Korean and the same title in English are one song (v2.10.0).
      */
-    fun songKey(track: Track): String {
-        fun clean(raw: String?): String = com.velomusic.app.data.HtmlText.decode(raw)
-            .lowercase()
-            .replace(Regex("[^0-9a-z가-힣]"), "")
-        val artist = track.artist.lowercase()
-            .substringBefore("feat.")
-            .substringBefore("&")
-            .substringBefore(',')
-        return clean(track.title) + "|" + clean(artist)
-    }
+    fun songKey(track: Track): String = com.velomusic.app.data.SongIdentity.key(track)
 
     /**
      * The rows a queue screen should draw, with the index each one has in the player's own

@@ -61,6 +61,13 @@ fun SettingsScreen(
 ) {
     var licensesOpen by remember { mutableStateOf(false) }
     var privacyOpen by remember { mutableStateOf(false) }
+    // A page opened inside settings closes on the back gesture before settings itself does;
+    // without this, back from 오픈소스 라이선스 or 개인정보 처리방침 left the whole page
+    // (v2.10.0).
+    androidx.activity.compose.BackHandler(enabled = licensesOpen || privacyOpen) {
+        licensesOpen = false
+        privacyOpen = false
+    }
     // The page's own search and category filter (v2.6.0): the long page can be read by
     // subject instead of by scrolling.
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -244,6 +251,11 @@ fun SettingsScreen(
         // ---- 음질·오디오 ---------------------------------------------------
         if (show(2)) {
         item { SettingsCategoryHeader(SettingsSpec.categories[2], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(2), onClick = { toggleCat(2) }) }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "영상 화질") { VideoQualitySection() }
+            }
+        }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "고급 오디오 & 이퀄라이저") { EqualizerPanel() }

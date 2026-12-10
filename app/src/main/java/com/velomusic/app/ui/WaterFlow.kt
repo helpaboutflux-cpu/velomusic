@@ -297,6 +297,15 @@ object WaterFlow {
      */
     fun barGlassIn(t: Float): Float = 1f - smoothstep(0.02f, 0.62f, t)
 
+    /**
+     * How present the mini player is while the player is open (v2.10.0).
+     *
+     * The bar stays composed for the whole move so its glass and its backdrop blur are
+     * already there when the card comes down; this is what fades the bar itself in, across
+     * the stretch where it is visible behind the shrinking card, so no frame carries a step.
+     */
+    fun barPresence(t: Float): Float = 1f - smoothstep(0.10f, 0.55f, t)
+
     /** The mini player's words ride the growing card, then hand over to the player's. */
     fun miniLayerAlpha(t: Float): Float = 1f - smoothstep(0.42f, 0.66f, t)
 

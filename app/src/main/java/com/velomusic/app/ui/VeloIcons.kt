@@ -174,6 +174,14 @@ object VeloIcons {
         )
     }
 
+    /** A speech bubble: the comments of the video on screen. */
+    val Comment by lazy {
+        strokeIcon(
+            "comment",
+            "M20.8 11.6c0 4.1 -3.9 7.4 -8.8 7.4 -1 0 -2 -0.14 -2.9 -0.4L4.2 20.4l1.3 -3.5C4.3 15.6 3.6 13.7 3.6 11.6 3.6 7.5 7.5 4.2 12.4 4.2s8.4 3.3 8.4 7.4z"
+        )
+    }
+
     val Search by lazy {
         strokeIcon(
             "search",

@@ -373,6 +373,10 @@ object Listening {
             if (e.completed) completed++
             if (e.skipped) skipped++
 
+            // The lists below are about songs: a YouTube video that happened to be heard is
+            // counted in the hours, never ranked as the month's music (v2.10.0).
+            if (!com.velomusic.app.data.OfficialMusic.isSong(e)) continue
+
             val artist = e.artist.ifBlank { "알 수 없음" }
             artistMs[artist] = (artistMs[artist] ?: 0L) + e.listenedMs
             artistPlays[artist] = (artistPlays[artist] ?: 0) + 1

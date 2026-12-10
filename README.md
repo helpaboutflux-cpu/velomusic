@@ -4,7 +4,7 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.9.3 (versionCode 40)
+- 버전: 2.10.0 (versionCode 41)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
 
@@ -43,6 +43,34 @@
 - 가사는 단어별 흰색 채움, 비활성 줄 투명도·블러(API 31+), 중앙 부드러운 스크롤, 줄 탭 탐색.
 - 목록·카드는 누를 때 0.97 스케일, 재생 중인 곡 썸네일 위에는 애니메이션 이퀄라이저.
 
+
+## 2.10.0
+- **검색 누락 (`monster` → eldon의 Monster)**: 스토어 요청을 25곡→50곡으로 늘리고, 검색어가
+  내 보관함 곡의 제목과 같으면 `"제목 아티스트"` 요청을 **동시에** 보내(`SearchFill.tastePhrases`)
+  제목이 정확히 같은 행만 보탭니다(`exactTitle`). 내가 듣는 아티스트의 곡은 결과 맨 앞으로
+  (`promote`).
+- **다른 노래가 나오던 문제**: 후보 고르기가 제목만 보던 것을 **아티스트 게이트**로 막았습니다
+  (`OfficialAudio.contradicts/contradictedBy`, `matchScore` -140). 기억된 음원도 아티스트를
+  확인하고(`OfficialSources.entryFor`), 마이그레이션 `migrated_v5`로 기존 기억을 다시 점검.
+- **이전 곡이 계속 나오던 문제**: 탭마다 번호표(`playSeq`)를 뽑아 느린 조회가 새 탭의 재생을
+  덮지 않게 했고, `play()`가 이전 대기열의 복구·추천 작업을 취소.
+- **한/영 동일 곡**: 스토어가 가르쳐 준 제목 쌍을 `SongIdentity.learnTitles`로 학습해 **한 키**로
+  묶고(한글 대표, JSON 저장), 아티스트도 한글 키로 통일(`artistKey`, `ITunes.learnArtistPair`).
+  검색·대기열·추천·리필이 모두 곡 키로 중복 제거.
+- **뒤로가기**: 튜토리얼·검색 결과·설정 하위 페이지·`ArtistSongs/Album/MomentShelfPage`가 이전
+  화면으로 정상 복귀(`previousOf`).
+- **Loop**: 시청 화면이 Loop 위로 열리던 문제 수정, `loopFeed`로 피드 내내 영상 유지, 그림 없는
+  업로드는 오디오 아이템으로, **댓글 키** 추가. 댓글 로딩은 `commentToken`으로 댓글 섹션
+  continuation을 찾아 첫 페이지를 받습니다. **독립 재생**: 열 때 듣던 곡을 스냅샷으로 치우고,
+  닫으면 그 초부터 재생(`ListeningSnapshot`).
+- **화질 설정**(설정 > 음질·오디오 > 영상 화질): 자동/고화질/표준/데이터 절약,
+  기본 자동은 Wi-Fi 1080p·데이터 480p(`StreamResolver.VideoQuality`).
+- **백그라운드 1초 끊김**: 간격(`autoPlayGapSec`)은 다음 곡이 소리 나기 전 0~400ms에만
+  (`TrackGap`), `pause()`는 서비스 플레이어에 직접. 재생 중인 아이템의 커버 교체(`replaceMediaItem`)
+  중단. 진단 로그에 `전환`·`간격` 추가.
+- **접기 블러**: 미니 플레이어를 항상 구성하고 `WaterFlow.barPresence`로 페이드.
+- **통계**: `이번 달 좋아요`·많이 들은 목록은 공식 음악만(`OfficialMusic.isSong`), 시간 합계는 유지.
+- 테스트 **579건** 통과(신규 `V2100Test` 23건).
 
 ## 2.9.3
 - **백그라운드에서 앱이 꺼지던 원인 수정**: 실기기 로그의 `ForegroundServiceStartNotAllowedException`

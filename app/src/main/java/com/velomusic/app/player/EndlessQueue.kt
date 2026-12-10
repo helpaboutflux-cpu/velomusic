@@ -44,6 +44,10 @@ object EndlessQueue {
         if (limit <= 0) return emptyList()
         val out = ArrayList<Track>()
         val taken = HashSet<String>(queuedIds)
+        // One row per song, whatever upload the answer arrived on: a radio that hands back
+        // the same song under another video id used to put it in the queue twice, and a
+        // Korean and an English answer for one song counted as two (v2.10.0).
+        val takenSongs = HashSet<String>()
         for (pool in pools) {
             for (track in pool.tracks) {
                 if (out.size >= limit) return out
@@ -56,6 +60,9 @@ object EndlessQueue {
                     if (track.id in taken) continue
                     if (track.id in recentIds) continue
                 }
+                // Marked only once the row is really taken: a row the strict pools skipped
+                // is still available to the last resort (v2.10.0).
+                if (!takenSongs.add(QueuePlan.songKey(track))) continue
                 out.add(track)
                 taken.add(track.id)
             }

@@ -140,6 +140,16 @@ fun SearchScreen(
     // The YouTube tab's own narrowing (v2.7.0): how long, and in what order.
     var ytLength by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var ytSort by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    // The system back gesture leaves the results page before it leaves the app: results go
+    // back to what can be typed, and only then does the tab answer the gesture. An open
+    // filter closes first (v2.10.0).
+    androidx.activity.compose.BackHandler(enabled = submitted && query.isNotBlank()) {
+        if (filtersOpen) {
+            filtersOpen = false
+        } else {
+            vm.clearSearchSubmitted()
+        }
+    }
     LaunchedEffect(query, mode) {
         artistFilter = null
         lengthFilter = 0

@@ -144,7 +144,8 @@ object ITunes {
     suspend fun search(term: String, limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
         val q = term.trim()
         if (q.isEmpty()) return@withContext emptyList()
-        cache[q]?.let { return@withContext it }
+        val cacheKey = "$limit|$q"
+        cache[cacheKey]?.let { return@withContext it }
         var result = emptyList<Track>()
         var failure: Throwable? = null
         for (country in storefronts(krStorefrontHasMusic)) {
@@ -165,7 +166,7 @@ object ITunes {
                 break
             }
         }
-        if (result.isNotEmpty()) cache[q] = result
+        if (result.isNotEmpty()) cache[cacheKey] = result
         // Nothing found and every store failed: that is a failure the caller may fall back
         // from (to YouTube, which is where the song plays from anyway). Nothing found and
         // the stores answered: that is simply an empty search.
@@ -216,6 +217,28 @@ object ITunes {
     fun latinArtist(name: String): String {
         val key = name.trim().lowercase().replace(Regex("\\s+"), " ")
         return artistLatin[key] ?: name
+    }
+
+    /**
+     * Remembers that two spellings name one artist.
+     *
+     * The store teaches this whenever it answers one recording under a Latin and a Korean
+     * name; the pair is also what lets a queue hold one row for a song whose two shelves
+     * named its artist in two languages (v2.10.0).
+     */
+    fun learnArtistPair(one: String, other: String) {
+        val a = one.trim()
+        val b = other.trim()
+        if (a.length < 2 || b.length < 2) return
+        if (a.equals(b, ignoreCase = true)) return
+        artistAliases[a.lowercase().replace(Regex("\\s+"), " ")] = b
+        artistLatin[b.lowercase().replace(Regex("\\s+"), " ")] = a
+    }
+
+    /** The alias tables, emptied by a test so one case cannot colour the next. */
+    fun clearArtistPairsForTest() {
+        artistAliases.clear()
+        artistLatin.clear()
     }
 
     fun numericId(track: Track): String? {
@@ -276,6 +299,16 @@ object ITunes {
                 if (hit.artist.isNotBlank() && !hit.artist.equals(track.artist, true)) {
                     artistAliases[track.artist.trim().lowercase().replace(Regex("\\s+"), " ")] = hit.artist
                     artistLatin[hit.artist.trim().lowercase().replace(Regex("\\s+"), " ")] = track.artist.trim()
+                }
+                // The two spellings are one song from now on: whichever shelf a later row
+                // comes from, its key is the same one (v2.10.0).
+                if (hit.title.isNotBlank() && !hit.title.equals(track.title, true)) {
+                    com.velomusic.app.data.SongIdentity.learnTitles(
+                        track.title,
+                        hit.title,
+                        track.artist,
+                        hit.artist
+                    )
                 }
                 track.copy(
                     title = hit.title,
@@ -902,6 +935,10 @@ object ITunes {
             song.title,
             song.artist
         )
+        // The title is not the song: another artist's upload of the same name scored as the
+        // exact match and played instead of it ("Monster", v2.10.0). An upload that names
+        // somebody else is pushed below every answer rather than ranked below them.
+        if (OfficialAudio.contradictedBy(song, candidate)) score -= 140
         // A lyric video, a cover or a reaction is the same song but not the recording the
         // catalogue row describes; they were winning on a title match alone.
         if (candidate.title.contains("가사", true) || candidate.title.contains("lyrics", true)) score -= 18
@@ -935,6 +972,10 @@ object ITunes {
     fun pick(song: Track, candidates: List<Track>): Track? {
         val scored = candidates
             .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
+            // The artist has to be this song's artist. A pop hit named "Monster" is not
+            // eldon's "Monster", however exactly its title and its official audio match
+            // (v2.10.0).
+            .filterNot { OfficialAudio.contradictedBy(song, it) }
             // A stage recording is never the song: when the only uploads of it are stages,
             // the row is left unmatched and the queue moves on rather than playing a fan
             // recording of the song. The same goes for a backing track and, since 2.0.2,

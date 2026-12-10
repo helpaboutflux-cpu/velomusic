@@ -1698,16 +1698,83 @@ object InnerTube {
     suspend fun comments(videoId: String, continuation: String? = null): CommentPage =
         withContext(Dispatchers.IO) {
             runCatching {
-                val body = JSONObject()
-                    .put("context", context(webClient.json))
-                    .apply {
-                        if (continuation != null) put("continuation", continuation)
-                        else put("videoId", videoId)
-                    }
-                val json = post("www.youtube.com", "next", body, webHeaders, Http.USER_AGENT)
-                parseComments(json)
+                if (continuation != null) {
+                    val page = requestComments(continuation)
+                    return@runCatching page
+                }
+                // The watch page's `next` answer holds the comment section behind its own
+                // continuation. Reading it as the comment list was why the sheet stayed
+                // empty: the answer is the engagement panel, not the comments (v2.10.0).
+                val root = nextBody(videoId)
+                val page = parseComments(root)
+                if (page.comments.isNotEmpty()) return@runCatching page
+                val token = commentToken(root)
+                if (token != null) {
+                    val second = requestComments(token)
+                    if (second.comments.isNotEmpty()) return@runCatching second
+                    return@runCatching CommentPage(emptyList(), second.continuation)
+                }
+                page
             }.getOrDefault(CommentPage(emptyList(), null))
         }
+
+    /** One `next` request with a continuation token (a comment page, or the section's own). */
+    private fun requestComments(continuation: String): CommentPage {
+        val body = JSONObject()
+            .put("context", context(webClient.json))
+            .put("continuation", continuation)
+        val json = post("www.youtube.com", "next", body, webHeaders, Http.USER_AGENT)
+        return parseComments(json)
+    }
+
+    /** The watch page's `next` answer for one video, without a comment list in it. */
+    private fun nextBody(videoId: String): JSONObject {
+        val body = JSONObject()
+            .put("context", context(webClient.json))
+            .put("videoId", videoId)
+        return post("www.youtube.com", "next", body, webHeaders, Http.USER_AGENT)
+    }
+
+    /**
+     * The continuation that opens the comment section, wherever this answer put it.
+     *
+     * YouTube names the comment panel (`engagementPanelSectionListRenderer` with a
+     * `targetId` of `comment-section`/`comments-section`) and hands its first page back by
+     * continuation; an older shape marks the same thing with `sectionIdentifier`
+     * `comment-item-section`. The last token in the document belongs to a shelf of related
+     * videos, which is what the sheet used to load instead of comments.
+     */
+    fun commentToken(root: JSONObject): String? {
+        val panels = ArrayList<JSONObject>()
+        collect(root, "engagementPanelSectionListRenderer", panels)
+        panels.firstOrNull { panel ->
+            val id = panel.optString("targetId").lowercase()
+            id.contains("comment")
+        }?.let { panel ->
+            val commands = ArrayList<JSONObject>()
+            collect(panel, "continuationCommand", commands)
+            commands.firstOrNull()?.optString("token")?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        val sections = ArrayList<JSONObject>()
+        collect(root, "itemSectionRenderer", sections)
+        sections.firstOrNull {
+            it.optString("sectionIdentifier").contains("comment", ignoreCase = true)
+        }?.let { section ->
+            val commands = ArrayList<JSONObject>()
+            collect(section, "continuationCommand", commands)
+            commands.firstOrNull()?.optString("token")?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        // The panel that only names the section (a comments entry point) carries the token
+        // of its first page too.
+        val entry = ArrayList<JSONObject>()
+        collect(root, "commentsEntryPointHeaderRenderer", entry)
+        if (entry.isNotEmpty()) {
+            val commands = ArrayList<JSONObject>()
+            collect(root, "continuationCommand", commands)
+            return commands.firstOrNull()?.optString("token")?.takeIf { it.isNotBlank() }
+        }
+        return null
+    }
 
     /** Reads `commentEntityPayload` (and the older `commentRenderer`). Pure for the tests. */
     fun parseComments(root: JSONObject): CommentPage {

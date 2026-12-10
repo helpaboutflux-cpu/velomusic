@@ -338,3 +338,40 @@ fun CanvasVideoSection(modifier: Modifier = Modifier) {
         }
     }
 }
+
+/**
+ * 화질 설정: how sharp the picture may be (v2.10.0).
+ *
+ * One choice for every picture the app shows - Loop's music videos, the watch screen and
+ * the shorts player - and one automatic setting that follows the connection: Wi-Fi may use
+ * the sharpest picture the video has, mobile data the standard one, so a feed of music
+ * videos does not eat the data plan in an hour.
+ */
+@Composable
+fun VideoQualitySection(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val chosen by settings.videoQuality.collectAsStateWithLifecycle()
+    Column(modifier.fillMaxWidth()) {
+        Text("화질", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+        Text(
+            chosen.detail,
+            style = MaterialTheme.typography.labelMedium,
+            color = Velo.Muted2,
+            maxLines = 3
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            com.velomusic.app.player.StreamResolver.VideoQuality.entries.forEach { option ->
+                ChoicePill(
+                    label = option.label,
+                    selected = chosen == option,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    com.velomusic.app.player.StreamResolver.refreshNetwork(context)
+                    settings.setVideoQuality(option)
+                }
+            }
+        }
+    }
+}

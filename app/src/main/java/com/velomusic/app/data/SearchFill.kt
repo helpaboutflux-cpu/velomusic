@@ -1,0 +1,134 @@
+package com.velomusic.app.data
+
+import com.velomusic.app.net.OfficialAudio
+
+/**
+ * The songs a search must not leave out.
+ *
+ * A store answers one term with the most popular rows that hold its words - twenty-five of
+ * them, ordered by its own idea of what the world listens to. Searching "monster" therefore
+ * answered with the pop hits named Monster and never with eldon's "Monster", a 2021 Korean
+ * release that is only found by typing the artist. The song existed, the listener had it in
+ * their library, and the one word that names it did not bring it (the listener's report,
+ * v2.10.0).
+ *
+ * Two rules live here:
+ *
+ *  - [tastePhrases] - the words typed plus the artist of a row in the listener's own
+ *    library that carries those words. A search for "monster" by someone who plays eldon's
+ *    "Monster" asks for "Monster eldon" as well, which is the request that finds it.
+ *  - [promote] - rows by artists the listener already listens to come first, among results
+ *    whose title is the words typed. The song is in the answer now; it must also be where
+ *    the listener can see it.
+ *
+ * Pure, so both rules are checked without the network ([com.velomusic.app.V2100Test]).
+ */
+object SearchFill {
+
+    /** How many extra requests the taste pass may make for one search. */
+    const val MAX_TASTE_PHRASES = 2
+
+    private fun titleKey(text: String): String = SongIdentity.rawTitleKey(text)
+
+    private fun words(text: String): List<String> =
+        titleKey(text).split(' ').filter { it.length > 1 }
+
+    /**
+     * The requests worth making on top of the words typed: "the title you already have, by
+     * the artist who sings it".
+     *
+     * Only a library row whose title *is* the words typed (or holds every one of them) is
+     * used, so a search for "christmas" does not start asking for every artist in the
+     * library. The artist's own spelling of the row is kept, so a Korean artist is asked for
+     * in Korean.
+     */
+    fun tastePhrases(query: String, library: List<Track>, limit: Int = MAX_TASTE_PHRASES): List<String> {
+        val typed = titleKey(query)
+        if (typed.isEmpty()) return emptyList()
+        val typedWords = words(query)
+        if (typedWords.isEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        for (row in library) {
+            if (out.size >= limit) break
+            if (row.title.isBlank() || row.artist.isBlank()) continue
+            val key = titleKey(row.title)
+            if (key.isEmpty()) continue
+            val titleIsTheWords = key == typed ||
+                (typedWords.size > 1 && typedWords.all { word -> key.split(' ').contains(word) })
+            if (!titleIsTheWords) continue
+            out.add(row.title.trim() + " " + row.artist.trim())
+        }
+        return out.toList()
+    }
+
+    /**
+     * The rows of [extra] whose own title is exactly the words typed and that [rows] does not
+     * already hold - one copy per song, the store's own order kept.
+     *
+     * This is the "monster" answer completed with eldon's "Monster": a row is added only when
+     * its title is the search itself, so a related song pulled in by the extra request is
+     * never mixed into the results.
+     */
+    fun exactTitle(query: String, rows: List<Track>, extra: List<Track>, limit: Int = 6): List<Track> {
+        if (extra.isEmpty()) return emptyList()
+        val typed = titleKey(query)
+        if (typed.isEmpty()) return emptyList()
+        val knownTitles = rows.mapTo(HashSet()) { SongIdentity.key(it) }
+        val knownIds = rows.mapTo(HashSet()) { it.id }
+        val out = ArrayList<Track>()
+        for (row in extra) {
+            if (out.size >= limit) break
+            if (row.id.isBlank() || row.id in knownIds) continue
+            if (titleKey(row.title) != typed) continue
+            if (!knownTitles.add(SongIdentity.key(row))) continue
+            out.add(row)
+        }
+        return out
+    }
+
+    /**
+     * Rows that are the words typed and sung by an artist the listener plays, moved to the
+     * front of the list. Everything else keeps its order.
+     */
+    fun promote(rows: List<Track>, query: String, tasteArtists: Set<String>): List<Track> {
+        if (rows.size < 2 || tasteArtists.isEmpty()) return rows
+        val typed = titleKey(query)
+        if (typed.isEmpty()) return rows
+        fun wanted(row: Track): Boolean {
+            val key = titleKey(row.title)
+            val sameTitle = key == typed || key.startsWith(typed) || key.contains(typed)
+            if (!sameTitle) return false
+            val artist = SongIdentity.artistKey(row.artist)
+            return tasteArtists.any { it.isNotBlank() && (artist == it || artist.contains(it)) }
+        }
+        val front = rows.filter { wanted(it) }
+        if (front.isEmpty()) return rows
+        val rest = rows.filterNot { wanted(it) }
+        return front + rest
+    }
+
+    /**
+     * The listener's artists, as keys: the ones they liked and the ones they played, most
+     * recent first.
+     */
+    fun tasteKeys(liked: List<Track>, recent: List<Track>, limit: Int = 24): Set<String> {
+        val out = LinkedHashSet<String>()
+        (liked + recent).forEach { row ->
+            if (out.size >= limit) return@forEach
+            val key = SongIdentity.artistKey(row.artist)
+            if (key.isNotBlank()) out.add(key)
+        }
+        return out
+    }
+
+    /**
+     * A row the app should not show as a song result at all: a video about a song, a stage,
+     * a backing track.
+     */
+    fun isPlayableSong(row: Track): Boolean {
+        if (row.isLocal) return true
+        if (row.kind == TrackKind.SHORT) return false
+        val channel = row.sourceChannel ?: row.artist
+        return OfficialAudio.isOfficialMusic(row.title, channel, row.artist, "")
+    }
+}

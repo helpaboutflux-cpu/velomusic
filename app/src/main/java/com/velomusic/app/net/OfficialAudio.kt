@@ -395,6 +395,128 @@ object OfficialAudio {
         return score
     }
 
+    // ------------------------------------------------------------------
+    // Whose song it is
+    // ------------------------------------------------------------------
+
+    /**
+     * The artist name an upload belongs to, as far as its own row says.
+     *
+     * An artist's `- Topic` channel carries the store's own spelling of the name, and a
+     * YouTube Music row carries the artist line. A label's channel (1theK, Stone Music) does
+     * not say who sings, so nothing is claimed for it - the empty answer is what keeps the
+     * gate below from refusing a real upload.
+     */
+    fun uploaderArtist(track: Track): String {
+        val channel = track.sourceChannel.orEmpty().ifBlank { track.artist }
+        val topic = channel.replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "").trim()
+        if (isTopicChannel(channel)) return topic
+        // A YouTube Music row has no channel of its own: its artist line is the artist.
+        if (track.sourceChannel.isNullOrBlank()) return track.artist.trim()
+        return ""
+    }
+
+    /** Letters and digits only, lowercase - the shape two spellings of a name share. */
+    private fun nameShape(value: String): String = value.lowercase()        .replace(Regex("\\([^)]*\\)|\\[[^]]*]|【[^】]*】"), " ")
+        .replace(Regex("\\s+-\\s*topic$"), " ")
+        .replace(Regex("\\s+(official|music|vevo)$"), " ")
+        .replace(Regex("[^0-9a-z가-힣]"), "")
+
+    /** Names that say "the player did not tell us": none of them can contradict anybody. */
+    private val unknownNames = setOf(
+        "youtubemusic", "youtube", "topic", "unknown", "variousartists", "album", "single"
+    )
+
+    private fun onlyLatin(value: String): Boolean =
+        value.isNotBlank() && value.none { it in '\uAC00'..'\uD7A3' || it in '\u3131'..'\u318E' || it in '\u3040'..'\u30FF' || it in '\u4E00'..'\u9FFF' }
+
+    /**
+     * True when two spellings name the same artist.
+     *
+     * The store spells one artist several ways ("ILLIT", "아일릿", "eldon", "Eldon"), so the
+     * names are compared as letters and digits, both ways round, then through the names the
+     * app has already learned for the other script. A blank side names nobody and agrees
+     * with everyone.
+     */
+    fun sameArtist(one: String, other: String): Boolean {
+        val a = nameShape(one)
+        val b = nameShape(other)
+        if (a.length < 2 || b.length < 2) return true
+        if (a == b || a.contains(b) || b.contains(a)) return true
+        // The other script, as the store already taught it.
+        val options = listOfNotNull(
+            runCatching { ITunes.koreanArtist(one) }.getOrNull(),
+            runCatching { ITunes.latinArtist(one) }.getOrNull(),
+            runCatching { ITunes.koreanArtist(other) }.getOrNull(),
+            runCatching { ITunes.latinArtist(other) }.getOrNull()
+        )
+        return options.any { candidate ->
+            val c = nameShape(candidate)
+            // A look-up that learned nothing answers with the name it was asked about; that
+            // is not evidence of a shared artist (v2.10.0).
+            c.length >= 2 && c != a && c != b &&
+                (c.contains(a) || c.contains(b) || a.contains(c) || b.contains(c))
+        }
+    }
+
+    /**
+     * True when an upload clearly belongs to a different artist than the song's.
+     *
+     * A title match alone is not the song. Searching "monster" answered with a pop hit of
+     * the same name, and its official audio - vouched for by its own Topic channel - played
+     * instead of eldon's "Monster": the title was exact, so the ranking was happy and only
+     * the artist was wrong (the listener's report, v2.10.0).
+     *
+     * Only two names in the same script can contradict each other: "아야츠노 유니" and
+     * "Ayatsuno Yuni" are two spellings of one person, and the app cannot tell a translation
+     * from a stranger without them, so the other script is never a contradiction. A length
+     * that is minutes apart is a second witness, when both are known.
+     */
+    fun contradicts(
+        songArtist: String,
+        candidateArtist: String,
+        songDurationSec: Long = 0L,
+        candidateDurationSec: Long = 0L
+    ): Boolean {
+        if (songArtist.isBlank() || candidateArtist.isBlank()) {
+            // The name agrees, but two lengths far apart can still say it is another take.
+            return farApart(songDurationSec, candidateDurationSec)
+        }
+        // A shelf or a placeholder is not somebody who can contradict anybody.
+        if (nameShape(songArtist) in unknownNames || nameShape(candidateArtist) in unknownNames) {
+            return false
+        }
+        if (sameArtist(songArtist, candidateArtist)) return false
+        // Different scripts are a translation, not a stranger.
+        if (onlyLatin(songArtist) != onlyLatin(candidateArtist)) return false
+        // "Various Artists" is a shelf, not somebody: it contradicts nobody.
+        if (nameShape(songArtist) == "variousartists" || nameShape(candidateArtist) == "variousartists") {
+            return false
+        }
+        val differs = !farApart(songDurationSec, candidateDurationSec) || songDurationSec <= 0L
+        // Two different Latin names that share no word: another artist.
+        return differs && !sharesWord(songArtist, candidateArtist)
+    }
+
+    /** Another artist's upload of the same title, for a row of [song]. */
+    fun contradictedBy(song: Track, candidate: Track): Boolean {
+        val who = uploaderArtist(candidate)
+        if (who.isBlank()) {
+            return farApart(song.durationSec, candidate.durationSec)
+        }
+        return contradicts(song.artist, who, song.durationSec, candidate.durationSec)
+    }
+
+    private fun farApart(a: Long, b: Long): Boolean =
+        a > 0L && b > 0L && kotlin.math.abs(a - b) > 60L
+
+    private fun sharesWord(a: String, b: String): Boolean {
+        val words = Regex("[0-9a-z가-힣]{2,}")
+        val left = words.findAll(a.lowercase()).map { it.value }.toSet()
+        val right = words.findAll(b.lowercase()).map { it.value }.toSet()
+        return left.any { it in right }
+    }
+
     /** Convenience for a candidate row of [song]. */
     fun trackScore(track: Track, song: Track? = null): Int =
         score(

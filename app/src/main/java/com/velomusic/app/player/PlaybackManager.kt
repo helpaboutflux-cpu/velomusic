@@ -681,7 +681,12 @@ object PlaybackManager {
          * Where in the song to begin. Only a restored session uses it: every other way into
          * the player starts at the top of the song the listener picked (v2.4.0).
          */
-        startPositionMs: Long = 0L
+        startPositionMs: Long = 0L,
+        /**
+         * Show the song without starting it: putting the player back the way it was left
+         * (Loop's own sound ends and the song before it resumes, v2.10.0).
+         */
+        startPaused: Boolean = false
     ) {
         // One tap starts a whole chain - a queue plan, media items, the controller, the
         // artwork, the recommendations - and any one of them refusing used to close the
@@ -716,7 +721,7 @@ object PlaybackManager {
         currentSource = source
         radioMode = radio
         listMode = !radio && plan.queue.size > 1
-        lastPositionMs = 0L
+        lastPositionMs = startPositionMs
         connectAttempts = 0
         unstickTried.clear()
         bufferingSince = 0L
@@ -728,6 +733,12 @@ object PlaybackManager {
         lastErrorKey = null
         stallSkips.clear()
         bufferingSkips.clear()
+        // A recovery or a recommendation pass that belonged to the queue this play just
+        // replaced must not append to the new one: a slow resolve from an earlier tap used
+        // to finish after a second tap had started its own song, and the first song came
+        // back over it (v2.10.0).
+        recoveryJob?.cancel()
+        radioJob?.cancel()
         // A press is a press: a gap held between songs and a pause that was still fading
         // out behind it belong to the song before this one. Left running, the fade reached
         // `pause()` a few hundred milliseconds after the new song had started, which is
@@ -783,6 +794,9 @@ object PlaybackManager {
                     c.setMediaItems(items, playerStart, startPositionMs.coerceAtLeast(0L))
                     c.prepare()
                     c.play()
+                    // A song put back on screen without its sound: this is Loop closing, not
+                    // a tap that did nothing (v2.10.0).
+                    if (startPaused) c.pause()
                 }
             } else {
                 // Nothing in this list has a stream: say so now rather than buffering for
@@ -830,7 +844,10 @@ object PlaybackManager {
             val head = st.queue.take(queueIndex + 1)
             val fresh = items.filter { it.id != track.id && it.id.isNotBlank() }
                 .filter { QueuePlan.isPlayable(it) }
-                .distinctBy { it.id }
+                // One row per song: a recommendation that came back as the same song under
+                // another upload, or under its English title, is not a second song (v2.10.0).
+                .distinctBy { QueuePlan.songKey(it) }
+                .filter { QueuePlan.songKey(it) != QueuePlan.songKey(track) }
             val next = head + fresh
             _state.value = st.copy(queue = next)
             withController { c ->
@@ -848,6 +865,15 @@ object PlaybackManager {
     /** Tracks whose recommendations were already asked for, so a repeat play does not redo it. */
     private val radioAsked = HashSet<String>()
     private var radioJob: Job? = null
+
+    /**
+     * Whether Loop's feed owns the picture.
+     *
+     * Every row of the feed is a video, so a media-item transition must not switch the
+     * picture off the way it does for a music queue (v2.10.0).
+     */
+    @Volatile
+    var loopFeed: Boolean = false
 
     /**
      * Puts what YouTube Music plays after this song into the queue, but only when nothing is
@@ -977,8 +1003,10 @@ object PlaybackManager {
     fun appendQueue(list: List<Track>) {
         val st = _state.value
         val known = st.queue.mapTo(HashSet()) { it.id }
+        val knownSongs = st.queue.mapTo(HashSet()) { QueuePlan.songKey(it) }
         val add = list.filter { it.id.isNotBlank() && it.id !in known && QueuePlan.isPlayable(it) }
-            .distinctBy { it.id }
+            .filter { QueuePlan.songKey(it) !in knownSongs }
+            .distinctBy { QueuePlan.songKey(it) }
         if (add.isEmpty()) return
         add.forEach { tracksById[it.id] = it }
         withController { c ->
@@ -1442,8 +1470,66 @@ object PlaybackManager {
         _state.value = _state.value.copy(notice = message)
     }
 
+    /**
+     * What is playing now, so another feed can play in its place and hand it back.
+     *
+     * Loop is its own feed: it must not eat the queue the listener was listening to, and
+     * closing it must put that song back where it was (v2.10.0). Everything the restart
+     * needs is here - the rows, the row that was playing, the position, and whether it was
+     * sounding at all.
+     */
+    data class ListeningSnapshot(
+        val queue: List<Track>,
+        val index: Int,
+        val positionMs: Long,
+        val title: String,
+        val playing: Boolean,
+        val radio: Boolean,
+        val source: ListenSource
+    )
+
+    fun snapshot(): ListeningSnapshot? {
+        val st = _state.value
+        val track = st.current ?: return null
+        if (st.queue.isEmpty()) return null
+        // The position belongs to the item that is playing, not to a bar that was drawn.
+        val at = runCatching {
+            val c = controller ?: player
+            c?.currentPosition
+        }.getOrNull() ?: lastPositionMs
+        return ListeningSnapshot(
+            queue = st.queue,
+            index = st.index.coerceIn(0, st.queue.lastIndex),
+            positionMs = at.coerceAtLeast(0L),
+            title = st.queueTitle,
+            playing = st.playing,
+            radio = radioMode,
+            source = currentSource
+        )
+    }
+
+    /**
+     * Puts a remembered listen back exactly as it was: same song, same second, same silence.
+     * The play keys are the listener's, so a song that was paused comes back paused.
+     */
+    fun resume(context: Context, snap: ListeningSnapshot, paused: Boolean = false) {
+        if (snap.queue.isEmpty()) return
+        play(
+            context,
+            snap.queue,
+            snap.index.coerceIn(0, snap.queue.lastIndex),
+            snap.title,
+            radio = snap.radio,
+            source = snap.source,
+            startPositionMs = snap.positionMs,
+            startPaused = paused || !snap.playing
+        )
+    }
+
     /** Switches the current item between audio only and video. */
     fun setVideoMode(context: Context, on: Boolean) {
+        // The picture's quality follows the connection it is about to use (v2.10.0).
+        if (on) StreamResolver.refreshNetwork(context)
         val c = controller ?: return
         val st = _state.value
         val track = st.current ?: return
@@ -1633,11 +1719,14 @@ object PlaybackManager {
             if (path.startsWith("content://")) Uri.parse(path) else Uri.parse("file://$path")
         } else if (!QueuePlan.isPlayable(track)) {
             Uri.EMPTY
-        } else if (video) {
+        } else if (video && canShowVideo(track)) {
             // A muxed stream when YouTube has one, otherwise the picture half that the media
             // source merges with the audio (see VeloMediaSourceFactory).
             Uri.parse(StreamResolver.videoPlaybackUri(track.id))
         } else {
+            // Sound only - and the answer for a song whose upload has no picture at all. A
+            // video item asked to be shown for an audio upload failed to open, which is one
+            // of the ways Loop's page stayed black (v2.10.0).
             Uri.parse(StreamResolver.audioUri(track.id))
         }
         // Never hand the media session a list-sized still: One UI stretches the
@@ -1683,6 +1772,18 @@ object PlaybackManager {
     }
 
     /**
+     * Whether this upload can really be shown on screen.
+     *
+     * An official audio upload is often the sound of a record with a still cover, and some
+     * of them carry no picture stream at all. Asking such an item to play as video failed to
+     * open and left the page black; when the player answer is already in hand, the item is
+     * built as sound instead. An answer that is not in hand yet keeps the video form, which
+     * is what the resolver was built for.
+     */
+    private fun canShowVideo(track: Track): Boolean =
+        StreamResolver.cached(track.id)?.let { StreamResolver.canPlayVideo(it) } ?: true
+
+    /**
      * Puts the song's finished cover into the item that is playing or waiting.
      *
      * The session's metadata crosses to SystemUI (the notification, the lock screen and
@@ -1699,6 +1800,18 @@ object PlaybackManager {
             val count = runCatching { c.mediaItemCount }.getOrDefault(0)
             val at = (0 until count).firstOrNull { runCatching { c.getMediaItemAt(it).mediaId }.getOrNull() == track.id }
                 ?: return@request
+            // An item that is already playing is not replaced. Replacing it makes the player
+            // prepare the source again, and the sound stopped for a moment about a second
+            // into the song - the "1초 나오다 1초 끊기는" report, heard most often when the
+            // next song started in the background (v2.10.0). The artwork the notification
+            // needs was already put in the item when it was built; this pass is for the rows
+            // still waiting.
+            if (at == runCatching { c.currentMediaItemIndex }.getOrDefault(-1) &&
+                runCatching { c.isPlaying }.getOrDefault(false)
+            ) {
+                artworkPushedFor = track.id
+                return@request
+            }
             val item = runCatching { c.getMediaItemAt(at) }.getOrNull() ?: return@request
             // An item that is served as two merged halves is re-prepared on a replace; its
             // picture half already carries the cover, and a picture does not need one.
@@ -1927,10 +2040,27 @@ object PlaybackManager {
         val ctx = appContext ?: return
         val gap = runCatching { SettingsStore.get(ctx).autoPlayGapSec }.getOrDefault(0)
         if (gap <= 0) return
-        val player = controller ?: return
+        // In the background the transition event can arrive a second late. Pausing there
+        // landed the silence *inside* the new song - one second of music, one second of
+        // quiet, then the rest - which is exactly what the listener described (v2.10.0).
+        // The gap is only held while the next song has not started to sound yet; past that
+        // point the song simply plays through.
+        val now = player ?: return
+        val at = runCatching { now.currentPosition }.getOrDefault(0L)
+        if (!TrackGap.mayHold(at)) {
+            PlaybackLog.note(
+                "간격",
+                "전환 뒤 ${at / 1000}.${(at % 1000) / 100}초에 도착 · 곡을 끊지 않고 건너뜀"
+            )
+            return
+        }
         val pressedAt = pressCount
         gapJob?.cancel()
-        runCatching { player.pause() }
+        // The service's own player, not the controller: a command sent through the session
+        // from a background app waited behind the main thread and arrived after the sound
+        // had started.
+        runCatching { now.pause() }
+        PlaybackLog.note("간격", "다음 곡 앞에 ${gap}초 쉽니다")
         gapJob = scope.launch {
             delay(gap * 1000L)
             if (pressedAt != pressCount) return@launch
@@ -2299,11 +2429,17 @@ object PlaybackManager {
                 val item = player.currentMediaItem
                 val track = item?.mediaId?.let { tracksById[it] }
                 if (track != null) {
-                    if (_state.value.videoMode) {
-                        // Video mode applies to the item the user asked for only.
+                    if (_state.value.videoMode && !loopFeed) {
+                        // Video mode applies to the item the user asked for only - except in
+                        // Loop, where every row of the feed is a picture (v2.10.0).
                         _state.value = _state.value.copy(videoMode = false)
                     }
                     _state.value = _state.value.copy(current = track, index = player.currentMediaItemIndex)
+                    PlaybackLog.note(
+                        "전환",
+                        "${track.title.take(22)} · ${player.currentMediaItemIndex + 1}/${player.mediaItemCount} · " +
+                            if (lastTransitionReason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) "자동" else "직접"
+                    )
                 }
                 maybeAutoRadio()
                 maybeRefill()
@@ -2355,6 +2491,23 @@ object PlaybackManager {
             runCatching { handleFailure(error) }
         }
     }
+}
+
+/**
+ * Whether the silence between two songs may still be held.
+ *
+ * The gap is a pause put between a song that ended on its own and the next one. When the
+ * transition is noticed late - a background app, a busy main thread - the pause would land
+ * on top of the next song's first second of sound, and the listener heard the new song, a
+ * second of quiet, then the song again (v2.10.0). Past this window there is nothing left to
+ * hold: the song is already playing, and it plays through.
+ */
+object TrackGap {
+
+    /** How far into the next song a gap may still be put in front of it. */
+    const val HOLD_WINDOW_MS = 400L
+
+    fun mayHold(positionMs: Long): Boolean = positionMs in 0..HOLD_WINDOW_MS
 }
 
 /**

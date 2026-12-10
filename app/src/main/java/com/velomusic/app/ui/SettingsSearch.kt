@@ -48,6 +48,12 @@ object SettingsSearch {
         ),
         SettingEntry(
             category = 2,
+            group = "영상 화질",
+            items = listOf("자동", "고화질", "표준", "데이터 절약"),
+            keywords = listOf("화질", "영상", "동영상", "video", "quality", "1080", "720", "480", "뮤직비디오", "mv", "loop")
+        ),
+        SettingEntry(
+            category = 2,
             group = "고급 오디오 & 이퀄라이저",
             items = listOf("이퀄라이저", "공간 음향", "모노 오디오", "Dolby Atmos"),
             keywords = listOf("음질", "오디오", "이퀄라이저", "eq", "공간음향", "모노", "돌비", "atmos", "audio", "sound")
