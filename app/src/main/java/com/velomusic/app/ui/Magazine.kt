@@ -494,11 +494,22 @@ fun PlaylistGridCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            // A kept chart carries the day and hour it was saved under its name: the
+            // version in the library is the ranking of that moment (v2.12.0).
+            val chartNote = if (com.velomusic.app.data.PlaylistStamp.isChart(playlist)) {
+                com.velomusic.app.data.PlaylistStamp.short(
+                    com.velomusic.app.data.PlaylistStamp.savedAt(playlist)
+                )
+            } else ""
             Text(
-                "${playlist.tracks.size}곡",
+                listOfNotNull(
+                    "${playlist.tracks.size}곡",
+                    chartNote.takeIf { it.isNotBlank() }?.let { "$it 저장" }
+                ).joinToString(" · "),
                 style = MaterialTheme.typography.labelMedium,
                 fontSize = 11.sp,
-                color = Velo.Muted2
+                color = Velo.Muted2,
+                maxLines = 1
             )
         }
     }

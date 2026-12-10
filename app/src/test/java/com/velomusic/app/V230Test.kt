@@ -200,8 +200,13 @@ class V230Test {
     @Test
     fun theYearPickerOffersFinishedYearsOnly() {
         val years = TimeMachine.years(now = now)
-        assertEquals(12, years.size)
-        assertEquals(12, years.distinct().size)
+        // The archive reaches the 1990s since v2.12.0, so the default is every finished
+        // year from 1990 to last year.
+        val thisYear = java.util.Calendar.getInstance()
+            .apply { timeInMillis = now }.get(java.util.Calendar.YEAR)
+        assertEquals(thisYear - 1 - 1990 + 1, years.size)
+        assertEquals(years.distinct(), years)
+        assertEquals(1990, years.last())
         assertTrue(years.first() < 2028)
         val small = TimeMachine.years(now = now, count = 4)
         assertEquals(4, small.size)

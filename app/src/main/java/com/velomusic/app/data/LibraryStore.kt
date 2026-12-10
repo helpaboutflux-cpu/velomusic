@@ -525,11 +525,14 @@ class LibraryStore private constructor(private val context: Context) {
     // ---- playlists -------------------------------------------------------
 
     fun createPlaylist(name: String, first: Track? = null): Playlist {
+        val now = System.currentTimeMillis()
         val playlist = Playlist(
             id = "pl_" + UUID.randomUUID().toString().take(8),
             name = name.trim().ifEmpty { "새 재생목록" },
             tracks = first?.let { listOf(it) } ?: emptyList(),
-            updatedAt = System.currentTimeMillis()
+            createdAt = now,
+            updatedAt = now,
+            savedAt = now
         )
         mutate { it.copy(playlists = it.playlists + playlist) }
         return playlist
@@ -555,6 +558,7 @@ class LibraryStore private constructor(private val context: Context) {
             tracks = emptyList(),
             createdAt = now,
             updatedAt = now,
+            savedAt = now,
             sourceId = key
         )
         mutate { it.copy(playlists = listOf(playlist) + it.playlists) }
@@ -629,6 +633,7 @@ class LibraryStore private constructor(private val context: Context) {
             tracks = mix.tracks.distinctBy { it.id },
             createdAt = System.currentTimeMillis(),
             updatedAt = System.currentTimeMillis(),
+            savedAt = System.currentTimeMillis(),
             sourceId = mix.id
         )
         mutate { it.copy(playlists = it.playlists + playlist) }
@@ -674,6 +679,41 @@ class LibraryStore private constructor(private val context: Context) {
         }
     }
 
+    /**
+     * Records that this list was saved now (v2.12.0): the stamp the 세부 정보 sheet and a
+     * kept chart's title line print. Called when a list is kept, and again when a chart is
+     * refreshed, because a chart's save is its newest, not its first.
+     */
+    fun stampSaved(playlistId: String, at: Long = System.currentTimeMillis()) {
+        if (playlistId.isBlank()) return
+        mutate { st ->
+            st.copy(
+                playlists = st.playlists.map {
+                    if (it.id == playlistId) it.copy(savedAt = at) else it
+                }
+            )
+        }
+    }
+
+    /**
+     * Replaces a kept chart's songs with the list on screen and stamps the save.
+     *
+     * A chart moves: the same saved playlist is refreshed instead of a second copy of the
+     * chart appearing beside it, which is what the listener asked for ("이미 추가했더라도
+     * 계속 추가할 수는 있게"). Its id and place in the library stay.
+     */
+    fun refreshChart(playlistId: String, tracks: List<Track>, at: Long = System.currentTimeMillis()) {
+        val rows = tracks.filter { it.id.isNotBlank() }.distinctBy { it.id }
+        if (rows.isEmpty()) return
+        mutate { st ->
+            st.copy(
+                playlists = st.playlists.map {
+                    if (it.id == playlistId) it.copy(tracks = rows, savedAt = at, updatedAt = at) else it
+                }
+            )
+        }
+    }
+
     /** Saves a cover chosen from the gallery; null restores the cover drawn from the songs. */
     fun setPlaylistCover(playlistId: String, cover: String?) {
         mutate { st ->
@@ -697,7 +737,13 @@ class LibraryStore private constructor(private val context: Context) {
                     else {
                         val known = p.tracks.mapTo(HashSet()) { it.id }
                         val added = tracks.filter { it.id.isNotBlank() && known.add(it.id) }
-                        if (added.isEmpty()) p else p.copy(tracks = p.tracks + added, updatedAt = System.currentTimeMillis())
+                        if (added.isEmpty()) p else p.copy(
+                            tracks = p.tracks + added,
+                            updatedAt = System.currentTimeMillis(),
+                            // A bulk save is a save: the list's own stamp moves with it, so
+                            // 세부 정보 can say when these songs went in (v2.12.0).
+                            savedAt = System.currentTimeMillis()
+                        )
                     }
                 }
             )
@@ -912,6 +958,11 @@ class LibraryStore private constructor(private val context: Context) {
         const val MAX_EVENTS = 2000
 
         @Volatile private var instance: LibraryStore? = null
+
+        /** Drops the cached store; used by the tests so each one starts from its own file. */
+        internal fun resetForTest() {
+            synchronized(this) { instance = null }
+        }
 
         fun get(context: Context): LibraryStore =
             instance ?: synchronized(this) {

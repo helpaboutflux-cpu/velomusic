@@ -83,14 +83,16 @@ object TimeMachine {
     }
 
     /**
-     * The years the picker offers: last year first, back twelve years, never before [oldest].
-     * The chart of a year is a thing that exists after the year has ended, so this year is not
-     * in the list.
+     * The years the picker offers: last year first, back to [oldest].
+     *
+     * The chart of a year is a thing that exists after the year has ended, so this year is
+     * not in the list. The archive reaches the 1990s now - the listener asked to go back that
+     * far - so the default is every finished year from 1990 to last year (v2.12.0).
      */
     fun years(
         now: Long = System.currentTimeMillis(),
-        count: Int = 12,
-        oldest: Int = 2009
+        count: Int = 40,
+        oldest: Int = 1990
     ): List<Int> {
         val calendar = Calendar.getInstance().apply { timeInMillis = now }
         val thisYear = calendar.get(Calendar.YEAR)
@@ -99,6 +101,17 @@ object TimeMachine {
         if (from < oldest) return emptyList()
         return (from downTo to).toList()
     }
+
+    /** The decades the years fall into, newest first: 2020, 2010, …, 1990. */
+    fun decades(years: List<Int>): List<Int> =
+        years.map { it / 10 * 10 }.distinct().sortedDescending()
+
+    /** The years inside one decade, newest first. */
+    fun yearsIn(years: List<Int>, decade: Int): List<Int> =
+        years.filter { it / 10 * 10 == decade }
+
+    /** "1990년대" - a decade chip's own word. */
+    fun decadeLabel(decade: Int): String = "${decade}년대"
 
     /** The playlist a kept time machine becomes: its own name, with the month it was saved. */
     fun saveName(now: Long = System.currentTimeMillis()): String {

@@ -161,6 +161,14 @@ data class Playlist(
     /** Last time a row of this playlist changed, used to merge two devices' copies. */
     val updatedAt: Long = createdAt,
     /**
+     * When the listener last saved this list into the library: the moment a chart was kept,
+     * a mix was stored, or a curated playlist was copied. A chart is saved again as it
+     * changes, so this moves with each refresh while [createdAt] stays the first save
+     * (v2.12.0). Zero means the list predates the record, and the sheet says the month the
+     * statistics remember instead.
+     */
+    val savedAt: Long = 0L,
+    /**
      * A cover the listener chose from the gallery (a file path in this app's own storage).
      * When it is null the cover is drawn from the playlist's own songs, four at a time.
      */
@@ -181,6 +189,7 @@ data class Playlist(
         put("name", name)
         put("createdAt", createdAt)
         put("updatedAt", updatedAt)
+        put("savedAt", savedAt)
         if (sourceId != null) put("sourceId", sourceId)
         if (cover != null) put("cover", cover)
         put("tracks", JSONArray().apply { tracks.forEach { put(it.toJson()) } })
@@ -202,6 +211,7 @@ data class Playlist(
                 createdAt = o.optLong("createdAt"),
                 sourceId = o.optString("sourceId").takeIf { it.isNotEmpty() },
                 updatedAt = o.optLong("updatedAt", o.optLong("createdAt")),
+                savedAt = o.optLong("savedAt", 0L),
                 cover = o.optString("cover").takeIf { it.isNotEmpty() }
             )
         }

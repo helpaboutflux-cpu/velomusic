@@ -58,8 +58,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velomusic.app.MainViewModel
+import com.velomusic.app.data.DiaryStore
 import com.velomusic.app.data.MomentShelf
 import com.velomusic.app.data.ShelfAlbum
+import com.velomusic.app.data.ShelfFilter
+import com.velomusic.app.data.ShelfKind
+import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.ShelfRange
 import com.velomusic.app.data.ShelfSort
 import com.velomusic.app.data.TimeMachine
@@ -104,12 +108,22 @@ fun MomentHomeScreen(
     val year = remember(library.playEvents, thisYear) {
         YearMomentBuilder.build(library.playEvents, thisYear)
     }
-    // The page's two switches: which Moment, and how the shelf stands.
-    var yearMode by rememberSaveable { mutableStateOf(true) }
-    var rangeName by rememberSaveable { mutableStateOf(ShelfRange.Month1.name) }
+    // The shelf's own switches (v2.12.0): a period, a kind of record, one artist, an
+    // order and the diary filter - one sheet instead of a row of month chips.
+    val settings = remember { SettingsStore.get(context) }
+    val style by settings.shelfStyle.collectAsStateWithLifecycle()
+    val diaryStore = remember { DiaryStore.get(context) }
+    val diary by diaryStore.state.collectAsStateWithLifecycle()
+    var rangeName by rememberSaveable { mutableStateOf(ShelfRange.Year.name) }
     var sortName by rememberSaveable { mutableStateOf(ShelfSort.MostPlayed.name) }
-    val range = if (yearMode) ShelfRange.Year else ShelfRange.of(rangeName)
+    var kindName by rememberSaveable { mutableStateOf(ShelfKind.All.name) }
+    var artistName by rememberSaveable { mutableStateOf<String?>(null) }
+    var diaryOnly by rememberSaveable { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
+    var shelfMenuOpen by remember { mutableStateOf(false) }
+    val range = ShelfRange.of(rangeName)
     val sort = ShelfSort.of(sortName)
+    val filter = ShelfFilter(ShelfKind.of(kindName), artistName, diaryOnly)
 
     val summary = remember(library.playEvents, range, now) {
         MomentShelf.summary(library.playEvents, range, now)
@@ -117,7 +131,10 @@ fun MomentHomeScreen(
     val albums = remember(library.playEvents, range, now) {
         MomentShelf.albums(library.playEvents, range, now)
     }
-    val shelf = remember(albums, sort) { MomentShelf.sorted(albums, sort) }
+    val shelfArtists = remember(albums) { MomentShelf.artists(albums) }
+    val shelf = remember(albums, sort, filter, diary) {
+        MomentShelf.sorted(MomentShelf.filtered(albums, filter, diary.keys), sort)
+    }
     val palette = rememberArtworkPalette(summary.cover)
     val memories by vm.timeMachine.collectAsStateWithLifecycle()
     val years = remember { TimeMachine.years() }
@@ -204,32 +221,33 @@ fun MomentHomeScreen(
                 }
             }
 
-            // ---- 2026 Moment / 기간 선택 ------------------------------------
+            // ---- the shelf's filter, at the top of the page ------------------
             item {
-                MomentSwitch(
-                    yearMode = yearMode,
-                    yearLabel = thisYear.toString(),
-                    rangeLabel = range.label,
-                    onYear = { yearMode = true },
-                    onRange = { yearMode = false },
-                    modifier = Modifier.padding(horizontal = ScreenPad, vertical = 12.dp)
-                )
-            }
-            if (!yearMode) {
-                item {
-                    RangeChips(
-                        selected = range,
-                        onSelect = { rangeName = it.name },
-                        modifier = Modifier.padding(bottom = 12.dp)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ScreenPad, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ShelfFilterPill(
+                        range = range,
+                        sort = sort,
+                        filter = filter,
+                        onOpen = { filterOpen = true },
+                        note = if (diary.isEmpty()) "" else "일기 ${diary.size}개 · ${range.label}",
+                        modifier = Modifier.weight(1f)
                     )
-                }
-            } else {
-                item {
-                    Text(
-                        "${thisYear}년 1월 1일부터 오늘까지의 음악",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Velo.Muted2,
-                        modifier = Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    ShelfKey(
+                        VeloIcons.Filter,
+                        "필터",
+                        badge = filter.activeCount,
+                        onClick = { filterOpen = true }
+                    )
+                    ShelfKey(
+                        VeloIcons.More,
+                        "선반 더보기",
+                        onClick = { shelfMenuOpen = true }
                     )
                 }
             }
@@ -239,7 +257,7 @@ fun MomentHomeScreen(
                 Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                     MomentHero(
                         yearLabel = thisYear.toString(),
-                        periodLabel = if (yearMode) "$thisYear" else range.label,
+                        periodLabel = if (range == ShelfRange.Year) "$thisYear" else range.label,
                         summary = summary,
                         palette = palette,
                         covers = shelf.take(3).map { it.art },
@@ -268,16 +286,27 @@ fun MomentHomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            if (shelf.isEmpty()) "아직 선반에 올릴 앨범이 없어요"
-                            else "${shelf.size}장의 앨범 · ${summary.plays}번의 재생",
+                            if (shelf.isEmpty()) {
+                                if (albums.isEmpty()) "아직 선반에 올릴 앨범이 없어요"
+                                else "이 필터에 맞는 기록이 없어요"
+                            } else "${shelf.size}장의 앨범 · ${summary.plays}번의 재생",
                             style = MaterialTheme.typography.labelSmall,
                             color = Velo.Muted2,
                             maxLines = 1
                         )
                     }
-                    ShelfSortChips(
-                        selected = sort,
-                        onSelect = { sortName = it.name }
+                    // The design key and the filter sit at the shelf's own top right, in
+                    // 더보기, exactly where the listener looked for them (v2.12.0).
+                    ShelfKey(
+                        VeloIcons.Filter,
+                        "필터",
+                        badge = filter.activeCount,
+                        onClick = { filterOpen = true }
+                    )
+                    ShelfKey(
+                        VeloIcons.More,
+                        "선반 더보기",
+                        onClick = { shelfMenuOpen = true }
                     )
                 }
             }
@@ -295,14 +324,15 @@ fun MomentHomeScreen(
                     ) {
                         Column {
                             Text(
-                                "선반이 비어 있어요",
+                                if (albums.isEmpty()) "선반이 비어 있어요" else "이 필터에는 아무것도 없어요",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = Velo.Text,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "음악을 들으면 그 앨범이 이 선반에 차곡차곡 놓입니다.",
+                                if (albums.isEmpty()) "음악을 들으면 그 앨범이 이 선반에 차곡차곡 놓입니다."
+                                else "필터를 풀면 ${albums.size}장의 기록이 다시 보입니다.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Velo.Muted2
                             )
@@ -311,35 +341,16 @@ fun MomentHomeScreen(
                 }
             } else {
                 // Two rows stand on the home; the whole shelf is its own page.
-                val rows = shelf.take(8).chunked(4)
+                val rows = shelf.take(8).chunked(style.perRow)
                 rows.forEach { row ->
                     item(key = "shelf-" + row.first().key) {
                         Box(Modifier.padding(horizontal = ScreenPad)) {
-                            Column {
-                                ShelfRow(
-                                    albums = row,
-                                    opened = opened,
-                                    onTap = { album ->
-                                        opened = if (opened == album.key) null else album.key
-                                    }
-                                )
-                            }
-                        }
-                        // The cover's own numbers, opened in place rather than in a popup.
-                        val openAlbum = row.firstOrNull { it.key == opened }
-                        if (openAlbum != null) {
-                            Box(Modifier.padding(horizontal = ScreenPad).padding(top = 10.dp)) {
-                                ShelfDetail(
-                                    album = openAlbum,
-                                    onPlay = {
-                                        val list = openAlbum.tracks.ifEmpty { listOfNotNull(openAlbum.trackOrNull) }
-                                        if (list.isNotEmpty()) {
-                                            onPlay(list, 0, openAlbum.title)
-                                        }
-                                    },
-                                    onClose = { opened = null }
-                                )
-                            }
+                            ShelfRow(
+                                albums = row,
+                                style = style,
+                                opened = opened,
+                                onTap = { album -> opened = album.key }
+                            )
                         }
                     }
                 }
@@ -360,13 +371,13 @@ fun MomentHomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "더 보기",
+                                "전체 선반 보기",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Velo.Text
                             )
                             Spacer(Modifier.width(5.dp))
                             Icon(
-                                VeloIcons.ChevronDown,
+                                VeloIcons.ChevronRight,
                                 null,
                                 tint = Velo.Muted,
                                 modifier = Modifier.size(15.dp)
@@ -415,6 +426,58 @@ fun MomentHomeScreen(
             item { Spacer(Modifier.height(18.dp)) }
         }
 
+        // The record pulled out of the shelf, its numbers and its diary.
+        val openAlbum = shelf.firstOrNull { it.key == opened }
+        if (openAlbum != null) {
+            ShelfItemSheet(
+                album = openAlbum,
+                diary = diary[openAlbum.key],
+                onSaveDiary = { text ->
+                    val kept = diaryStore.save(openAlbum.key, text, openAlbum.title, openAlbum.artist)
+                    toast = if (kept == null) "일기를 지웠습니다" else "일기를 저장했습니다"
+                },
+                onDeleteDiary = {
+                    diaryStore.delete(openAlbum.key)
+                    toast = "일기를 지웠습니다"
+                },
+                onPlay = {
+                    val list = openAlbum.tracks.ifEmpty { listOfNotNull(openAlbum.trackOrNull) }
+                    if (list.isNotEmpty()) onPlay(list, 0, openAlbum.title)
+                },
+                onDismiss = { opened = null }
+            )
+        }
+
+        if (filterOpen) {
+            ShelfFilterSheet(
+                range = range,
+                onRange = { rangeName = it.name },
+                kind = ShelfKind.of(kindName),
+                onKind = { kindName = it.name },
+                sort = sort,
+                onSort = { sortName = it.name },
+                artist = artistName,
+                artists = shelfArtists,
+                onArtist = { artistName = it },
+                diaryOnly = diaryOnly,
+                onDiaryOnly = { diaryOnly = it },
+                diaryCount = diary.size,
+                onDismiss = { filterOpen = false }
+            )
+        }
+
+        if (shelfMenuOpen) {
+            ShelfMenuSheet(
+                style = style,
+                onStyle = { settings.setShelfStyle(it) },
+                onFilter = {
+                    shelfMenuOpen = false
+                    filterOpen = true
+                },
+                onDismiss = { shelfMenuOpen = false }
+            )
+        }
+
         // The recorded card, invisible on the page but real in the layer the save reads.
         Box(
             Modifier
@@ -427,7 +490,7 @@ fun MomentHomeScreen(
         ) {
             MomentHomePoster(
                 yearLabel = thisYear.toString(),
-                periodLabel = if (yearMode) "$thisYear Moment" else range.label,
+                periodLabel = if (range == ShelfRange.Year) "$thisYear Moment" else range.label,
                 summary = summary,
                 covers = shelf.take(4).map { it.art }
             )
@@ -510,47 +573,6 @@ private fun SwitchHalf(label: String, active: Boolean, modifier: Modifier, onCli
 }
 
 /** The periods inside 기간 선택, inline under the switch (the app draws no popups). */
-@Composable
-private fun RangeChips(selected: ShelfRange, onSelect: (ShelfRange) -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = ScreenPad),
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
-    ) {
-        ShelfRange.entries.forEach { option ->
-            val active = option == selected
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(36.dp)
-                    .clip(CircleShape)
-                    .background(if (active) Velo.Text else Velo.Surface)
-                    .border(0.8.dp, if (active) Velo.Text else Velo.Line, CircleShape)
-                    .clickable { onSelect(option) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    option.label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 12.sp,
-                    color = if (active) Velo.Bg else Velo.Muted,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-/**
- * The hero: the period's own summary over a collage of the covers it holds, the story's way
- * in, and the three keys that keep it - an image, a film, and a link.
- *
- * v2.9.0 took the flat purple gradient out. The card is now built from the music itself: the
- * period's top covers fan out on the right over a deep colour drawn from the artwork, one
- * blurred copy of the top cover glows behind them, and the words sit on the left with room
- * to breathe. When there is no music yet the card is the same shape with the colour alone.
- */
 @Composable
 private fun MomentHero(
     yearLabel: String,
@@ -889,265 +911,6 @@ private fun HeroAction(
     }
 }
 
-/** The shelf's two orders: 많이 들은 순, 최신순. */
-@Composable
-private fun ShelfSortChips(selected: ShelfSort, onSelect: (ShelfSort) -> Unit) {
-    Row(
-        Modifier
-            .clip(CircleShape)
-            .background(Velo.Surface2)
-            .padding(3.dp)
-    ) {
-        ShelfSort.entries.forEach { option ->
-            val active = option == selected
-            Box(
-                Modifier
-                    .clip(CircleShape)
-                    .background(if (active) Velo.Surface else Color.Transparent)
-                    .clickable { onSelect(option) }
-                    .padding(horizontal = 11.dp, vertical = 7.dp)
-            ) {
-                Text(
-                    option.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (active) Velo.Text else Velo.Muted,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-/**
- * One row of the shelf: the covers, the board they stand on with each one's month printed
- * on it, and the names beneath (v2.6.0, after the standing-shelf reference).
- */
-@Composable
-private fun ShelfRow(
-    albums: List<ShelfAlbum>,
-    opened: String?,
-    onTap: (ShelfAlbum) -> Unit
-) {
-    val dark = Velo.isDark
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-        Row(Modifier.fillMaxWidth()) {
-            albums.forEach { album ->
-                ShelfCell(
-                    album = album,
-                    active = album.key == opened,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onTap(album) }
-                )
-            }
-            repeat(4 - albums.size) { Spacer(Modifier.weight(1f)) }
-        }
-        // The board is a real glass plank now (v2.7.0): a translucent slab with a lit top
-        // edge, a thicker front face, brackets at both ends and the month printed on the
-        // front. It slides up under the covers' reflections so the two read as one surface.
-        GlassShelfBoard(
-            labels = albums.map { MomentShelf.monthLabel(it.firstAt) },
-            slots = 4,
-            modifier = Modifier.offset(y = (-9).dp)
-        )
-        Row(Modifier.fillMaxWidth().padding(top = 7.dp)) {
-            albums.forEach { album ->
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .padding(horizontal = 3.dp)
-                        .clickable { onTap(album) }
-                ) {
-                    Text(
-                        album.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontSize = 11.sp,
-                        color = Velo.Text,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        album.artist,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 9.5.sp,
-                        color = Velo.Muted2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            repeat(4 - albums.size) { Spacer(Modifier.weight(1f)) }
-        }
-    }
-}
-
-/** One standing cover: the art, and the period's plays on its lower corner. */
-@Composable
-private fun ShelfCell(
-    album: ShelfAlbum,
-    active: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier
-            .padding(horizontal = 3.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Box(
-            Modifier
-
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .graphicsLayer {
-                    // The opened cover lifts a little out of the shelf, so the row it
-                    // belongs to reads as the one under the finger.
-                    val lift = if (active) 0.05f else 0f
-                    scaleX = 1f + lift
-                    scaleY = 1f + lift
-                    translationY = -4.dp.toPx() * if (active) 1f else 0f
-                }
-        ) {
-            ArtImage(
-                album.art,
-                Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(8.dp)),
-                corner = 8.dp,
-                iconSize = 22.dp
-            )
-            // The board's own shadow on the lower edge of every cover.
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(16.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.22f))
-                        )
-                    )
-            )
-            Row(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(5.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.52f))
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    VeloIcons.Play,
-                    null,
-                    tint = Color.White,
-                    modifier = Modifier.size(8.dp)
-                )
-                Spacer(Modifier.width(3.dp))
-                Text(
-                    MomentShelf.numberLabel(album.plays),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 9.sp,
-                    color = Color.White,
-                    maxLines = 1
-                )
-            }
-        }
-        // The cover's faint mirror on the glass beneath it.
-        CoverReflection(
-            art = album.art,
-            modifier = Modifier.padding(horizontal = 3.dp)
-        )
-    }
-}
-
-/**
- * The cover's own statistics, opened under the shelf: when it first arrived, how often and
- * how long it was heard, each number counting up as the card appears (v2.6.0).
- */
-@Composable
-private fun ShelfDetail(album: ShelfAlbum, onPlay: () -> Unit, onClose: () -> Unit) {
-    val progress = remember(album.key) { Animatable(0f) }
-    LaunchedEffect(album.key) {
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween(720, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-    }
-    val plays = (album.plays * progress.value).toInt()
-    val shownMs = (album.listenedMs * progress.value).toLong()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(Velo.Surface)
-            .border(0.8.dp, Velo.Line, RoundedCornerShape(20.dp))
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ArtImage(album.art, Modifier.size(58.dp), corner = 10.dp, iconSize = 20.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                album.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontSize = 14.sp,
-                color = Velo.Text,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                album.artist,
-                style = MaterialTheme.typography.labelSmall,
-                color = Velo.Muted2,
-                maxLines = 1
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                DetailNumber(MomentShelf.firstListenLabel(album.firstAt), "첫 청취")
-                DetailNumber("${MomentShelf.numberLabel(plays)}회", "총 재생")
-                DetailNumber(MomentShelf.durationLabel(shownMs), "감상")
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        Box(
-            Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(Velo.Text)
-                .clickable(onClick = onPlay),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(VeloIcons.Play, "재생", tint = Velo.Bg, modifier = Modifier.size(15.dp))
-        }
-        Spacer(Modifier.width(6.dp))
-        Box(
-            Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onClose),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(VeloIcons.Close, "닫기", tint = Velo.Muted2, modifier = Modifier.size(15.dp))
-        }
-    }
-}
-
-@Composable
-private fun DetailNumber(value: String, label: String) {
-    Column {
-        Text(
-            value,
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 11.sp,
-            color = Velo.Text,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
-        Text(label, style = MaterialTheme.typography.labelSmall, fontSize = 9.sp, color = Velo.Muted2, maxLines = 1)
-    }
-}
-
 /** One of the time machine's two doors: the forgotten favourites, or the years' charts. */
 @Composable
 private fun TimePanel(
@@ -1323,7 +1086,10 @@ private fun MomentHomePoster(
 private fun lerpSurface(color: Color, dark: Boolean): Color =
     androidx.compose.ui.graphics.lerp(color, if (dark) Color(0xFF101015) else Color(0xFFF4F2FA), if (dark) 0.58f else 0.30f)
 
-/** The full shelf, reached by 더 보기: every cover of the period, in the same order. */
+/**
+ * The full shelf, reached by 전체 선반 보기: every record of the period, in the same order,
+ * with the same filter and the same two designs as the home (v2.12.0).
+ */
 @Composable
 fun MomentShelfScreen(
     vm: MainViewModel,
@@ -1332,14 +1098,29 @@ fun MomentShelfScreen(
     onBack: () -> Unit,
     onPlay: (List<Track>, Int, String) -> Unit = { _, _, _ -> }
 ) {
+    val context = LocalContext.current
     val library by vm.library.state.collectAsStateWithLifecycle()
     val now = remember { System.currentTimeMillis() }
+    val settings = remember { SettingsStore.get(context) }
+    val style by settings.shelfStyle.collectAsStateWithLifecycle()
+    val diaryStore = remember { DiaryStore.get(context) }
+    val diary by diaryStore.state.collectAsStateWithLifecycle()
     var range by rememberSaveable { mutableStateOf(ShelfRange.of(rangeName)) }
     var sort by rememberSaveable { mutableStateOf(ShelfSort.of(sortName)) }
+    var kindName by rememberSaveable { mutableStateOf(ShelfKind.All.name) }
+    var artistName by rememberSaveable { mutableStateOf<String?>(null) }
+    var diaryOnly by rememberSaveable { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    val filter = ShelfFilter(ShelfKind.of(kindName), artistName, diaryOnly)
     val albums = remember(library.playEvents, range, now) {
         MomentShelf.albums(library.playEvents, range, now)
     }
-    val shelf = remember(albums, sort) { MomentShelf.sorted(albums, sort) }
+    val shelfArtists = remember(albums) { MomentShelf.artists(albums) }
+    val shelf = remember(albums, sort, filter, diary) {
+        MomentShelf.sorted(MomentShelf.filtered(albums, filter, diary.keys), sort)
+    }
     val summary = remember(library.playEvents, range, now) {
         MomentShelf.summary(library.playEvents, range, now)
     }
@@ -1348,6 +1129,7 @@ fun MomentShelfScreen(
     TrackTopBlur(listState)
     BackHandler { onBack() }
 
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -1380,12 +1162,15 @@ fun MomentShelfScreen(
                         color = Velo.Text
                     )
                     Text(
-                        "${range.label} · ${shelf.size}장의 앨범 · ${summary.plays}번의 재생",
+                        "${range.label} · ${shelf.size}장의 기록 · ${summary.plays}번의 재생",
                         style = MaterialTheme.typography.labelSmall,
                         color = Velo.Muted2,
                         maxLines = 1
                     )
                 }
+                ShelfKey(VeloIcons.Filter, "필터", badge = filter.activeCount) { filterOpen = true }
+                Spacer(Modifier.width(4.dp))
+                ShelfKey(VeloIcons.More, "선반 더보기") { menuOpen = true }
             }
         }
         item {
@@ -1395,9 +1180,14 @@ fun MomentShelfScreen(
                     .padding(horizontal = ScreenPad, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                RangeChips(selected = range, onSelect = { range = it })
-                Spacer(Modifier.width(8.dp))
-                ShelfSortChips(selected = sort, onSelect = { sort = it })
+                ShelfFilterPill(
+                    range = range,
+                    sort = sort,
+                    filter = filter,
+                    onOpen = { filterOpen = true },
+                    note = if (diary.isEmpty()) "" else "일기 ${diary.size}개",
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
         if (shelf.isEmpty()) {
@@ -1405,7 +1195,7 @@ fun MomentShelfScreen(
                 Box(Modifier.padding(horizontal = ScreenPad, vertical = 20.dp)) {
                     Column {
                         Text(
-                            "이 기간의 선반은 비어 있어요",
+                            if (albums.isEmpty()) "이 기간의 선반은 비어 있어요" else "이 필터에는 아무것도 없어요",
                             style = MaterialTheme.typography.titleMedium,
                             color = Velo.Text,
                             fontWeight = FontWeight.SemiBold
@@ -1415,34 +1205,76 @@ fun MomentShelfScreen(
                 }
             }
         } else {
-            shelf.chunked(4).forEach { row ->
+            shelf.chunked(style.perRow).forEach { row ->
                 item(key = "full-" + row.first().key) {
-                    Column(Modifier.padding(horizontal = ScreenPad)) {
+                    Box(Modifier.padding(horizontal = ScreenPad)) {
                         ShelfRow(
                             albums = row,
+                            style = style,
                             opened = opened,
-                            onTap = { album -> opened = if (opened == album.key) null else album.key }
+                            onTap = { album -> opened = album.key }
                         )
-                        val openAlbum = row.firstOrNull { it.key == opened }
-                        if (openAlbum != null) {
-                            Box(Modifier.padding(top = 10.dp)) {
-                                ShelfDetail(
-                                    album = openAlbum,
-                                    onPlay = {
-                                        val list = openAlbum.tracks
-                                        if (list.isNotEmpty()) onPlay(list, 0, openAlbum.title)
-                                    },
-                                    onClose = { opened = null }
-                                )
-                            }
-                        }
                     }
                 }
             }
         }
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    val openAlbum = shelf.firstOrNull { it.key == opened }
+    if (openAlbum != null) {
+        ShelfItemSheet(
+            album = openAlbum,
+            diary = diary[openAlbum.key],
+            onSaveDiary = { text ->
+                val kept = diaryStore.save(openAlbum.key, text, openAlbum.title, openAlbum.artist)
+                toast = if (kept == null) "일기를 지웠습니다" else "일기를 저장했습니다"
+            },
+            onDeleteDiary = {
+                diaryStore.delete(openAlbum.key)
+                toast = "일기를 지웠습니다"
+            },
+            onPlay = {
+                if (openAlbum.tracks.isNotEmpty()) onPlay(openAlbum.tracks, 0, openAlbum.title)
+            },
+            onDismiss = { opened = null }
+        )
+    }
+
+    if (filterOpen) {
+        ShelfFilterSheet(
+            range = range,
+            onRange = { range = it },
+            kind = ShelfKind.of(kindName),
+            onKind = { kindName = it.name },
+            sort = sort,
+            onSort = { sort = it },
+            artist = artistName,
+            artists = shelfArtists,
+            onArtist = { artistName = it },
+            diaryOnly = diaryOnly,
+            onDiaryOnly = { diaryOnly = it },
+            diaryCount = diary.size,
+            onDismiss = { filterOpen = false }
+        )
+    }
+
+    if (menuOpen) {
+        ShelfMenuSheet(
+            style = style,
+            onStyle = { settings.setShelfStyle(it) },
+            onFilter = {
+                menuOpen = false
+                filterOpen = true
+            },
+            onDismiss = { menuOpen = false }
+        )
+    }
+
+    BlurToast(text = toast, onGone = { toast = null })
     }
 }
 
-/** "1,243" - a cover's plays, with the locale's grouping. */
+/** The first song of a record: the one its play key starts. */
 private val ShelfAlbum.trackOrNull: Track?
     get() = tracks.firstOrNull()

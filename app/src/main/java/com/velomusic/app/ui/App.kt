@@ -1062,7 +1062,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         vm = vm,
                         onBack = { detail = null },
                         onPlay = { list, index -> playTracks(list, index, "TOP 100 차트", source = ListenSource.Top100) },
-                        onTrackMore = { actionTrack = it }
+                        onTrackMore = { actionTrack = it },
+                        onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) }
                     )
                     route is Route.Moods -> MoodAllScreen(
                         vm = vm,

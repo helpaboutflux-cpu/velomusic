@@ -323,6 +323,9 @@ fun CollectionScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var editOpen by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
+    // The top right key opens the playlist's own menu: 편집 and 세부 정보 (v2.12.0).
+    var menuOpen by remember { mutableStateOf(false) }
+    var infoOpen by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var moveOpen by remember { mutableStateOf(false) }
     var addedNotice by remember { mutableStateOf<String?>(null) }
@@ -505,14 +508,16 @@ fun CollectionScreen(
                             )
                         }
                         if (local != null && !selecting) {
+                            // The one key at the top right is 더보기 now (v2.12.0): the pencil
+                            // was the only way in, and a playlist has more than an edit.
                             Box(
                                 Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .clickable { editOpen = true },
+                                    .clickable { menuOpen = true },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(VeloIcons.Edit, "편집", tint = ink, modifier = Modifier.size(22.dp))
+                                Icon(VeloIcons.More, "더보기", tint = ink, modifier = Modifier.size(22.dp))
                             }
                         }
                     }
@@ -584,6 +589,19 @@ fun CollectionScreen(
                         color = ink.copy(alpha = 0.52f),
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
+                    // A kept chart says when it was saved, small under its name: the
+                    // version on the shelf is the one pressed on that day (v2.12.0).
+                    val savedNote = local?.let { com.velomusic.app.data.PlaylistStamp.chartNote(it, library.playEvents) }.orEmpty()
+                    if (savedNote.isNotBlank()) {
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            savedNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 11.sp,
+                            color = ink.copy(alpha = 0.44f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
 
                     Spacer(Modifier.height(20.dp))
 
@@ -598,56 +616,57 @@ fun CollectionScreen(
                             exit = androidx.compose.animation.fadeOut(tween(160)) +
                                 androidx.compose.animation.shrinkVertically(tween(220))
                         ) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.82f else 0.94f))
-                                    .border(0.8.dp, Velo.Line, RoundedCornerShape(16.dp))
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "${selected.size}곡 선택",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = ink,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1
+                            val allChosen = tracks.isNotEmpty() && tracks.all { it.id in selected }
+                            SelectionBar(
+                                count = selected.size,
+                                allSelected = allChosen,
+                                onToggleAll = {
+                                    selected = if (allChosen) emptySet() else tracks.map { it.id }.toSet()
+                                },
+                                onCancel = {
+                                    selecting = false
+                                    selected = emptySet()
+                                },
+                                actions = listOf(
+                                    SelectionKey(VeloIcons.Library, "플레이리스트", enabled = selected.isNotEmpty()) {
+                                        bulkPicker = true
+                                    },
+                                    SelectionKey(VeloIcons.Queue, "다음 순서", enabled = selected.isNotEmpty()) {
+                                        val chosen = allTracks.filter { it.id in selected }
+                                        chosen.forEach { PlaybackManager.enqueue(it) }
+                                        bulkToast = "${chosen.size}곡을 대기열 다음 순서에 추가했습니다"
+                                        selecting = false
+                                        selected = emptySet()
+                                    },
+                                    SelectionKey(VeloIcons.Heart, "좋아요", enabled = selected.isNotEmpty()) {
+                                        val chosen = allTracks.filter { it.id in selected }
+                                        chosen.forEach { vm.library.toggleFavorite(it) }
+                                        bulkToast = "${chosen.size}곡을 좋아요에 담았습니다"
+                                        selecting = false
+                                        selected = emptySet()
+                                    },
+                                    SelectionKey(VeloIcons.Next, "이동", enabled = selected.isNotEmpty() && local != null) {
+                                        moveOpen = true
+                                    },
+                                    SelectionKey(VeloIcons.Download, "저장", enabled = selected.isNotEmpty()) {
+                                        val chosen = allTracks.filter { it.id in selected }
+                                        chosen.forEach { vm.download(it) }
+                                        selecting = false
+                                        selected = emptySet()
+                                        addedNotice = "오프라인 저장을 시작했습니다"
+                                    },
+                                    SelectionKey(
+                                        VeloIcons.Trash,
+                                        "삭제",
+                                        danger = true,
+                                        enabled = selected.isNotEmpty() && local != null
+                                    ) {
+                                        local?.let { vm.library.removeTracksFromPlaylist(it.id, selected) }
+                                        selecting = false
+                                        selected = emptySet()
+                                    }
                                 )
-                                SelectionAction("플레이리스트", enabled = selected.isNotEmpty()) { bulkPicker = true }
-                                SelectionAction("다음 순서", enabled = selected.isNotEmpty()) {
-                                    val chosen = allTracks.filter { it.id in selected }
-                                    chosen.forEach { PlaybackManager.enqueue(it) }
-                                    bulkToast = "${chosen.size}곡을 대기열 다음 순서에 추가했습니다"
-                                    selecting = false
-                                    selected = emptySet()
-                                }
-                                SelectionAction("좋아요", enabled = selected.isNotEmpty()) {
-                                    val chosen = allTracks.filter { it.id in selected }
-                                    chosen.forEach { vm.library.toggleFavorite(it) }
-                                    bulkToast = "${chosen.size}곡을 좋아요에 담았습니다"
-                                    selecting = false
-                                    selected = emptySet()
-                                }
-                                SelectionAction("이동", enabled = selected.isNotEmpty()) { moveOpen = true }
-                                SelectionAction("저장", enabled = selected.isNotEmpty()) {
-                                    val chosen = allTracks.filter { it.id in selected }
-                                    chosen.forEach { vm.download(it) }
-                                    selecting = false
-                                    selected = emptySet()
-                                    addedNotice = "오프라인 저장을 시작했습니다"
-                                }
-                                SelectionAction("삭제", danger = true, enabled = selected.isNotEmpty()) {
-                                    local?.let { vm.library.removeTracksFromPlaylist(it.id, selected) }
-                                    selecting = false
-                                    selected = emptySet()
-                                }
-                                SelectionAction("취소") {
-                                    selecting = false
-                                    selected = emptySet()
-                                }
-                            }
+                            )
                         }
                         Spacer(Modifier.height(12.dp))
                     } else {
@@ -854,76 +873,85 @@ fun CollectionScreen(
                                     if (isSelected) Velo.Accent.copy(alpha = if (Velo.isDark) 0.22f else 0.10f)
                                     else Color.Transparent
                                 )
-                                .combinedClickable(
-                                    onClick = {
-                                        if (selecting) {
-                                            selected = if (isSelected) selected - track.id else selected + track.id
-                                        } else if (isCurrent && !player.playing) {
-                                            PlaybackManager.toggle()
-                                        } else {
-                                            playHere(allTracks, allTracks.indexOf(track).coerceAtLeast(0))
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (local != null) {
-                                            selecting = true
-                                            selected = selected + track.id
-                                        }
-                                    }
-                                )
                                 .padding(start = 2.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (selecting) {
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible = true,
-                                    enter = androidx.compose.animation.fadeIn(tween(160)) +
-                                        androidx.compose.animation.scaleIn(tween(200), initialScale = 0.6f)
-                                ) {
-                                Box(
-                                    Modifier
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isSelected) Velo.Accent else Color.Transparent)
-                                        .border(1.2.dp, if (isSelected) Velo.Accent else ink.copy(alpha = 0.35f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isSelected) {
-                                        Icon(VeloIcons.Check, null, tint = Velo.Bg, modifier = Modifier.size(13.dp))
+                            // The song's own area is the press target; the ⋮ beside it is not
+                            // inside it any more, so a tap there can never reach the row
+                            // first and play the song instead of opening its menu (v2.12.0).
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (selecting) {
+                                                selected = if (isSelected) selected - track.id else selected + track.id
+                                            } else if (isCurrent && !player.playing) {
+                                                PlaybackManager.toggle()
+                                            } else {
+                                                playHere(allTracks, allTracks.indexOf(track).coerceAtLeast(0))
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (local != null) {
+                                                selecting = true
+                                                selected = selected + track.id
+                                            }
+                                        }
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (selecting) {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = true,
+                                        enter = androidx.compose.animation.fadeIn(tween(160)) +
+                                            androidx.compose.animation.scaleIn(tween(200), initialScale = 0.6f)
+                                    ) {
+                                    Box(
+                                        Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) Velo.Accent else Color.Transparent)
+                                            .border(1.2.dp, if (isSelected) Velo.Accent else ink.copy(alpha = 0.35f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(VeloIcons.Check, null, tint = Velo.Bg, modifier = Modifier.size(13.dp))
+                                        }
+                                    }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                }
+                                Box {
+                                    ArtImage(track.thumbnail, Modifier.size(54.dp), corner = 12.dp)
+                                    if (isCurrent) {
+                                        NowPlayingOverlay(
+                                            player.playing,
+                                            corner = 12.dp,
+                                            modifier = Modifier.size(54.dp)
+                                        )
                                     }
                                 }
-                                }
-                                Spacer(Modifier.width(10.dp))
-                            }
-                            Box {
-                                ArtImage(track.thumbnail, Modifier.size(54.dp), corner = 12.dp)
-                                if (isCurrent) {
-                                    NowPlayingOverlay(
-                                        player.playing,
-                                        corner = 12.dp,
-                                        modifier = Modifier.size(54.dp)
+                                Spacer(Modifier.width(13.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        track.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontSize = 16.sp,
+                                        color = if (isCurrent) Velo.Muted2 else ink,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        track.artist,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontSize = 13.sp,
+                                        color = ink.copy(alpha = 0.45f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                            }
-                            Spacer(Modifier.width(13.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    track.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontSize = 16.sp,
-                                    color = if (isCurrent) Velo.Muted2 else ink,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    track.artist,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontSize = 13.sp,
-                                    color = ink.copy(alpha = 0.45f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                             if (!selecting) {
                                 Text(
@@ -934,7 +962,7 @@ fun CollectionScreen(
                                     fontSize = 13.sp,
                                     color = ink.copy(alpha = 0.45f)
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(2.dp))
                                 IconAction(
                                     VeloIcons.More,
                                     "더보기",
@@ -1057,6 +1085,28 @@ fun CollectionScreen(
         )
     }
 
+    if (menuOpen && local != null) {
+        PlaylistMenuSheet(
+            onEdit = {
+                menuOpen = false
+                editOpen = true
+            },
+            onInfo = {
+                menuOpen = false
+                infoOpen = true
+            },
+            onDismiss = { menuOpen = false }
+        )
+    }
+
+    if (infoOpen && local != null) {
+        PlaylistInfoSheet(
+            playlist = local,
+            events = library.playEvents,
+            onDismiss = { infoOpen = false }
+        )
+    }
+
     if (bulkPicker) {
         val chosen = allTracks.filter { it.id in selected }
         PlaylistPickerSheet(
@@ -1165,28 +1215,161 @@ fun CollectionScreen(
     }
 }
 
-/** One word of the multi-selection bar. */
+/**
+ * The playlist's own menu, behind the top right key (v2.12.0).
+ *
+ * The pencil was the only door and it opened the editor: a saved list also needs to say
+ * what it is - when it was saved, how long it is, where it came from - without the risk of
+ * renaming it by accident.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SelectionAction(
-    label: String,
-    danger: Boolean = false,
-    enabled: Boolean = true,
+private fun PlaylistMenuSheet(
+    onEdit: () -> Unit,
+    onInfo: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Velo.Surface,
+        contentColor = Velo.Text,
+        dragHandle = { SheetHandle() }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 4.dp, bottom = 24.dp)
+                .navigationBarsPadding()
+        ) {
+            MenuRow(VeloIcons.Edit, "편집", "이름과 커버를 바꿉니다", onEdit)
+            Spacer(Modifier.height(6.dp))
+            MenuRow(VeloIcons.Info, "세부 정보", "저장 일시, 곡 수, 길이, 출처", onInfo)
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    note: String,
     onClick: () -> Unit
 ) {
-    Text(
-        label,
-        style = MaterialTheme.typography.labelLarge,
-        color = when {
-            !enabled -> Velo.Muted2
-            danger -> Velo.Danger
-            else -> Velo.Text
-        },
-        maxLines = 1,
-        modifier = Modifier
-            .clip(CircleShape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 7.dp)
-    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Velo.Surface2)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = Velo.Text, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+            Text(note, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
+        }
+        Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(15.dp))
+    }
+}
+
+/**
+ * 세부 정보: when this list was saved, when it last changed, how much is in it and where it
+ * came from (v2.12.0).
+ *
+ * A list saved before the app kept a time has none, so the sheet says the month the
+ * statistics remember for its songs - "2025년 3월 무렵" - instead of a made-up date.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaylistInfoSheet(
+    playlist: Playlist,
+    events: List<com.velomusic.app.data.PlayEvent>,
+    onDismiss: () -> Unit
+) {
+    val savedAt = com.velomusic.app.data.PlaylistStamp.savedAt(playlist)
+    val heard = remember(playlist.id, events) {
+        com.velomusic.app.data.PlaylistStamp.historyMonth(playlist, events)
+    }
+    val savedText = when {
+        savedAt > 0L -> com.velomusic.app.data.PlaylistStamp.full(savedAt)
+        heard > 0L -> com.velomusic.app.data.PlaylistStamp.month(heard) + " 무렵 (통계 기록 기준)"
+        else -> "기록 없음"
+    }
+    val source = when {
+        com.velomusic.app.data.PlaylistStamp.isChart(playlist) -> "공개 차트에서 저장"
+        playlist.isSynced -> "유튜브 계정 재생목록"
+        playlist.sourceId != null -> "가져온 재생목록"
+        else -> "내 재생목록"
+    }
+    val totalSec = playlist.tracks.sumOf { it.durationSec }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Velo.Surface,
+        contentColor = Velo.Text,
+        dragHandle = { SheetHandle() }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 4.dp, bottom = 24.dp)
+                .navigationBarsPadding()
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PlaylistCover(playlist, Modifier.size(58.dp), corner = 13.dp, iconSize = 20.dp)
+                Spacer(Modifier.width(13.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        playlist.name,
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                        color = Velo.Text,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        source,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Velo.Muted2
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            InfoLine("저장 일시", savedText)
+            InfoLine("마지막 수정", com.velomusic.app.data.PlaylistStamp.full(playlist.updatedAt).ifBlank { "기록 없음" })
+            InfoLine("곡", "${playlist.tracks.size}곡 · " + durationText(totalSec))
+            if (com.velomusic.app.data.PlaylistStamp.isChart(playlist)) {
+                InfoLine("차트", "저장한 뒤에도 차트는 바뀝니다. 차트 화면에서 다시 저장하면 이 목록이 갱신됩니다")
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 7.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = Velo.Muted2,
+            modifier = Modifier.width(84.dp)
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Velo.Text,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }
 
 /**

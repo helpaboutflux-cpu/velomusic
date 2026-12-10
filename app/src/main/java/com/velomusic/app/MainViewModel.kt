@@ -2076,10 +2076,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Saves the year on screen as "2015년 차트", and says how many songs went in. */
+    /**
+     * Saves the year on screen as "2015년 차트", and says how many songs went in.
+     *
+     * The kept list remembers which year it is and when it was saved, so its page can print
+     * "12월 10일 14:32 저장" under the name and a second press refreshes the same list
+     * instead of leaving two copies of one year (v2.12.0).
+     */
     fun saveYearChart(): com.velomusic.app.data.Playlist? {
         val ready = _yearChart.value as? YearChartState.Ready ?: return null
+        val source = com.velomusic.app.data.PlaylistStamp.yearSource(ready.year)
+        val existing = library.state.value.playlists.firstOrNull { it.sourceId == source }
+        if (existing != null) {
+            library.refreshChart(existing.id, ready.tracks)
+            _libraryNotice.value = "'${existing.name}'을(를) 지금 목록으로 갱신했습니다 · ${ready.tracks.size}곡"
+            return existing
+        }
         val playlist = saveAsPlaylist(TimeMachine.chartName(ready.year), ready.tracks)
+        if (playlist != null) {
+            library.markSource(playlist.id, source)
+            library.stampSaved(playlist.id)
+        }
         _libraryNotice.value = if (playlist == null) {
             "저장할 곡이 없습니다"
         } else {

@@ -228,7 +228,8 @@ object SyncMerge {
                     tracks = rows,
                     createdAt = minOf(mine.createdAt, other.createdAt),
                     sourceId = mine.sourceId ?: other.sourceId,
-                    updatedAt = maxOf(mine.updatedAt, other.updatedAt)
+                    updatedAt = maxOf(mine.updatedAt, other.updatedAt),
+                    savedAt = maxOf(mine.savedAt, other.savedAt)
                 )
             }
         }

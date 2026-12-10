@@ -19,7 +19,9 @@ enum class ShelfRange(val label: String, val detail: String, val months: Int) {
     Month1("최근 1개월", "이번 달과 지난달의 음악", 1),
     Month3("최근 3개월", "분기 동안 들은 음악", 3),
     Month6("최근 6개월", "반년 동안 들은 음악", 6),
-    Year("올해", "1월 1일부터 오늘까지", 0);
+    Year("올해", "1월 1일부터 오늘까지", 0),
+    /** The whole shelf the history holds, however far back it goes (v2.12.0). */
+    All("전체", "처음 들은 날부터 지금까지", 0);
 
     companion object {
         fun of(name: String?): ShelfRange = entries.firstOrNull { it.name == name } ?: Month1
@@ -29,11 +31,63 @@ enum class ShelfRange(val label: String, val detail: String, val months: Int) {
 /** How the shelf is ordered. */
 enum class ShelfSort(val label: String) {
     MostPlayed("많이 들은 순"),
-    Recent("최신순");
+    Recent("최신순"),
+    Title("이름순");
 
     companion object {
         fun of(name: String?): ShelfSort = entries.firstOrNull { it.name == name } ?: MostPlayed
     }
+}
+
+/**
+ * How the shelf draws each record (v2.12.0).
+ *
+ * Cd wraps every album and single in a disc - a centre hole, the rings of a disc and a
+ * sleeve behind it - laid three to a row so the circle has room. Cover is the picture
+ * itself, four to a row, the way the shelf stood before. The listener chose the disc as
+ * the default and the cover as the alternative, both from the shelf's own 더보기.
+ */
+enum class ShelfStyle(val label: String, val detail: String) {
+    Cd("CD판", "커버를 CD 디스크와 슬리브로 감쌉니다 · 한 줄에 3개"),
+    Cover("커버 이미지", "앨범 커버를 그대로 세웁니다 · 한 줄에 4개");
+
+    /** Discs stand three to a row, covers four. */
+    val perRow: Int get() = if (this == Cd) 3 else 4
+
+    companion object {
+        fun of(name: String?): ShelfStyle = entries.firstOrNull { it.name == name } ?: Cd
+    }
+}
+
+/** What kind of record a shelf item is: a whole album, or a song standing alone. */
+enum class ShelfKind(val label: String) {
+    All("전체"),
+    Album("앨범"),
+    Single("싱글");
+
+    companion object {
+        fun of(name: String?): ShelfKind = entries.firstOrNull { it.name == name } ?: All
+    }
+}
+
+/**
+ * The shelf's filter (v2.12.0): the practical choices the listener asked for instead of a
+ * month chip row - the kind of record, one artist, and whether to keep only the items that
+ * have a diary of their own. The period and the order stay their own switches.
+ */
+data class ShelfFilter(
+    val kind: ShelfKind = ShelfKind.All,
+    val artist: String? = null,
+    val diaryOnly: Boolean = false
+) {
+    /** True when the filter leaves the whole shelf as it is. */
+    val isDefault: Boolean get() = kind == ShelfKind.All && artist == null && !diaryOnly
+
+    /** How many choices are on, for the filter key's badge. */
+    val activeCount: Int
+        get() = (if (kind != ShelfKind.All) 1 else 0) +
+            (if (artist != null) 1 else 0) +
+            (if (diaryOnly) 1 else 0)
 }
 
 /** One cover on the shelf: an album, and what this period did with it. */
@@ -95,6 +149,8 @@ object MomentShelf {
                 cal.set(Calendar.DAY_OF_MONTH, 1)
                 cal.set(Calendar.MONTH, Calendar.JANUARY)
             }
+            // 전체 has no start: every listen the library kept is on the shelf.
+            ShelfRange.All -> return 0L
         }
         return cal.timeInMillis
     }
@@ -159,6 +215,31 @@ object MomentShelf {
         return out.sortedWith(compareByDescending<ShelfAlbum> { it.plays }.thenBy { it.title })
     }
 
+    /**
+ * The shelf after the filter: the kind of record, one artist, and the items that carry a
+ * diary. Pure, so the home, the full page and the tests see the same shelf.
+ */
+    fun filtered(
+        albums: List<ShelfAlbum>,
+        filter: ShelfFilter,
+        diaryKeys: Set<String> = emptySet()
+    ): List<ShelfAlbum> = albums.filter { album ->
+        val kindOk = when (filter.kind) {
+            ShelfKind.All -> true
+            ShelfKind.Album -> !album.single
+            ShelfKind.Single -> album.single
+        }
+        val artistOk = filter.artist?.let { it.equals(album.artist.trim(), true) } ?: true
+        val diaryOk = !filter.diaryOnly || album.key in diaryKeys
+        kindOk && artistOk && diaryOk
+    }
+
+    /** The artists of a shelf, each once, in the order the shelf is read. */
+    fun artists(albums: List<ShelfAlbum>): List<String> = albums
+        .map { it.artist.trim() }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+
     /** The shelf in the order the chips ask for. */
     fun sorted(albums: List<ShelfAlbum>, sort: ShelfSort): List<ShelfAlbum> = when (sort) {
         ShelfSort.MostPlayed -> albums.sortedWith(
@@ -170,6 +251,9 @@ object MomentShelf {
         // was last touched, so an old favourite played yesterday keeps its old place.
         ShelfSort.Recent -> albums.sortedWith(
             compareByDescending<ShelfAlbum> { it.firstAt }.thenBy { it.title }
+        )
+        ShelfSort.Title -> albums.sortedWith(
+            compareBy<ShelfAlbum> { it.title.lowercase() }.thenBy { it.artist.lowercase() }
         )
     }
 

@@ -266,14 +266,34 @@ class SettingsStore private constructor(context: Context) {
 
     private fun homeSectionsStored(): String {
         val raw = prefs.getString("home_sections", "").orEmpty()
-        if (prefs.getBoolean("home_sections_v2110", false)) return raw
-        prefs.edit().putBoolean("home_sections_v2110", true).apply()
-        if (raw.isBlank()) return raw
-        val ids = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        if (ids.isEmpty() || "fresh" in ids) return raw
-        val next = (ids + "fresh").joinToString(",")
-        prefs.edit().putString("home_sections", next).apply()
-        return next
+        var value = raw
+        if (!prefs.getBoolean("home_sections_v2110", false)) {
+            prefs.edit().putBoolean("home_sections_v2110", true).apply()
+            if (value.isNotBlank()) {
+                val ids = value.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                if (ids.isNotEmpty() && "fresh" !in ids) {
+                    value = (ids + "fresh").joinToString(",")
+                    prefs.edit().putString("home_sections", value).apply()
+                }
+            }
+        }
+        // TOP 100 차트 (v2.12.0): the row went missing from a home whose layout was ordered
+        // by hand before the row was drawn, and the listener asked for it back. The id
+        // cannot have been hidden on purpose if it was never offered, so it is added once;
+        // hiding it afterwards sticks.
+        if (!prefs.getBoolean("home_sections_v2120", false)) {
+            prefs.edit().putBoolean("home_sections_v2120", true).apply()
+            if (value.isNotBlank()) {
+                val ids = value.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                if (ids.isNotEmpty() && "chart" !in ids) {
+                    // It sits where the default page puts it: after 자주 듣는 곡.
+                    val at = ids.indexOf("most").takeIf { it >= 0 }?.plus(1) ?: ids.size
+                    value = (ids.subList(0, at) + "chart" + ids.subList(at, ids.size)).joinToString(",")
+                    prefs.edit().putString("home_sections", value).apply()
+                }
+            }
+        }
+        return value
     }
 
     // ---- v2.1.0: the home's banner ---------------------------------------
@@ -341,6 +361,18 @@ class SettingsStore private constructor(context: Context) {
         val value = HomeBanner.clampAutoSec(sec)
         prefs.edit().putInt("banner_auto_sec", value).apply()
         _bannerAutoSec.value = value
+    }
+
+    // ---- v2.12.0: the Moment shelf's own look ---------------------------------
+
+    private val _shelfStyle = MutableStateFlow(ShelfStyle.of(prefs.getString("shelf_style", null)))
+
+    /** CD판 (the default) or 커버 이미지: how the Moment shelf draws each record. */
+    val shelfStyle: StateFlow<ShelfStyle> = _shelfStyle.asStateFlow()
+
+    fun setShelfStyle(style: ShelfStyle) {
+        prefs.edit().putString("shelf_style", style.name).apply()
+        _shelfStyle.value = style
     }
 
     // ---- v2.2.0: playlist pages and the library's opening shelf ------

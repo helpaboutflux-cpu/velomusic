@@ -443,6 +443,8 @@ fun MusicHomeScreen(
                                         pager = heroPager,
                                         width = width,
                                         pad = pad,
+                                        autoTurn = bannerAuto,
+                                        autoSec = bannerAutoSec,
                                         onOpen = { slide ->
                                             onOpenCard(
                                                 BrowseCard(
@@ -597,10 +599,11 @@ fun MusicHomeScreen(
                         }
                     }
 
-                    "chart" -> if (chart.isEmpty() && top100State is UiState.Loading) {
-                        item { SectionBar("TOP 100 차트") }
-                        item { LoadingShelf(146.dp, pad) }
-                    } else if (chart.isNotEmpty()) {
+                    // TOP 100 차트 is the page's fixed row again (v2.12.0): it is drawn
+                    // even while the feed is loading and even when it fails, with a key to
+                    // ask again. A row that quietly erased itself when one request failed
+                    // was the reason the listener could not find the chart at all.
+                    "chart" -> {
                         item {
                             SectionBar(
                                 "TOP 100 차트",
@@ -608,15 +611,25 @@ fun MusicHomeScreen(
                                 onAction = onOpenTop100
                             )
                         }
-                        item {
-                            ChartTwoRows(
-                                chart = chart.take(30),
-                                currentId = currentId,
-                                playing = player.playing,
-                                pad = pad,
-                                onPlay = { index -> onPlayList(chart, index, "TOP 100 차트") },
-                                onMore = onTrackMore
-                            )
+                        if (chart.isNotEmpty()) {
+                            item {
+                                ChartTwoRows(
+                                    chart = chart.take(30),
+                                    currentId = currentId,
+                                    playing = player.playing,
+                                    pad = pad,
+                                    onPlay = { index -> onPlayList(chart, index, "TOP 100 차트") },
+                                    onMore = onTrackMore
+                                )
+                            }
+                        } else if (top100State is UiState.Loading || top100State is UiState.Idle) {
+                            item { LoadingShelf(146.dp, pad) }
+                        } else {
+                            item {
+                                Box(Modifier.padding(horizontal = pad.dp)) {
+                                    ChartUnavailable(onRetry = { vm.loadTop100(true) })
+                                }
+                            }
                         }
                     }
 
@@ -883,7 +896,10 @@ private fun HeroCarousel(
     width: Float,
     pad: Float,
     onOpen: (HeroSlide) -> Unit,
-    onPlayNow: (HeroSlide) -> Unit
+    onPlayNow: (HeroSlide) -> Unit,
+    /** The banner's own turn, which the tablet's two-column row follows too (v2.12.0). */
+    autoTurn: Boolean = false,
+    autoSec: Int = com.velomusic.app.data.HomeBanner.AUTO_DEFAULT_SEC
 ) {
     if (slides.isEmpty()) return
     val tablet = width >= 600f
@@ -894,7 +910,24 @@ private fun HeroCarousel(
             // whole width was one photograph wide, and a second card could only be reached
             // by swiping (v2.7.0). The row still scrolls for the third card onwards.
             val cardWidth = ((width - 2f * pad - 12f) / 2f).coerceAtLeast(220f)
+            // The advertisement turns by itself here too (v2.12.0): the phone's pager got
+            // the timer in the second round, and a tablet page that only moved under a
+            // finger was the one place the setting did nothing. A page is two cards, so
+            // the row moves by two and starts again at the first card.
+            val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+            val firstVisible by remember(rowState) {
+                androidx.compose.runtime.derivedStateOf { rowState.firstVisibleItemIndex }
+            }
+            LaunchedEffect(autoTurn, autoSec, firstVisible, slides.size) {
+                if (!autoTurn || slides.size <= 2) return@LaunchedEffect
+                kotlinx.coroutines.delay(
+                    autoSec.coerceAtLeast(com.velomusic.app.data.HomeBanner.AUTO_MIN_SEC) * 1_000L
+                )
+                val next = com.velomusic.app.data.HomeBanner.nextPage(firstVisible, slides.size, 1)
+                runCatching { rowState.animateScrollToItem(next) }
+            }
             androidx.compose.foundation.lazy.LazyRow(
+                state = rowState,
                 contentPadding = PaddingValues(horizontal = pad.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -1990,5 +2023,54 @@ private fun MagazineAlbumCard(card: BrowseCard, width: androidx.compose.ui.unit.
             softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+
+/**
+ * The chart's row when the feed does not answer: the shelf keeps its place and says so,
+ * with one key to ask again (v2.12.0). Silence here was read as the row being gone.
+ */
+@Composable
+private fun ChartUnavailable(onRetry: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+            .background(Velo.Surface)
+            .border(0.8.dp, Velo.Line, androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "차트를 불러오지 못했어요",
+                style = MaterialTheme.typography.titleMedium,
+                color = Velo.Text,
+                maxLines = 1
+            )
+            Text(
+                "네트워크를 확인하고 다시 시도해 주세요",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2,
+                maxLines = 1
+            )
+        }
+        Row(
+            Modifier
+                .clip(CircleShape)
+                .background(Velo.Text)
+                .clickable(onClick = onRetry)
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(VeloIcons.Refresh, null, tint = Velo.Bg, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "다시 시도",
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.Bg
+            )
+        }
     }
 }

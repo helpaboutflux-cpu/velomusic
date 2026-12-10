@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,7 +68,9 @@ fun TimeMachineScreen(
     val player by PlaybackManager.state.collectAsStateWithLifecycle()
     val library by vm.library.state.collectAsStateWithLifecycle()
     val years = remember { TimeMachine.years() }
+    val decades = remember(years) { TimeMachine.decades(years) }
     var selectedYear by remember { mutableStateOf(years.firstOrNull()) }
+    var decade by remember { mutableStateOf(decades.firstOrNull()) }
 
     LaunchedEffect(Unit) { vm.refreshTimeMachine() }
     LaunchedEffect(library.playEvents) { vm.refreshTimeMachine() }
@@ -192,22 +195,59 @@ fun TimeMachineScreen(
             )
         }
 
+        // Two rows of choices: the decade first, then its own years. The archive reaches
+        // the 1990s now (v2.12.0), and thirty-six years in one strip was a scroll no one
+        // could read; a decade is the way a person thinks about them.
         item {
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = ScreenPad),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(years, key = { "year-$it" }) { year ->
-                    val active = year == selectedYear
+                items(decades, key = { "dec-$it" }) { dec ->
+                    val active = dec == decade
                     Box(
                         Modifier
                             .height(38.dp)
                             .clip(CircleShape)
+                            .background(if (active) Velo.Surface else Color.Transparent)
+                            .border(0.8.dp, if (active) Velo.Line else Color.Transparent, CircleShape)
+                            .clickable {
+                                decade = dec
+                                TimeMachine.yearsIn(years, dec).firstOrNull()?.let { selectedYear = it }
+                            }
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            TimeMachine.decadeLabel(dec),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) Velo.Text else Velo.Muted2,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            val rowYears = TimeMachine.yearsIn(years, decade ?: years.firstOrNull()?.div(10)?.times(10) ?: 0)
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = ScreenPad),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(rowYears, key = { "year-$it" }) { year ->
+                    val active = year == selectedYear
+                    Box(
+                        Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
                             .background(if (active) Velo.Text else Velo.Surface)
                             .border(0.8.dp, if (active) Velo.Text else Velo.Line, CircleShape)
                             .clickable { selectedYear = year }
-                            .padding(horizontal = 16.dp),
+                            .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -257,11 +297,26 @@ fun TimeMachineScreen(
                                     onPlay(state.tracks.shuffled(), 0, TimeMachine.chartName(state.year))
                                 },
                                 saved = library.playlists.any {
-                                    it.name.trim() == TimeMachine.chartName(state.year)
+                                    it.name.trim() == TimeMachine.chartName(state.year) ||
+                                        it.sourceId == com.velomusic.app.data.PlaylistStamp.yearSource(state.year)
                                 },
                                 onSave = {
                                     vm.saveYearChart()?.let { playlist -> onOpenPlaylist(playlist.id) }
                                 }
+                            )
+                        }
+                        // The kept year's own save time, small under the card: a chart can
+                        // be saved again, and the note says which save this is (v2.12.0).
+                        val kept = library.playlists.firstOrNull {
+                            it.name.trim() == TimeMachine.chartName(state.year) ||
+                                it.sourceId == com.velomusic.app.data.PlaylistStamp.yearSource(state.year)
+                        }
+                        if (kept != null) {
+                            Text(
+                                "저장한 차트 · " + com.velomusic.app.data.PlaylistStamp.chartNote(kept, library.playEvents),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Velo.Muted2,
+                                modifier = Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)
                             )
                         }
                     }
