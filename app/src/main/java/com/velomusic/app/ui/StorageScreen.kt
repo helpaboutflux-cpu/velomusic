@@ -55,7 +55,6 @@ fun StorageScreen(vm: MainViewModel, onBack: () -> Unit) {
     var confirming by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    TrackTopBlur(listState)
 
     fun refresh() {
         rows = StorageReport.items(context, vm.library.state.value)

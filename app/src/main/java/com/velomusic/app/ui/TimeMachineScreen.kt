@@ -80,7 +80,6 @@ fun TimeMachineScreen(
     val playing = player.playing
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    TrackTopBlur(listState)
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),

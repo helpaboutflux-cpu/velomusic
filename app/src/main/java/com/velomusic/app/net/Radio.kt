@@ -72,7 +72,7 @@ object Radio {
         }
         out.addAll(RadioFilter.filter(music, track, limit))
         if (out.size >= limit) {
-            val allowed = blocked.filter(out.toList())
+            val allowed = recommendations(blocked.filter(out.toList()))
             return if (taste) rank(TasteCenter.profile.value, allowed) else allowed
         }
 
@@ -94,7 +94,7 @@ object Radio {
             }.getOrDefault(emptyList())
             fill(out, nearby, track, limit)
         }
-        val allowed = blocked.filter(out.toList())
+        val allowed = recommendations(blocked.filter(out.toList()))
         return if (taste) rank(TasteCenter.profile.value, allowed) else allowed
     }
 
@@ -176,6 +176,9 @@ object Radio {
             if (!QueuePolicy.accepts(playable.id, queueIds, recentIds, seed.id)) continue
             if (queue.any { RadioFilter.isSameSong(it, playable) }) continue
             if (!OfficialAudio.isOfficialRecording(playable, seed.title)) continue
+            if (com.velomusic.app.data.SettingsStore.excludesInstrumentalNow() &&
+                OfficialAudio.isInstrumentalRow(playable)
+            ) continue
             if (!RadioFilter.keeps(playable, seed)) continue
             // The mood of the song that is playing leads: the listener's taste may only
             // nudge candidates that already belong to the same genre. A song of the same
@@ -189,8 +192,19 @@ object Radio {
             queueIds.add(playable.id)
             out.add(playable)
         }
-        return rank(profile, out)
+        return rank(profile, recommendations(out))
     }
+
+    /**
+     * What a recommendation may hold (v2.14.4).
+     *
+     * A backing track, an instrumental, an MR or a karaoke file is not a song to suggest -
+     * the listener's words: "추천에서 instrumental은 추천하지 마". The switch in the settings
+     * turns the rule off; a search they typed themselves is never filtered by it.
+     */
+    fun recommendations(rows: List<Track>): List<Track> =
+        if (!com.velomusic.app.data.SettingsStore.excludesInstrumentalNow()) rows
+        else rows.filterNot { OfficialAudio.isInstrumentalRow(it) }
 
     /** YouTube video playback only: YouTube's own related videos. */
     suspend fun relatedVideos(track: Track, limit: Int = 20): List<Track> {

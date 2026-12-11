@@ -41,6 +41,10 @@ object QuickPicks {
         if (track.isLocal || track.id.length != 11) return false
         if (track.kind != TrackKind.MUSIC) return false
         if (track.needsMatch) return false
+        // A shelf of songs, not of backing tracks (v2.14.4); the settings switch decides.
+        if (SettingsStore.excludesInstrumentalNow() &&
+            com.velomusic.app.net.OfficialAudio.isInstrumentalRow(track)
+        ) return false
         return com.velomusic.app.net.OfficialAudio.isOfficialMusic(
             track.title,
             track.sourceChannel ?: track.artist,

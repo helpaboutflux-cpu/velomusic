@@ -81,7 +81,6 @@ fun SubscriptionsScreen(
                     )
                 } else {
                     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-                    TrackTopBlur(listState)
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(bottom = NavStackInset)

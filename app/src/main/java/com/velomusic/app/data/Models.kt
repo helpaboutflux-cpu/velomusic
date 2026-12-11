@@ -60,7 +60,17 @@ data class Track(
      */
     val views: Long = 0L,
     /** When the video went up, epoch millis, when the source said (v2.7.0). */
-    val uploadedAt: Long = 0L
+    val uploadedAt: Long = 0L,
+    /**
+     * The upload's own title, when this row was resolved to a video and then renamed to the
+     * song's title (v2.14.4).
+     *
+     * The app shows a row by the song's name, so a stage, a broadcast cut or a live clip that
+     * was picked by mistake looked exactly like the recording - and the remembered upload
+     * could never be recognised as the wrong one again. The evidence stays here: the title the
+     * uploader wrote, which is what tells a performance from the audio.
+     */
+    val uploadTitle: String? = null
 ) {
     val isLocal: Boolean get() = !localPath.isNullOrEmpty()
 
@@ -112,6 +122,7 @@ data class Track(
         if (releasedAt > 0L) put("rel", releasedAt)
         if (views > 0L) put("views", views)
         if (uploadedAt > 0L) put("up", uploadedAt)
+        if (uploadTitle != null) put("upt", uploadTitle)
     }
 
     companion object {
@@ -143,7 +154,8 @@ data class Track(
             sourceChannel = HtmlText.decode(o.optString("ch")).takeIf { it.isNotEmpty() },
             releasedAt = o.optLong("rel", 0L),
             views = o.optLong("views", 0L),
-            uploadedAt = o.optLong("up", 0L)
+            uploadedAt = o.optLong("up", 0L),
+            uploadTitle = HtmlText.decode(o.optString("upt")).takeIf { it.isNotEmpty() }
         )
     }
 }

@@ -101,7 +101,6 @@ fun Top100Screen(
     }.orEmpty()
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    TrackTopBlur(listState)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val coverSize = (maxWidth.value * 0.48f).coerceIn(172f, 224f).dp
         val topH = maxHeight * 0.36f + bleed

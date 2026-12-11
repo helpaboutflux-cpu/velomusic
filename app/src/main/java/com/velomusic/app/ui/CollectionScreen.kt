@@ -458,7 +458,6 @@ fun CollectionScreen(
         }
 
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-        TrackTopBlur(listState)
 
         LazyColumn(
             state = listState,

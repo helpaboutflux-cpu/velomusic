@@ -80,7 +80,6 @@ fun MoodAllScreen(
         }
     }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    TrackTopBlur(listState)
     BoxWithConstraints(Modifier.fillMaxSize().background(Velo.Bg)) {
         val pad = MagazineSpec.pad(maxWidth.value)
         LazyColumn(

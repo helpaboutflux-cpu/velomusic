@@ -213,14 +213,17 @@ class V2142Test {
     }
 
     @Test
-    fun `the list rows keep their own readings out of each other's way`() {
-        // A hidden page's scroll must not take the blur band from the page in front.
+    fun `a page behind another one keeps its own work to itself`() {
+        // The band the scroll used to feed is gone (v2.14.4), but the question it was gated
+        // by is the one every kept page still asks: am I the one in front?
         val glass = source("ui/Glass.kt")
-        // v2.14.3 keeps the gate and gives the report the page's own name on top of it:
-        // a page that is not in front is not drawn, whoever wrote last.
-        assertTrue(glass.contains("if (active) SideEffect { TopBlur.publish(page, fraction) }"))
-        // And only the page in front reports its scroll at all.
         assertTrue(glass.contains("val LocalTabActive = androidx.compose.runtime.staticCompositionLocalOf { true }"))
+        assertFalse("a scroll still reports to a band that no longer exists", glass.contains("TopBlur"))
+        // The search tab uses it for the one thing a hidden page must never do - take the
+        // keys (v2.14.4: the keyboard stood over the home).
+        val search = source("ui/SearchScreen.kt")
+        assertTrue(search.contains("val searchActive = LocalTabActive.current"))
+        assertTrue(search.contains("active = searchActive,"))
     }
 
     // ------------------------------------------------------------------

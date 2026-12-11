@@ -96,7 +96,6 @@ fun MeScreen(
     // mini player and the tab bar need is the list's own bottom padding, the same as on
     // 홈 and 보관함 (v2.1.0).
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    TrackTopBlur(listState)
     // The artist shelves read one cover map and one list of most-heard artists, built once
     // per library change rather than inside the list's own builder (v2.7.0).
     val topArtists = stats.topArtists

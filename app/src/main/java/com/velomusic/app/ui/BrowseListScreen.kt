@@ -102,7 +102,6 @@ fun BrowseListScreen(
     val count = if (trackList.isNotEmpty()) trackList.size else cards.size
 
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    TrackTopBlur(gridState)
 
     Column(Modifier.fillMaxSize().background(Velo.Bg)) {
         Row(

@@ -37,6 +37,16 @@ object OfficialAudio {
         "컴백무대", "데뷔무대", "특집무대", "풀캠", "세로직캠", "4k직캠", "공연", "앵콜",
         "열창", "현장", "생방송", "무대풀버전", "라이브영상", "라이브버전", "라이브 무대",
         "리무진서비스", "더 시즌즈", "유희열", "이무진", "딘딘", "밴드라이브",
+        // 2.14.4: the shows that publish a performance as their whole channel, and the
+        // Korean spellings of the ones the app only knew in English. A cover of "체포하겠어"
+        // from one of these is the performance the listener did not ask for.
+        "잇츠라이브", "릴레이댄스", "릴레이 댄스", "스튜디오춤", "스튜디오 춤", "퍼포먼스",
+        "안무", "안무영상", "댄스커버", "댄스 커버", "춤영상", "라이브음원", "라이브 음원",
+        "음원라이브", "라이브클립영상", "자체제작", "쇼케이스", "쇼케이스무대", "데뷔쇼",
+        "라이브 세션", "livesession", "live set", "live video", "live audio", "live ver",
+        "performance video", "official live", "selfcam", "self cam", "choreo", "dance cover",
+        "killing verse", "릴레이댄스", "itsslive", "itslive", "1thek live", "open mic",
+        "radio live", "band version", "밴드 버전", "버스킹", "busking", "street performance",
         // English
         "live", "live stage", "live clip", "live performance", "stage", "stages",
         "fancam", "fan cam", "full cam", "concert", "in concert", "performance",
@@ -64,7 +74,9 @@ object OfficialAudio {
     private val stageChannelFragments = listOf(
         "killingvoice", "itslive", "studiochoom", "dingomusic", "리무진서비스",
         "theseasons", "더시즌즈", "tinydesk", "nprmusic", "mcountdown", "musicbank",
-        "inkigayo", "musiccore", "sketchbook", "열린음악회"
+        "inkigayo", "musiccore", "sketchbook", "열린음악회",
+        // 2.14.4: the Korean spellings of the shows above, and the dance channels.
+        "잇츠라이브", "릴레이댄스", "스튜디오춤", "안무", "버스킹"
     )
 
     /**
@@ -150,6 +162,66 @@ object OfficialAudio {
         if (c.isEmpty()) return false
         if (stageChannels.any { c == it.replace(" ", "") }) return true
         return stageChannelFragments.any { c.contains(it) }
+    }
+
+    /**
+     * Whether this row is a backing track, an instrumental or a karaoke file (v2.14.4).
+     *
+     * The title is judged against itself, so a song that is called "Instrumental Love" keeps
+     * its own recording; the uploader stands in when the source knew it. Used by the shelves
+     * and the radio to leave them out of a recommendation.
+     */
+    fun isInstrumentalRow(row: Track): Boolean {
+        if (row.isLocal) return false
+        return isInstrumental(row.title, row.sourceChannel ?: row.artist, "")
+    }
+
+    /**
+     * How much an upload can be vouched for as the recording itself (v2.14.4).
+     *
+     * 0 is the label's own recording: a YouTube Music catalogue row (no channel at all),
+     * an artist's `- Topic` channel, an upload that says it is the audio, or a distributor's
+     * channel. 1 is an official video of the song ("Official MV", a label's channel, the
+     * artist's own channel). 2 is anything else that still passed the gate.
+     *
+     * The ranking exists because passing the gate is not the same as being the recording: a
+     * live clip on the artist's own channel carries no stage word in its title when it is
+     * named after the song, so it passes - and it scored above the plain audio of another
+     * upload. The listener's report ("체포하겠어가 또 유튜브에서 라이브음원으로 불러오잖아",
+     * 2026-12-11) is that case.
+     */
+    fun sourceTier(title: String, channel: String, artist: String = ""): Int {
+        if (channel.isBlank()) return 0
+        if (isTopicChannel(channel)) return 0
+        if (isOfficialAudio(title, channel, "")) return 0
+        val c = channel.lowercase().replace(" ", "")
+        if (c.contains("vevo")) return 0
+        if (officialChannels.any { c.contains(it.replace(" ", "")) }) return 0
+        val t = title.lowercase()
+        if (officialTitleWords.any { hasWord(t, it) }) return 1
+        if (channelIsArtist(channel, artist)) return 1
+        return 2
+    }
+
+    /**
+     * True when this upload is the same song in another language (v2.14.4).
+     *
+     * [isLocalized] reads the words a release puts in its title ("Japanese Ver."). Two more
+     * things say the same: an album that is the Japanese release ("Haru Haru - Japanese
+     * Version"), and kana in the title or the album - a Japanese rendition of a Korean song is
+     * written in kana even when it carries no English tag at all. A song whose own name is in
+     * kana keeps its recording, exactly as [isLocalized] protects a song called "Japanese".
+     */
+    fun isForeignVersion(title: String, album: String = "", songTitle: String = ""): Boolean {
+        if (isLocalized(title, songTitle)) return true
+        val kana = Regex("[\\u3040-\\u309F\\u30A0-\\u30FF]")
+        val songKana = songTitle.isNotEmpty() && kana.containsMatchIn(songTitle)
+        if (!songKana && kana.containsMatchIn(title)) return true
+        if (songTitle.isBlank() || isLocalized(songTitle)) return false
+        val tag = album.lowercase()
+        if (tag.isBlank()) return false
+        if (!songKana && kana.containsMatchIn(album)) return true
+        return localizedWords.any { countWord(tag, it) > 0 }
     }
 
     /**
@@ -297,6 +369,12 @@ object OfficialAudio {
         fun key(title: String): String = title.lowercase()
             .replace(Regex("\\([^)]*\\)|\\[[^\\]]*\\]|【[^】]*】"), " ")
             .replace(Regex("[^0-9a-z가-힣]"), "")
+        // One key per *song*, not per title (v2.14.4). The set used to be the title alone,
+        // so every row named "Rebels" - Tom Petty's, and the fifty others the store answers
+        // with - collapsed to one, and a search for "rebels" showed "곡 2개": the store's
+        // rows, the YouTube Music catalogue's rows and this listener's REBELS all shared one
+        // key. Two different artists' songs that share a name are two songs.
+        fun songKey(row: Track): String = key(row.title) + "|" + com.velomusic.app.data.SongIdentity.artistKey(row.artist)
         val originals = rows.filterNot { isLocalized(if (it.title.isNotBlank()) it.title else "", "") }
             .mapTo(HashSet()) { key(it.title) }
         val out = ArrayList<Track>(rows.size)
@@ -305,7 +383,7 @@ object OfficialAudio {
             val k = key(row.title)
             val localized = isLocalized(row.title)
             if (localized && k in originals) return@forEach
-            if (!localized && !seen.add(k)) return@forEach
+            if (!localized && !seen.add(songKey(row))) return@forEach
             out.add(row)
         }
         return out

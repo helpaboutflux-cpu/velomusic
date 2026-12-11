@@ -464,6 +464,30 @@ class SettingsStore private constructor(context: Context) {
         get() = prefs.getBoolean("canvas_motion", true)
         set(value) = setCanvasMotion(value)
 
+    // ---- v2.14.4: instrumental rows in the recommendations -------------------
+
+    /**
+     * Whether a recommendation may be a backing track (v2.14.4).
+     *
+     * The listener's words: "추천에서 instrumental은 추천하지 마". On by default - a shelf is a
+     * suggestion of songs, and an instrumental, an MR or a karaoke file is not one - and the
+     * switch is there for whoever wants them back. A search the listener typed is never
+     * filtered by this: they asked.
+     */
+    private val _excludeInstrumentalRecs = MutableStateFlow(prefs.getBoolean("rec_no_inst", true))
+
+    val excludeInstrumentalRecommendations: StateFlow<Boolean> = _excludeInstrumentalRecs.asStateFlow()
+
+    fun setExcludeInstrumentalRecommendations(on: Boolean) {
+        prefs.edit().putBoolean("rec_no_inst", on).apply()
+        _excludeInstrumentalRecs.value = on
+    }
+
+    /** The value without a flow, for the queues and shelves built off the main thread. */
+    var excludeInstrumentalRecs: Boolean
+        get() = prefs.getBoolean("rec_no_inst", true)
+        set(value) = setExcludeInstrumentalRecommendations(value)
+
     /** Playback control between the account's devices, on by default. */
     var remoteControlEnabled: Boolean
         get() = prefs.getBoolean("remote_control", true)
@@ -866,6 +890,16 @@ class SettingsStore private constructor(context: Context) {
         fun resetForTest() {
             instance = null
         }
+
+        /**
+         * Whether the recommendations may hold an instrumental, read without a context.
+         *
+         * A radio queue, an endless refill and the day's mix are built on background lanes
+         * that have no activity to ask; the settings object is one per process and is created
+         * before any of them runs (v2.14.4). A process that has not read its settings yet
+         * answers with the default, which is the listener's own choice for a fresh install.
+         */
+        fun excludesInstrumentalNow(): Boolean = instance?.excludeInstrumentalRecs ?: true
 
         fun get(context: Context): SettingsStore =
             instance ?: synchronized(this) {

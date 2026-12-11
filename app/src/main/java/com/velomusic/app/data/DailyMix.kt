@@ -105,6 +105,10 @@ object DailyMix {
                 // A row saved from a broadcaster's stage is not the recording the mix is
                 // made of (v2.0.2).
                 if (com.velomusic.app.net.OfficialAudio.isBroadcastUpload(track)) continue
+                // A backing track is not a song of the day (v2.14.4).
+                if (com.velomusic.app.data.SettingsStore.excludesInstrumentalNow() &&
+                    com.velomusic.app.net.OfficialAudio.isInstrumentalRow(track)
+                ) continue
                 if (blocked.blocks(track)) continue
                 if (!seen.add(track.id)) continue
                 out.add(track)

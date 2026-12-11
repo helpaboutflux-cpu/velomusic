@@ -47,6 +47,10 @@ object FreshPicks {
         for (track in candidates) {
             if (out.size >= limit) break
             if (track.id.isBlank() || track.kind != TrackKind.MUSIC) continue
+            // Never-heard songs are still songs: no backing track or karaoke file (v2.14.4).
+            if (SettingsStore.excludesInstrumentalNow() &&
+                com.velomusic.app.net.OfficialAudio.isInstrumentalRow(track)
+            ) continue
             if (!allow(track)) continue
             if (!seenIds.add(track.id)) continue
             if (heard(track, heard)) continue

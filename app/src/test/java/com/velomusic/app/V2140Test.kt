@@ -176,13 +176,15 @@ class V2140Test {
         )
         val merged = SearchFill.mergeCatalogue("rebels", store, catalogue)
         val titles = merged.map { it.title to it.artist }
-        // The store's rows lead, in its own order.
-        assertEquals("Tom Petty & The Heartbreakers", merged[0].artist)
-        assertEquals("Call Me Karizma", merged[1].artist)
-        // The song meant is in the answer now, ahead of the other catalogue rows because its
-        // title *is* the words typed.
-        assertEquals("이세계아이돌", merged[2].artist)
-        assertEquals("REBELS", merged[2].title)
+        // v2.14.4: the catalogue's exact-name songs lead, at the Korean catalogue's own rank -
+        // a search for "rebels" is 이세계아이돌's REBELS for this listener, not the second
+        // most played "Rebels" of the US store (the listener's "곡 2개" report).
+        assertEquals("이세계아이돌", merged[0].artist)
+        assertEquals("REBELS", merged[0].title)
+        assertEquals("Kayla Rae Haywood", merged[1].artist)
+        // The store's own rows follow, in its own order, so nothing it answered is lost.
+        assertEquals("Tom Petty & The Heartbreakers", merged[2].artist)
+        assertEquals("Call Me Karizma", merged[3].artist)
         assertTrue(titles.any { it.first == "Rebels" && it.second == "Kayla Rae Haywood" })
         // A row about a different song, dragged in by the album name, is not shown.
         assertFalse(titles.any { it.first == "Hanggang Kailan (feat. Kawayan)" })

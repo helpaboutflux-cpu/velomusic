@@ -323,7 +323,6 @@ fun MusicHomeScreen(
     // moved" (v2.14.3): the head is `[로고] Home`, and the Velo Connect card the pull lets
     // out sits above it. So the band stays away while the header is still on the page, and
     // the card's top can never be cut by a band that appeared before the page moved.
-    TrackTopBlur(listState, headIndex = if (connectAllowed) 1 else 0)
 
     LaunchedEffect(Unit) {
         vm.loadTop100()
@@ -365,7 +364,18 @@ fun MusicHomeScreen(
             }
             mounted = true
         }
-        appear.animateTo(1f, androidx.compose.animation.core.tween(200))
+        // Under 빠른 시작 the page was composed behind the curtain, so it is already there
+        // when the curtain lifts: a second fade would only delay it again (v2.14.4). The
+        // fade stays for the launch that draws its page at the end of the flight.
+        if (mountAt <= HomeMount.EARLY) appear.snapTo(1f)
+        else appear.animateTo(1f, androidx.compose.animation.core.tween(200))
+    }
+    // The curtain lifts as soon as this page has something real on it (v2.14.4): a row of
+    // songs, a card, a banner. Rows that are still placeholders are not content, and the
+    // opening keeps its own clock for those.
+    val pageHasContent = sections.any { it.tracks.isNotEmpty() || it.cards.isNotEmpty() }
+    LaunchedEffect(mounted, pageHasContent) {
+        if (mounted && pageHasContent) IntroState.markPageReady()
     }
     if (!mounted) {
         // The page's own colour while the mark travels: no list, no blur, no artwork.

@@ -105,6 +105,37 @@ object SessionStore {
         session
     }.getOrNull()
 
+    /**
+     * The session read once on the start-up thread, for the first frame's mini player
+     * (v2.14.4).
+     *
+     * `restoreSession` is called from the shell's own composition, and it read this file on
+     * the thread that draws the screen. The read is small but it is a disk read in the middle
+     * of the opening: it now happens beside the launch, and the shell only takes the answer.
+     * `loaded` says whether the disk has been read at all yet, so a lookup that arrives first
+     * still reads it (on its own caller's lane) instead of reporting "no session".
+     */
+    @Volatile private var preloaded: SavedSession? = null
+    @Volatile private var preloadedOnce: Boolean = false
+
+    fun preload(context: Context) {
+        if (preloadedOnce) return
+        preloaded = load(context)
+        preloadedOnce = true
+    }
+
+    /** The session, from the start-up read when it has happened, from the disk otherwise. */
+    fun take(context: Context): SavedSession? {
+        if (preloadedOnce) return preloaded
+        val read = load(context)
+        preloaded = read
+        preloadedOnce = true
+        return read
+    }
+
+    /** What the start-up read found, without touching the disk (tests and diagnostics). */
+    fun preloadedOrNull(): SavedSession? = if (preloadedOnce) preloaded else null
+
     fun clear(context: Context) {
         runCatching { file(context).delete() }
     }

@@ -973,6 +973,16 @@ object ITunes {
 
     /** The best candidate for [song], or null when nothing scores well enough. */
     fun pick(song: Track, candidates: List<Track>): Track? {
+        // The uploader when the source knew it, and nothing at all when the row is a
+        // catalogue's own released song - a row with no uploader that carries the song's own
+        // artist is the catalogue's row, and its id is a released song, not an upload of one
+        // (v2.14.4). Passing the artist name as if it were a channel made such a row look
+        // like the artist's own upload, which is the tier a live clip shares.
+        fun channelOf(row: Track): String {
+            val ch = row.sourceChannel
+            if (!ch.isNullOrBlank()) return ch
+            return if (row.artist.trim().equals(song.artist.trim(), ignoreCase = true)) "" else row.artist
+        }
         val scored = candidates
             .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
             // The artist has to be this song's artist. A pop hit named "Monster" is not
@@ -989,23 +999,32 @@ object ITunes {
             .filter {
                 OfficialAudio.isOfficialMusic(
                     it.title,
-                    it.sourceChannel ?: it.artist,
+                    channelOf(it),
                     song.artist,
                     song.title
                 )
             }
             // The original recording of the song, not its Japanese or English release: a
-            // translation is only the answer when the row itself is one (v2.8.0).
+            // translation is only the answer when the row itself is one (v2.8.0). The album
+            // and kana count too (v2.14.4): "하루하루" was playing from a Japanese rendition
+            // whose title carried no English tag at all.
             .filter {
-                !OfficialAudio.isLocalized(it.title, song.title) ||
+                !OfficialAudio.isForeignVersion(it.title, it.album.orEmpty(), song.title) ||
                     OfficialAudio.isLocalized(song.title)
             }
             .map { it to matchScore(song, it) }
             .filter { it.second >= 26 }
-            // The plain recording before its music video, then by the score.
+            // What can be vouched for as the recording first: the catalogue's own row, a
+            // `- Topic` channel, an upload that says it is the audio, a distributor's
+            // channel; then the label's or the artist's own video of it (v2.14.4). Only
+            // then does the score decide. Passing the gate used to be enough, and an
+            // artist-channel upload named after the song - a live clip, a performance cut -
+            // passed it and scored above the plain audio of another upload.
             .sortedWith(
-                compareByDescending<Pair<Track, Int>> {
-                    OfficialAudio.isOfficialAudio(it.first.title, it.first.sourceChannel ?: it.first.artist, song.title)
+                compareBy<Pair<Track, Int>> { (row, _) ->
+                    OfficialAudio.sourceTier(row.title, channelOf(row), song.artist)
+                }.thenByDescending {
+                    OfficialAudio.isOfficialAudio(it.first.title, channelOf(it.first), song.title)
                 }.thenByDescending { it.second }
             )
         val best = scored.firstOrNull() ?: return null
@@ -1019,7 +1038,11 @@ object ITunes {
             thumbnail = song.thumbnail ?: chosen.thumbnail,
             durationSec = if (song.durationSec > 0) song.durationSec else chosen.durationSec,
             kind = TrackKind.MUSIC,
-            match = null
+            match = null,
+            // The uploader's own words are kept beside the name the app shows, so a
+            // remembered upload that turns out to be a performance can be recognised as one
+            // (v2.14.4).
+            uploadTitle = chosen.title.takeIf { it.isNotBlank() }
         )
     }
 

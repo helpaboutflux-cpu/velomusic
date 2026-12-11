@@ -82,7 +82,6 @@ fun YouTubeScreen(
     val clips = (shorts as? UiState.Ready)?.data.orEmpty()
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    TrackTopBlur(listState)
 
     LazyColumn(
         state = listState,

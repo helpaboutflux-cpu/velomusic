@@ -97,6 +97,14 @@ class VeloApp : Application(), ImageLoaderFactory {
         // so the opening motion is already in the air while these land.
         Thread {
             runCatching { com.velomusic.app.player.PlaybackLog.attach(this) }
+            // The two files the first screen is built from are read here, beside the opening:
+            // the page the last launch saved, and the song it was left playing (v2.14.4).
+            // Both used to be read later - the page on the view model's own lane, the session
+            // on the thread that composes the shell - so the very first frames waited for a
+            // disk that was free all along. Reading them here means the view model finds both
+            // already parsed, and nothing on the first screen touches the disk.
+            runCatching { com.velomusic.app.data.HomeCache.load(this) }
+            runCatching { com.velomusic.app.player.SessionStore.preload(this) }
             runCatching { YouTubeSource.init() }
             runCatching { com.velomusic.app.net.InnerTube.warmUp() }
         }.apply { name = "velo-start"; isDaemon = true }.start()

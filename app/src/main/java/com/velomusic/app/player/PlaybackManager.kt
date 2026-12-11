@@ -1374,7 +1374,9 @@ object PlaybackManager {
         if (_state.value.current != null) return _state.value
         val live = runCatching { controller?.mediaItemCount ?: 0 }.getOrDefault(0)
         if (live > 0) return _state.value
-        val saved = SessionStore.load(ctx) ?: return _state.value
+        // Read on the start-up thread when it got there first (v2.14.4): this runs from the
+        // shell's composition, and the file used to be parsed there.
+        val saved = SessionStore.take(ctx) ?: return _state.value
         val track = saved.current ?: return _state.value
         saved.queue.forEach { tracksById[it.id] = it }
         savedPositionMs = saved.positionMs

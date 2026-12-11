@@ -835,6 +835,22 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
         animationSpec = infiniteRepeatable(tween(38_000, easing = LinearEasing), RepeatMode.Restart),
         label = "canvasSlow"
     )
+    // The blurred layers below are two full screens of 64dp/48dp blur, and the GPU re-blurs
+    // a layer every time that layer changes - so a drift animated at the display's rate was
+    // a full-screen blur per frame, for the whole time the player was open. That is the
+    // frame drop the listener felt on opening it ("플레이어 열때 프레임 드랍", 2026-12-11).
+    // The field drifts over 24, 9 and 38 seconds: stepping it about twice a second is
+    // invisible on a blurred picture and takes the blur from 120 times a second to two
+    // (v2.14.4). The motion itself is unchanged - only the number of pictures it is drawn in.
+    val driftStep by remember {
+        androidx.compose.runtime.derivedStateOf { (drift * 40f).roundToInt() / 40f }
+    }
+    val breatheStep by remember {
+        androidx.compose.runtime.derivedStateOf { (breathe * 32f).roundToInt() / 32f }
+    }
+    val slowStep by remember {
+        androidx.compose.runtime.derivedStateOf { (slow * 24f).roundToInt() / 24f }
+    }
 
     Box(Modifier.fillMaxSize().background(base)) {
         if (art != null) {
@@ -846,7 +862,7 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val t = if (moving) slow else 0f
+                        val t = if (moving) slowStep else 0f
                         scaleX = 1.75f + 0.10f * t
                         scaleY = 1.75f + 0.10f * t
                         rotationZ = -6f + 12f * t
@@ -862,13 +878,13 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val angle = drift * 2f * Math.PI.toFloat()
+                        val angle = driftStep * 2f * Math.PI.toFloat()
                         val t = if (moving) 1f else 0f
                         translationX = (kotlin.math.sin(angle) * size.width * 0.035f) * t
                         translationY = (kotlin.math.cos(angle * 0.7f) * size.height * 0.02f) * t
                         // Enlarged so the blurred edges never show the cover's border; it
                         // breathes a little so the field is never frozen.
-                        val grow = 1.28f + 0.05f * breathe * t
+                        val grow = 1.28f + 0.05f * breatheStep * t
                         scaleX = grow
                         scaleY = grow
                     }
@@ -884,7 +900,7 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
         // it left as the blurred cover it was.
         // A band of light that crosses the field, the way a Canvas clip catches the light.
         if (art != null && moving) {
-            val sweep = (drift + 0.35f) % 1f
+            val sweep = (driftStep + 0.35f) % 1f
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                 drawRect(
                     brush = Brush.linearGradient(

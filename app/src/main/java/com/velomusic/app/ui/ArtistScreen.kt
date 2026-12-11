@@ -170,7 +170,6 @@ fun ArtistScreen(
     var pickerOpen by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    TrackTopBlur(listState)
 
     Box(Modifier.fillMaxSize().background(Velo.Bg).blockTaps()) {
         // ---- one colour field over the entire page, behind the status bar too --

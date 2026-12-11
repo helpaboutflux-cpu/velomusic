@@ -848,6 +848,54 @@ fun AutoPlaySection(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Whether a recommendation may be a backing track (v2.14.4).
+ *
+ * The listener's words: "추천에서 instrumental은 추천하지 마". On (the default), the home's
+ * shelves, 오늘의 믹스, 새로 들어보기, 빠르게 선택 and every radio queue leave out a row whose
+ * title or uploader says it is an instrumental, an MR or a karaoke file. Off, nothing is
+ * filtered. A search the listener typed is never touched either way.
+ */
+@Composable
+fun InstrumentalRecSection(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val exclude by settings.excludeInstrumentalRecommendations.collectAsStateWithLifecycle()
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("추천에서 반주(Inst.) 빼기", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+            Text(
+                if (exclude) {
+                    "홈 추천과 라디오에서 instrumental·(MR)·노래방 반주는 나오지 않습니다."
+                } else {
+                    "반주·inst. 음원도 추천에 그대로 나옵니다."
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.Muted2,
+                maxLines = 3
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .width(52.dp)
+                .height(30.dp)
+                .clip(CircleShape)
+                .background(if (exclude) Velo.Text else Velo.Surface3)
+                .clickable { settings.setExcludeInstrumentalRecommendations(!exclude) }
+        ) {
+            Box(
+                Modifier
+                    .padding(3.dp)
+                    .offset(x = if (exclude) 22.dp else 0.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (exclude) Velo.Bg else Velo.Muted2)
+            )
+        }
+    }
+}
+
 fun sizeLabel(bytes: Long): String = when {
     bytes <= 0 -> "비어 있음"
     bytes >= 1024L * 1024 * 1024 -> String.format(Locale.US, "%.2fGB", bytes / (1024.0 * 1024 * 1024))

@@ -10,7 +10,6 @@ import com.velomusic.app.data.TrackKind
 import com.velomusic.app.net.ITunes
 import com.velomusic.app.ui.HeroStats
 import com.velomusic.app.ui.SettingsSpec
-import com.velomusic.app.ui.StickyTitle
 import com.velomusic.app.ui.heroSlides
 import com.velomusic.app.ui.mixRows
 import com.velomusic.app.ui.releasedLabel
@@ -163,29 +162,9 @@ class V210Test {
     }
 
     // ---- the sticky title ------------------------------------------------
-
-    @Test
-    fun eachPageCarriesItsOwnNameInTheStickyHeader() {
-        assertEquals("Home", StickyTitle.of("Home", null))
-        assertEquals("검색", StickyTitle.of("검색", null))
-        assertEquals("아이유", StickyTitle.of("Home", Route.Artist("아이유")))
-        assertEquals("설정", StickyTitle.of("Home", Route.Settings))
-        assertEquals("통계", StickyTitle.of("Home", Route.Stats))
-        assertEquals("TOP 100 차트", StickyTitle.of("Home", Route.Top100))
-        assertEquals("좋아요", StickyTitle.of("Home", Route.SavedList("liked", "all")))
-        assertEquals("최근 기록", StickyTitle.of("Home", Route.SavedList("history", "all")))
-        assertEquals("빠르게 선택", StickyTitle.of("Home", Route.BrowseList("quick")))
-    }
-
-    @Test
-    fun aPlaylistKeepsItsNameWhenItsTileWasRenamed() {
-        assertEquals(
-            "출근길",
-            StickyTitle.of("Home", Route.LocalPlaylist("p1")) { id -> if (id == "p1") "출근길" else null }
-        )
-        // A playlist that is not in the library any more still names itself, quietly.
-        assertEquals("재생목록", StickyTitle.of("Home", Route.LocalPlaylist("gone")) { null })
-    }
+    // v2.14.4 removed the band over the status bar and the small title it carried: the
+    // listener asked for it to be gone ("아예 위에 바 없애줘"), so the names it wrote
+    // (StickyTitle) went with it. Each page still carries its own big title in its list.
 
     // ---- the artist page ------------------------------------------------
 

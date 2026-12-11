@@ -315,7 +315,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // The song and the queue the app was closed with are read back first (v2.4.0), so
         // the mini player is there on the first frame and its play key resumes the song
         // where it was left, even when the process that played it is long gone.
-        runCatching { PlaybackManager.restoreSession(context) }
+        // The session file is read off the frame (v2.14.4): the store answers with what the
+        // start-up thread already parsed, and a launch that beat it reads the file on the IO
+        // lane instead of on the thread drawing the opening.
+        runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PlaybackManager.restoreSession(context) } }
         runCatching { PlaybackManager.ensureController(context) }
         runCatching { PlaybackManager.refreshNow() }
         // The song on the bar and the two after it are warmed now, so the first tap of
@@ -1387,24 +1390,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
 
         }
 
-        // The blur that gathers under the status bar as a list scrolls - on every page, a
-        // tab or a detail, with the page's own name written small on it (v2.1.0).
-        TopBlurOverlay(
-            hazeState = hazeState,
-            // A yes/no question, not the scroll offset: the band reads its own strength, so
-            // a scroll no longer recomposes the shell around every screen (v2.13.0).
-            enabled = !playerOpen && !videoOpen && shorts == null,
-            // Which page owns the band (v2.14.3): the tab in front, or the one page over the
-            // tabs, whoever it is. A page that is leaving is none of these any more.
-            page = if (detail != null) Pages.ABOVE_TABS else Pages.tab(tab.name),
-            title = stickyTitleOf(
-                tab = tab,
-                detail = detail,
-                playlistId = (detail as? Route.LocalPlaylist)?.id
-            ),
-            onBack = if (detail != null) closeDetail else null
-        )
-
         // The home's floating row stays while the player is on its way up or down: the
         // sheet grows out of the mini player and the tab bar has to still be under it, the
         // way the reference shows the page through the move. It is only put away once the
@@ -2402,154 +2387,6 @@ fun SheetHandle() {
 
 
 
-/**
- * The small title the sticky header carries, for the page that is on top.
- *
- * Every page keeps its big title in its own list; once that scrolls away the same name
- * stays at the top left, small, over the soft blur band. A detail page says its own name -
- * an artist's, the playlist's, a category of the settings - and a tab says its label, with
- * the home keeping the reference's `Home`.
- *
- * Pure, so the tests can read the names without a screen.
- */
-internal object StickyTitle {
-
-    fun of(tabLabel: String, detail: Route?, playlistName: (String) -> String? = { null }): String =
-        when (val route = detail) {
-            null -> tabLabel
-            is Route.Settings -> "설정"
-            is Route.Stats -> "통계"
-            is Route.Moment -> "Moment"
-            is Route.MomentHome -> "Moment"
-            is Route.MomentShelfPage -> "Moment Shelf"
-            is Route.TimeMachine -> "타임머신"
-            is Route.LocalFiles -> "로컬 파일"
-            is Route.Artist -> route.name.ifBlank { "아티스트" }
-            is Route.Artists -> "아티스트"
-            is Route.Top100 -> "TOP 100 차트"
-            is Route.Storage -> "저장 공간"
-            is Route.Playlists -> "재생목록"
-            is Route.SavedList -> savedListTitle(route.kind, route.media)
-            is Route.Mood -> MoodPages.of(route.key)?.label ?: "분위기"
-            is Route.Moods -> "분위기"
-            is Route.Loop -> "Loop"
-            is Route.LocalPlaylist -> playlistName(route.id)?.ifBlank { null } ?: "재생목록"
-            is Route.YtPlaylist -> route.title.ifBlank { "재생목록" }
-            is Route.MusicBrowse -> route.title.ifBlank { "재생목록" }
-            is Route.ArtistSongs -> route.name.ifBlank { "모든 노래" }
-            is Route.Album -> route.album.ifBlank { "앨범" }
-            is Route.YtChannel -> route.name.ifBlank { "채널" }
-            is Route.BrowseList -> if (route.which == "quick") "빠르게 선택" else "큐레이션 플레이리스트"
-            is Route.Subscriptions -> "구독"
-            is Route.YoutubeLogin -> "유튜브 로그인"
-            else -> tabLabel
-        }
-}
-
-/**
- * Draws the blurred header band and the page's small title on it.
- *
- * The list content is the haze source, so text that slides under the status bar melts into
- * a soft tint instead of running into the clock. The title rises and clears with the same
- * scroll it belongs to, and a detail page keeps its way back in the band too, so a page
- * read to the bottom is still one tap from where it came from (v2.1.0).
- */
-@Composable
-private fun TopBlurOverlay(
-    hazeState: HazeState,
-    /** False while a full-screen page owns the window: nothing scrolls under the band. */
-    enabled: Boolean,
-    /** The page in front, as [Pages] names it: only its reading is drawn (v2.14.3). */
-    page: String,
-    title: String,
-    onBack: (() -> Unit)? = null,
-    scrim: Color = Velo.Bg
-) {
-    // The band belongs to the page in front (v2.14.3). A page that is no longer front - the
-    // one that is leaving, a tab kept alive behind - publishes under its own name and is not
-    // drawn, and the page change itself drops the reading it left.
-    TopBlur.enter(page)
-    // The scroll position is read here, inside the band itself, and not in the shell that
-    // draws the whole app: reading it up there recomposed every screen on every pixel of a
-    // scroll - the stutter the listener reported while a list moved (v2.13.0).
-    val strength = if (enabled) TopBlur.strengthFor(page) else 0f
-    if (strength <= 0.01f) return
-    val blur = !VeloEffects.lite
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(96.dp)
-            // The whole band - the blur, its tint and the small title - comes in with the
-            // reading (v2.14.3). A haze tint and a scrim do not fade by themselves: they used
-            // to paint at full frost from the smallest strength, so the band read as a hard
-            // slab cutting whatever sat under it instead of fading in.
-            .graphicsLayer { alpha = strength }
-            .then(
-                if (blur) Modifier.hazeChild(
-                    state = hazeState,
-                    shape = androidx.compose.ui.graphics.RectangleShape,
-                    style = HazeStyle(
-                        backgroundColor = scrim,
-                        tints = listOf(HazeTint(scrim.copy(alpha = 0.58f))),
-                        blurRadius = 18.dp,
-                        noiseFactor = 0f
-                    )
-                ) else Modifier
-            )
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        scrim.copy(alpha = 0.50f),
-                        scrim.copy(alpha = 0.14f),
-                        Color.Transparent
-                    )
-                )
-            )
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .height(52.dp)
-                .padding(
-                    start = if (onBack != null) 6.dp else ScreenPad,
-                    end = ScreenPad
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (onBack != null) {
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(VeloIcons.Back, "뒤로", tint = Velo.Text, modifier = Modifier.size(20.dp))
-                }
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = if (onBack != null) 16.sp else 17.sp,
-                    letterSpacing = (-0.2).sp
-                ),
-                color = Velo.Text,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .graphicsLayer {
-                        // The band's own layer carries the fade (v2.14.3): the title rises
-                        // with the reading instead of fading twice.
-                        translationY = (1f - strength) * 4.dp.toPx()
-                    }
-            )
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Tablet shell
 // ---------------------------------------------------------------------------
@@ -3008,10 +2845,7 @@ private fun TabHostFrame(
                 androidx.compose.runtime.key(t) {
                     TabPage(show = placed && t == active) {
                         CompositionLocalProvider(
-                            LocalTabActive provides (placed && t == active),
-                            // The tab's own name, for the band under the status bar: a reading
-                            // is only drawn for the page the shell has in front (v2.14.3).
-                            LocalPageKey provides Pages.tab(t.name)
+                            LocalTabActive provides (placed && t == active)
                         ) {
                             content(t)
                         }
@@ -3100,21 +2934,3 @@ private fun TabletRailLive(
     )
 }
 
-/** The name a playlist page writes in the blur band. Read only while such a page is on top. */
-@Composable
-private fun LocalPlaylistName(id: String): String? {
-    val library by com.velomusic.app.data.LibraryStore.get(
-        androidx.compose.ui.platform.LocalContext.current
-    ).state.collectAsStateWithLifecycle()
-    return library.playlists.firstOrNull { it.id == id }?.name
-}
-
-@Composable
-private fun stickyTitleOf(tab: Tab, detail: Route?, playlistId: String?): String {
-    val name = if (playlistId != null) LocalPlaylistName(playlistId) else null
-    return StickyTitle.of(
-        tabLabel = if (tab == Tab.Music) "Home" else tab.label,
-        detail = detail,
-        playlistName = { name }
-    )
-}

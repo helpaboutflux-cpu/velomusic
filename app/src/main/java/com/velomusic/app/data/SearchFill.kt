@@ -147,24 +147,61 @@ object SearchFill {
         if (typedKey.isEmpty()) return store
         val typedWords = typedKey.split(' ').filter { it.isNotBlank() }
         if (typedWords.isEmpty()) return store
-        val knownKeys = store.mapTo(HashSet()) { SongIdentity.key(it) }
-        val knownIds = store.mapTo(HashSet()) { it.id }
-        val exact = ArrayList<Track>()
+        val storeFirst = LinkedHashMap<String, Track>()
+        store.forEach { row -> runCatching { storeFirst.putIfAbsent(SongIdentity.key(row), row) } }
+        val storeIds = store.mapTo(HashSet()) { it.id }
+        val usedStore = HashSet<String>()
+        val seenIds = HashSet<String>()
+        val head = ArrayList<Track>()
         val related = ArrayList<Track>()
+        var headRoom = minOf(MAX_EXACT_HEAD, limit)
+        var relatedRoom = (limit - headRoom).coerceAtLeast(0)
         for (row in catalogue) {
-            if (exact.size + related.size >= limit) break
-            if (row.id.isBlank() || row.id in knownIds) continue
-            val key = SongIdentity.key(row)
-            if (!knownKeys.add(key)) continue
+            if (row.id.isBlank() || row.id in storeIds || !seenIds.add(row.id)) continue
             val title = titleKey(row.title)
             // The title and the artist, not the album: a row called "Hanggang Kailan" on an
             // album named "Rebels Collection 1" is not a Rebels result.
             val hay = title + " " + SongIdentity.artistKey(row.artist)
             if (!typedWords.any { word -> hay.contains(word) }) continue
-            if (title == typedKey) exact.add(row) else related.add(row)
+            val exact = title == typedKey
+            if (exact) {
+                if (headRoom <= 0) continue
+                val sameSong = runCatching { storeFirst[SongIdentity.key(row)] }.getOrNull()
+                if (sameSong != null) {
+                    // The song the store also holds, standing at the catalogue's own rank:
+                    // the store's cover and album stay, the catalogue's playable id is what
+                    // the player is handed (so the row needs no lookup to be tapped).
+                    if (!usedStore.add(sameSong.id)) continue
+                    head.add(
+                        sameSong.copy(
+                            id = row.id,
+                            durationSec = if (row.durationSec > 0) row.durationSec else sameSong.durationSec,
+                            thumbnail = sameSong.thumbnail ?: row.thumbnail,
+                            album = sameSong.album ?: row.album,
+                            match = null
+                        )
+                    )
+                } else {
+                    head.add(row)
+                }
+                headRoom--
+            } else if (relatedRoom > 0) {
+                if (storeFirst.containsKey(runCatching { SongIdentity.key(row) }.getOrNull())) continue
+                related.add(row)
+                relatedRoom--
+            }
         }
-        return store + exact + related
+        val rest = if (usedStore.isEmpty()) store else store.filterNot { it.id in usedStore }
+        // The songs whose own name is the words typed come first, at the Korean catalogue's
+        // own rank: a search for "rebels" is 이세계아이돌's REBELS for this listener, not the
+        // eleventh most played "Rebels" of the US store (v2.14.4). Everything the store
+        // answered keeps its order behind them, and the catalogue's related rows close the
+        // page.
+        return head + rest + related
     }
+
+    /** How many of the catalogue's exact-name rows one search may lift to the top. */
+    const val MAX_EXACT_HEAD = 6
 
     /** How many catalogue rows one search may add to the store's own answer. */
     const val MAX_CATALOGUE_ROWS = 14

@@ -178,6 +178,16 @@ fun SearchScreen(
         focus.clearFocus()
         onPlayVideo(list, index)
     }
+    // A tab that is kept composed behind another one is not being typed into (v2.14.4).
+    // The field used to hold the keys while the search tab sat behind the home: the IME
+    // stayed up over the home tab, which is the keyboard the listener reported on a screen
+    // with no search bar on it at all. Leaving the tab drops the focus and the keys.
+    LaunchedEffect(searchActive) {
+        if (!searchActive) {
+            keyboard?.hide()
+            focus.clearFocus(force = true)
+        }
+    }
     val home by vm.home.collectAsStateWithLifecycle()
     val player = rememberNowPlaying()
 
@@ -256,7 +266,6 @@ fun SearchScreen(
     }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    TrackTopBlur(listState)
     val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!heard.isNullOrBlank()) {
@@ -311,6 +320,7 @@ fun SearchScreen(
                     // said out loud is a search. 가사 mode keeps its own hint.
                     onVoice = listen,
                     focusSignal = SearchFocus.signal,
+                    active = searchActive,
                     onFocusChanged = { focused = it }
                 )
             }
@@ -1462,20 +1472,33 @@ private fun MagazineSearchBar(
     /** A mic key, shown while searching by a line of lyrics. */
     onVoice: (() -> Unit)? = null,
     focusSignal: Int = 0,
+    /** Whether this page is the one in front: a page behind another is never asked for keys. */
+    active: Boolean = true,
     /** Whether the field holds the keys, so the tab can show what can be typed. */
     onFocusChanged: ((Boolean) -> Unit)? = null
 ) {
     val shape = CircleShape
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     // The tab's second tap asks for the keys through a counter. The counter keeps its last
     // value, so coming back to the tab from another one re-ran this effect with the same
     // number and the keyboard opened on its own (v2.0.1). Only a new number is an ask.
-    LaunchedEffect(focusSignal) {
-        if (focusSignal > lastHandledFocus) {
+    // The ask is only answered by the page in front (v2.14.4). The counter keeps its last
+    // value across a tab switch, so a page that was hidden when the mic key was pressed used
+    // to take the keys the moment it was composed again - the keyboard that appeared over the
+    // home. A page that is not in front does not answer, and leaving drops what it held.
+    LaunchedEffect(focusSignal, active) {
+        if (active && focusSignal > lastHandledFocus) {
             lastHandledFocus = focusSignal
             runCatching { focus.requestFocus() }
             keyboard?.show()
+        }
+    }
+    LaunchedEffect(active) {
+        if (!active) {
+            keyboard?.hide()
+            runCatching { focusManager.clearFocus(force = true) }
         }
     }
     BasicTextField(

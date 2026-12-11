@@ -31,8 +31,13 @@ object SettingsSearch {
         SettingEntry(
             category = 1,
             group = "다음 곡",
-            items = listOf("곡 사이 쉼", "자동 재생", "다음 곡 출처"),
-            keywords = listOf("쉼", "간격", "크로스페이드", "자동재생", "다음곡", "추천", "gap", "autoplay")
+            items = listOf("곡 사이 쉼", "자동 재생", "추천에서 반주 빼기", "다음 곡 출처"),
+            keywords = listOf(
+                "쉼", "간격", "크로스페이드", "자동재생", "다음곡", "추천", "gap", "autoplay",
+                // v2.14.4: the switch that keeps backing tracks out of the shelves.
+                "반주", "인스트루멘탈", "instrumental", "inst", "mr", "노래방", "karaoke",
+                "추천 필터", "recommendation"
+            )
         ),
         SettingEntry(
             category = 1,

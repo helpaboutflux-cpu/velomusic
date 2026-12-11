@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -66,10 +68,27 @@ object IntroState {
         }
     }
 
+    /**
+     * True when the page the mark flies to has real content on it (v2.14.4).
+     *
+     * The curtain is not a clock any more: it exists to hide a page that is not there yet, so
+     * it lifts when the page is worth showing instead of when the mark finishes its flight.
+     * Under 나눠 불러오기 the cached home is on the first frame, so the listener sees their
+     * music in a few hundred milliseconds while the mark still makes its full water flow
+     * over it to the header - the motion is untouched, the wait is gone. 한 번에 모두 never
+     * sets this before the flight ends, and keeps the opening it has always had.
+     */
+    val pageReady = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    fun markPageReady() {
+        if (!pageReady.value) pageReady.value = true
+    }
+
     /** For a test or a "replay the opening" menu item; the app itself never resets it. */
     fun reset() {
         played = false
         landed.value = false
+        pageReady.value = false
     }
 }
 
@@ -141,7 +160,19 @@ fun rememberIntro(): Animatable<Float, AnimationVector1D> {
         // A beat of the mark alone, then the flight. Both are the reference recording's own
         // clock: the mark rests for five of its frames (~150ms) and then crosses to the
         // header in 277ms on the curve the video draws, not on a spring.
-        delay(WaterFlow.openingHoldMs(speed).toLong())
+        //
+        // The beat is not a wait for the page (v2.14.4): it ends as soon as the page under
+        // the curtain has its first real row, and never before the mark has been still long
+        // enough to be seen doing it. On a launch that has nothing cached the beat is the
+        // whole clock, exactly as before.
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        val hold = WaterFlow.openingHoldMs(speed).toLong()
+        val least = WaterFlow.openingMinHoldMs(speed).toLong()
+        kotlinx.coroutines.withTimeoutOrNull(hold) {
+            IntroState.pageReady.first { it }
+        }
+        val still = android.os.SystemClock.elapsedRealtime() - startedAt
+        if (still < least) delay(least - still)
         anim.animateTo(1f, tween(WaterFlow.openingFlightMs(speed), easing = FlowLogoEase))
         IntroState.played = true
         // Only now does the home's own loading start (see IntroState.landed).
@@ -271,6 +302,17 @@ fun IntroCurtain(intro: Animatable<Float, AnimationVector1D>) {
         androidx.compose.runtime.derivedStateOf { intro.value >= 0.999f }
     }
     if (finishedState.value) return
+    // The curtain's own lift (v2.14.4). It is not tied to the mark's clock: a page that is
+    // already there is revealed at once, and the mark keeps travelling over it. The clock's
+    // own curtain stays as the floor, so a launch with nothing to show still ends the way it
+    // always did.
+    val ready by IntroState.pageReady.collectAsState()
+    val lift = remember { Animatable(if (ready) 1f else 0f) }
+    LaunchedEffect(ready) {
+        if (ready && lift.value < 1f) {
+            lift.animateTo(1f, tween(WaterFlow.CURTAIN_LIFT_MS, easing = FlowLogoEase))
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
@@ -296,7 +338,9 @@ fun IntroCurtain(intro: Animatable<Float, AnimationVector1D>) {
             Modifier
                 .fillMaxSize()
                 .background(Velo.Bg)
-                .graphicsLayer { alpha = WaterFlow.curtainAlpha(intro.value) }
+                .graphicsLayer {
+                    alpha = minOf(WaterFlow.curtainAlpha(intro.value), 1f - lift.value)
+                }
         )
 
         // The mark is measured exactly once, at the size it starts at. Every frame of the

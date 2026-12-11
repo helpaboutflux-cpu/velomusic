@@ -152,7 +152,6 @@ fun LibraryScreen(
     val currentId = player.current?.id
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    TrackTopBlur(listState)
 
     // Back from the offline shelf closes the shelf, not the app. Until v2.4.0 the system's
     // back key fell straight through to the activity, so opening 오프라인 저장 and pressing

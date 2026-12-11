@@ -143,6 +143,21 @@ object WaterFlow {
     /** The clock of one move under the listener's pace: the same for opening and closing. */
     fun openingHoldMs(speed: Float = 1f): Int = FlowPace.duration(OPENING_HOLD_MS, speed)
 
+    /**
+     * The least the mark stays still before it flies, whatever the page is doing (v2.14.4).
+     *
+     * The hold exists so the mark is *seen* resting before it moves; a page that is already
+     * ready may cut the rest short, but not so short that the opening becomes a twitch.
+     */
+    fun openingMinHoldMs(speed: Float = 1f): Int =
+        minOf(FlowPace.duration(OPENING_HOLD_MS, speed), MIN_HOLD_MS)
+
+    /** How long the curtain takes to clear once the page under it has content. */
+    const val CURTAIN_LIFT_MS = 240
+
+    /** The shortest a hold may be, in real milliseconds: long enough to be seen. */
+    const val MIN_HOLD_MS = 120
+
     fun openingFlightMs(speed: Float = 1f): Int = FlowPace.duration(OPENING_FLIGHT_MS, speed)
 
     /** The player's growth, expressed as the time its spring takes to settle at this pace. */

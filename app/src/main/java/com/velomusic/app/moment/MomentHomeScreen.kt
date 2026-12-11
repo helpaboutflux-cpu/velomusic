@@ -74,7 +74,6 @@ import com.velomusic.app.ui.MagazineListInset
 import com.velomusic.app.ui.MagazineSpec
 import com.velomusic.app.ui.ScreenPad
 import com.velomusic.app.ui.SectionBar
-import com.velomusic.app.ui.TrackTopBlur
 import com.velomusic.app.ui.VeloIcons
 import com.velomusic.app.ui.rememberArtworkPalette
 import com.velomusic.app.ui.theme.Velo
@@ -145,7 +144,6 @@ fun MomentHomeScreen(
     var opened by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    TrackTopBlur(listState)
     // The card the save key records: drawn at a fixed size off screen, exactly as it will
     // be saved, the way Moment's own poster is.
     val posterLayer = rememberGraphicsLayer()
@@ -1126,7 +1124,6 @@ fun MomentShelfScreen(
     }
     var opened by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
-    TrackTopBlur(listState)
     BackHandler { onBack() }
 
     Box(Modifier.fillMaxSize()) {

@@ -111,7 +111,6 @@ fun MoodScreen(
     val lists = feed?.playlists.orEmpty()
     val playingHere = player.playing && player.current != null && songs.any { it.id == player.current?.id }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    TrackTopBlur(listState)
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val topH = maxHeight * 0.40f + bleed

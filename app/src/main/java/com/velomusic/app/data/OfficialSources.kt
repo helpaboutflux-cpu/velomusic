@@ -245,7 +245,10 @@ object OfficialSources {
     // stage has to be re-matched to the label's recording and its cached audio dropped.
     // v5: 2.10.0, because a remembered upload may belong to another artist with the same
     // title, and every row is looked up again so the wrong one is never played.
-    private const val KEY_MIGRATED = "migrated_v5"
+    // v6: 2.14.4, because a performance could be remembered as the recording - the search
+    // gate now prefers what can be vouched for over an artist-channel upload, and the map is
+    // emptied once so every saved song is settled again with that rule.
+    private const val KEY_MIGRATED = "migrated_v6"
 
     /** One official upload: only the fields a playable row needs. */
     data class Entry(
@@ -263,7 +266,8 @@ object OfficialSources {
             // One length for one song, whichever shelf it was opened from.
             durationSec = if (durationSec > 0) durationSec else display.durationSec,
             kind = TrackKind.MUSIC,
-            match = null
+            match = null,
+            uploadTitle = title.takeIf { it.isNotBlank() } ?: display.uploadTitle
         )
 
         fun toJson(): JSONObject = JSONObject().apply {
@@ -321,8 +325,13 @@ object OfficialSources {
     fun get(key: String): Entry? = map[key]?.takeIf { entry ->
         // An artist's Topic channel is the label's audio whatever the title says; anything
         // else that reads as a stage or a backing track was a bad answer and is dropped.
+        // The entry now keeps the upload's own title (v2.14.4), so a remembered performance
+        // - a live clip titled with the song's name and the show's - is recognised here and
+        // looked up again instead of being played for ever. A channel that only ever posts
+        // stages is a performance too, whatever the title says.
         (OfficialAudio.isTopicChannel(entry.artist) ||
             (!OfficialAudio.isStage(entry.title, entry.artist) &&
+                !OfficialAudio.isStageChannel(entry.artist) &&
                 !OfficialAudio.isInstrumental(entry.title, entry.artist))) &&
             // A translation is not the recording of the song behind this key: the key of
             // "BAD (Japanese Ver.)" and of "BAD" is the same, so a remembered Japanese
@@ -355,6 +364,18 @@ object OfficialSources {
         prefs = null
     }
 
+    /**
+     * Empties the remembered uploads, once, when the rule that chose them changed.
+     *
+     * The next lookup of a song asks the catalogue again with the new gate, and the library's
+     * own pass rewrites the rows it reaches (v2.14.4). Nothing is lost by forgetting: an
+     * answer is one search away, and a saved performance is a wrong answer kept for ever.
+     */
+    fun forgetAll() {
+        map.clear()
+        persist()
+    }
+
     /** Writes one upload under the track's own key (and its alternate names). */
     fun remember(track: Track, entry: Entry? = null) {
         if (track.isLocal || track.id.length != 11) return
@@ -364,7 +385,7 @@ object OfficialSources {
         if (OfficialAudio.isLocalized(track.title)) return
         val e = entry ?: Entry(
             videoId = track.id,
-            title = track.title,
+            title = track.uploadTitle ?: track.title,
             artist = track.artist,
             album = track.album,
             thumbnail = track.thumbnail,
@@ -398,7 +419,8 @@ object OfficialSources {
         // does not carry one is judged by its own title and channel-shaped artist name.
         val channel = track.sourceChannel ?: track.artist
         if (OfficialAudio.isTopicChannel(channel)) return true
-        if (OfficialAudio.isStage(track.title, channel)) return false
+        // The uploader's own words when the row was renamed to the song's (v2.14.4).
+        if (OfficialAudio.isStage(track.uploadTitle ?: track.title, channel)) return false
         if (OfficialAudio.isInstrumental(track.title, channel)) return false
         if (OfficialAudio.isRework(track.title, channel)) return false
         if (OfficialAudio.isNonMusic(track.title)) return false
@@ -425,6 +447,13 @@ object OfficialSources {
      * audio title and a length close to the row's.
      */
     fun pick(song: Track, candidates: List<Track>): Track? {
+        // A row with no uploader that carries the song's own artist is a catalogue row, not an
+        // upload of it: see the same rule in [ITunes.pick] (v2.14.4).
+        fun channelOf(row: Track): String {
+            val ch = row.sourceChannel
+            if (!ch.isNullOrBlank()) return ch
+            return if (row.artist.trim().equals(song.artist.trim(), ignoreCase = true)) "" else row.artist
+        }
         val scored = candidates
             .asSequence()
             .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
@@ -435,7 +464,7 @@ object OfficialSources {
             .filter {
                 OfficialAudio.isOfficialMusic(
                     it.title,
-                    it.sourceChannel ?: it.artist,
+                    channelOf(it),
                     song.artist,
                     song.title
                 )
@@ -446,10 +475,15 @@ object OfficialSources {
             // a real upload whose title is a shorter form of the song's ("무인도" for
             // "웃소의 무인도": about 34) and left the song unplayable anywhere (v2.4.0).
             .filter { it.second >= 26 }
-            // The label's audio itself comes before its music video.
+            // What can be vouched for as the recording comes first (v2.14.4): the
+            // catalogue's row, a Topic channel, the label's audio - and only then the
+            // label's or the artist's own video of it. An artist-channel upload named after
+            // the song passes every gate, and it used to win on score.
             .sortedWith(
-                compareByDescending<Pair<Track, Int>> {
-                    OfficialAudio.isOfficialAudio(it.first.title, it.first.sourceChannel ?: it.first.artist, song.title)
+                compareBy<Pair<Track, Int>> { (row, _) ->
+                    OfficialAudio.sourceTier(row.title, channelOf(row), song.artist)
+                }.thenByDescending {
+                    OfficialAudio.isOfficialAudio(it.first.title, channelOf(it.first), song.title)
                 }.thenByDescending { it.second }
             )
             .toList()
@@ -482,7 +516,8 @@ object OfficialSources {
             durationSec = if (song.durationSec > 0) song.durationSec else chosen.durationSec,
             kind = TrackKind.MUSIC,
             match = null,
-            alias = null
+            alias = null,
+            uploadTitle = chosen.title.takeIf { it.isNotBlank() }
         )
     }
 
@@ -524,7 +559,7 @@ object OfficialSources {
         val selected = canonical(found)
         remember(found, Entry(
             videoId = selected.id,
-            title = selected.title,
+            title = found.uploadTitle ?: found.title,
             artist = selected.artist,
             album = selected.album,
             thumbnail = selected.thumbnail,

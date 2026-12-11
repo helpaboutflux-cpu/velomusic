@@ -95,7 +95,6 @@ fun SettingsScreen(
     }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    TrackTopBlur(listState)
 
     LazyColumn(
         state = listState,
@@ -221,6 +220,10 @@ fun SettingsScreen(
                     Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
                     Spacer(Modifier.height(14.dp))
                     AutoPlaySection()
+                    Spacer(Modifier.height(16.dp))
+                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+                    Spacer(Modifier.height(14.dp))
+                    InstrumentalRecSection()
                 }
             }
         }

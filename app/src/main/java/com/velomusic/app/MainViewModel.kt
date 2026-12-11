@@ -156,6 +156,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun bootHome() {
         if (bootJob?.isActive == true) return
         bootJob = viewModelScope.launch {
+            // The page the last launch saved is published on its own lane, before anything
+            // else is read (v2.14.4). It used to wait for the two learned maps below to be
+            // parsed, so the first screen stayed empty for as long as two JSON files took -
+            // and the shelf it was waiting for was already on disk. The file itself is read
+            // by the start-up thread beside the opening, so this is usually a memory read.
+            publishCachedHome()
             // The learned maps the shelves fold their rows through, read once for this
             // process, before the first page is built.
             withContext(Dispatchers.IO) {
@@ -169,6 +175,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 library.awaitLoaded()
                 maintainLibrary()
+            }
+        }
+    }
+
+    /**
+     * The last launch's page, on screen before the first request is made (v2.14.4).
+     *
+     * Its own coroutine, so the two learned maps that the *shelves* fold their rows through
+     * are no longer a gate on the page itself: the cached page is real content and belongs on
+     * the first frames, and it fills in with this launch's answers afterwards like any other
+     * page. A page that is already drawn is never replaced here.
+     */
+    private fun publishCachedHome() {
+        if (cacheChecked) return
+        cacheChecked = true
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                runCatching { HomeCache.load(context) }.getOrDefault(emptyList())
+            }
+            if (cached.isNotEmpty() && _home.value !is UiState.Ready) {
+                _home.value = UiState.Ready(recSections(cached))
             }
         }
     }
@@ -192,13 +219,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * The words the listener searched with, newest first, kept for the 탐색 tab's
      * "최근 검색어" (v2.5.0). Ten at most; a repeat moves to the front instead of doubling.
      */
-    private val _recentSearches = MutableStateFlow(
-        context.getSharedPreferences("velo_search", Application.MODE_PRIVATE)
-            .getString("recent", "")
-            .orEmpty()
-            .split('\n')
-            .filter { it.isNotBlank() }
-    )
+    // Read off the thread that composes the search page (v2.14.4): the file is one small
+    // read, but it is a disk read, and the view model is built inside the first composition.
+    // The tab shows no recent words for the first milliseconds and fills them in.
+    private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
+
+    init {
+        viewModelScope.launch {
+            val words = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.getSharedPreferences("velo_search", Application.MODE_PRIVATE)
+                        .getString("recent", "")
+                        .orEmpty()
+                        .split('\n')
+                        .filter { it.isNotBlank() }
+                }.getOrDefault(emptyList())
+            }
+            if (words.isNotEmpty() && _recentSearches.value.isEmpty()) {
+                _recentSearches.value = words
+            }
+        }
+    }
     val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
 
     fun clearRecentSearches() {
@@ -250,6 +291,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var chartsLoaded = false
     private var trendingLoaded = false
 
+    /**
+     * The shelves without the backing tracks (v2.14.4).
+     *
+     * The listener's words: "추천에서 instrumental은 추천하지 마". A row whose title or uploader
+     * says it is an instrumental, an MR or a karaoke file is not a song to suggest, and the
+     * home is where that is decided - every stage of 나눠 불러오기 and the finished page alike.
+     * The switch in the settings turns it off; a search they typed is never touched.
+     */
+    private fun recSections(sections: List<MusicSection>): List<MusicSection> {
+        if (!settings.excludeInstrumentalRecommendations.value) return sections
+        return sections.map { section ->
+            if (section.tracks.isEmpty()) section
+            else section.copy(tracks = section.tracks.filterNot { com.velomusic.app.net.OfficialAudio.isInstrumentalRow(it) })
+        }
+    }
+
     fun loadHome(force: Boolean = false) {
         if (homeJob?.isActive == true) return
         if (homeLoaded && !force) return
@@ -285,7 +342,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Rows keep their place and are filled in it, so the page does not move
                 // under the listener's eyes as the answers arrive (v2.9.2).
                 published = HomeMerge.fill(published, orderedStage)
-                _home.value = UiState.Ready(published)
+                _home.value = UiState.Ready(recSections(published))
             }
             // The page's own rows are on screen before the first answer: each one shows its
             // title and a quiet "불러오는 중", and fills the moment its songs arrive
@@ -314,7 +371,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _home.value = if (sections.isEmpty()) {
                 UiState.Failed("추천 목록을 불러오지 못했습니다")
             } else {
-                UiState.Ready(sections)
+                UiState.Ready(recSections(sections))
             }
             if (ordered.isNotEmpty()) {
                 // The page's copy on disk is written beside the frame, not on it (v2.14.2):
@@ -1047,11 +1104,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     }.getOrDefault(emptyList())
                                 }
                                 // The YouTube Music catalogue, asked in the same round as the
-                                // store and given a shorter budget: it is one request, and a
-                                // search must not wait for a second source that is slow.
+                                // store. Its budget is the page's own (v2.14.4): 4.5s cut the
+                                // answer off on a slow phone network, and with the store's
+                                // Korean storefront empty for an English title, that one
+                                // timeout was the difference between finding REBELS and not.
                                 val catalogue = async {
                                     runCatching {
-                                        withTimeout(4_500) { InnerTube.musicSearch(q) }
+                                        withTimeout(6_500) { InnerTube.musicSearch(q) }
                                     }.getOrDefault(emptyList())
                                 }
                                 // The song has to be found even when one store is having a bad
@@ -1413,6 +1472,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (OfficialSources.isMigrated()) return
         officialJob = viewModelScope.launch(Dispatchers.IO) {
             runCatching {
+                // v6 (2.14.4): the rule that chooses a song's upload changed - what can be
+                // vouched for as the recording comes before an artist-channel upload - so the
+                // answers the old one chose are forgotten once and settled again below.
+                OfficialSources.forgetAll()
                 val st = library.state.value
                 val rows = (st.favorites + st.recent +
                     st.playlists.flatMap { it.tracks } + st.downloads.map { it.track })
