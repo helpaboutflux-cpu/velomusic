@@ -1059,8 +1059,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
 
             // The page above the tabs. Its own state is what the shell changes when a
             // card, a setting or an account is opened; a tab change never reaches it.
-            // Every screen keeps a horizontal direction: a detail page slides in from the
-            // right and leaves back to the right, the tab under it fades in underneath.
+            //
+            // Every page keeps the same horizontal direction it always had - in from the
+            // right and back out to the right - but the tab under it no longer fades away
+            // and gets rebuilt on the way back (v2.14.2): the home is still there, so the
+            // page arrives over the real page and leaves the real page behind it.
             AnimatedContent(
                 modifier = Modifier.fillMaxSize(),
                 targetState = detail,
