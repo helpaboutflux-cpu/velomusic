@@ -143,7 +143,11 @@ fun SearchScreen(
     // The system back gesture leaves the results page before it leaves the app: results go
     // back to what can be typed, and only then does the tab answer the gesture. An open
     // filter closes first (v2.10.0).
-    androidx.activity.compose.BackHandler(enabled = submitted && query.isNotBlank()) {
+    // A page kept composed behind another tab must not answer the back gesture
+    // (v2.14.2): the search tab holding results would otherwise swallow the key that was
+    // meant for the home.
+    val searchActive = LocalTabActive.current
+    androidx.activity.compose.BackHandler(enabled = searchActive && submitted && query.isNotBlank()) {
         if (filtersOpen) {
             filtersOpen = false
         } else {

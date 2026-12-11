@@ -152,18 +152,34 @@ fun Modifier.hazeSource(state: HazeState): Modifier = this.haze(state)
 
 
 /**
+ * Whether the page that reads this is the one on screen (v2.14.2).
+ *
+ * The tab pages are kept composed now, including the ones behind the one in front and the
+ * home under an open page. A screen uses this for the work that only a visible page should
+ * do: a banner turning over on a page nobody sees, an endless shimmer, a scroll position
+ * written into the shared blur band.
+ */
+val LocalTabActive = androidx.compose.runtime.staticCompositionLocalOf { true }
+
+/**
  * Reports how far a list has scrolled so the app can gather the top blur under the status
  * bar. The fraction is 0 at the top of the page and reaches 1 after a short scroll.
+ *
+ * Only the page in front reports (v2.14.2): with the tabs kept alive, a hidden page still
+ * holds its own scroll state, and its last reading must not take the band from the page the
+ * listener is looking at. Coming back re-enters this write, so a page that was scrolled down
+ * when it was left hands its own reading back at once.
  */
 @Composable
 fun TrackTopBlur(listState: LazyListState) {
+    val active = LocalTabActive.current
     val fraction by remember(listState) {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) 1f
             else (listState.firstVisibleItemScrollOffset / 140f).coerceIn(0f, 1f)
         }
     }
-    SideEffect { TopBlur.value = fraction }
+    if (active) SideEffect { TopBlur.value = fraction }
     DisposableEffect(listState) {
         onDispose { TopBlur.value = 0f }
     }
@@ -172,13 +188,14 @@ fun TrackTopBlur(listState: LazyListState) {
 /** The same reading for a page built on a grid (the home's 두 전체 보기 pages). */
 @Composable
 fun TrackTopBlur(gridState: androidx.compose.foundation.lazy.grid.LazyGridState) {
+    val active = LocalTabActive.current
     val fraction by remember(gridState) {
         derivedStateOf {
             if (gridState.firstVisibleItemIndex > 0) 1f
             else (gridState.firstVisibleItemScrollOffset / 140f).coerceIn(0f, 1f)
         }
     }
-    SideEffect { TopBlur.value = fraction }
+    if (active) SideEffect { TopBlur.value = fraction }
     DisposableEffect(gridState) {
         onDispose { TopBlur.value = 0f }
     }

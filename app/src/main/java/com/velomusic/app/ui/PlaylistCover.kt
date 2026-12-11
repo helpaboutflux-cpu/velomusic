@@ -117,7 +117,7 @@ fun PlaylistCollage(
 @Composable
 private fun Tile(url: String, modifier: Modifier) {
     AsyncImage(
-        model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(180).build(),
+        model = rememberImageRequest(url, 180),
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier

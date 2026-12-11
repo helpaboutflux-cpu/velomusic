@@ -724,7 +724,7 @@ private fun PlayerPillTutorial(art: String?, onDone: () -> Unit) {
         // with, enlarged so no edge of it ever shows inside the card.
         if (!art.isNullOrBlank()) {
             AsyncImage(
-                model = ImageRequest.Builder(context).data(art).crossfade(true).build(),
+                model = rememberImageRequest(art, 220),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -840,7 +840,7 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
         if (art != null) {
             // The far layer: the same cover, larger and slower, so the field has depth.
             AsyncImage(
-                model = ImageRequest.Builder(context).data(art).crossfade(320).build(),
+                model = rememberImageRequest(art, 320),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -856,10 +856,7 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
                     .blur(64.dp)
             )
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(art)
-                    .crossfade(320)
-                    .build(),
+                model = rememberImageRequest(art, 320),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

@@ -184,6 +184,25 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(Tab.Music) }
     var detail by remember { mutableStateOf<Route?>(null) }
+    // The tabs that have been opened, in the order they were first reached (v2.14.2). A tab is
+    // composed once and then kept: switching only changes which one is laid out and drawn.
+    // A plain set on purpose - the frame that adds the new tab draws it out of this same pass,
+    // so the switch never shows an empty frame first.
+    val mountedTabs = remember { mutableSetOf(Tab.Music) }
+    // The page a detail page has just covered. The tabs are drawn under it while its own move
+    // runs - that is what makes the page slide in over the home instead of over a blank -
+    // and dropped from the layout as soon as it has landed. An open page and the home under
+    // it drawn together would be two full screens of work on every scroll for nothing.
+    var coverSettled by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(detail) {
+        if (detail == null) {
+            coverSettled = false
+        } else if (!coverSettled) {
+            kotlinx.coroutines.delay(360)
+            coverSettled = true
+        }
+    }
+    val tabsPlaced = detail == null || !coverSettled
     // Counts library entries: a new visit applies the chosen opening shelf, while coming
     // back from a playlist page inside the library leaves the shelf where it was.
     var libraryVisit by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -241,7 +260,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     // the shell, its AnimatedContent and every overlay again and again (the v2.14.0 report of
     // an app that still stutters while a song plays).
     val shellPlayer = rememberShellPlayer()
-    val library by vm.library.state.collectAsStateWithLifecycle()
+    // The library is not collected here any more (v2.14.2). Its every change - a like, a
+    // playlist renamed, a download finishing - used to recompose this whole function: the
+    // tab pages, the page on top, every floating bar. The two places that need it (the
+    // tablet rail and a playlist's name in the blur band) read it themselves now.
     val exportState by ExportCenter.state.collectAsStateWithLifecycle()
     val exportHidden by ExportCenter.hidden.collectAsStateWithLifecycle()
     val exportVisible = !exportHidden && exportState !is ExportState.Idle
@@ -848,12 +870,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 // that width. A BoxWithConstraints of its own used to sit inside the row and
                 // take the whole leftover width, which pushed the content column to 0dp: the
                 // tablet showed the sidebar and an empty canvas.
-                TabletRail(
+                TabletRailLive(
+                    vm = vm,
                     current = tab,
                     settingsOpen = detail is Route.Settings,
                     widthDp = MagazineSpec.railWidth(windowWidthDp),
-                    likedCount = library.favorites.size,
-                    playlists = library.playlists,
                     onSelect = { t ->
                         tab = t
                         detail = null
@@ -888,6 +909,156 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     alpha = 0.12f + 0.88f * rise
                 }
         ) {
+            // The five tab pages are their own layer under the pages above them, and
+            // they are kept alive (v2.14.2). `AnimatedContent(targetState = tab)` used to
+            // stand here, which threw the whole screen away on every switch: going 나 ->
+            // 홈 built `MusicHomeScreen` from its first line again - the pager, the
+            // shelves, the cover requests, the palette - on the frame the finger landed.
+            // A tab that has been opened stays composed; only the one in front is
+            // laid out and drawn, and only it is allowed to animate. A page opened over
+            // them keeps them composed as well, so coming back is the page sliding away
+            // instead of the home being built again.
+            mountedTabs.add(tab)
+            TabHostFrame(
+                active = tab,
+                placed = tabsPlaced,
+                mounted = mountedTabs
+            ) { t ->
+                    when (t) {
+                        Tab.Music -> MusicHomeScreen(
+                            vm = vm,
+                            onSearch = { vm.setMode(SearchMode.MUSIC); tab = Tab.Search },
+                            onOpenSettings = { detail = Route.Settings },
+                            onOpenCard = { card ->
+                                detail = when {
+                                    // A tile built without YouTube Music: an artist page
+                                    // or a real YouTube playlist, opened as itself.
+                                    card.id.startsWith("artist:") -> Route.Artist(card.title)
+                                    // The day's own mix is a real playlist, opened like one.
+                                    card.id.startsWith("mix:") -> Route.LocalPlaylist(card.id.removePrefix("mix:"))
+                                    // The banner's own cards: one of this app's playlists,
+                                    // or the month's numbers (v2.1.0).
+                                    card.id.startsWith("pl:") -> Route.LocalPlaylist(card.id.removePrefix("pl:"))
+                                    card.id.startsWith("stats:") -> Route.Stats
+                                    card.id.startsWith("ytpl:") ->
+                                        Route.YtPlaylist(card.id.removePrefix("ytpl:"), card.title, card.thumbnail)
+                                    else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
+                                }
+                            },
+                            onTrackMore = { actionTrack = it },
+                            onOpenTop100 = { detail = Route.Top100 },
+                            onOpenArtists = { detail = Route.Artists },
+                            onOpenArtist = { detail = Route.Artist(it) },
+                            onOpenFull = { which -> detail = Route.BrowseList(which) },
+                            onPlay = { list, index, title ->
+                                playTracks(list, index, title, single = true, source = ListenSource.Home)
+                            },
+                            onPlayList = { list, index, title ->
+                                playTracks(list, index, title, single = false, source = ListenSource.Top100)
+                            },
+                            onPlayNow = { list, index, title ->
+                                playTracks(list, index, title, single = false, source = ListenSource.Home)
+                            },
+                            // The dice of 빠르게 선택: the taste list shuffled, playing on
+                            // and recommending as it goes (v2.5.0). Only released songs go
+                            // in - a saved YouTube video is not one of them (v2.13.0).
+                            onPlayRandom = {
+                                val pool = vm.loopQueue(30)
+                                val songs = pool.filter {
+                                    com.velomusic.app.data.QuickPicks.isOfficialSong(it)
+                                }.ifEmpty { pool }
+                                val rows = songs.shuffled()
+                                if (rows.isEmpty()) {
+                                    PlaybackManager.setNotice("추천할 곡이 아직 없습니다")
+                                } else {
+                                    playTracks(rows, 0, "빠르게 선택 · 랜덤", single = false, source = ListenSource.Home)
+                                }
+                            }
+                        )
+                        Tab.YouTube -> YouTubeScreen(
+                            vm = vm,
+                            onOpenSearch = { vm.setMode(SearchMode.YOUTUBE); tab = Tab.Search },
+                            onQuickSearch = { q ->
+                                vm.setMode(SearchMode.YOUTUBE)
+                                vm.onQueryChange(q)
+                                vm.submitSearch()
+                                tab = Tab.Search
+                            },
+                            onPlayVideo = { list, index -> playVideos(list, index) },
+                            onTrackMore = { actionTrack = it },
+                            onOpenLogin = {
+                                loginFromSettings = false
+                                detail = Route.YoutubeLogin
+                            },
+                            onOpenChannel = { url, name -> detail = Route.YtChannel(url, name) },
+                            onOpenPlaylist = { url -> detail = Route.YtPlaylist(url) },
+                            onOpenSubscriptions = { detail = Route.Subscriptions },
+                            onOpenShorts = { list, index ->
+                                // The shorts player has its own sound; the music queue waits.
+                                runCatching { PlaybackManager.controller()?.pause() }
+                                shorts = list to index
+                            }
+                        )
+                        Tab.Search -> SearchScreen(
+                            vm = vm,
+                            onPlayMusic = { list, index ->
+                                playTracks(list, index, "검색 결과", single = true, source = ListenSource.Search)
+                            },
+                            onPlayVideo = { list, index -> playVideos(list, index) },
+                            onOpenChannel = { channel -> detail = Route.YtChannel(channel.url, channel.name) },
+                            onOpenPlaylist = { playlist -> detail = Route.YtPlaylist(playlist.url, playlist.title, playlist.thumbnail) },
+                            onTrackMore = { actionTrack = it },
+                            // A tap on an artist's face or name in the results opens the
+                            // artist's page (v2.13.0, the listener's request).
+                            onOpenArtist = { name -> detail = Route.Artist(name) },
+                            onOpenSettings = { detail = Route.Settings },
+                            onOpenMood = { detail = Route.Mood(it) },
+                            onOpenMoods = { detail = Route.Moods },
+                            onOpenLoop = { openLoop() }
+                        )
+                        Tab.Me -> MeScreen(
+                            vm = vm,
+                            onOpenStats = { detail = Route.Stats },
+                            onOpenRecap = { detail = Route.MomentHome },
+                            onOpenSettings = { detail = Route.Settings },
+                            onOpenYouTubeLogin = {
+                                loginFromSettings = false
+                                detail = Route.YoutubeLogin
+                            },
+                            onSignOutYouTube = { vm.clearYouTubeAccount() },
+                            onOpenArtists = { detail = Route.Artists },
+                            onOpenArtist = { name -> detail = Route.Artist(name) }
+                        )
+                        Tab.Library -> LibraryScreen(
+                            vm = vm,
+                            visit = libraryVisit,
+                            onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
+                            onCreatePlaylist = { createPlaylistOpen = true },
+                            onOpenSettings = { detail = Route.Settings },
+                            onOpenLogin = {
+                                loginFromSettings = false
+                                detail = Route.YoutubeLogin
+                            },
+                            onOpenYouTubePlaylist = { url -> detail = Route.YtPlaylist(url) },
+                            onPlay = { list, index -> playTracks(list, index, "보관함", source = ListenSource.Library) },
+                            onPlayVideo = { list, index -> playVideos(list, index) },
+                            onTrackMore = { actionTrack = it },
+                            onOpenStats = { detail = Route.Stats },
+                            onOpenRecap = { detail = Route.MomentHome },
+                            // A history row's menu carries "재생 기록에서 삭제", a saved row's does not.
+                            onTrackMoreInHistory = {
+                                actionContext = SheetContext.History
+                                actionTrack = it
+                            },
+                            onOpenAllPlaylists = { detail = Route.Playlists },
+                            onOpenLocalFiles = { detail = Route.LocalFiles },
+                            onOpenSaved = { kind, media -> detail = Route.SavedList(kind, media) }
+                        )
+                    }
+            }
+
+            // The page above the tabs. Its own state is what the shell changes when a
+            // card, a setting or an account is opened; a tab change never reaches it.
             // Every screen keeps a horizontal direction: a detail page slides in from the
             // right and leaves back to the right, the tab under it fades in underneath.
             AnimatedContent(
@@ -1143,157 +1314,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             ) { page() }
                         } else page()
                     }
-                    else -> AnimatedContent(
-                        modifier = Modifier.fillMaxSize(),
-                        targetState = tab,
-                        transitionSpec = {
-                            val forward = targetState.ordinal >= initialState.ordinal
-                            // A tab change is two full screens on the glass at once: the
-                            // shorter the overlap, the less of both is drawn on every
-                            // frame of it (v2.13.0).
-                            (fadeIn(tween(190)) + slideInHorizontally(
-                                animationSpec = tween(230, easing = FastOutSlowInEasing)
-                            ) { width -> if (forward) width / 14 else -width / 14 })
-                                .togetherWith(
-                                    fadeOut(tween(140)) + slideOutHorizontally(
-                                        animationSpec = tween(200, easing = FastOutSlowInEasing)
-                                    ) { width -> if (forward) -width / 14 else width / 14 }
-                                )
-                        },
-                        label = "tabs"
-                    ) { t ->
-                    when (t) {
-                        Tab.Music -> MusicHomeScreen(
-                            vm = vm,
-                            onSearch = { vm.setMode(SearchMode.MUSIC); tab = Tab.Search },
-                            onOpenSettings = { detail = Route.Settings },
-                            onOpenCard = { card ->
-                                detail = when {
-                                    // A tile built without YouTube Music: an artist page
-                                    // or a real YouTube playlist, opened as itself.
-                                    card.id.startsWith("artist:") -> Route.Artist(card.title)
-                                    // The day's own mix is a real playlist, opened like one.
-                                    card.id.startsWith("mix:") -> Route.LocalPlaylist(card.id.removePrefix("mix:"))
-                                    // The banner's own cards: one of this app's playlists,
-                                    // or the month's numbers (v2.1.0).
-                                    card.id.startsWith("pl:") -> Route.LocalPlaylist(card.id.removePrefix("pl:"))
-                                    card.id.startsWith("stats:") -> Route.Stats
-                                    card.id.startsWith("ytpl:") ->
-                                        Route.YtPlaylist(card.id.removePrefix("ytpl:"), card.title, card.thumbnail)
-                                    else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
-                                }
-                            },
-                            onTrackMore = { actionTrack = it },
-                            onOpenTop100 = { detail = Route.Top100 },
-                            onOpenArtists = { detail = Route.Artists },
-                            onOpenArtist = { detail = Route.Artist(it) },
-                            onOpenFull = { which -> detail = Route.BrowseList(which) },
-                            onPlay = { list, index, title ->
-                                playTracks(list, index, title, single = true, source = ListenSource.Home)
-                            },
-                            onPlayList = { list, index, title ->
-                                playTracks(list, index, title, single = false, source = ListenSource.Top100)
-                            },
-                            onPlayNow = { list, index, title ->
-                                playTracks(list, index, title, single = false, source = ListenSource.Home)
-                            },
-                            // The dice of 빠르게 선택: the taste list shuffled, playing on
-                            // and recommending as it goes (v2.5.0). Only released songs go
-                            // in - a saved YouTube video is not one of them (v2.13.0).
-                            onPlayRandom = {
-                                val pool = vm.loopQueue(30)
-                                val songs = pool.filter {
-                                    com.velomusic.app.data.QuickPicks.isOfficialSong(it)
-                                }.ifEmpty { pool }
-                                val rows = songs.shuffled()
-                                if (rows.isEmpty()) {
-                                    PlaybackManager.setNotice("추천할 곡이 아직 없습니다")
-                                } else {
-                                    playTracks(rows, 0, "빠르게 선택 · 랜덤", single = false, source = ListenSource.Home)
-                                }
-                            }
-                        )
-                        Tab.YouTube -> YouTubeScreen(
-                            vm = vm,
-                            onOpenSearch = { vm.setMode(SearchMode.YOUTUBE); tab = Tab.Search },
-                            onQuickSearch = { q ->
-                                vm.setMode(SearchMode.YOUTUBE)
-                                vm.onQueryChange(q)
-                                vm.submitSearch()
-                                tab = Tab.Search
-                            },
-                            onPlayVideo = { list, index -> playVideos(list, index) },
-                            onTrackMore = { actionTrack = it },
-                            onOpenLogin = {
-                                loginFromSettings = false
-                                detail = Route.YoutubeLogin
-                            },
-                            onOpenChannel = { url, name -> detail = Route.YtChannel(url, name) },
-                            onOpenPlaylist = { url -> detail = Route.YtPlaylist(url) },
-                            onOpenSubscriptions = { detail = Route.Subscriptions },
-                            onOpenShorts = { list, index ->
-                                // The shorts player has its own sound; the music queue waits.
-                                runCatching { PlaybackManager.controller()?.pause() }
-                                shorts = list to index
-                            }
-                        )
-                        Tab.Search -> SearchScreen(
-                            vm = vm,
-                            onPlayMusic = { list, index ->
-                                playTracks(list, index, "검색 결과", single = true, source = ListenSource.Search)
-                            },
-                            onPlayVideo = { list, index -> playVideos(list, index) },
-                            onOpenChannel = { channel -> detail = Route.YtChannel(channel.url, channel.name) },
-                            onOpenPlaylist = { playlist -> detail = Route.YtPlaylist(playlist.url, playlist.title, playlist.thumbnail) },
-                            onTrackMore = { actionTrack = it },
-                            // A tap on an artist's face or name in the results opens the
-                            // artist's page (v2.13.0, the listener's request).
-                            onOpenArtist = { name -> detail = Route.Artist(name) },
-                            onOpenSettings = { detail = Route.Settings },
-                            onOpenMood = { detail = Route.Mood(it) },
-                            onOpenMoods = { detail = Route.Moods },
-                            onOpenLoop = { openLoop() }
-                        )
-                        Tab.Me -> MeScreen(
-                            vm = vm,
-                            onOpenStats = { detail = Route.Stats },
-                            onOpenRecap = { detail = Route.MomentHome },
-                            onOpenSettings = { detail = Route.Settings },
-                            onOpenYouTubeLogin = {
-                                loginFromSettings = false
-                                detail = Route.YoutubeLogin
-                            },
-                            onSignOutYouTube = { vm.clearYouTubeAccount() },
-                            onOpenArtists = { detail = Route.Artists },
-                            onOpenArtist = { name -> detail = Route.Artist(name) }
-                        )
-                        Tab.Library -> LibraryScreen(
-                            vm = vm,
-                            visit = libraryVisit,
-                            onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
-                            onCreatePlaylist = { createPlaylistOpen = true },
-                            onOpenSettings = { detail = Route.Settings },
-                            onOpenLogin = {
-                                loginFromSettings = false
-                                detail = Route.YoutubeLogin
-                            },
-                            onOpenYouTubePlaylist = { url -> detail = Route.YtPlaylist(url) },
-                            onPlay = { list, index -> playTracks(list, index, "보관함", source = ListenSource.Library) },
-                            onPlayVideo = { list, index -> playVideos(list, index) },
-                            onTrackMore = { actionTrack = it },
-                            onOpenStats = { detail = Route.Stats },
-                            onOpenRecap = { detail = Route.MomentHome },
-                            // A history row's menu carries "재생 기록에서 삭제", a saved row's does not.
-                            onTrackMoreInHistory = {
-                                actionContext = SheetContext.History
-                                actionTrack = it
-                            },
-                            onOpenAllPlaylists = { detail = Route.Playlists },
-                            onOpenLocalFiles = { detail = Route.LocalFiles },
-                            onOpenSaved = { kind, media -> detail = Route.SavedList(kind, media) }
-                        )
-                    }
-                }
+                    else -> Unit
                 }
             }
         }
@@ -1347,13 +1368,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             // A yes/no question, not the scroll offset: the band reads its own strength, so
             // a scroll no longer recomposes the shell around every screen (v2.13.0).
             enabled = !playerOpen && !videoOpen && shorts == null,
-            title = StickyTitle.of(
-                tabLabel = when (tab) {
-                    Tab.Music -> "Home"
-                    else -> tab.label
-                },
+            title = stickyTitleOf(
+                tab = tab,
                 detail = detail,
-                playlistName = { id -> library.playlists.firstOrNull { it.id == id }?.name }
+                playlistId = (detail as? Route.LocalPlaylist)?.id
             ),
             onBack = if (detail != null) closeDetail else null
         )
@@ -2917,5 +2935,144 @@ private fun LiveTabletNowPlayingBar(
         onToggleFavorite = { onToggleFavorite(track) },
         onMore = { onMore(track) },
         onQueue = onQueue
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The tabs that stay alive (v2.14.2)
+// ---------------------------------------------------------------------------
+
+/**
+ * The five tab pages, composed once each and kept.
+ *
+ * `AnimatedContent(targetState = tab)` used to stand in this place, and what it does is throw
+ * the outgoing screen away and build the incoming one from its first line - on every switch,
+ * and on a phone where the home is a pager of photographs, three shelves, a chart and a
+ * palette read from the artwork, that build *is* the stutter the listener reported: "속도가
+ * 그대로야 나 탭에서 홈 탭으로 바꿀때도 그래".
+ *
+ * Here a page is composed the first time its tab is opened and never disposed: switching
+ * changes which one is laid out and drawn, so its list state, its scroll position, its banner
+ * and its decoded covers are all still there. A tab that has never been opened is not
+ * composed - the first frame of the app pays for the home only.
+ */
+@Composable
+private fun TabHostFrame(
+    active: Tab,
+    placed: Boolean,
+    mounted: Set<Tab>,
+    content: @Composable (Tab) -> Unit
+) {
+    Box(Modifier.fillMaxSize()) {
+        // A fixed order, so each page keeps its own slot in the composition as others are
+        // added around it. The order of the enum never changes between builds.
+        Tab.entries.forEach { t ->
+            if (t in mounted) {
+                androidx.compose.runtime.key(t) {
+                    TabPage(show = placed && t == active) {
+                        CompositionLocalProvider(LocalTabActive provides (placed && t == active)) {
+                            content(t)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A page that stays composed whether or not it is in front.
+ *
+ * When it is not shown the page is not measured, placed or drawn - the composition is the
+ * only thing kept, which is exactly what has to survive a switch (the LazyColumn's state, the
+ * remembered lists, the pager's page). It also receives no touch: an unplaced child is not in
+ * the hit test at all.
+ */
+@Composable
+private fun TabPage(show: Boolean, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(
+        content = content,
+        modifier = Modifier.fillMaxSize()
+    ) { measurables, constraints ->
+        if (!show) {
+            layout(0, 0) {}
+        } else {
+            val placeables = measurables.map { it.measure(constraints) }
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                placeables.forEach { it.place(0, 0) }
+            }
+        }
+    }
+}
+
+/** Which tabs the shell has to have composed after the listener has visited [active]. */
+object TabKeepAlive {
+
+    /** The longest a page's own opening move runs; the tabs stay under it for that long. */
+    const val UNDER_PAGE_MS = 360L
+
+    /** The set of pages to compose: everything opened before, plus the one in front. */
+    fun mount(open: Set<String>, active: String): Set<String> = open + active
+
+    /** Whether a page is the one in front and the tabs are on screen at all. */
+    fun shown(active: String, page: String, placed: Boolean): Boolean = placed && active == page
+
+    /**
+     * Whether the tabs are drawn under a page that has just been opened: they are, while the
+     * page's move is running and once it is closed again.
+     */
+    fun placedUnder(pageOpen: Boolean, settled: Boolean): Boolean = !pageOpen || !settled
+}
+
+/**
+ * The tablet rail, reading the library itself.
+ *
+ * The rail needs two numbers out of the library (how many liked, which playlists), and
+ * collecting the library in the shell to hand them down meant every like anywhere recomposed
+ * every tab page and every overlay with it (v2.14.2).
+ */
+@Composable
+private fun TabletRailLive(
+    vm: MainViewModel,
+    current: Tab,
+    settingsOpen: Boolean,
+    widthDp: Float,
+    onSelect: (Tab) -> Unit,
+    onSettings: () -> Unit,
+    onOpenLiked: () -> Unit,
+    onOpenPlaylist: (String) -> Unit,
+    onCreatePlaylist: () -> Unit
+) {
+    val library by vm.library.state.collectAsStateWithLifecycle()
+    TabletRail(
+        current = current,
+        settingsOpen = settingsOpen,
+        widthDp = widthDp,
+        likedCount = library.favorites.size,
+        playlists = library.playlists,
+        onSelect = onSelect,
+        onSettings = onSettings,
+        onOpenLiked = onOpenLiked,
+        onOpenPlaylist = onOpenPlaylist,
+        onCreatePlaylist = onCreatePlaylist
+    )
+}
+
+/** The name a playlist page writes in the blur band. Read only while such a page is on top. */
+@Composable
+private fun LocalPlaylistName(id: String): String? {
+    val library by com.velomusic.app.data.LibraryStore.get(
+        androidx.compose.ui.platform.LocalContext.current
+    ).state.collectAsStateWithLifecycle()
+    return library.playlists.firstOrNull { it.id == id }?.name
+}
+
+@Composable
+private fun stickyTitleOf(tab: Tab, detail: Route?, playlistId: String?): String {
+    val name = if (playlistId != null) LocalPlaylistName(playlistId) else null
+    return StickyTitle.of(
+        tabLabel = if (tab == Tab.Music) "Home" else tab.label,
+        detail = detail,
+        playlistName = { name }
     )
 }

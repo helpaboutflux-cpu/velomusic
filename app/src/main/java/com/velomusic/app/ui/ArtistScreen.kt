@@ -188,7 +188,7 @@ fun ArtistScreen(
         val low by animateColorAsState(lerp(Velo.Bg, palette.accent, deep * 0.55f), tween(700), label = "artistLow")
         if (art != null) {
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(art).crossfade(true).build(),
+                model = rememberImageRequest(art, 220),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

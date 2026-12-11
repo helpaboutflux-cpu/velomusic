@@ -157,7 +157,10 @@ fun LibraryScreen(
     // Back from the offline shelf closes the shelf, not the app. Until v2.4.0 the system's
     // back key fell straight through to the activity, so opening 오프라인 저장 and pressing
     // back closed VeloMusic.
-    androidx.activity.compose.BackHandler(enabled = downloadsOpen || selecting || allPlaylists) {
+    // Only the page in front answers back (v2.14.2): the library keeps its offline shelf
+    // and its selection now while another tab is open, and neither may take the gesture.
+    val libraryActive = LocalTabActive.current
+    androidx.activity.compose.BackHandler(enabled = libraryActive && (downloadsOpen || selecting || allPlaylists)) {
         when {
             downloadsOpen -> downloadsOpen = false
             selecting -> { selecting = false; selectedIds = emptySet() }

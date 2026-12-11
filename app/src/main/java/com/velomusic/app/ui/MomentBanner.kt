@@ -102,15 +102,27 @@ fun MomentFlowBanner(
                     val areaW = with(density) { maxWidth.toPx() }
                     val areaH = with(density) { maxHeight.toPx() }
                     val tilePx = with(density) { 88.dp.toPx() }
-                    val transition = rememberInfiniteTransition(label = "momentFlow")
-                    val phase by transition.animateFloat(
-                        initialValue = 0f,
-                        targetValue = 1f,
-                        animationSpec = infiniteRepeatable(
-                            tween(durationMillis = 17_000, easing = LinearEasing)
-                        ),
-                        label = "momentPhase"
-                    )
+                    // The stream moves only while the card is being looked at (v2.14.2). The
+                    // 나 tab is kept composed now, and this card's own phase is an endless
+                    // animation: kept running behind another tab it would wake the screen
+                    // every frame to draw a card nobody can see. A page away from the front
+                    // holds the still arrangement the low-budget rule already draws.
+                    val active = LocalTabActive.current
+                    val animate = active && !VeloEffects.lite
+                    val phase = if (animate) {
+                        val transition = rememberInfiniteTransition(label = "momentFlow")
+                        val p by transition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(
+                                tween(durationMillis = 17_000, easing = LinearEasing)
+                            ),
+                            label = "momentPhase"
+                        )
+                        p
+                    } else {
+                        0f
+                    }
                     flow.forEachIndexed { index, art ->
                         val offset = index / flow.size.toFloat()
                         val tilt = ((index * 37) % 13) - 6f
@@ -121,7 +133,7 @@ fun MomentFlowBanner(
                                     // The covers still flow here; on a device without the
                                     // budget for it they hold a still arrangement instead of
                                     // invalidating the card sixty times a second (v2.13.0).
-                                    val raw = (if (VeloEffects.lite) 0.14f + offset * 0.72f
+                                    val raw = (if (!animate) 0.14f + offset * 0.72f
                                     else phase + offset) % 1f
                                     val travel = 1f - raw
                                     // A gentle sway around the column's centre, never so far

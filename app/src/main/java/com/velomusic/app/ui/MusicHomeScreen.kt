@@ -84,9 +84,38 @@ import androidx.compose.ui.platform.LocalContext
 import com.velomusic.app.data.TrackKind
 import kotlin.math.abs
 
+/**
+ * How much of the home is on the page on its first frames (v2.14.2).
+ *
+ * The page is measured and given its covers in one pass today: the header, the banner, the
+ * artist row, three shelves and the chart, each its own image requests, on the frame the
+ * mark has just landed on. A LazyColumn only composes what fits on screen, so the rows after
+ * the first two cost the first frame nothing to leave for the next ones - and by the third
+ * frame the page is whole, tens of milliseconds before a finger could reach the part that was
+ * still on its way. Nothing is removed or shortened: every row mounts, in its own order.
+ */
+object HomeStage {
+
+    /** The rows the page is drawn with on its first frame (the banner and the first shelf). */
+    const val FIRST_FRAME = 2
+
+    /** How many frames the rest of the page is spread over. */
+    const val FRAMES = 3
+
+    /** How many of [total] rows are on the page at [frame], counting from 0. */
+    fun sectionsOn(frame: Int, total: Int): Int {
+        val grown = when {
+            frame <= 0 -> FIRST_FRAME
+            frame == 1 -> FIRST_FRAME + 2
+            frame == 2 -> FIRST_FRAME + 4
+            else -> total
+        }
+        return grown.coerceIn(0, total.coerceAtLeast(0))
+    }
+}
+
 /** One entry of the home page, so the listener can reorder or hide it. */
 private data class HomeSectionSpec(val id: String, val label: String)
-
 private val HOME_SECTION_SPECS = listOf(
     HomeSectionSpec("hero", "오늘의 믹스"),
     HomeSectionSpec("artists", "자주 듣는 아티스트"),
@@ -136,6 +165,11 @@ fun MusicHomeScreen(
 ) {
     val context = LocalContext.current
     val settings = remember { SettingsStore.get(context) }
+    // Whether this page is the one in front (v2.14.2). The home now stays composed while the
+    // listener is in another tab or under an open page, so the one thing a page behind must
+    // not do is keep moving: the banner's 30-second turn and everything it drags with it are
+    // held while it is away, and it picks its place up again when it comes back.
+    val active = LocalTabActive.current
     val homeState by vm.home.collectAsStateWithLifecycle()
     val library by vm.library.state.collectAsStateWithLifecycle()
     val top100State by vm.top100.collectAsStateWithLifecycle()
@@ -182,13 +216,15 @@ fun MusicHomeScreen(
     val similar = remember(library, sections, chartTracks, blocked) {
         blocked.filter(similarTracks(library, sections, chartTracks))
     }
-    val mostPlayed = stats.topTracks
-        .mapNotNull { count ->
-            library.recent.firstOrNull { it.title == count.name }
-                ?: library.favorites.firstOrNull { it.title == count.name }
-        }
-        .distinctBy { it.id }
-        .take(8)
+    val mostPlayed = remember(stats, library.recent, library.favorites) {
+        stats.topTracks
+            .mapNotNull { count ->
+                library.recent.firstOrNull { it.title == count.name }
+                    ?: library.favorites.firstOrNull { it.title == count.name }
+            }
+            .distinctBy { it.id }
+            .take(8)
+    }
     val chart = (top100State as? UiState.Ready)?.data.orEmpty()
     // The day's own mix, which is a real playlist: the hero opens it like any other list.
     val dailyMix = remember(library.playlists) {
@@ -238,8 +274,8 @@ fun MusicHomeScreen(
     // changes - a swipe resets it instead of racing the next turn.
     val bannerAuto by settings.bannerAuto.collectAsStateWithLifecycle()
     val bannerAutoSec by settings.bannerAutoSec.collectAsStateWithLifecycle()
-    LaunchedEffect(heroDeck.size, bannerAuto, bannerAutoSec, heroSettled) {
-        if (!bannerAuto || heroDeck.size < 2) return@LaunchedEffect
+    LaunchedEffect(heroDeck.size, bannerAuto, bannerAutoSec, heroSettled, active) {
+        if (!active || !bannerAuto || heroDeck.size < 2) return@LaunchedEffect
         kotlinx.coroutines.delay(bannerAutoSec.coerceAtLeast(HomeBanner.AUTO_MIN_SEC) * 1_000L)
         val next = HomeBanner.nextPage(heroSettled, heroDeck.size)
         runCatching { heroPager.animateScrollToPage(next) }
@@ -296,6 +332,9 @@ fun MusicHomeScreen(
     // mix is still the first thing on it (v2.5.0).
     val order = orderedSections(sectionsRaw)
     val heroFirst = order.firstOrNull()?.id == "hero"
+    val musicRecent = remember(library.recent) {
+        library.recent.filter { it.kind == TrackKind.MUSIC }
+    }
 
     // The opening's flight owns the first frames (v2.6.0). The home is a heavy tree - a
     // blurred colour field, a pager of covers, a shelf of artwork - and measuring it while
@@ -329,6 +368,24 @@ fun MusicHomeScreen(
         Box(Modifier.fillMaxSize().background(Velo.Bg))
         return
     }
+    // The page shows its head first and the rest of itself on the next frames (v2.14.2). A
+    // cold home was measured, laid out and given its covers all at once: the header, the
+    // banner, four shelves and the chart, forty image requests deep, on the one frame the
+    // mark had just landed on. Nothing below the fold is drawn on that frame anyway - a
+    // LazyColumn composes only what fits - so the rows after the first two are handed to the
+    // next frames: the frame that matters draws, and the page is whole 30ms later, long
+    // before a finger could reach the part still on its way. No timer and no placeholder: the
+    // rows mount in their own order, each exactly as it will stay. This is declared after the
+    // opening's gate on purpose - counted behind the curtain, it would all be over before the
+    // page it belongs to was drawn.
+    var bodyFrames by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        repeat(3) {
+            androidx.compose.runtime.withFrameNanos { }
+            bodyFrames++
+        }
+    }
+    val mountedSections = HomeStage.sectionsOn(bodyFrames, order.size)
 
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = appear.value }) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -434,6 +491,10 @@ fun MusicHomeScreen(
             if (homeState is UiState.Loading) item { LoadingBox() }
 
             order.forEachIndexed { sectionIndex, spec ->
+                // Only the first rows on the first frames (see [mountedSections]). The order
+                // never changes as the rest arrives - they are only appended - so a mounted
+                // row is never moved under the finger.
+                if (sectionIndex >= mountedSections) return@forEachIndexed
                 // A little air between the sections: two rows with different shapes read as
                 // one block when they touch, and the editor's order made that worse when a
                 // compact row landed under the banner (v2.5.0).
@@ -455,7 +516,7 @@ fun MusicHomeScreen(
                                         pager = heroPager,
                                         width = width,
                                         pad = pad,
-                                        autoTurn = bannerAuto,
+                                        autoTurn = bannerAuto && active,
                                         autoSec = bannerAutoSec,
                                         onOpen = { slide ->
                                             onOpenCard(
@@ -534,7 +595,6 @@ fun MusicHomeScreen(
                     }
 
                     "recent" -> {
-                        val musicRecent = library.recent.filter { it.kind == TrackKind.MUSIC }
                         if (musicRecent.isNotEmpty()) {
                             item { SectionBar("최근 재생") }
                             item {

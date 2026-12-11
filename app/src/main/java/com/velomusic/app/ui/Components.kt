@@ -80,6 +80,23 @@ import com.velomusic.app.util.formatDuration
 // ---------------------------------------------------------------------------
 
 /**
+ * An image request that survives recomposition (v2.14.2).
+ *
+ * `AsyncImage(model = ImageRequest.Builder(context)....build())` builds a new request on every
+ * recomposition of the row that holds it - and a list recomposes on every scroll, every
+ * selection, every playhead of the song on the bar. The request is remembered by its data and
+ * its fade, so a row that redraws hands the same request back to the loader: no new object,
+ * no second dispatch, no second fade of a picture that is already there.
+ */
+@Composable
+fun rememberImageRequest(model: Any?, crossfadeMs: Int = 220): ImageRequest {
+    val context = LocalContext.current
+    return remember(context, model, crossfadeMs) {
+        ImageRequest.Builder(context).data(model).crossfade(crossfadeMs).build()
+    }
+}
+
+/**
  * Artwork, at the sharpest still YouTube has for it. A still that the server refuses steps
  * down a size instead of leaving the card empty, and the refusal is remembered so the next
  * row that shows the same video starts at the level that works.
@@ -102,7 +119,7 @@ fun ArtImage(
     ) {
         if (model != null) {
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(model).crossfade(220).build(),
+                model = rememberImageRequest(model),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onError = {
@@ -953,24 +970,31 @@ fun MiniPlayerRow(
  */
 @Composable
 fun PlayingBars(color: Color = Velo.Accent, animate: Boolean = true) {
-    val transition = rememberInfiniteTransition(label = "bars")
-    val b1 by transition.animateFloat(
-        initialValue = 0.35f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "b1"
-    )
-    val b2 by transition.animateFloat(
-        initialValue = 1f, targetValue = 0.3f,
-        animationSpec = infiniteRepeatable(tween(430), RepeatMode.Reverse), label = "b2"
-    )
-    val b3 by transition.animateFloat(
-        initialValue = 0.5f, targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(tween(610), RepeatMode.Reverse), label = "b3"
-    )
-    val b4 by transition.animateFloat(
-        initialValue = 0.8f, targetValue = 0.4f,
-        animationSpec = infiniteRepeatable(tween(380), RepeatMode.Reverse), label = "b4"
-    )
-    val heights = if (animate) listOf(b1, b2, b3, b4) else listOf(0.6f, 1f, 0.7f, 0.45f)
+    // The four bars are only animated while something is playing (v2.14.2). The infinite
+    // transition used to run either way and write four values every frame, so a paused row
+    // - or a player standing still - kept waking the screen up to draw the same picture.
+    val heights = if (animate) {
+        val transition = rememberInfiniteTransition(label = "bars")
+        val b1 by transition.animateFloat(
+            initialValue = 0.35f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "b1"
+        )
+        val b2 by transition.animateFloat(
+            initialValue = 1f, targetValue = 0.3f,
+            animationSpec = infiniteRepeatable(tween(430), RepeatMode.Reverse), label = "b2"
+        )
+        val b3 by transition.animateFloat(
+            initialValue = 0.5f, targetValue = 0.9f,
+            animationSpec = infiniteRepeatable(tween(610), RepeatMode.Reverse), label = "b3"
+        )
+        val b4 by transition.animateFloat(
+            initialValue = 0.8f, targetValue = 0.4f,
+            animationSpec = infiniteRepeatable(tween(380), RepeatMode.Reverse), label = "b4"
+        )
+        listOf(b1, b2, b3, b4)
+    } else {
+        listOf(0.6f, 1f, 0.7f, 0.45f)
+    }
     Row(
         modifier = Modifier.height(15.dp).width(20.dp),
         verticalAlignment = Alignment.Bottom,

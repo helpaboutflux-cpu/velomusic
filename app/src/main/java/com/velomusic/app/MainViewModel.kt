@@ -317,7 +317,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 UiState.Ready(sections)
             }
             if (ordered.isNotEmpty()) {
-                runCatching { HomeCache.save(context, sections) }
+                // The page's copy on disk is written beside the frame, not on it (v2.14.2):
+                // a serialised page of several hundred rows of covers was a disk write of a
+                // few hundred kilobytes on the thread that had just published the shelves.
+                withContext(Dispatchers.IO) {
+                    runCatching { HomeCache.save(context, sections) }
+                }
             }
             // The first few songs of the page are warmed for the first tap of this launch
             // (v2.9.3): a cold start's first play used to pay for the stream lookup.
