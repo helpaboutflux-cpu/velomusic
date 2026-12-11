@@ -194,15 +194,36 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     // and dropped from the layout as soon as it has landed. An open page and the home under
     // it drawn together would be two full screens of work on every scroll for nothing.
     var coverSettled by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(detail) {
+    // A page that grows out of a card (the library's own move) needs the shelf behind it for
+    // much longer than one that slides in: its own window grows for nearly 700ms before it is
+    // a page. A page that slides in covers the screen in 300ms.
+    val openRoute: Route? = detail
+    val underPageMs = if (openRoute != null && morphKeyOf(openRoute) != null) 900L else TabKeepAlive.UNDER_PAGE_MS
+    androidx.compose.runtime.LaunchedEffect(detail, underPageMs) {
         if (detail == null) {
             coverSettled = false
         } else if (!coverSettled) {
-            kotlinx.coroutines.delay(360)
+            kotlinx.coroutines.delay(underPageMs)
             coverSettled = true
         }
     }
     val tabsPlaced = detail == null || !coverSettled
+    // The tab fades out from under an arriving page exactly as it did when the page was
+    // animated against it (v2.14.2): 170ms for a slide, and for a card's page the shelf stays
+    // until the card has grown and then leaves over 220ms at 540ms - the move the listener
+    // already knows. Coming back, the page fades in over 160ms.
+    val morphUnder = openRoute != null && morphKeyOf(openRoute) != null
+    val underAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (detail == null) 1f else 0f,
+        animationSpec = if (detail == null) {
+            tween(160)
+        } else if (morphUnder) {
+            tween(durationMillis = 220, delayMillis = 540)
+        } else {
+            tween(170)
+        },
+        label = "tabsUnderPage"
+    )
     // Counts library entries: a new visit applies the chosen opening shelf, while coming
     // back from a playlist page inside the library leaves the shelf where it was.
     var libraryVisit by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -919,6 +940,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             // them keeps them composed as well, so coming back is the page sliding away
             // instead of the home being built again.
             mountedTabs.add(tab)
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = underAlpha }) {
             TabHostFrame(
                 active = tab,
                 placed = tabsPlaced,
@@ -1055,6 +1077,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             onOpenSaved = { kind, media -> detail = Route.SavedList(kind, media) }
                         )
                     }
+            }
             }
 
             // The page above the tabs. Its own state is what the shell changes when a

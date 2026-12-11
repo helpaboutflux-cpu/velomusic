@@ -86,6 +86,18 @@ class V2142Test {
     }
 
     @Test
+    fun `a page grown out of a card keeps the shelf behind it longer than a slide does`() {
+        val app = source("ui/App.kt")
+        // The morph page's window grows for nearly 700ms: dropping the tabs at a slide's 360ms
+        // would show the page's background around the growing card instead of the shelf it
+        // came from.
+        assertTrue(app.contains("if (openRoute != null && morphKeyOf(openRoute) != null) 900L"))
+        // And the tab leaves from under an arriving page on the same clock it always did.
+        assertTrue(app.contains("tween(durationMillis = 220, delayMillis = 540)"))
+        assertTrue(app.contains("tween(160)"))
+    }
+
+    @Test
     fun `the shell holds its pages instead of animating one tab into another`() {
         val app = source("ui/App.kt")
         // The old shape: an AnimatedContent keyed on the tab, which disposes the page it
