@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -162,43 +161,73 @@ fun Modifier.hazeSource(state: HazeState): Modifier = this.haze(state)
 val LocalTabActive = androidx.compose.runtime.staticCompositionLocalOf { true }
 
 /**
+ * The page this composition is (v2.14.3): a tab's own name, or [Pages.ABOVE_TABS] for one of
+ * the pages opened over them. The band takes a reading only from the name the shell has in
+ * front, so the page that is leaving cannot hand its scroll to the page behind it.
+ */
+val LocalPageKey = staticCompositionLocalOf { Pages.ABOVE_TABS }
+
+/**
  * Reports how far a list has scrolled so the app can gather the top blur under the status
- * bar. The fraction is 0 at the top of the page and reaches 1 after a short scroll.
+ * bar.
  *
- * Only the page in front reports (v2.14.2): with the tabs kept alive, a hidden page still
- * holds its own scroll state, and its last reading must not take the band from the page the
- * listener is looking at. Coming back re-enters this write, so a page that was scrolled down
- * when it was left hands its own reading back at once.
+ * Only the page in front reports (v2.14.2), and it reports under its own name (v2.14.3): with
+ * the tabs kept alive, a hidden page still holds its own scroll state, and its last reading
+ * must not take the band from the page the listener is looking at. Coming back re-enters this
+ * write, so a page that was scrolled down when it was left hands its own reading back at once.
+ *
+ * @param headIndex the list item that is the page's own big title, when the page keeps
+ *   something above it (the home's Velo Connect card). The band then follows that row instead
+ *   of "has the list moved": nothing is drawn while the row is still on the page, and the
+ *   band fades in only after it has gone up ([TopBand]). -1 keeps the plain short-scroll
+ *   reading for a page whose head is its first row anyway.
  */
 @Composable
-fun TrackTopBlur(listState: LazyListState) {
+fun TrackTopBlur(listState: LazyListState, headIndex: Int = -1) {
     val active = LocalTabActive.current
-    val fraction by remember(listState) {
+    val page = LocalPageKey.current
+    val fadePx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        TopBand.FADE_DP.dp.toPx()
+    }
+    val fraction by remember(listState, headIndex, fadePx) {
+        // The head's own height, kept from the frames it was on screen: once it has left, the
+        // list no longer measures it, and the band still needs to know how far past it the
+        // page has gone.
+        var headHeightPx = 0f
         derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) 1f
-            else (listState.firstVisibleItemScrollOffset / 140f).coerceIn(0f, 1f)
+            val firstIndex = listState.firstVisibleItemIndex
+            val firstOffset = listState.firstVisibleItemScrollOffset
+            if (headIndex < 0) {
+                if (firstIndex > 0) 1f
+                else (firstOffset / 140f).coerceIn(0f, 1f)
+            } else {
+                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == headIndex }
+                    ?.let { headHeightPx = it.size.toFloat() }
+                TopBand.strength(
+                    headIndex = headIndex,
+                    headHeightPx = headHeightPx,
+                    firstVisibleIndex = firstIndex,
+                    firstVisibleOffsetPx = firstOffset.toFloat(),
+                    fadePx = fadePx
+                )
+            }
         }
     }
-    if (active) SideEffect { TopBlur.value = fraction }
-    DisposableEffect(listState) {
-        onDispose { TopBlur.value = 0f }
-    }
+    if (active) SideEffect { TopBlur.publish(page, fraction) }
 }
 
 /** The same reading for a page built on a grid (the home's 두 전체 보기 pages). */
 @Composable
 fun TrackTopBlur(gridState: androidx.compose.foundation.lazy.grid.LazyGridState) {
     val active = LocalTabActive.current
+    val page = LocalPageKey.current
     val fraction by remember(gridState) {
         derivedStateOf {
             if (gridState.firstVisibleItemIndex > 0) 1f
             else (gridState.firstVisibleItemScrollOffset / 140f).coerceIn(0f, 1f)
         }
     }
-    if (active) SideEffect { TopBlur.value = fraction }
-    DisposableEffect(gridState) {
-        onDispose { TopBlur.value = 0f }
-    }
+    if (active) SideEffect { TopBlur.publish(page, fraction) }
 }
 
 /**

@@ -216,7 +216,9 @@ class V2142Test {
     fun `the list rows keep their own readings out of each other's way`() {
         // A hidden page's scroll must not take the blur band from the page in front.
         val glass = source("ui/Glass.kt")
-        assertTrue(glass.contains("if (active) SideEffect { TopBlur.value = fraction }"))
+        // v2.14.3 keeps the gate and gives the report the page's own name on top of it:
+        // a page that is not in front is not drawn, whoever wrote last.
+        assertTrue(glass.contains("if (active) SideEffect { TopBlur.publish(page, fraction) }"))
         // And only the page in front reports its scroll at all.
         assertTrue(glass.contains("val LocalTabActive = androidx.compose.runtime.staticCompositionLocalOf { true }"))
     }

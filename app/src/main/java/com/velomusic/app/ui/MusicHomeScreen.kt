@@ -319,7 +319,11 @@ fun MusicHomeScreen(
             }
         }
     }
-    TrackTopBlur(listState)
+    // The band under the status bar follows this page's own head row, not "has the list
+    // moved" (v2.14.3): the head is `[로고] Home`, and the Velo Connect card the pull lets
+    // out sits above it. So the band stays away while the header is still on the page, and
+    // the card's top can never be cut by a band that appeared before the page moved.
+    TrackTopBlur(listState, headIndex = if (connectAllowed) 1 else 0)
 
     LaunchedEffect(Unit) {
         vm.loadTop100()

@@ -1394,6 +1394,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             // A yes/no question, not the scroll offset: the band reads its own strength, so
             // a scroll no longer recomposes the shell around every screen (v2.13.0).
             enabled = !playerOpen && !videoOpen && shorts == null,
+            // Which page owns the band (v2.14.3): the tab in front, or the one page over the
+            // tabs, whoever it is. A page that is leaving is none of these any more.
+            page = if (detail != null) Pages.ABOVE_TABS else Pages.tab(tab.name),
             title = stickyTitleOf(
                 tab = tab,
                 detail = detail,
@@ -2398,10 +2401,6 @@ fun SheetHandle() {
 }
 
 
-/** Scroll position of the screen that is on top, as a 0..1 strength for the top blur. */
-object TopBlur {
-    var value by androidx.compose.runtime.mutableFloatStateOf(0f)
-}
 
 /**
  * The small title the sticky header carries, for the page that is on top.
@@ -2460,20 +2459,31 @@ private fun TopBlurOverlay(
     hazeState: HazeState,
     /** False while a full-screen page owns the window: nothing scrolls under the band. */
     enabled: Boolean,
+    /** The page in front, as [Pages] names it: only its reading is drawn (v2.14.3). */
+    page: String,
     title: String,
     onBack: (() -> Unit)? = null,
     scrim: Color = Velo.Bg
 ) {
+    // The band belongs to the page in front (v2.14.3). A page that is no longer front - the
+    // one that is leaving, a tab kept alive behind - publishes under its own name and is not
+    // drawn, and the page change itself drops the reading it left.
+    TopBlur.enter(page)
     // The scroll position is read here, inside the band itself, and not in the shell that
     // draws the whole app: reading it up there recomposed every screen on every pixel of a
     // scroll - the stutter the listener reported while a list moved (v2.13.0).
-    val strength = if (enabled) TopBlur.value else 0f
+    val strength = if (enabled) TopBlur.strengthFor(page) else 0f
     if (strength <= 0.01f) return
     val blur = !VeloEffects.lite
     Box(
         Modifier
             .fillMaxWidth()
             .height(96.dp)
+            // The whole band - the blur, its tint and the small title - comes in with the
+            // reading (v2.14.3). A haze tint and a scrim do not fade by themselves: they used
+            // to paint at full frost from the smallest strength, so the band read as a hard
+            // slab cutting whatever sat under it instead of fading in.
+            .graphicsLayer { alpha = strength }
             .then(
                 if (blur) Modifier.hazeChild(
                     state = hazeState,
@@ -2489,8 +2499,8 @@ private fun TopBlurOverlay(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        scrim.copy(alpha = 0.50f * strength),
-                        scrim.copy(alpha = 0.14f * strength),
+                        scrim.copy(alpha = 0.50f),
+                        scrim.copy(alpha = 0.14f),
                         Color.Transparent
                     )
                 )
@@ -2531,8 +2541,9 @@ private fun TopBlurOverlay(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .graphicsLayer {
+                        // The band's own layer carries the fade (v2.14.3): the title rises
+                        // with the reading instead of fading twice.
                         translationY = (1f - strength) * 4.dp.toPx()
-                        alpha = strength
                     }
             )
         }
@@ -2996,7 +3007,12 @@ private fun TabHostFrame(
             if (t in mounted) {
                 androidx.compose.runtime.key(t) {
                     TabPage(show = placed && t == active) {
-                        CompositionLocalProvider(LocalTabActive provides (placed && t == active)) {
+                        CompositionLocalProvider(
+                            LocalTabActive provides (placed && t == active),
+                            // The tab's own name, for the band under the status bar: a reading
+                            // is only drawn for the page the shell has in front (v2.14.3).
+                            LocalPageKey provides Pages.tab(t.name)
+                        ) {
                             content(t)
                         }
                     }
