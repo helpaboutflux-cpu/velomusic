@@ -100,14 +100,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val library = LibraryStore.get(app)
     val settings = SettingsStore.get(app)
 
+    /** The launch's own page load and the migration pass behind it (v2.14.1). */
+    private var bootJob: Job? = null
+
     init {
-        // The official-source map, and one quiet pass over everything already saved. It
-        // runs in the background: the app is usable while it walks the library, and a pass
-        // that is interrupted is simply run again next launch.
-        OfficialSources.attach(app)
-        // The titles the store taught in both languages, read once for this process.
-        com.velomusic.app.data.SongIdentity.attach(app)
-        maintainLibrary()
+        // Nothing here may hold the first frame (v2.14.1). The two learned maps and the last
+        // home page are JSON read from preferences and from a file; they used to be parsed
+        // on the thread that was composing the shell, so the opening could not start until
+        // they were done. They now load on one background lane, and the page is filled in
+        // before the mark has finished flying.
+        bootHome()
     }
 
     /** Which catalogue the 음악 search uses; mirrors the setting for the search screen. */
@@ -137,14 +139,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _home = MutableStateFlow<UiState<List<MusicSection>>>(UiState.Loading)
     val home: StateFlow<UiState<List<MusicSection>>> = _home.asStateFlow()
 
-    init {
-        // The last home is on screen before the first network answer: the page is drawn from
-        // the cache in this same launch, and the load only refreshes it (v2.8.0). This block
-        // sits after [_home] on purpose - an init block that runs earlier would write to a
-        // field that does not exist yet.
-        runCatching {
-            val cached = HomeCache.load(context)
-            if (cached.isNotEmpty()) _home.value = UiState.Ready(cached)
+    /**
+     * The first page of a launch, off the main thread (v2.14.1).
+     *
+     * The path a launch took until now was: read home_sections.json on the main thread, wait
+     * for the opening's flight to land (1.6s at the listener's own 0.50x intro clock), and
+     * only then ask the network for anything. So a "빠른 시작" entry was two waits in a row -
+     * the motion, then the shelves - and the page that appeared at the end of it was still
+     * filling ("앱 처음 로딩이 너무 느려", 2026-12-11).
+     *
+     * Now the device's own answers (the learned title and upload maps, the cached page, the
+     * library the store is reading beside this) are read once on the background lane, and
+     * the network is asked at the same moment. The flight covers the requests instead of
+     * following them, and the page the mark lands on is already whole.
+     */
+    private fun bootHome() {
+        if (bootJob?.isActive == true) return
+        bootJob = viewModelScope.launch {
+            // The learned maps the shelves fold their rows through, read once for this
+            // process, before the first page is built.
+            withContext(Dispatchers.IO) {
+                runCatching { OfficialSources.attach(context) }
+                runCatching { com.velomusic.app.data.SongIdentity.attach(context) }
+            }
+            loadHome()
+            // One quiet pass over everything already saved, once the store has really read
+            // it: it runs in the background, and a pass that is interrupted is simply run
+            // again next launch.
+            withContext(Dispatchers.IO) {
+                library.awaitLoaded()
+                maintainLibrary()
+            }
         }
     }
 
@@ -221,6 +246,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var trendJob: Job? = null
     private var searchJob: Job? = null
     private var homeLoaded = false
+    private var cacheChecked = false
     private var chartsLoaded = false
     private var trendingLoaded = false
 
@@ -228,6 +254,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (homeJob?.isActive == true) return
         if (homeLoaded && !force) return
         homeJob = viewModelScope.launch {
+            // The page the last launch saved is read here, on a background lane, before the
+            // first placeholder is drawn (v2.14.1). It used to be read in the constructor, on
+            // the thread composing the shell - and when this load was the one that started
+            // first, the placeholders it published hid the cached page underneath them.
+            if (!cacheChecked) {
+                cacheChecked = true
+                val cached = withContext(Dispatchers.IO) {
+                    runCatching { HomeCache.load(context) }.getOrDefault(emptyList())
+                }
+                if (cached.isNotEmpty() && _home.value !is UiState.Ready) {
+                    _home.value = UiState.Ready(cached)
+                }
+            }
             // A page that is already drawn - the cache, or the previous load in this
             // process - stays on screen while the shelves are refreshed. It used to be
             // replaced with a spinner, which is what left 빠르게 선택 empty on every entry.

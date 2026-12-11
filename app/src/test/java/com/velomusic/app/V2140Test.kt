@@ -42,27 +42,33 @@ class V2140Test {
     fun `a flagship without the switch draws the frosted sheet, not a live blur`() {
         // The S26 case: not low RAM, API 34, and still dropping frames - because every bar
         // blurred the screen again for each frame the page moved.
+        // v2.14.1 turned the default back on for a device that can pay for it; what this
+        // pins is the rule underneath the setting.
         assertTrue(VeloEffects.decide(lowRam = false, sdk = 34, realtime = false))
-        // The listener's own switch is the only thing that brings the RenderEffect back.
+        // A listener's own "off" is honoured.
         assertFalse(VeloEffects.decide(lowRam = false, sdk = 34, realtime = true))
         // And the device still overrules it where a blur cannot be drawn or cannot be paid for.
         assertTrue(VeloEffects.decide(lowRam = true, sdk = 34, realtime = true))
         assertTrue(VeloEffects.decide(lowRam = false, sdk = 30, realtime = true))
         // The app starts lite: the bars are drawn before anything has read the setting.
+        VeloEffects.setForTest(true)
         assertTrue(VeloEffects.lite)
     }
 
     @Test
-    fun `the blur switch is off on a fresh install`() {
-        val settings = com.velomusic.app.data.SettingsStore.get(context)
-        val before = settings.realtimeBlur
-        try {
-            settings.realtimeBlur = true
-            assertTrue(settings.realtimeBlur)
-        } finally {
-            settings.realtimeBlur = before
-        }
-        assertFalse("a fresh install keeps the sheet", before)
+    fun `the blur switch is on on a fresh install and the sheet is the fallback`() {
+        // v2.14.1 reversed the 2.14.0 default: the listener saw the frosted sheet and asked
+        // for the blur back. A device with the frames for it draws the blur without being
+        // asked; the low-RAM and pre-31 rules of 2.14.0 still overrule the setting.
+        assertFalse(VeloEffects.decide(lowRam = false, sdk = 34))
+        assertFalse(VeloEffects.decide(lowRam = false, sdk = 34, realtime = true))
+        assertTrue("a switch turned off keeps the sheet", VeloEffects.decide(lowRam = false, sdk = 34, realtime = false))
+        assertTrue("a low-RAM phone keeps the sheet", VeloEffects.decide(lowRam = true, sdk = 34))
+        assertTrue("a build without RenderEffect keeps the sheet", VeloEffects.decide(lowRam = false, sdk = 30))
+        assertTrue("effect-reducing still wins", VeloEffects.decide(lowRam = false, sdk = 34, reduced = true))
+        // The app still starts lite: the first bars are drawn before anything read the setting.
+        VeloEffects.setForTest(true)
+        assertTrue(VeloEffects.lite)
     }
 
     // ------------------------------------------------------------------

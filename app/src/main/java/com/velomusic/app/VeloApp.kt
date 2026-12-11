@@ -70,12 +70,11 @@ class VeloApp : Application(), ImageLoaderFactory {
         // older build can be unreadable, and a start-up that throws here would close the
         // app before any screen exists: every step stands on its own.
         //
-        // Only what the first screen reads before it can draw happens here: the library the
-        // shelves are built from, the settings the network layer searches with, and the
-        // YouTube session. The rest of the start-up is [DeferredStart], which runs once the
-        // opening motion has landed - a launch used to spend its first frames on a
-        // notification channel, a WorkManager job and five background services that nobody
-        // could see yet (v2.9.1).
+        // What the first screen reads before it can draw stays here; everything that reads a
+        // file goes on the start-up thread below (v2.14.1). A launch used to spend the wait
+        // before its first frame reading library.json and the playback log, and the listener
+        // felt exactly that: "앱 처음 로딩이 너무 느려" (2026-12-11). library.json is now read on
+        // a thread of its own inside the store, and the log is restored beside it.
         runCatching { LibraryStore.get(this) }
         // Whether a screen is in front (v2.9.3). Android 12 refuses a foreground service
         // start from the background, and the player needs to know which side of that line
@@ -83,21 +82,24 @@ class VeloApp : Application(), ImageLoaderFactory {
         runCatching { AppForeground.install(this) }
         // The effects budget of this device is read once, before any bar is drawn: a low-RAM
         // phone keeps the same glass as a translucent sheet rather than a live backdrop blur
-        // on every frame (v2.13.0).
+        // on every frame (v2.13.0). It reads one preference and one system service, no file
+        // of its own, so it costs the first frame nothing.
         runCatching { com.velomusic.app.ui.VeloEffects.attach(this) }
-        // The playback log is pointed at its file before anything can write a line, so the
-        // lines of the previous run are back at the top of the settings' diagnosis screen.
-        runCatching { com.velomusic.app.player.PlaybackLog.attach(this) }
         // Search method, Korean-recommendation toggle and the optional music relay are
-        // handed to the request layer before any screen can search.
+        // handed to the request layer before any screen can search - a preference read, not
+        // a file.
         runCatching { SettingsStore.get(this).applyToNetwork() }
         // A session left over from a previous launch has to be readable before the first
         // request, otherwise the home feed loads as an anonymous visitor once.
         runCatching { YouTubeAuth.init(this) }
+        // Everything else the launch used to do on the main thread before its first frame -
+        // restore the playback log, warm the player and the request layer - runs beside it,
+        // so the opening motion is already in the air while these land.
         Thread {
+            runCatching { com.velomusic.app.player.PlaybackLog.attach(this) }
             runCatching { YouTubeSource.init() }
             runCatching { com.velomusic.app.net.InnerTube.warmUp() }
-        }.start()
+        }.apply { name = "velo-start"; isDaemon = true }.start()
     }
 
     override fun onTerminate() {

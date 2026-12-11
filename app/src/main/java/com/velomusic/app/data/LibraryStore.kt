@@ -108,9 +108,69 @@ class LibraryStore private constructor(private val context: Context) {
     private val _state = MutableStateFlow(LibraryState())
     val state: StateFlow<LibraryState> = _state.asStateFlow()
 
+    /**
+     * Whether the file on disk has been read into [state] yet (v2.14.1).
+     *
+     * The read used to happen in the constructor, and the constructor runs inside
+     * `Application.onCreate`: library.json carries the play history - up to two thousand
+     * listens - and a phone paid for reading and parsing it before it could draw its first
+     * frame. It is now read on a thread of its own at the same moment, while the launch gets
+     * on with the opening, and every screen that shows the library simply fills in when the
+     * answer arrives (a [StateFlow], so there is nothing to wait for).
+     */
+    @Volatile private var loaded = false
+
+    /**
+     * Mutations asked for before the file was read, replayed over it in order.
+     *
+     * A tap that lands inside the first few milliseconds - a widget's like key, a song that
+     * ends while the launch is still reading - used to build on the library it could see. It
+     * still does, and the same change is replayed onto the file's own state when that
+     * arrives, so the device's history is neither lost nor written over with an empty one.
+     */
+    private val earlyOps = ArrayList<(LibraryState) -> LibraryState>()
+
+    /** Released once the first read has landed; a background caller may wait for it. */
+    private val ready = java.util.concurrent.CountDownLatch(1)
+
     init {
-        _state.value = read()
+        Thread({ readInBackground() }, "library-read").apply {
+            priority = Thread.MIN_PRIORITY
+            isDaemon = true
+        }.start()
     }
+
+    private fun readInBackground() {
+        val fromDisk = runCatching { read() }.getOrDefault(LibraryState())
+        var replay = false
+        synchronized(stateLock) {
+            if (!loaded) {
+                var next = fromDisk
+                for (op in earlyOps) {
+                    next = runCatching { op(next) }.getOrDefault(next)
+                }
+                replay = earlyOps.isNotEmpty()
+                earlyOps.clear()
+                _state.value = next
+                loaded = true
+            }
+        }
+        ready.countDown()
+        // A change made while the file was being read is written back now, once, with the
+        // whole library - the early change is already inside it.
+        if (replay) enqueue(_state.value)
+    }
+
+    /**
+     * Waits for the first read, from a background thread only (v2.14.1).
+     *
+     * The start-up path uses it to run its one migration pass over a library that is really
+     * there. Nothing on the main thread may call it: the point of the background read is that
+     * no screen ever waits for it.
+     */
+    fun awaitLoaded(timeoutMs: Long = 2_000L): Boolean =
+        runCatching { ready.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            .getOrDefault(false) && loaded
 
     private fun read(): LibraryState {
         if (!file.exists()) return LibraryState()
@@ -289,6 +349,10 @@ class LibraryStore private constructor(private val context: Context) {
     }
 
     private fun persist(snapshot: LibraryState) {
+        // Nothing is written before the file has been read: the state an early write came
+        // from is the empty one a launch starts with, and writing it would erase the
+        // listener's whole history (v2.14.1). The replay after the read queues the write.
+        if (!loaded) return
         if (!_state.value.equals(snapshot)) {
             // A save that is already out of date never rewrites the file: the next one,
             // queued behind it on the same lane, carries the newer state.
@@ -411,10 +475,18 @@ class LibraryStore private constructor(private val context: Context) {
     }
 
     private fun mutate(block: (LibraryState) -> LibraryState) {
+        var early = false
         val next = synchronized(stateLock) {
             block(_state.value).also { _state.value = it }
+            if (!loaded) {
+                earlyOps.add(block)
+                early = true
+            }
+            _state.value
         }
-        enqueue(next)
+        // A change made before the read is written by [readInBackground], over the library
+        // it learned; one made after it has a whole library to write.
+        if (!early) enqueue(next)
     }
 
     /**
@@ -944,7 +1016,18 @@ class LibraryStore private constructor(private val context: Context) {
 
     /** Replaces the whole library with a merged snapshot (used by the LK sync). */
     fun replaceAll(next: LibraryState) {
-        synchronized(stateLock) { _state.value = next }
+        // A sync runs on its own thread, and its merge is built from what it can see: it
+        // waits for the file here so it merges over the listener's own library rather than
+        // over an empty one (v2.14.1).
+        if (!loaded) awaitLoaded()
+        synchronized(stateLock) {
+            _state.value = next
+            // A whole library handed over supersedes the file on disk: a read that is still
+            // running must not put the old one back.
+            loaded = true
+            earlyOps.clear()
+        }
+        ready.countDown()
         enqueue(next)
     }
 

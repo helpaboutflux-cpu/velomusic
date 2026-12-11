@@ -554,9 +554,10 @@ fun ThemeSection(modifier: Modifier = Modifier) {
 /**
  * The floating glass: a live backdrop blur, or the frosted sheet (v2.14.0).
  *
- * The blur is a texture and a RenderEffect per bar per frame - the most expensive thing on
- * every screen that scrolls - so the sheet is what the app draws unless the listener asks for
- * the blur here. Turning it on re-reads the device at once, without a restart.
+ * The blur is a texture and a RenderEffect under each bar - the most expensive thing on a
+ * screen that scrolls - and it is on by default again (v2.14.1): the listener saw the frosted
+ * sheet of 2.14.0 and asked for the blur back ("블러가 없어졌어 수정해줘"). Turning it off here
+ * re-reads the device at once, without a restart, and gives the lightest page.
  */
 @Composable
 fun GlassEffectsSection(modifier: Modifier = Modifier) {
@@ -567,9 +568,9 @@ fun GlassEffectsSection(modifier: Modifier = Modifier) {
         SettingSwitch(
             title = "\uc2e4\uc2dc\uac04 \uc720\ub9ac \ube14\ub7ec",
             detail = if (realtime) {
-                "\ubc14 \ub4a4\uc758 \ub0b4\uc6a9\uc744 \uc9c4\uc9dc \ud750\ub9bf\uac8c \uadf8\ub9bd\ub2c8\ub2e4. \uac00\uc7a5 \ubb34\uac70\uc6b4 \ud6a8\uacfc\ub77c \uc2a4\ud06c\ub864\uc774 \ub054\uc904 \uc218 \uc788\uc2b5\ub2c8\ub2e4."
+                "\ubc14 \ub4a4\uc758 \ub0b4\uc6a9\uc744 \uc9c4\uc9dc \ud750\ub9bf\uac8c \uadf8\ub9bd\ub2c8\ub2e4(\uae30\ubcf8). \uc2a4\ud06c\ub864\uc774 \ub054\ub9ac\uba74 \uaebc \ubcf4\uc138\uc694."
             } else {
-                "\uace0\uc131\ub2a5 \uae30\uae30\uc5d0\uc11c\ub3c4 \ud504\ub808\uc784\uc744 \ub05d\uae4c\uc9c0 \uc4f0\uc9c0 \uc54a\ub294\ub2e4\uace0 \uc0dd\uac01\ub418\uba74 \ucf1c \uc8fc\uc138\uc694. \ubc14\ub294 \uc9c0\uae08\ub3c4 \ud504\ub85c\uc2a4\ud2b8 \uc720\ub9ac\ub85c \ubcf4\uc785\ub2c8\ub2e4."
+                "\ud504\ub85c\uc2a4\ud2b8 \uc720\ub9ac\ub85c \uadf8\ub9bd\ub2c8\ub2e4. \uac00\uc7a5 \uac00\ubcbc\uc6b4 \ud654\uba74\uc785\ub2c8\ub2e4."
             },
             on = realtime
         ) {

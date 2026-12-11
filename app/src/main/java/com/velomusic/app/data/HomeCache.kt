@@ -30,8 +30,20 @@ object HomeCache {
 
     private fun file(context: Context): File = File(context.applicationContext.filesDir, FILE)
 
+    /**
+     * The page this process has already parsed (v2.14.1).
+     *
+     * A launch reads the cache once, on a background lane, and then builds the home from it
+     * more than once - 빠르게 선택 reads the remembered row twice, with the network off and
+     * then on. Parsing the file again each time put the launch's own cache back on the main
+     * thread, which is the wait this build is removing; the parsed page is kept instead. A
+     * save or a clear replaces it, so nothing stale is ever served.
+     */
+    @Volatile private var memo: List<MusicSection>? = null
+
     fun save(context: Context, sections: List<MusicSection>) {
         if (sections.isEmpty()) return
+        memo = sections
         runCatching {
             val rows = JSONArray()
             sections.forEach { rows.put(sectionToJson(it)) }
@@ -48,7 +60,7 @@ object HomeCache {
         }
     }
 
-    fun load(context: Context): List<MusicSection> = runCatching {
+    fun load(context: Context): List<MusicSection> = memo ?: runCatching {
         val f = file(context)
         if (!f.exists()) return emptyList()
         val root = JSONObject(f.readText())
@@ -58,9 +70,10 @@ object HomeCache {
             rows.optJSONObject(i)?.let { o -> sectionFromJson(o)?.let { out.add(it) } }
         }
         out.filter { it.tracks.isNotEmpty() || it.cards.isNotEmpty() }
-    }.getOrDefault(emptyList())
+    }.getOrDefault(emptyList()).also { memo = it }
 
     fun clear(context: Context) {
+        memo = null
         runCatching { file(context).delete() }
     }
 

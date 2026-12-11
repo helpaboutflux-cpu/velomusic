@@ -90,6 +90,29 @@ object IntroHandover {
     fun headerAlpha(progress: Float): Float = if (progress >= LANDED) 1f else 0f
 }
 
+/**
+ * When the page under the opening may be composed (v2.14.1).
+ *
+ * The home is a heavy tree, and measuring it while the mark travels was the stutter of
+ * v2.6.0 - so under 한 번에 모두 it is still built only once the flight has landed. Under
+ * 나눠 불러오기 (the listener's 빠른 시작) it is built during the mark's hold instead: the big
+ * mark rests still in the middle of the screen for a beat before it moves, so those frames
+ * are already spent, and the page that rises behind the clearing curtain is the one the
+ * mark lands on instead of a blank sheet that fills afterwards.
+ */
+object HomeMount {
+    /** The flight's own end: no frames left to give the page. */
+    const val LATE = 0.985f
+
+    /** Before the flight: the mark is still, and the page may take the frames it needs. */
+    const val EARLY = 0f
+
+    fun at(mode: com.velomusic.app.data.StartupLoadMode): Float =
+        if (mode == com.velomusic.app.data.StartupLoadMode.Progressive) EARLY else LATE
+
+    fun ready(progress: Float, at: Float): Boolean = progress >= at
+}
+
 /** The animation's own progress, 0..1, played once per launch. */
 @Composable
 fun rememberIntro(): Animatable<Float, AnimationVector1D> {

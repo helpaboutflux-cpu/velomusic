@@ -390,12 +390,12 @@ class V2130Test {
         assertTrue("a low-RAM phone", VeloEffects.decide(lowRam = true, sdk = 34))
         assertTrue("no RenderEffect before 31", VeloEffects.decide(lowRam = false, sdk = 30))
         assertTrue("the listener asked for less", VeloEffects.decide(lowRam = false, sdk = 34, reduced = true))
-        // v2.14.0: the live blur is the switch, not the device. Without it every phone keeps the
-        // sheet; with it, a capable phone draws the glass.
-        assertTrue("no switch, no blur", VeloEffects.decide(lowRam = false, sdk = 34))
-        assertFalse(
-            "a capable phone with the blur switched on keeps the glass",
-            VeloEffects.decide(lowRam = false, sdk = 34, realtime = true)
+        // v2.14.1: the live blur is on by default again for a phone that can pay for it; the
+        // switch turns it off, and the device rules above still win.
+        assertFalse("the glass by default", VeloEffects.decide(lowRam = false, sdk = 34))
+        assertTrue(
+            "a listener who turned the blur off keeps the sheet",
+            VeloEffects.decide(lowRam = false, sdk = 34, realtime = false)
         )
         // The switch is what the bars read.
         VeloEffects.setForTest(true)

@@ -10,18 +10,18 @@ import com.velomusic.app.data.SettingsStore
  *
  * The floating bars are real backdrop blurs (Haze / RenderEffect): the content under them is
  * rendered into a texture and blurred again for every frame the list moves, and the home,
- * the 나 tab and the player each carry one or two of them. On the listener's Galaxy S26 that
- * cost every frame even though it is a flagship - the report of v2.14.0 is an app that still
- * stutters while a song plays, on a tab change, and while the home banner is swiped or turned
- * by itself.
+ * the 나 tab and the player each carry one or two of them.
  *
- * So the full-screen live blur is now **off by default**: [lite] keeps the same shapes with a
- * frosted gradient instead of a live RenderEffect, which costs nothing per frame and reads as
- * the same clean white / dark glass. The listener can switch the real blur back on in
- * 설정 > 테마 및 화면 > 실시간 유리 블러, and only then is a device asked for it.
- *
- * A low-RAM device, a build without RenderEffect (before API 31), or a listener who turned it
- * off keeps the lite sheet whatever the setting says.
+ * v2.14.0 turned the blur off to buy frames back and the listener answered at once -
+ * "블러가 없어졌어 수정해줘" (2026-12-11). The frames that report was about were the ones the
+ * same build took out of the recomposition path: the banner reads `settledPage` instead of a
+ * page changing on every offset, the shell and ten list screens subscribe to the song and
+ * its play state only, the banner's colour field is a static gradient rather than a 76dp
+ * RenderEffect re-blurred under an endless drift, and the statistics are summed off the main
+ * thread. What is left on a bar is one blur pass over the part of the screen it covers, so
+ * the real blur is **on again by default** (v2.14.1) and the frosted sheet is the fallback:
+ * a low-RAM device, a build without RenderEffect (before API 31), or a listener who turns
+ * 실시간 유리 블러 off in 설정 > 테마 및 화면.
  */
 object VeloEffects {
 
@@ -32,14 +32,13 @@ object VeloEffects {
     /**
      * Pure decision, so the rule is pinned in a unit test.
      *
-     * [realtime] is the listener's own switch and is off unless they turned it on, so every
-     * device draws the cheap sheet by default.
+     * [realtime] is the listener's own switch, on unless they turned it off.
      */
     fun decide(
         lowRam: Boolean,
         sdk: Int = Build.VERSION.SDK_INT,
         reduced: Boolean = false,
-        realtime: Boolean = false
+        realtime: Boolean = true
     ): Boolean = !realtime || reduced || lowRam || sdk < 31
 
     /** Reads the device and the setting once. A failure leaves the cheap sheet on. */

@@ -250,16 +250,18 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     PipFlags.videoVisible = videoOpen
 
     LaunchedEffect(Unit) {
-        // The home's own first fetch - the caches, the chart, the covers - waits for the
-        // opening's flight to land (v2.4.0). It used to run during the 660ms move, and the
-        // frames it ate were the ones the logo jumped on (the screen recording the listener
-        // sent). A door that opens straight onto a page lands late by at most a frame.
-        IntroState.awaitLanded()
+        // The home's own first fetch - the caches, the chart, the covers - no longer waits for
+        // the opening's flight to land (v2.14.1). It used to: the listener's launch was then
+        // two waits in a row - the motion (1.6s at the 0.50x intro clock), and only then the
+        // shelves - which is the "처음 로딩이 너무 느려" of 2026-12-11. It is asked for from the
+        // view model's own start now, under the flight, so the page the mark lands on is
+        // already whole. This call is the retry when that first ask failed.
         runCatching { vm.loadHome() }
         // The rest of the process start - the release watch, the notification channel, the
         // account's sync, the lyric finder - is not needed to draw this screen: it runs here,
         // once the opening has landed, instead of inside `Application.onCreate` before the
         // first frame could be measured (v2.9.1).
+        IntroState.awaitLanded()
         runCatching { DeferredStart.run(context) }
     }
     // The player service may have moved on while the app was closed: read it back before
@@ -872,8 +874,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 .fillMaxSize()
                 .background(Velo.Bg)
                 .statusBarsPadding()
-                // The content is what the floating glass blurs. With the live blur off (the
-                // default since v2.14.0) nothing reads it, so the source layer is not taken.
+                // The content is what the floating glass blurs. Only when a device keeps the
+                // live blur (v2.14.1: on by default again) is the source layer taken; the
+                // frosted sheet reads nothing, so it costs nothing.
                 .then(if (VeloEffects.lite) Modifier else Modifier.haze(hazeState))
                 .graphicsLayer {
                     // The home's own elements rise into place while the mark is still in the

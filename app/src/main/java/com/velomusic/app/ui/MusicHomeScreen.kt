@@ -299,17 +299,26 @@ fun MusicHomeScreen(
 
     // The opening's flight owns the first frames (v2.6.0). The home is a heavy tree - a
     // blurred colour field, a pager of covers, a shelf of artwork - and measuring it while
-    // the mark was still in the air is what made a cold start stutter. It is mounted only
-    // once the mark has landed (or after a short grace when the opening will not play at
-    // all) and fades in instead of appearing.
+    // the mark was still in the air is what made a cold start stutter, so it waits for the
+    // mark to land.
+    //
+    // Under 나눠 불러오기 (빠른 시작) the waiting part is the hold instead (v2.14.1): the big
+    // mark rests still in the middle of the screen before it moves, and a page composed in
+    // those frames costs the flight nothing - the frames are already spent on a mark that
+    // does not travel. So the page rises into the curtain while the mark is on its hold and
+    // is revealed as the curtain clears, which is what the opening has always meant to do
+    // ("the home is already composed and loading behind the curtain"). 한 번에 모두 keeps the
+    // old rule: its one page only exists at the end of the load, so there is nothing to
+    // compose early.
     val intro = LocalIntro.current
+    val mountAt = remember { HomeMount.at(settings.startupLoad.value) }
     var mounted by remember { mutableStateOf(intro == null) }
     val appear = remember { androidx.compose.animation.core.Animatable(if (mounted) 1f else 0f) }
     LaunchedEffect(intro) {
         if (intro != null && !mounted) {
             kotlinx.coroutines.withTimeoutOrNull(2_000) {
                 androidx.compose.runtime.snapshotFlow { intro.value }
-                    .first { it >= 0.985f }
+                    .first { HomeMount.ready(it, mountAt) }
             }
             mounted = true
         }

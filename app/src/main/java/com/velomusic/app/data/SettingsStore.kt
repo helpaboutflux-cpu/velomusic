@@ -813,14 +813,18 @@ class SettingsStore private constructor(context: Context) {
     }
 
     /**
-     * The real backdrop blur of the floating glass (v2.14.0).
+     * The real backdrop blur of the floating glass (v2.14.0, on again by default in 2.14.1).
      *
-     * Off by default: on a phone that draws 120 frames a second the live blur still cost
-     * every one of them, so the bars are frosted gradients unless the listener asks for the
-     * real thing.
+     * v2.14.0 shipped it off to buy frames and the listener saw it at once: "블러가 없어졌어".
+     * The frames that build was after are the ones 2.14.0 took out of the recomposition path
+     * (the banner's settled page, the playhead, the statistics), not the blur itself, so the
+     * glass blurs again unless the listener turns it off here - and a phone that cannot pay
+     * for it (low RAM, below API 31) still draws the frosted sheet.
+     *
+     * A listener who turned it off in 2.14.0 keeps their choice: the key holds `false`.
      */
     var realtimeBlur: Boolean
-        get() = prefs.getBoolean("realtime_blur", false)
+        get() = prefs.getBoolean("realtime_blur", true)
         set(value) {
             prefs.edit().putBoolean("realtime_blur", value).apply()
         }
