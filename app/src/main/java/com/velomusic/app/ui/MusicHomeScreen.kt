@@ -80,11 +80,6 @@ import com.velomusic.app.data.Track
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.player.PlayerState
 import com.velomusic.app.ui.theme.Velo
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.haze
-import dev.chrisbanes.haze.hazeChild
 import androidx.compose.ui.platform.LocalContext
 import com.velomusic.app.data.TrackKind
 import kotlin.math.abs
@@ -145,7 +140,7 @@ fun MusicHomeScreen(
     val library by vm.library.state.collectAsStateWithLifecycle()
     val top100State by vm.top100.collectAsStateWithLifecycle()
     val chartSourceName by vm.chartSourceName.collectAsStateWithLifecycle()
-    val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val player = rememberNowPlaying()
 
     var sectionsRaw by remember { mutableStateOf(settings.homeSections) }
     var editing by remember { mutableStateOf(false) }
@@ -230,23 +225,31 @@ fun MusicHomeScreen(
     val heroPager = androidx.compose.foundation.pager.rememberPagerState(
         pageCount = { heroDeck.size.coerceAtLeast(1) }
     )
+    // The page the banner has come to rest on, not the one under the finger. `currentPage`
+    // changes on every offset while a card is dragged or animated, and it used to be read in
+    // this composable's own body and in a LaunchedEffect key - so a swipe, and the 30-second
+    // turn itself, recomposed this entire page (the banner, the shelves, every row) on each
+    // frame of the move. `settledPage` changes once, when the card has arrived (v2.14.0).
+    val heroSettled by remember(heroPager) {
+        androidx.compose.runtime.derivedStateOf { heroPager.settledPage }
+    }
     // The banner turns by itself (v2.11.0): every card stays for the seconds the listener
     // set in the settings, thirty by default, and the timer starts again whenever the card
     // changes - a swipe resets it instead of racing the next turn.
     val bannerAuto by settings.bannerAuto.collectAsStateWithLifecycle()
     val bannerAutoSec by settings.bannerAutoSec.collectAsStateWithLifecycle()
-    LaunchedEffect(heroDeck.size, bannerAuto, bannerAutoSec, heroPager.currentPage) {
+    LaunchedEffect(heroDeck.size, bannerAuto, bannerAutoSec, heroSettled) {
         if (!bannerAuto || heroDeck.size < 2) return@LaunchedEffect
         kotlinx.coroutines.delay(bannerAutoSec.coerceAtLeast(HomeBanner.AUTO_MIN_SEC) * 1_000L)
-        val next = HomeBanner.nextPage(heroPager.currentPage, heroDeck.size)
+        val next = HomeBanner.nextPage(heroSettled, heroDeck.size)
         runCatching { heroPager.animateScrollToPage(next) }
     }
-    val heroNow = heroDeck.getOrNull(heroPager.currentPage.coerceIn(0, (heroDeck.size - 1).coerceAtLeast(0)))
+    val heroNow = heroDeck.getOrNull(heroSettled.coerceIn(0, (heroDeck.size - 1).coerceAtLeast(0)))
     val heroPalette = rememberArtworkPalette(heroNow?.thumbnail)
     // Turning cards off in the settings can leave the pager past the new last card: it
     // comes back to the last one instead of drawing a page that no longer exists.
     LaunchedEffect(heroDeck.size) {
-        if (heroDeck.isNotEmpty() && heroPager.currentPage > heroDeck.lastIndex) {
+        if (heroDeck.isNotEmpty() && heroSettled > heroDeck.lastIndex) {
             heroPager.scrollToPage(heroDeck.lastIndex)
         }
     }
@@ -957,21 +960,37 @@ private fun HeroCarousel(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                slides.indices.forEach { index ->
-                    val active = index == pager.currentPage
-                    Box(
-                        Modifier
-                            .padding(horizontal = 3.dp)
-                            .size(if (active) 7.dp else 5.dp)
-                            .clip(CircleShape)
-                            .background(if (active) Velo.Text else Velo.Muted2.copy(alpha = 0.5f))
-                    )
-                }
-            }
+            BannerDots(pager = pager, count = slides.size)
+        }
+    }
+}
+
+/**
+ * The three or four dots under the banner.
+ *
+ * They are their own composable because they are the only thing that wants the page *under*
+ * the finger: reading `currentPage` in the banner's body recomposed the pager and every card
+ * in it on each frame of a swipe (v2.14.0). Here a swipe redraws four small circles.
+ */
+@Composable
+private fun BannerDots(
+    pager: androidx.compose.foundation.pager.PagerState,
+    count: Int
+) {
+    val current = pager.currentPage
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center
+    ) {
+        repeat(count) { index ->
+            val active = index == current
+            Box(
+                Modifier
+                    .padding(horizontal = 3.dp)
+                    .size(if (active) 7.dp else 5.dp)
+                    .clip(CircleShape)
+                    .background(if (active) Velo.Text else Velo.Muted2.copy(alpha = 0.5f))
+            )
         }
     }
 }
@@ -985,10 +1004,13 @@ private fun HeroCard(
     onPlayNow: (HeroSlide) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // The two pieces of chrome on the card - the badge and 지금 듣기 - are glass: the card's
-    // own picture, blurred under a thin white rim, instead of a flat white pill that hid the
-    // photograph behind it (v2.0.1).
-    val chrome = remember(slide.id) { HazeState() }
+    // The two pieces of chrome on the card - the badge and 지금 듣기 - are thin white veils on
+    // the card's own picture instead of a flat white pill that hid the photograph behind it
+    // (v2.0.1). They used to be a live blur of the picture, which meant a texture and a
+    // RenderEffect for each of the two pieces on every card, again on both cards while the
+    // banner moved, and again on every frame of the 30-second turn (v2.14.0). On a photograph
+    // at 0.09-0.14 white the blur was almost invisible, so the veil reads the same and costs
+    // nothing.
     Box(
         modifier
             .height(cardHeight)
@@ -997,7 +1019,7 @@ private fun HeroCard(
     ) {
         ArtImage(
             slide.thumbnail,
-            Modifier.fillMaxSize().haze(chrome),
+            Modifier.fillMaxSize(),
             corner = MagazineSpec.CARD_RADIUS_DP.dp,
             iconSize = 44.dp
         )
@@ -1019,19 +1041,9 @@ private fun HeroCard(
                 color = Color.White,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .hazeChild(
-                        state = chrome,
-                        shape = CircleShape,
-                        // Quieter than 2.0.1's: a 12dp blur under a 0.09 veil and no rim,
-                        // so the badge sits in the photograph instead of punching a frosted
-                        // hole in it (v2.0.2).
-                        style = HazeStyle(
-                            backgroundColor = Color.Transparent,
-                            tints = listOf(HazeTint(Color.White.copy(alpha = 0.09f))),
-                            blurRadius = 12.dp,
-                            noiseFactor = 0.015f
-                        )
-                    )
+                    // Quieter than 2.0.1's: a 0.09 veil and no rim, so the badge sits in the
+                    // photograph instead of punching a frosted hole in it (v2.0.2, v2.14.0).
+                    .background(Color.White.copy(alpha = 0.10f))
                     .padding(horizontal = 12.dp, vertical = 5.dp)
             )
             Spacer(Modifier.height(12.dp))
@@ -1059,16 +1071,8 @@ private fun HeroCard(
                 .align(Alignment.BottomStart)
                 .padding(18.dp)
                 .clip(CircleShape)
-                .hazeChild(
-                    state = chrome,
-                    shape = CircleShape,
-                    style = HazeStyle(
-                        backgroundColor = Color.Transparent,
-                        tints = listOf(HazeTint(Color.White.copy(alpha = 0.14f))),
-                        blurRadius = 13.dp,
-                        noiseFactor = 0.015f
-                    )
-                )
+                .background(Color.White.copy(alpha = 0.15f))
+                .border(0.7.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                 .clickable { onPlayNow(slide) }
                 .padding(horizontal = 17.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1093,8 +1097,12 @@ private fun HeroCard(
  * palette, spread over a tall soft field.
  *
  * Sliding to another card changes the colour over 720ms ([rememberArtworkPalette] does the
- * cross-fade), and while a song is playing the field drifts and breathes a little, so the
- * top of the home is never a still band of paint. A paused song slows it almost to rest.
+ * cross-fade). It used to drift sideways and breathe all the time as well, through an
+ * infinite transition, and the field was a 76dp RenderEffect blur under those transforms: a
+ * full-width, 400dp-tall layer re-blurred every frame whether the page moved or not, which is
+ * the "banner stutters even when it turns by itself" report of v2.14.0. The softness is now
+ * the gradient itself - four stops that fall away to transparent - so the same colour wash is
+ * drawn once per palette change and costs nothing while a list scrolls.
  */
 @Composable
 private fun HeroGlow(
@@ -1102,48 +1110,19 @@ private fun HeroGlow(
     playing: Boolean,
     height: androidx.compose.ui.unit.Dp
 ) {
-    val motion = androidx.compose.animation.core.rememberInfiniteTransition(label = "heroGlow")
-    val drift by motion.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(
-                durationMillis = if (playing) 16_000 else 40_000,
-                easing = androidx.compose.animation.core.LinearEasing
-            ),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
-        ),
-        label = "heroDrift"
-    )
-    val breathe by motion.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.04f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(
-                durationMillis = if (playing) 6_500 else 14_000,
-                easing = androidx.compose.animation.core.FastOutSlowInEasing
-            ),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "heroBreathe"
-    )
-    val strength = if (Velo.isDark) 0.62f else 0.44f
+    // The song's state no longer changes how the field moves (nothing moves), so [playing]
+    // only decides how present the colour is: a paused page rests a little quieter.
+    val strength = (if (Velo.isDark) 0.62f else 0.44f) * if (playing) 1f else 0.88f
     Box(
         Modifier
             .fillMaxWidth()
             .height(height)
-            .graphicsLayer {
-                val wave = kotlin.math.sin(drift * 2f * Math.PI.toFloat())
-                translationX = wave * size.width.toFloat() * 0.05f
-                scaleX = breathe
-                scaleY = breathe * 1.04f
-            }
-            .blur(76.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
             .background(
                 Brush.verticalGradient(
                     0f to palette.accent.copy(alpha = strength),
-                    0.34f to palette.accent.copy(alpha = strength * 0.55f),
-                    0.66f to palette.mid.copy(alpha = strength * 0.30f),
+                    0.22f to palette.accent.copy(alpha = strength * 0.72f),
+                    0.42f to palette.mid.copy(alpha = strength * 0.42f),
+                    0.66f to palette.mid.copy(alpha = strength * 0.18f),
                     1f to Color.Transparent
                 )
             )
@@ -1902,7 +1881,7 @@ private fun LoadingShelf(width: androidx.compose.ui.unit.Dp, pad: Float) {
 /** A remaining music section: its browse cards, then its songs, both scrolling sideways. */
 private fun LazyListScope.magazineSection(
     section: MusicSection,
-    player: PlayerState,
+    player: NowPlaying,
     pad: Float,
     contentWidth: Float,
     onOpenCard: (BrowseCard) -> Unit,

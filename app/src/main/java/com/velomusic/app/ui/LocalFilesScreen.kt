@@ -65,7 +65,7 @@ fun LocalFilesScreen(
     onTrackMore: (Track) -> Unit
 ) {
     val state by vm.localAudio.collectAsStateWithLifecycle()
-    val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val player = rememberNowPlaying()
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var asked by remember { mutableStateOf(false) }

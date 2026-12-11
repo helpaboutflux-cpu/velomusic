@@ -673,25 +673,14 @@ object InnerTube {
         if (songs.isNotEmpty()) return@withContext songs.take(limit)
         val web = runCatching { webSearch(q, limit = limit * 2) }.getOrDefault(emptyList())
             .filter { it.id.length == 11 }
-            .filter {
-                OfficialAudio.isOfficialMusic(
-                    it.title,
-                    it.sourceChannel ?: it.artist,
-                    "",
-                    q
-                )
-            }
+            // The softer search gate: a row is refused when it is a stage, a cover, a backing
+            // track or a clip about the song - not because no channel could vouch for it.
+            // The positive test refused ordinary uploads of real songs here (v2.14.0).
+            .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
             .distinctBy { it.id }
         if (web.isNotEmpty()) return@withContext web.take(limit)
         runCatching { fallback() }.getOrDefault(emptyList())
-            .filter {
-                OfficialAudio.isOfficialMusic(
-                    it.title,
-                    it.sourceChannel ?: it.artist,
-                    "",
-                    q
-                )
-            }
+            .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
             .take(limit)
     }
 

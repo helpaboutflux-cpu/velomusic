@@ -551,6 +551,35 @@ fun ThemeSection(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * The floating glass: a live backdrop blur, or the frosted sheet (v2.14.0).
+ *
+ * The blur is a texture and a RenderEffect per bar per frame - the most expensive thing on
+ * every screen that scrolls - so the sheet is what the app draws unless the listener asks for
+ * the blur here. Turning it on re-reads the device at once, without a restart.
+ */
+@Composable
+fun GlassEffectsSection(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    var realtime by remember { mutableStateOf(settings.realtimeBlur) }
+    Column(modifier.fillMaxWidth()) {
+        SettingSwitch(
+            title = "\uc2e4\uc2dc\uac04 \uc720\ub9ac \ube14\ub7ec",
+            detail = if (realtime) {
+                "\ubc14 \ub4a4\uc758 \ub0b4\uc6a9\uc744 \uc9c4\uc9dc \ud750\ub9bf\uac8c \uadf8\ub9bd\ub2c8\ub2e4. \uac00\uc7a5 \ubb34\uac70\uc6b4 \ud6a8\uacfc\ub77c \uc2a4\ud06c\ub864\uc774 \ub054\uc904 \uc218 \uc788\uc2b5\ub2c8\ub2e4."
+            } else {
+                "\uace0\uc131\ub2a5 \uae30\uae30\uc5d0\uc11c\ub3c4 \ud504\ub808\uc784\uc744 \ub05d\uae4c\uc9c0 \uc4f0\uc9c0 \uc54a\ub294\ub2e4\uace0 \uc0dd\uac01\ub418\uba74 \ucf1c \uc8fc\uc138\uc694. \ubc14\ub294 \uc9c0\uae08\ub3c4 \ud504\ub85c\uc2a4\ud2b8 \uc720\ub9ac\ub85c \ubcf4\uc785\ub2c8\ub2e4."
+            },
+            on = realtime
+        ) {
+            realtime = it
+            settings.realtimeBlur = it
+            VeloEffects.attach(context)
+        }
+    }
+}
+
 /** A tiny device drawing of what each theme looks like. */
 @Composable
 private fun ThemePreview(mode: ThemeMode) {

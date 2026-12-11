@@ -181,10 +181,24 @@ object OfficialAudio {
         // English
         "instrumental", "instrumentals", "inst", "inst.", "off vocal", "offvocal",
         "no vocal", "no vocals", "backing track", "backing-track", "karaoke", "minus one",
-        "mr", "m/r", "acapella", "a cappella", "nightcore", "sped up", "speed up",
+        // "mr" alone used to be here as a word, and it caught every song whose title starts
+        // with the honorific: "Mr. Brightside", "Mr. Chu", "Mr. Taxi" were dropped from search
+        // as backing tracks (v2.14.0). The bracket tag "(MR)" is still backing - see
+        // [bracketBackingTag] - and so are the forms that name a removed vocal.
+        "mr removed", "mr제거", "mr 제거", "m/r removed",
+        "acapella", "a cappella", "nightcore", "sped up", "speed up",
         "slowed", "reverb", "8d audio", "8d", "bass boosted", "1hour", "1 hour", "1시간",
         "loop", "연속듣기", "연속재생"
     )
+
+    /**
+     * "(MR)", "[MR]", "(M/R)": the tag a backing upload puts in brackets.
+     *
+     * The word alone is not enough, because "Mr. Brightside" is a song. A bracket around it is
+     * the tag, so the Korean release's "내꺼 하는 법 (MR)" is still a backing track while the
+     * honorific never is (v2.14.0).
+     */
+    private val bracketBackingTag = Regex("""[(\[【]\s*(mr|m/r)\s*[)\]】]""", RegexOption.IGNORE_CASE)
 
     /** Channels that only ever upload backing tracks or karaoke files. */
     private val instrumentalChannels = listOf(
@@ -202,6 +216,7 @@ object OfficialAudio {
         val t = title.lowercase()
         val own = songTitle.lowercase()
         if (instrumentalWords.any { countWord(t, it) > countWord(own, it) }) return true
+        if (bracketBackingTag.containsMatchIn(t) && countWord(t, "mr") > countWord(own, "mr")) return true
         val c = channel.lowercase()
         return instrumentalChannels.any { it -> c.contains(it) }
     }
@@ -210,7 +225,7 @@ object OfficialAudio {
     private val reworkWords = listOf(
         "remix", "리믹스", "mashup", "매시업", "edit", "acoustic", "어쿠스틱",
         "piano version", "piano ver", "오케스트라", "orchestral", "rearranged",
-        "nightcore", "sped up", "slowed", "8d", "inst", "instrumental", "mr",
+        "nightcore", "sped up", "slowed", "8d", "inst", "instrumental",
         "karaoke", "노래방", "반주", "cover", "커버", "리메이크", "1시간", "1 hour", "loop"
     )
 
@@ -349,6 +364,30 @@ object OfficialAudio {
         if (officialChannels.any { c.contains(it.replace(" ", "")) }) return true
         return channelIsArtist(channel, artist)
     }
+
+    /**
+     * The gate a *search result* passes: this upload is a song, as opposed to a performance,
+     * a backing track, a rework or a clip about one (v2.14.0).
+     *
+     * It is deliberately softer than [isOfficialMusic], which decides which upload a tap
+     * plays. A search is where a song is *found*, and the listener's report is that ordinary
+     * songs did not appear at all ("안뜨는 노래가 너무 많아, eldon의 monster 나 rebels나") - because the
+     * positive test wants a channel that vouches for the upload, while a row of the YouTube
+     * Music `SONGS` tab has no channel, an artist's own channel spells the name only as the
+     * channel, and a label's upload often says nothing about either. Here only what a song
+     * is *not* is refused; the positive test still ranks what is left ([score]).
+     */
+    fun isSearchableSong(title: String, channel: String = "", songTitle: String = ""): Boolean {
+        if (isStage(title, channel, songTitle)) return false
+        if (isInstrumental(title, channel, songTitle)) return false
+        if (isRework(title, channel, songTitle)) return false
+        if (isNonMusic(title, songTitle)) return false
+        return true
+    }
+
+    /** The same gate for a row that carries its uploader in [Track.sourceChannel]. */
+    fun isSearchableRow(track: Track, songTitle: String = ""): Boolean =
+        isSearchableSong(track.title, track.sourceChannel ?: track.artist, songTitle)
 
     /** The recording itself, for a row that carries its uploader in [Track.sourceChannel]. */
     fun isOfficialRecording(track: Track, songTitle: String = ""): Boolean =

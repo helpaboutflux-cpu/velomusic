@@ -162,14 +162,11 @@ object YouTubeSource {
             .filter { it.id.length == 11 }
             .filter { it.kind != TrackKind.SHORT }
             .filter { it.durationSec == 0L || it.durationSec in 30..3600 }
-            .filter {
-                OfficialAudio.isOfficialMusic(
-                    it.title,
-                    it.sourceChannel ?: it.artist,
-                    "",
-                    q
-                )
-            }
+            // A search is where a song is found: only what a song is not (a stage, a cover,
+            // a backing track, a clip about one) is refused here, and musicScore still puts
+            // the official upload first (v2.14.0). The strict positive test is for choosing
+            // the upload a tap plays, not for deciding whether the row may be seen.
+            .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
             .distinctBy { it.id }
             .sortedByDescending { musicScore(it) }
         if (official.isNotEmpty()) return@withContext official.take(limit)

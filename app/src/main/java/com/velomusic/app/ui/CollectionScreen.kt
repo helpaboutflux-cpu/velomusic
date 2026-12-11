@@ -117,7 +117,7 @@ fun CollectionScreen(
     onPlayVideo: ((List<Track>, Int) -> Unit)? = null
 ) {
     val library by vm.library.state.collectAsStateWithLifecycle()
-    val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val player = rememberNowPlaying()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = remember { SettingsStore.get(context) }

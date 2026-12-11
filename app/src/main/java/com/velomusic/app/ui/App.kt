@@ -234,7 +234,13 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         if (!settingsStore.onboarded) onboardingOpen = true
     }
 
-    val state by PlaybackManager.state.collectAsStateWithLifecycle()
+    // The shell itself only ever asks the player three yes/no questions - is there a song on
+    // the bar, is it playing, is the picture on - while the bars that draw the playhead read
+    // the player themselves ([LiveMiniPlayer], [LiveTabletNowPlayingBar]). Collecting the whole
+    // state here, as this function used to, meant the playhead's once-a-second write recomposed
+    // the shell, its AnimatedContent and every overlay again and again (the v2.14.0 report of
+    // an app that still stutters while a song plays).
+    val shellPlayer = rememberShellPlayer()
     val library by vm.library.state.collectAsStateWithLifecycle()
     val exportState by ExportCenter.state.collectAsStateWithLifecycle()
     val exportHidden by ExportCenter.hidden.collectAsStateWithLifecycle()
@@ -529,17 +535,17 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
-    LaunchedEffect(state.videoMode) {
+    LaunchedEffect(shellPlayer.videoMode) {
         // While the feed is open the picture belongs to Loop's own page: opening the watch
         // screen over it was the "Loop를 누르면 유튜브 플레이어로 튀는" report (v2.10.0).
         if (loopOpen) {
             videoOpen = false
             return@LaunchedEffect
         }
-        if (state.videoMode && !videoOpen) {
+        if (shellPlayer.videoMode && !videoOpen) {
             playerOpen = false
             videoOpen = true
-        } else if (!state.videoMode && videoOpen) {
+        } else if (!shellPlayer.videoMode && videoOpen) {
             videoOpen = false
         }
     }
@@ -866,7 +872,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 .fillMaxSize()
                 .background(Velo.Bg)
                 .statusBarsPadding()
-                .haze(hazeState)
+                // The content is what the floating glass blurs. With the live blur off (the
+                // default since v2.14.0) nothing reads it, so the source layer is not taken.
+                .then(if (VeloEffects.lite) Modifier else Modifier.haze(hazeState))
                 .graphicsLayer {
                     // The home's own elements rise into place while the mark is still in the
                     // air: 80ms after the flight begins, over 520ms, on
@@ -1306,8 +1314,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             .padding(bottom = 6.dp)
                     )
                 }
-                TabletNowPlayingBar(
-                    state = state,
+                LiveTabletNowPlayingBar(
                     onOpen = {
                         queueOnOpen = false
                         playerOpen = true
@@ -1315,8 +1322,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     onPlayPause = { PlaybackManager.playPause(context) },
                     onNext = { PlaybackManager.next() },
                     onPrevious = { PlaybackManager.previous() },
-                    onToggleFavorite = { state.current?.let { vm.toggleFavorite(it) } },
-                    onMore = { state.current?.let { actionTrack = it } },
+                    onToggleFavorite = { track -> vm.toggleFavorite(track) },
+                    onMore = { track -> actionTrack = track },
                     // The queue key opens the queue, not the cover: a key named 대기열 that
                     // lands somewhere else is one tap the listener did not ask to make.
                     onQueue = {
@@ -1385,12 +1392,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             ) {
                 CompositionLocalProvider(LocalHazeState provides hazeState) {
                     ExportBanner(
-                        modifier = Modifier.padding(bottom = if (state.current != null || exportVisible) 9.dp else 0.dp)
+                        modifier = Modifier.padding(bottom = if (shellPlayer.present || exportVisible) 9.dp else 0.dp)
                     )
                     UpdateBanner(
-                        modifier = Modifier.padding(bottom = if (state.current != null) 9.dp else 0.dp)
+                        modifier = Modifier.padding(bottom = if (shellPlayer.present) 9.dp else 0.dp)
                     )
-                    if (state.current != null) {
+                    if (shellPlayer.present) {
                         // The bar is always composed while a song is on it, and its presence
                         // follows the player's own move: at rest it is the bar, and behind the
                         // growing card it dissolves rather than switching off (v2.10.0).
@@ -1399,8 +1406,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                                 .fillMaxWidth()
                                 .graphicsLayer { alpha = miniFade }
                         ) {
-                            MiniPlayer(
-                                state = state,
+                            LiveMiniPlayer(
                                 onOpen = {
                                     queueOnOpen = false
                                     playerOpen = true
@@ -1467,7 +1473,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // Loop plays pictures: every row the feed lands on is a video, and the surface is
         // Loop's own. Only a row that arrived without the picture is asked for again; the
         // item of a normal transition is already built as video (v2.10.0).
-        LaunchedEffect(loopOpen, state.current?.id) {
+        // The song is read when the feed opens, not on every playhead tick.
+        LaunchedEffect(loopOpen, shellPlayer.present) {
             if (loopOpen && !PlaybackManager.state.value.videoMode) {
                 runCatching { PlaybackManager.setVideoMode(context, true) }
             }
@@ -2830,4 +2837,82 @@ private fun TabletNowPlayingBar(
             IconAction(VeloIcons.Queue, "대기열", onQueue, size = 19.dp, tint = Velo.Muted)
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// The player, read where it is drawn (v2.14.0)
+// ---------------------------------------------------------------------------
+
+/**
+ * The three facts the shell draws about the player.
+ *
+ * The shell asks only "is there a song on the bar", "is it playing" and "is the picture on".
+ * Everything else the player carries - the playhead above all, rewritten about once a second
+ * so the session and the other device stay right - is somebody else's business, and collecting
+ * it here recomposed this whole function, its AnimatedContent and every overlay on every tick.
+ */
+@androidx.compose.runtime.Immutable
+private data class ShellPlayer(
+    val present: Boolean,
+    val playing: Boolean,
+    val videoMode: Boolean
+)
+
+@Composable
+private fun rememberShellPlayer(): ShellPlayer {
+    val holder = remember { mutableStateOf(PlaybackManager.state.value) }
+    LaunchedEffect(Unit) {
+        PlaybackManager.state.collect { holder.value = it }
+    }
+    val shell by remember {
+        derivedStateOf {
+            val s = holder.value
+            ShellPlayer(present = s.current != null, playing = s.playing, videoMode = s.videoMode)
+        }
+    }
+    return shell
+}
+
+/** The phone's mini player, which reads the player it draws. */
+@Composable
+private fun LiveMiniPlayer(
+    onOpen: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    expandProgress: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
+) {
+    val state by PlaybackManager.state.collectAsStateWithLifecycle()
+    if (state.current == null) return
+    MiniPlayer(
+        state = state,
+        onOpen = onOpen,
+        onPlayPause = onPlayPause,
+        onNext = onNext,
+        expandProgress = expandProgress
+    )
+}
+
+/** The tablet's player bar, for the same reason. */
+@Composable
+private fun LiveTabletNowPlayingBar(
+    onOpen: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onMore: (Track) -> Unit,
+    onQueue: () -> Unit
+) {
+    val state by PlaybackManager.state.collectAsStateWithLifecycle()
+    val track = state.current ?: return
+    TabletNowPlayingBar(
+        state = state,
+        onOpen = onOpen,
+        onPlayPause = onPlayPause,
+        onNext = onNext,
+        onPrevious = onPrevious,
+        onToggleFavorite = { onToggleFavorite(track) },
+        onMore = { onMore(track) },
+        onQueue = onQueue
+    )
 }

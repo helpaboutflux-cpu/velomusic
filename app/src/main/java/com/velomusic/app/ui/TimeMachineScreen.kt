@@ -65,7 +65,7 @@ fun TimeMachineScreen(
 ) {
     val memories by vm.timeMachine.collectAsStateWithLifecycle()
     val chart by vm.yearChart.collectAsStateWithLifecycle()
-    val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val player = rememberNowPlaying()
     val library by vm.library.state.collectAsStateWithLifecycle()
     val years = remember { TimeMachine.years() }
     val decades = remember(years) { TimeMachine.decades(years) }

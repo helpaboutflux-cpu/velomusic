@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -63,24 +64,27 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
     // null = every listen; otherwise the start of the chosen day.
     var dayStart by remember { mutableStateOf<Long?>(null) }
     var calendarOpen by remember { mutableStateOf(false) }
-    // The day's own numbers: the whole history is the shared, already-summed answer; a
-    // single day is filtered first and summed through the same memo (v2.13.0).
-    val stats = remember(library.playEvents, dayStart) {
+    // The day's own numbers, and the genres, are summed off the main thread: the whole
+    // history is the shared, already-summed answer, and a single day is filtered first and
+    // summed through the same memo. The composition used to do that summing itself, so the
+    // first opening of this page walked the whole listen history on the frame it was drawn
+    // (v2.14.0 - the page entry the listener felt as a stutter).
+    val scoped = remember(library.playEvents, dayStart) {
         val start = dayStart
-        val scoped = if (start == null) library.playEvents
+        if (start == null) library.playEvents
         else library.playEvents.filter {
             it.startedAt >= start && it.startedAt < start + 24L * 60 * 60 * 1000
         }
-        com.velomusic.app.data.StatsMemo.of(scoped)
     }
+    val stats = rememberStats(scoped)
     val month = rememberMonth(library)
 
     // 많이 들은 장르: the words of the songs, grouped and summed.
-    val genres = remember(library.playEvents, dayStart) {
-        val start = dayStart
-        val scoped = if (start == null) library.playEvents
-        else library.playEvents.filter { it.startedAt >= start && it.startedAt < start + 24L * 60 * 60 * 1000 }
-        com.velomusic.app.data.Genres.top(scoped)
+    var genres by remember { mutableStateOf(emptyList<Pair<String, Long>>()) }
+    LaunchedEffect(scoped) {
+        genres = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            com.velomusic.app.data.Genres.top(scoped)
+        }
     }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()

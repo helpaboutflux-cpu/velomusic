@@ -175,7 +175,7 @@ fun SearchScreen(
         onPlayVideo(list, index)
     }
     val home by vm.home.collectAsStateWithLifecycle()
-    val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val player = rememberNowPlaying()
 
     val sections = (home as? UiState.Ready)?.data.orEmpty()
     val fallbackMoodArt = remember(home) {
@@ -1013,7 +1013,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
     selection: SelectionState,
     onToggle: (Track) -> Unit,
     payload: SearchPayload,
-    player: com.velomusic.app.player.PlayerState,
+    player: NowPlaying,
     correction: String?,
     artistFilter: String?,
     lengthFilter: Int,

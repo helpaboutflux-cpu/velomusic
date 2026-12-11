@@ -94,7 +94,7 @@ fun LibraryScreen(
 ) {
     val library by vm.library.state.collectAsStateWithLifecycle()
     val localAudio by vm.localAudio.collectAsStateWithLifecycle()
-    val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val player = rememberNowPlaying()
     val account by vm.ytLibrary.collectAsStateWithLifecycle()
     val accountPlaylists = (account as? UiState.Ready)?.data?.playlists.orEmpty()
     val importingId by vm.importingId.collectAsStateWithLifecycle()

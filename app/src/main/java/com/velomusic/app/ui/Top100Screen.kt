@@ -75,7 +75,7 @@ fun Top100Screen(
     onOpenPlaylist: (String) -> Unit = {}
 ) {
     val state by vm.top100.collectAsStateWithLifecycle()
-    val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val player = rememberNowPlaying()
     val chartSource by vm.chartSourceName.collectAsStateWithLifecycle()
     val library by vm.library.state.collectAsStateWithLifecycle()
     val songs = (state as? UiState.Ready)?.data.orEmpty()

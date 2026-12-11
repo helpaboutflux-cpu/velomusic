@@ -812,6 +812,19 @@ class SettingsStore private constructor(context: Context) {
         com.velomusic.app.ui.PlayerPages.current = com.velomusic.app.ui.PlayerPages.parse(playerPages)
     }
 
+    /**
+     * The real backdrop blur of the floating glass (v2.14.0).
+     *
+     * Off by default: on a phone that draws 120 frames a second the live blur still cost
+     * every one of them, so the bars are frosted gradients unless the listener asks for the
+     * real thing.
+     */
+    var realtimeBlur: Boolean
+        get() = prefs.getBoolean("realtime_blur", false)
+        set(value) {
+            prefs.edit().putBoolean("realtime_blur", value).apply()
+        }
+
     /** The first-run tutorial that teaches the whole app, shown once (v2.7.0). */
     var onboarded: Boolean
         get() = prefs.getBoolean("onboarded_v270", false)

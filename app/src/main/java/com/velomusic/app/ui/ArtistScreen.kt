@@ -101,7 +101,7 @@ fun ArtistScreen(
 ) {
     val state by vm.artist.collectAsStateWithLifecycle()
     val library by vm.library.state.collectAsStateWithLifecycle()
-    val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val player = rememberNowPlaying()
     val photos by vm.artistPhotos.collectAsStateWithLifecycle()
     val ytLibrary by vm.ytLibrary.collectAsStateWithLifecycle()
     val publicPlaylists by vm.artistPlaylists.collectAsStateWithLifecycle()

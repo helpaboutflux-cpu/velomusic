@@ -67,7 +67,7 @@ fun ChannelScreen(
         value = null
         value = runCatching { YouTubeSource.channelDetails(url) }
     }
-    val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val player = rememberNowPlaying()
     // Rows of this channel can be handled a few at a time, like a search's (v2.7.0).
     val context = androidx.compose.ui.platform.LocalContext.current
     val library by com.velomusic.app.data.LibraryStore.get(context).state.collectAsStateWithLifecycle()

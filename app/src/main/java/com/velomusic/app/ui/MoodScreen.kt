@@ -85,7 +85,7 @@ fun MoodScreen(
         EmptyBox(VeloIcons.Music, "분위기를 찾지 못했습니다", "검색 홈으로 돌아가 다시 골라 보세요.")
         return
     }
-    val player by PlaybackManager.state.collectAsStateWithLifecycle()
+    val player = rememberNowPlaying()
     val feed by produceState<MoodFeed?>(initialValue = null, key) {
         value = withContext(Dispatchers.IO) {
             val music = runCatching {

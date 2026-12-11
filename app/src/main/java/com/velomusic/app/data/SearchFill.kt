@@ -122,6 +122,54 @@ object SearchFill {
     }
 
     /**
+     * The store's rows, completed with the YouTube Music catalogue (v2.14.0).
+     *
+     * The store is asked first because it carries the cover, the album and the length the app
+     * shows - but a store is a catalogue too, and it does not hold everything that is on
+     * YouTube. Searching "rebels" answered with Tom Petty and eleven other Rebels and never
+     * with 이세계아이돌's REBELS, which is the song of that name the listener meant; searching
+     * "eldon monster" missed releases the Korean store has never carried (the v2.14.0 report:
+     * "안뜨는 노래가 너무 많아"). The catalogue's own `SONGS` rows are added after the store's,
+     * and only when they are about the words typed: their title, artist or album has to hold
+     * one of them, so a related song dragged in by the request never joins the page.
+     *
+     * The rows whose title *is* the words typed come first among the additions - that is the
+     * song the listener asked for - and one row per song is kept, by [SongIdentity.key].
+     */
+    fun mergeCatalogue(
+        typed: String,
+        store: List<Track>,
+        catalogue: List<Track>,
+        limit: Int = MAX_CATALOGUE_ROWS
+    ): List<Track> {
+        if (catalogue.isEmpty()) return store
+        val typedKey = titleKey(typed)
+        if (typedKey.isEmpty()) return store
+        val typedWords = typedKey.split(' ').filter { it.isNotBlank() }
+        if (typedWords.isEmpty()) return store
+        val knownKeys = store.mapTo(HashSet()) { SongIdentity.key(it) }
+        val knownIds = store.mapTo(HashSet()) { it.id }
+        val exact = ArrayList<Track>()
+        val related = ArrayList<Track>()
+        for (row in catalogue) {
+            if (exact.size + related.size >= limit) break
+            if (row.id.isBlank() || row.id in knownIds) continue
+            val key = SongIdentity.key(row)
+            if (!knownKeys.add(key)) continue
+            val title = titleKey(row.title)
+            // The title and the artist, not the album: a row called "Hanggang Kailan" on an
+            // album named "Rebels Collection 1" is not a Rebels result.
+            val hay = title + " " + SongIdentity.artistKey(row.artist)
+            if (!typedWords.any { word -> hay.contains(word) }) continue
+            if (title == typedKey) exact.add(row) else related.add(row)
+        }
+        return store + exact + related
+    }
+
+    /** How many catalogue rows one search may add to the store's own answer. */
+    const val MAX_CATALOGUE_ROWS = 14
+
+    /**
      * A row the app should not show as a song result at all: a video about a song, a stage,
      * a backing track.
      */

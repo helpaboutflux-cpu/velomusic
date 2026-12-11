@@ -430,15 +430,26 @@ fun CoverPlayButton(
     Box(
         Modifier
             .size(size)
-            .hazeChild(
-                state = hazeState,
-                shape = CircleShape,
-                style = HazeStyle(
-                    backgroundColor = Color.Transparent,
-                    tints = listOf(HazeTint(Color.White.copy(alpha = 0.16f))),
-                    blurRadius = 18.dp,
-                    noiseFactor = 0.03f
-                )
+            .then(
+                // A live blur of the cover for a 40dp key, on every card of every row: the
+                // sheet draws only when the listener turned the real blur on (v2.14.0).
+                if (VeloEffects.lite) {
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(0.7.dp, Color.White.copy(alpha = 0.26f), CircleShape)
+                } else {
+                    Modifier.hazeChild(
+                        state = hazeState,
+                        shape = CircleShape,
+                        style = HazeStyle(
+                            backgroundColor = Color.Transparent,
+                            tints = listOf(HazeTint(Color.White.copy(alpha = 0.16f))),
+                            blurRadius = 18.dp,
+                            noiseFactor = 0.03f
+                        )
+                    )
+                }
             )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center

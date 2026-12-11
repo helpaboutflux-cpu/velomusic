@@ -4,7 +4,7 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.13.0 (versionCode 44)
+- 버전: 2.14.0 (versionCode 45)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
 
@@ -43,6 +43,26 @@
 - 가사는 단어별 흰색 채움, 비활성 줄 투명도·블러(API 31+), 중앙 부드러운 스크롤, 줄 탭 탐색.
 - 목록·카드는 누를 때 0.97 스케일, 재생 중인 곡 썸네일 위에는 애니메이션 이퀄라이저.
 
+
+## 2.14.0
+- **실시간 배경 블러 기본 OFF**: 글래스 바의 Haze/RenderEffect 후면 블러를 기본으로 끄고 프로스트 그라데이션으로
+  그립니다. 설정 → 테마 및 화면 → **실시간 유리 블러**로 다시 켤 수 있고, 저메모리 기기·API 31 미만은 켜도 프로스트입니다
+  (`VeloEffects.decide(realtime = ...)`). 블러가 꺼져 있으면 콘텐츠의 `haze` 소스 레이어도 만들지 않습니다.
+- **배너**: 자동 넘김 타이머·색상이 `currentPage`(스와이프 중 매 오프셋) 대신 **`settledPage`**를 읽어, 손으로 넘기든
+  30초 자동이든 홈 전체를 재합성하지 않습니다. 카드 배지·지금 듣기는 카드 사진 블러 대신 화이트 베일, 배너 뒤 색 번짐은
+  매 프레임 76dp 블러 + 무한 흔들림 대신 정적 다단 그라데이션입니다.
+- **재생 위치 재합성 제거**: 셸과 10개 목록 화면이 `PlayerState` 전체 대신 `NowPlaying`(곡·재생 여부)만
+  `derivedStateOf`로 구독합니다(`rememberNowPlaying`). positionMs가 1초마다 갱신돼도 화면은 다시 그리지 않습니다.
+- **검색 커버리지**: `음원 DB 검색`이 iTunes 스토어와 **유튜브 뮤직 `SONGS` 카탈로그를 동시에** 묻고, 검색어와
+  관련 있는 카탈로그 행을 중복 없이 뒤에 붙입니다(`SearchFill.mergeCatalogue`). 스토어에 없는 곡(`rebels` →
+  이세계아이돌 REBELS, eldon의 Monster)이 결과에 나옵니다.
+- **검색 게이트 정교화**: 유튜브 검색 결과는 부정 게이트(`OfficialAudio.isSearchableSong` - 무대·직캠·커버·반주·리액션만
+  제외)를 통과시키고 `musicScore`로 공식 음원을 앞세웁니다. 재생 매칭(`isOfficialMusic`)은 그대로 엄격합니다.
+- **`MR` 회귀 수정**: 반주 마커의 단어 `mr`을 빼고 괄호 태그 `(MR)`·`MR 제거`만 반주로 봅니다. `Mr. Brightside`·
+  `Mr. Chu`가 검색에서 사라지지 않습니다.
+- 통계 화면의 일별 합산·장르 집계를 `Dispatchers.Default`로 옮겼습니다.
+- 단위 테스트 632건 통과(`V2140Test` 10건 신규). 유튜브 player 엔드포인트를 실제 호출하는 10건은 빌드 샌드박스 IP의
+  403으로 v2.13.0과 동일하게 실패합니다(코드 무관, 실기기 정상).
 
 ## 2.13.0
 - **Loop의 진짜 MV**: Loop가 정지 커버(공식 오디오·Topic 채널, 카탈로그 행)인 곡은 이제 유튜브에서

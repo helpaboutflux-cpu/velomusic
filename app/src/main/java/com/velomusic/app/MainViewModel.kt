@@ -1002,21 +1002,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                         }
                                     }.getOrDefault(emptyList())
                                 }
+                                // The YouTube Music catalogue, asked in the same round as the
+                                // store and given a shorter budget: it is one request, and a
+                                // search must not wait for a second source that is slow.
+                                val catalogue = async {
+                                    runCatching {
+                                        withTimeout(4_500) { InnerTube.musicSearch(q) }
+                                    }.getOrDefault(emptyList())
+                                }
                                 // The song has to be found even when one store is having a bad
-                                // minute. The catalogue is asked first; a failure or an empty
-                                // answer is not the end of the search, it is the reason to ask
-                                // YouTube - which is where the song would be played from anyway.
+                                // minute. A failure or an empty answer is not the end of the
+                                // search, it is the reason to ask YouTube - which is where the
+                                // song would be played from anyway.
                                 val store = runCatching { withTimeout(15_000) { ITunes.search(q, 50) } }
                                 val fromStore = store.getOrNull().orEmpty()
+                                // The YouTube Music catalogue is asked beside the store, not
+                                // only after it (v2.14.0). A store is its own catalogue: the
+                                // Korean one has never carried eldon's smaller releases, and
+                                // "rebels" answered with Tom Petty and none of the REBELS the
+                                // listener meant. Its `SONGS` rows are released songs, so they
+                                // are merged in even when the store answered, and the store's
+                                // own order still leads.
+                                val catalogueRows = catalogue.await()
                                 if (fromStore.isNotEmpty()) {
-                                    SearchPayload(music = fromStore + fillExact(q, fromStore, taste.await()), artists = artists)
+                                    val exact = fillExact(q, fromStore, taste.await())
+                                    SearchPayload(
+                                        music = com.velomusic.app.data.SearchFill.mergeCatalogue(
+                                            q,
+                                            store = fromStore + exact,
+                                            catalogue = catalogueRows
+                                        ),
+                                        artists = artists
+                                    )
+                                } else if (catalogueRows.isNotEmpty()) {
+                                    if (store.isFailure) {
+                                        _searchNotice.value =
+                                            "\uc74c\uc6d0 DB\uac00 \uc751\ub2f5\ud558\uc9c0 \uc54a\uc544 \uc720\ud29c\ube0c\uc5d0\uc11c \ucc3e\uc558\uc2b5\ub2c8\ub2e4"
+                                    }
+                                    SearchPayload(music = catalogueRows, artists = artists)
                                 } else {
                                     val fromYouTube = youtubeMusicSearch(q)
                                     when {
                                         fromYouTube.isNotEmpty() -> {
                                             if (store.isFailure) {
                                                 _searchNotice.value =
-                                                    "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
+                                                    "\uc74c\uc6d0 DB\uac00 \uc751\ub2f5\ud558\uc9c0 \uc54a\uc544 \uc720\ud29c\ube0c\uc5d0\uc11c \ucc3e\uc558\uc2b5\ub2c8\ub2e4"
                                             }
                                             SearchPayload(music = fromYouTube, artists = artists)
                                         }
