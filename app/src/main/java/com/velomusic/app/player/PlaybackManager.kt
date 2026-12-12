@@ -202,6 +202,15 @@ object PlaybackManager {
     /** A seek's own re-buffer is not a stalled stream. */
     private const val SEEK_GRACE_MS = 4_500L
 
+    /**
+     * How much listened time is gathered before the library is written again.
+     *
+     * The save is a whole rewrite of the history file, and it wakes every screen that reads
+     * the library; at ten seconds that was six rewrites a minute for the entire length of a
+     * song (v2.14.5).
+     */
+    private const val LISTEN_FLUSH_MS = 30_000L
+
     /** Why the player moved to its current item, to tell an automatic next from a press. */
     @Volatile private var lastTransitionReason: Int = Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
     /** Counts every press on the transport, so a held gap never overrides a real pause. */
@@ -307,10 +316,12 @@ object PlaybackManager {
                     runCatching { c?.currentPosition?.let { lastPositionMs = it } }
                 }
                 // The library file is rewritten on every save, so the count is flushed
-                // every ten seconds (and as soon as playback pauses). The write is a JSON
-                // of the whole history on the IO lane: on the main thread it was a visible
-                // pause in the middle of a song (v2.13.0).
-                if (pending > 0L && (pending >= 10_000L || !playing)) {
+                // every thirty seconds (and as soon as playback pauses). It used to be
+                // ten: that was a whole JSON rewrite of the history - up to two thousand
+                // listens - six times a minute, and every one of them woke every screen
+                // that reads the library. Thirty seconds is three times less heat, GC and
+                // work for a number nobody reads to the second (v2.14.5).
+                if (pending > 0L && (pending >= LISTEN_FLUSH_MS || !playing)) {
                     val heard = pending
                     pending = 0L
                     kotlinx.coroutines.withContext(Dispatchers.IO) {

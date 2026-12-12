@@ -186,10 +186,12 @@ class V2142Test {
     @Test
     fun `a cover request is remembered instead of built on every recomposition`() {
         val components = source("ui/Components.kt")
-        assertTrue(components.contains("fun rememberImageRequest(model: Any?, crossfadeMs: Int = 220)"))
+        // 90ms since v2.14.5: a quick scroll asks for a few dozen pictures at once, and 220ms
+        // of fade on each of them was work on frames the list was already paying for.
+        assertTrue(components.contains("fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90)"))
         assertTrue(components.contains("model = rememberImageRequest(model)"))
         // The player's own covers and the fanned tiles use the same remembered request.
-        assertTrue(source("ui/PlayerScreen.kt").contains("rememberImageRequest(art, 320)"))
+        assertTrue(source("ui/PlayerScreen.kt").contains("rememberImageRequest(art, 220)"))
         assertTrue(source("ui/PlaylistCover.kt").contains("rememberImageRequest(url, 180)"))
     }
 

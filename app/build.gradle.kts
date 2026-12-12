@@ -26,8 +26,8 @@ android {
         applicationId = "com.velomusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 49
-        versionName = "2.14.4"
+        versionCode = 50
+        versionName = "2.14.5"
     }
 
     signingConfigs {
@@ -87,6 +87,11 @@ android {
             }
             it.systemProperty("user.home", System.getenv("HOME") ?: scratch.resolve("home").absolutePath)
             it.systemProperty("java.io.tmpdir", scratch.resolve("tmp").absolutePath)
+            // The same sandbox caps this machine at 256 threads in total. A test worker that
+            // sizes its pools from four cores, next to the build's own daemon, runs out of
+            // them a few hundred tests in ("unable to create native thread") - which the
+            // Robolectric environments then report as a failure of whichever test was next.
+            it.jvmArgs("-XX:ActiveProcessorCount=2", "-XX:+UseSerialGC")
         }
     }
 

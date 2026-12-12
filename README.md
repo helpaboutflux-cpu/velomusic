@@ -4,7 +4,7 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.14.4 (versionCode 49)
+- 버전: 2.14.5 (versionCode 50)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
 
@@ -43,6 +43,27 @@
 - 가사는 단어별 흰색 채움, 비활성 줄 투명도·블러(API 31+), 중앙 부드러운 스크롤, 줄 탭 탐색.
 - 목록·카드는 누를 때 0.97 스케일, 재생 중인 곡 썸네일 위에는 애니메이션 이퀄라이저.
 
+
+## 2.14.5
+- **프레임에서 한 일을 건이낸 버전.** 전수 감사(`handoffs/🔍-velomusic-전체-코드-성능-병목-전수-감사/audit.md`)의
+  네 축을 모두 처리했습니다. 디자인과 실시간 유리 블러(Haze)는 그대로입니다.
+- **플레이헤드**: `PlayerOverlay`·`VideoScreen`이 재생 위치를 composition에서 읽지 않습니다.
+  `Playhead` 객체로 내려보내고, 탐색 바는 자기 draw 단계에서 위치를 읽으며(`MochySeekBar`·
+  `VeloSeekBar`가 `position: () -> Long`), 시간 텍스트는 1초 경계(`playhead.second`)에서만 바뀍니다.
+- **가사 스전**: 활성 줄만, 33ms 단위(`playhead.sweep`)로 `buildSweep`을 다시 만듭니다.
+- **배경 블러**: 플레이어 64dp·48dp, Loop 60dp·48dp의 전체 화면 `Modifier.blur`를 없애고,
+  곡당 한 번 구운 128px 그림(`BackdropArt`)을 확대해 그립니다. 움직임은 그대로.
+- **차트 캐시**: `ChartCache.getOnIo/putOnIo` + 파일 스탬프를 키로 한 메모리 캐시로, 홈을 그리는
+  프레임에서 디스크 읽기·JSON 파싱 6회가 사라졌습니다.
+- **라이브러리 쓰기**: 재생 중 저장 주기 10초 → **30초**(일시정지 시 즉시).
+- **뒤에 있는 탭**: `rememberLibraryWhileActive`로 앞에 있는 페이지만 라이브러리를 구독합니다
+  (돌아오면 StateFlow의 현재 값을 바로 받음). 홈의 아티스트 행·비슷한 곡 계산도 뒤에 있는 동안은
+  다시 돌지 않습니다.
+- **베이스라인 프로파일**: 앱 전용 `app/src/main/baseline-prof.txt` (클래스 383 · 메서드 119).
+  R8은 이번에도 끔(리플렉션 리스크). `baseline.prof` 9,139 → 9,885 바이트.
+- **캔버스 영상 기본 꺼짐** (`canvasVideoFallback = false`, 설정에서 다시 켤 수 있음),
+  이미지 크로스페이드 220ms → 90ms, 보관함·빠르게 선택 그리드에 `key`/`contentType`.
+- 버전 2.14.5 (versionCode 50), `V2145Test` 14건 추가, 전체 705건 통과.
 
 ## 2.14.4
 - **처음 켤 때**: 커튼이 로고의 0.50x 시계(1.16초)가 아니라 **페이지가 준비된 순간**(240ms)에

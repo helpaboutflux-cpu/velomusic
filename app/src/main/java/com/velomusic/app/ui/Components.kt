@@ -87,9 +87,13 @@ import com.velomusic.app.util.formatDuration
  * selection, every playhead of the song on the bar. The request is remembered by its data and
  * its fade, so a row that redraws hands the same request back to the loader: no new object,
  * no second dispatch, no second fade of a picture that is already there.
+ *
+ * The fade is 90ms rather than 220 (v2.14.5): a quick scroll asks for a few dozen pictures at
+ * once, and every one of them spent a fifth of a second redrawing itself, on frames that were
+ * already the ones the list needed. 90ms is still a soft arrival and a third of the cost.
  */
 @Composable
-fun rememberImageRequest(model: Any?, crossfadeMs: Int = 220): ImageRequest {
+fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90): ImageRequest {
     val context = LocalContext.current
     return remember(context, model, crossfadeMs) {
         ImageRequest.Builder(context).data(model).crossfade(crossfadeMs).build()

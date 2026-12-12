@@ -247,7 +247,8 @@ fun SearchScreen(
     // Long-press selection: the results can be handled a handful at a time (v2.5.0).
     val selection = remember { SelectionState() }
     val searchContext = androidx.compose.ui.platform.LocalContext.current
-    val libraryState by com.velomusic.app.data.LibraryStore.get(searchContext).state.collectAsStateWithLifecycle()
+    // Only the front page follows the library (v2.14.5).
+    val libraryState = rememberLibraryWhileActive(searchActive)
     var pickerOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
     var toast by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     // What is already in the library, so the heart on a result is drawn filled and a

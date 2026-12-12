@@ -774,11 +774,13 @@ class SettingsStore private constructor(context: Context) {
 
     /**
      * When no public Canvas loop exists for a song, the music video plays behind the player,
-     * muted and looping. On by default; the switch turns the video backdrop off and leaves
-     * the moving artwork.
+     * muted and looping. Off by default from v2.14.5: a second ExoPlayer decoding video
+     * inside the cover is a video decoder, its own audio path and a full-screen backdrop on
+     * top of the audio - the heaviest single thing the player did. The switch in 설정 → 재생
+     * still turns it on for a listener who wants the motion back.
      */
     var canvasVideoFallback: Boolean
-        get() = prefs.getBoolean("canvas_video", true)
+        get() = prefs.getBoolean("canvas_video", false)
         set(value) {
             prefs.edit().putBoolean("canvas_video", value).apply()
         }

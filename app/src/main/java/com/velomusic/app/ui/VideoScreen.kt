@@ -119,7 +119,10 @@ fun VideoScreen(
         if (items.isNotEmpty()) PlaybackManager.appendQueue(items)
     }
 
-    val position = rememberPlaybackPosition(state.playing, track?.id, smooth = true)
+    // The clock is an object here too (v2.14.5): the seek line reads it in its own draw
+    // pass and the two times read the whole second, so a playing video no longer rebuilds
+    // this screen - the surface, the keys and the list under it - every frame.
+    val playhead = rememberPlayhead(state.playing, track?.id, smooth = true)
     val duration = state.durationMs.takeIf { it > 0 } ?: (track?.durationSec ?: 0L) * 1000
     var controlsVisible by remember { mutableStateOf(true) }
     LaunchedEffect(state.playing, controlsVisible) {
@@ -256,7 +259,7 @@ fun VideoScreen(
 
                         Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = 14.dp, vertical = 10.dp)) {
                             VeloSeekBar(
-                                position = position,
+                                position = { playhead.ms },
                                 duration = duration,
                                 onSeek = { PlaybackManager.seekToPosition(it) },
                                 restHeight = 3.dp,
@@ -266,7 +269,7 @@ fun VideoScreen(
                             )
                             Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
                                 Text(
-                                    formatTime(position),
+                                    formatTime(playhead.second),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.86f)
                                 )

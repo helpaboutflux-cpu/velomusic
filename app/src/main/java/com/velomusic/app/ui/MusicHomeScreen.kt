@@ -139,6 +139,19 @@ private fun orderedSections(raw: String): List<HomeSectionSpec> {
 }
 
 /**
+ * The rows the home last built, so a page behind another tab can keep them.
+ *
+ * The home is not thrown away when the listener changes tabs (v2.14.2), and rebuilt rows
+ * are the one thing it must not do while it is away: the artist shelf and the recommendation
+ * pool are the two derivations that cost real work, and the library that feeds them changes
+ * while a song plays (v2.14.5).
+ */
+private class HomeDerived {
+    var artists: List<ArtistRow> = emptyList()
+    var similar: List<Track> = emptyList()
+}
+
+/**
  * Home of the clean magazine design, following the v1.6 reference: the mix carousel at
  * the top, the round faces of the artists actually listened to, the songs that resemble
  * the liked ones, the chart as two scrolling rows, and then the rows the catalogue
@@ -171,7 +184,9 @@ fun MusicHomeScreen(
     // held while it is away, and it picks its place up again when it comes back.
     val active = LocalTabActive.current
     val homeState by vm.home.collectAsStateWithLifecycle()
-    val library by vm.library.state.collectAsStateWithLifecycle()
+    // The library is read only while this page is in front (v2.14.5): a home kept behind
+    // another tab used to redraw its shelves on every listen count the player wrote.
+    val library = rememberLibraryWhileActive(active)
     val top100State by vm.top100.collectAsStateWithLifecycle()
     val chartSourceName by vm.chartSourceName.collectAsStateWithLifecycle()
     val player = rememberNowPlaying()
@@ -211,10 +226,20 @@ fun MusicHomeScreen(
     // The official channel portrait of each artist, filled in the background as the row is
     // drawn; a song's own cover is only the fallback (v2.0.0).
     val artistPhotos by vm.artistPhotos.collectAsStateWithLifecycle()
-    val artists = remember(stats, library, artistPhotos) { artistRows(library, stats, artistPhotos) }
+    // What the home last built, kept while the page is behind another tab (v2.14.5).
+    val lastDerived = remember { HomeDerived() }
+    val artists = remember(stats, library, artistPhotos, active) {
+        // Nothing is rebuilt for a page behind another one: the home keeps the rows it has
+        // and picks the newest state up when it comes back in front (v2.14.5).
+        if (!active) lastDerived.artists else artistRows(library, stats, artistPhotos).also { lastDerived.artists = it }
+    }
     LaunchedEffect(artists.map { it.name }) { vm.warmArtistPhotos(artists.map { it.name }) }
-    val similar = remember(library, sections, chartTracks, blocked) {
-        blocked.filter(similarTracks(library, sections, chartTracks))
+    val similar = remember(library, sections, chartTracks, blocked, active) {
+        // The pool is compared artist by artist for every song: a few thousand string
+        // allocations on the frame that draws the home, three times a minute while a song
+        // plays. It is computed when the page is in front and kept otherwise (v2.14.5).
+        if (!active) lastDerived.similar
+        else blocked.filter(similarTracks(library, sections, chartTracks)).also { lastDerived.similar = it }
     }
     val mostPlayed = remember(stats, library.recent, library.favorites) {
         stats.topTracks
@@ -734,7 +759,11 @@ fun MusicHomeScreen(
                         // shuffle that plays on and keeps recommending (v2.5.0).
                         val five = quickTracks.take(5)
                         val cells = five.size + if (onPlayRandom != null) 1 else 0
-                        items((0 until cells).chunked(2).toList()) { row ->
+                        items(
+                            (0 until cells).chunked(2).toList(),
+                            key = { row -> "quick-" + row.first() },
+                            contentType = { "quickRow" }
+                        ) { row ->
                             Row(
                                 Modifier
                                     .fillMaxWidth()

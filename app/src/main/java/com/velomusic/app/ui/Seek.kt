@@ -58,7 +58,8 @@ import com.velomusic.app.util.formatTime
  */
 @Composable
 fun VeloSeekBar(
-    position: Long,
+    /** The playhead as a function: read in the draw pass, never in composition (v2.14.5). */
+    position: () -> Long,
     duration: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -74,17 +75,11 @@ fun VeloSeekBar(
 ) {
     val total = if (duration > 0) duration else 0L
     var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableLongStateOf(position) }
+    var dragValue by remember { mutableLongStateOf(0L) }
     var widthPx by remember { mutableFloatStateOf(1f) }
     val haptics = LocalHapticFeedback.current
     val seek by rememberUpdatedState(onSeek)
 
-    LaunchedEffect(dragging) {
-        if (!dragging) dragValue = position
-    }
-
-    val shown = if (dragging) dragValue else position
-    val fraction = if (total > 0) (shown.toFloat() / total).coerceIn(0f, 1f) else 0f
     val barHeight by animateDpAsState(
         targetValue = if (dragging) activeHeight else restHeight,
         animationSpec = tween(if (dragging) 120 else 220),
@@ -114,35 +109,38 @@ fun VeloSeekBar(
                     }
                     val landed = dragValue
                     dragging = false
-                    if (landed != position) seek(landed)
+                    if (landed != position()) seek(landed)
                 }
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(barHeight)
-                .clip(CircleShape)
-                .background(inactiveColor)
-        )
-        Box(
-            Modifier
-                .fillMaxWidth(fraction)
-                .height(barHeight)
-                .clip(CircleShape)
-                .background(activeColor)
-        )
-        if (showThumb && total > 0) {
-            BoxWithConstraints(Modifier.fillMaxWidth().height(touchHeight)) {
-                Box(
-                    Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(x = (maxWidth * fraction) - thumbSize / 2)
-                        .size(thumbSize)
-                        .clip(CircleShape)
-                        .background(activeColor)
+        // The track, the played part and the knob are one canvas, so a frame of playback
+        // costs a redraw of this box instead of a recomposition of the surface it sits in.
+        Canvas(Modifier.fillMaxSize()) {
+            val fraction = if (total > 0) {
+                (if (dragging) dragValue else position()).toFloat().div(total).coerceIn(0f, 1f)
+            } else 0f
+            val h = barHeight.toPx()
+            val y = size.height / 2f
+            val radius = androidx.compose.ui.geometry.CornerRadius(h / 2f, h / 2f)
+            drawRoundRect(
+                color = inactiveColor,
+                topLeft = Offset(0f, y - h / 2f),
+                size = androidx.compose.ui.geometry.Size(size.width, h),
+                cornerRadius = radius
+            )
+            if (fraction > 0f) {
+                val played = size.width * fraction
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(0f, y - h / 2f),
+                    size = androidx.compose.ui.geometry.Size(played, h),
+                    cornerRadius = radius
                 )
+                if (showThumb && total > 0) {
+                    val r = thumbSize.toPx() / 2f
+                    drawCircle(color = activeColor, radius = r, center = Offset(played - r, y))
+                }
             }
         }
     }
@@ -198,7 +196,13 @@ object MochySeek {
  */
 @Composable
 fun MochySeekBar(
-    position: Long,
+    /**
+     * The playhead as a function, not a number: [position] used to be read where it was
+     * passed, so the phone's player recomposed the whole cover page at the display's rate
+     * for the whole length of a song. The bar reads it inside its own draw pass now, and a
+     * frame of playback invalidates the drawing and nothing else (v2.14.5).
+     */
+    position: () -> Long,
     duration: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -209,17 +213,11 @@ fun MochySeekBar(
 ) {
     val total = if (duration > 0) duration else 0L
     var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableLongStateOf(position) }
+    var dragValue by remember { mutableLongStateOf(0L) }
     var widthPx by remember { mutableFloatStateOf(1f) }
     val haptics = LocalHapticFeedback.current
     val seek by rememberUpdatedState(onSeek)
 
-    LaunchedEffect(dragging) {
-        if (!dragging) dragValue = position
-    }
-
-    val shown = if (dragging) dragValue else position
-    val fraction = if (total > 0) (shown.toFloat() / total).coerceIn(0f, 1f) else 0f
     val barHeight = animateDpAsState(
         targetValue = MochySeek.barHeightDp(dragging).dp,
         animationSpec = tween(if (dragging) 120 else 240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
@@ -259,11 +257,15 @@ fun MochySeekBar(
                     }
                     val landed = dragValue
                     dragging = false
-                    if (landed != position) seek(landed)
+                    if (landed != position()) seek(landed)
                 }
             }
     ) {
         Canvas(Modifier.fillMaxSize()) {
+            // Read here, in the draw pass: this is what a frame of playback touches.
+            val fraction = if (total > 0) {
+                (if (dragging) dragValue else position()).toFloat().div(total).coerceIn(0f, 1f)
+            } else 0f
             val h = barHeight.value.toPx()
             val y = size.height / 2f
             drawLine(
@@ -309,13 +311,19 @@ fun MochySeekBar(
 /** Time under a seek bar: tabular figures so the clock does not jitter as it counts. */
 @Composable
 fun SeekTimes(
-    position: Long,
+    /** The playhead as a function: the clock is written out once per whole second. */
+    position: () -> Long,
     duration: Long,
     modifier: Modifier = Modifier,
     color: Color = Color.White.copy(alpha = 0.62f)
 ) {
+    // Only the whole second is read in composition, so a running song rewrites these words
+    // once a second instead of once a frame (v2.14.5).
+    val second by remember(position) {
+        androidx.compose.runtime.derivedStateOf { position() / 1000L * 1000L }
+    }
     Row(modifier.fillMaxWidth().padding(top = 2.dp, start = 2.dp, end = 2.dp)) {
-        Text(formatTime(position), style = VeloNumberStyle, color = color)
+        Text(formatTime(second), style = VeloNumberStyle, color = color)
         Spacer(Modifier.weight(1f))
         Text(formatTime(duration), style = VeloNumberStyle, color = color)
     }
@@ -324,7 +332,7 @@ fun SeekTimes(
 /** Seek bar plus its two timestamps, the block every player pane shows. */
 @Composable
 fun PlayerSeekBlock(
-    position: Long,
+    position: () -> Long,
     duration: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -351,7 +359,7 @@ fun PlayerSeekBlock(
 /** Seek block in the theme's own colours, for surfaces that are not over artwork. */
 @Composable
 fun ThemedSeekBlock(
-    position: Long,
+    position: () -> Long,
     duration: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
@@ -370,7 +378,7 @@ fun ThemedSeekBlock(
 /** The thin line inside the mini player. */
 @Composable
 fun MiniProgress(
-    position: Long,
+    position: () -> Long,
     duration: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier

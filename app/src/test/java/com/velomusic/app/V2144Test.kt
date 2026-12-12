@@ -315,10 +315,14 @@ class V2144Test {
     @Test
     fun `the player's blurred field is not a blur per frame`() {
         val player = source("ui/PlayerScreen.kt")
-        // Both full-screen covers are still blurred, but the drift they follow is stepped:
-        // the GPU re-blurs a layer only when the layer changes.
-        assertTrue(player.contains(".blur(64.dp)"))
-        assertTrue(player.contains(".blur(48.dp)"))
+        // v2.14.4 stepped the drift so the layer was re-recorded about twice a second; from
+        // v2.14.5 the field is not blurred by the GPU at all - the artwork is baked into a
+        // small wash once per song (BackdropArt) and only its transform moves afterwards.
+        assertFalse(player.contains(".blur(64.dp)"))
+        assertFalse(player.contains(".blur(48.dp)"))
+        assertTrue(player.contains("BackdropArt.get(context, art)"))
+        // The drift itself is untouched: the field still moves on the same 24, 9 and 38
+        // second clocks, in the same steps.
         assertTrue(player.contains("(drift * 40f).roundToInt() / 40f"))
         assertTrue(player.contains("(breathe * 32f).roundToInt() / 32f"))
         assertTrue(player.contains("(slow * 24f).roundToInt() / 24f"))

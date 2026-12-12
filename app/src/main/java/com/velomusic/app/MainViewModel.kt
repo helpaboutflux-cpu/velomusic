@@ -530,21 +530,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The TOP 100 (or 지금 인기's source), reused for half an hour when the device has it. */
     private suspend fun cachedTop(source: SettingsStore.ChartSource, count: Int): List<Track> {
         val key = "top:${source.name}"
-        ChartCache.get(context, key)?.let { return it.take(count) }
+        // The cache is a file: it is read, parsed and written on the IO lane now, so a home
+        // load no longer pays six disk reads in the frame that draws it (v2.14.5).
+        ChartCache.getOnIo(context, key)?.let { return it.take(count) }
         val fresh = runCatching {
             withTimeout(12_000) { Charts.top(source, maxOf(count, 30)).tracks }
         }.getOrDefault(emptyList())
-        if (fresh.isNotEmpty()) runCatching { ChartCache.put(context, key, fresh) }
+        if (fresh.isNotEmpty()) runCatching { ChartCache.putOnIo(context, key, fresh) }
         return fresh.take(count)
     }
 
     /** One genre's mix, reused for half an hour. */
     private suspend fun cachedGenre(id: Int): List<Track> {
         val key = "genre:$id"
-        ChartCache.get(context, key)?.let { return it }
+        ChartCache.getOnIo(context, key)?.let { return it }
         val fresh = runCatching { withTimeout(8_000) { ITunes.genreSongs(id, 15) } }
             .getOrDefault(emptyList())
-        if (fresh.isNotEmpty()) runCatching { ChartCache.put(context, key, fresh) }
+        if (fresh.isNotEmpty()) runCatching { ChartCache.putOnIo(context, key, fresh) }
         return fresh
     }
 

@@ -27,6 +27,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -288,11 +289,19 @@ fun PlayerOverlay(
     val lyrics = lyricsState.lyrics.takeIf { lyricsState.trackId == track?.id }
     val lyricsLoading = lyricsState.loading && lyricsState.trackId == track?.id
 
-    val position = rememberPlaybackPosition(state.playing, track?.id, smooth = mode == PlayerMode.Lyrics || mode == PlayerMode.Cover)
+    // The clock is handed down as an object, not a number: nothing in this page's own
+    // composition reads the position, so a song that is playing no longer recomposes the
+    // cover page at the display's rate (v2.14.5). The panes take it from here.
+    val playhead = rememberPlayhead(
+        state.playing,
+        track?.id,
+        smooth = mode == PlayerMode.Lyrics || mode == PlayerMode.Cover
+    )
     val duration = state.durationMs.takeIf { it > 0 } ?: (track?.durationSec ?: 0L) * 1000
     val userOffset = track?.let { library.lyricOffsets[it.id] ?: 0L } ?: 0L
     val autoOffset = lyrics?.autoOffsetMs ?: 0L
-    val effective = position + autoOffset + userOffset
+    // The words are nudged by both offsets; the seek line and the clock are not.
+    androidx.compose.runtime.SideEffect { playhead.offsetMs = autoOffset + userOffset }
 
     CompositionLocalProvider(
         LocalPlayerPalette provides if (playerOwnsDark) PlayerPalette.dark else LocalPlayerPalette.current
@@ -504,8 +513,7 @@ fun PlayerOverlay(
                     favorite = track != null && library.isFavorite(track.id),
                     lyrics = lyrics,
                     lyricsLoading = lyricsLoading,
-                    position = position,
-                    effective = effective,
+                    playhead = playhead,
                     autoOffset = autoOffset,
                     userOffset = userOffset,
                     duration = duration,
@@ -535,7 +543,7 @@ fun PlayerOverlay(
                     favorite = track != null && library.isFavorite(track.id),
                     onToggleFavorite = onToggleFavorite,
                     onOpenVideo = onOpenVideo,
-                    position = position,
+                    playhead = playhead,
                     duration = duration,
                     onSeek = { PlaybackManager.seekToPosition(it) },
                     onOpenCover = { mode = PlayerMode.Cover },
@@ -643,8 +651,7 @@ fun PlayerOverlay(
                 lyricsLoading = lyricsLoading,
                 sources = lyricsState.trackId?.let { LyricsRepository.sources(it) }.orEmpty(),
                 lockedSource = lyricsState.lockedSource,
-                position = position,
-                effective = effective,
+                playhead = playhead,
                 duration = duration,
                 autoOffset = autoOffset,
                 userOffset = userOffset,
@@ -854,9 +861,19 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
 
     Box(Modifier.fillMaxSize().background(base)) {
         if (art != null) {
+            // The wash is baked once per song (BackdropArt), not blurred by the GPU on
+            // every frame the field moves: two full-screen render-effect blurs were the
+            // heaviest thing the player drew, and they were redrawn whenever the drift
+            // stepped (v2.14.5).
+            val wash by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+                initialValue = BackdropArt.cached(art),
+                art
+            ) {
+                if (value == null) value = BackdropArt.get(context, art)
+            }
             // The far layer: the same cover, larger and slower, so the field has depth.
-            AsyncImage(
-                model = rememberImageRequest(art, 320),
+            Image(
+                bitmap = wash ?: androidx.compose.ui.graphics.ImageBitmap(1, 1),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -869,10 +886,9 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
                         alpha = 0.42f
                         translationX = -size.width * 0.04f * t
                     }
-                    .blur(64.dp)
             )
-            AsyncImage(
-                model = rememberImageRequest(art, 320),
+            Image(
+                bitmap = wash ?: androidx.compose.ui.graphics.ImageBitmap(1, 1),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -888,9 +904,6 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
                         scaleX = grow
                         scaleY = grow
                     }
-                    // 64dp smeared the artwork into a flat wash: 48dp keeps the colours
-                    // and the shapes of the cover readable behind the words.
-                    .blur(48.dp)
             )
         }
         // The song's own moving picture, when it has one: a kept Canvas loop first, then -
@@ -977,7 +990,7 @@ private fun CoverPane(
     state: PlayerState,
     track: Track?,
     favorite: Boolean,
-    position: Long,
+    playhead: Playhead,
     duration: Long,
     onSeek: (Long) -> Unit,
     onOpenLyrics: () -> Unit,
@@ -1011,7 +1024,7 @@ private fun CoverPane(
             Spacer(Modifier.height(22.dp))
             PlayerTitleRow(track, favorite, onOpenMore, onToggleFavorite, onOpenArtist, onOpenAudio)
             Spacer(Modifier.height(18.dp))
-            PlayerSeek(position, duration, onSeek, playing = state.playing)
+            PlayerSeek(playhead, duration, onSeek, playing = state.playing)
             Spacer(Modifier.height(16.dp))
             PlayerTransport(state, track)
             Spacer(Modifier.weight(1f))
@@ -1238,7 +1251,7 @@ private fun RoundGlassButton(
 /** The thin seek line of the reference, with the elapsed time left and the rest right. */
 @Composable
 private fun PlayerSeek(
-    position: Long,
+    playhead: Playhead,
     duration: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -1248,7 +1261,7 @@ private fun PlayerSeek(
         // The reference's capsule bar: no knob, 6dp that swells to 12dp under a finger, a
         // small dot with a faint breath at the played edge (Mochy Music's default track).
         MochySeekBar(
-            position = position,
+            position = { playhead.ms },
             duration = duration,
             onSeek = onSeek,
             activeColor = Velo.PlayerInk,
@@ -1256,15 +1269,17 @@ private fun PlayerSeek(
             playing = playing
         )
         Spacer(Modifier.height(4.dp))
+        // The clock is a whole-second reader: a running song rewrites these two words once
+        // a second, not sixty times (v2.14.5).
         Row(Modifier.fillMaxWidth()) {
             Text(
-                formatTime(position),
+                formatTime(playhead.second),
                 style = MaterialTheme.typography.labelMedium,
                 color = Velo.PlayerInk.copy(alpha = 0.55f)
             )
             Spacer(Modifier.weight(1f))
             Text(
-                "-" + formatTime((duration - position).coerceAtLeast(0)),
+                "-" + formatTime((duration - playhead.second).coerceAtLeast(0)),
                 style = MaterialTheme.typography.labelMedium,
                 color = Velo.PlayerInk.copy(alpha = 0.55f)
             )
@@ -1466,8 +1481,7 @@ private fun TabletPlayer(
     favorite: Boolean,
     lyrics: Lyrics?,
     lyricsLoading: Boolean,
-    position: Long,
-    effective: Long,
+    playhead: Playhead,
     autoOffset: Long,
     userOffset: Long,
     duration: Long,
@@ -1544,7 +1558,7 @@ private fun TabletPlayer(
                 Spacer(Modifier.height(22.dp))
                 PlayerTitleRow(track, favorite, onOpenMore, onToggleFavorite, onOpenArtist, onOpenAudio)
                 Spacer(Modifier.weight(1f))
-                PlayerSeek(position, duration, onSeek, playing = state.playing)
+                PlayerSeek(playhead, duration, onSeek, playing = state.playing)
                 Spacer(Modifier.height(14.dp))
                 PlayerTransport(state, track)
                 Spacer(Modifier.height(6.dp))
@@ -1571,7 +1585,7 @@ private fun TabletPlayer(
                     track = track,
                     lyrics = lyrics,
                     loading = lyricsLoading,
-                    positionMs = effective,
+                    playhead = playhead,
                     playing = state.playing,
                     autoOffsetMs = autoOffset,
                     userOffsetMs = userOffset,
@@ -1936,7 +1950,7 @@ private fun LyricsPane(
     track: Track?,
     lyrics: Lyrics?,
     loading: Boolean,
-    positionMs: Long,
+    playhead: Playhead,
     autoOffsetMs: Long,
     userOffsetMs: Long,
     syncOpen: Boolean,
@@ -1953,7 +1967,6 @@ private fun LyricsPane(
     onResetOffset: () -> Unit,
     onSeekLine: (Long) -> Unit,
     onRetry: () -> Unit,
-    position: Long,
     duration: Long,
     onSeek: (Long) -> Unit,
     onOpenArtist: (String) -> Unit = {}
@@ -2059,7 +2072,7 @@ private fun LyricsPane(
                 track = track,
                 lyrics = lyrics,
                 loading = loading,
-                positionMs = positionMs,
+                playhead = playhead,
                 playing = state.playing,
                 autoOffsetMs = autoOffsetMs,
                 userOffsetMs = userOffsetMs,
@@ -2082,7 +2095,7 @@ private fun LyricsPane(
                 exit = fadeOut(tween(320)) + slideOutVertically(tween(380, easing = FastOutSlowInEasing)) { it / 3 }
             ) {
                 Column(Modifier.fillMaxWidth()) {
-                    PlayerSeek(position, duration, onSeek, playing = state.playing)
+                    PlayerSeek(playhead, duration, onSeek, playing = state.playing)
                     Spacer(Modifier.height(10.dp))
                     PlayerTransport(state, track)
                     Spacer(Modifier.height(8.dp))
@@ -2108,7 +2121,7 @@ internal fun LyricsPaneBody(
     track: Track?,
     lyrics: Lyrics?,
     loading: Boolean,
-    positionMs: Long,
+    playhead: Playhead,
     playing: Boolean,
     autoOffsetMs: Long,
     userOffsetMs: Long,
@@ -2236,7 +2249,7 @@ internal fun LyricsPaneBody(
                 else -> Box(Modifier.fillMaxSize()) {
                     SyncedLyrics(
                         lyrics = lyrics,
-                        positionMs = positionMs,
+                        playhead = playhead,
                         translations = if (translateOn) translations else emptyMap(),
                         playing = playing,
                         wordMode = wordMode,
@@ -2248,9 +2261,14 @@ internal fun LyricsPaneBody(
                         riseStaggerMs = riseMode.staggerMs
                     )
                     // The track's opening, before its first line: the instruments are
-                    // playing, the words are not here yet.
+                    // playing, the words are not here yet. The crossing is read as a
+                    // derived value, so the read happens once at the boundary instead of
+                    // sixty times a second (v2.14.5).
                     val firstStart = lyrics.lines.firstOrNull()?.startMs ?: 0L
-                    if (positionMs < firstStart - 700L) {
+                    val beforeFirst by remember(lyrics, firstStart) {
+                        androidx.compose.runtime.derivedStateOf { playhead.lyricMs < firstStart - 700L }
+                    }
+                    if (beforeFirst) {
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -2410,7 +2428,7 @@ private fun LyricText(
 @Composable
 private fun SyncedLyrics(
     lyrics: Lyrics,
-    positionMs: Long,
+    playhead: Playhead,
     translations: Map<Int, String>,
     playing: Boolean,
     wordMode: Boolean,
@@ -2423,7 +2441,14 @@ private fun SyncedLyrics(
     riseDp: Float = 18f,
     riseStaggerMs: Long = 55L
 ) {
-    val active = Lrc.activeIndex(lyrics.lines, positionMs)
+    // The line that is singing changes at a line's boundary, a few times a minute: the
+    // playhead is read inside the derived value, so the list is not rebuilt while the words
+    // sweep inside the one line that is already active (v2.14.5).
+    val active by remember(lyrics) {
+        androidx.compose.runtime.derivedStateOf {
+            if (lyrics.lines.isEmpty()) -1 else Lrc.activeIndex(lyrics.lines, playhead.lyricMs)
+        }
+    }
     val listState = rememberLazyListState()
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val heights = remember(lyrics) { mutableStateMapOf<Int, Int>() }
@@ -2571,8 +2596,12 @@ private fun SyncedLyrics(
                         active = isActive,
                         alpha = lineAlpha,
                         onClick = { onSeek(line.startMs.coerceAtLeast(0)) },
+                        // Only the line that is singing reads the sweep clock, and it reads
+                        // it at the colour's own step rather than at the display's: a line
+                        // of thirty syllables is measured and laid out thirty times a
+                        // second at most, not a hundred and twenty (v2.14.5).
                         annotated = if (wordMode && isActive && Lrc.usesWordSweep(line)) {
-                            buildSweep(line, positionMs, Velo.PlayerInk)
+                            buildSweep(line, playhead.sweep, Velo.PlayerInk)
                         } else null,
                         scale = scale,
                         blurRadius = if (flowStyle) depth * 0.6f else depth,
@@ -2799,7 +2828,7 @@ private fun QueuePane(
     favorite: Boolean,
     onToggleFavorite: (Track) -> Unit,
     onOpenVideo: () -> Unit,
-    position: Long,
+    playhead: Playhead,
     duration: Long,
     onSeek: (Long) -> Unit,
     onOpenCover: () -> Unit,
@@ -2993,7 +3022,7 @@ private fun QueuePane(
             }
         }
 
-        PlayerSeek(position, duration, onSeek, playing = state.playing)
+        PlayerSeek(playhead, duration, onSeek, playing = state.playing)
         Spacer(Modifier.height(10.dp))
         PlayerTransport(state, track)
         Spacer(Modifier.height(8.dp))
@@ -3862,8 +3891,7 @@ private fun PhonePlayer(
     lyricsLoading: Boolean,
     sources: List<LyricsRepository.SourceOffer>,
     lockedSource: String?,
-    position: Long,
-    effective: Long,
+    playhead: Playhead,
     duration: Long,
     autoOffset: Long,
     userOffset: Long,
@@ -4159,7 +4187,7 @@ private fun PhonePlayer(
                                     track = track,
                                     lyrics = lyrics,
                                     loading = lyricsLoading,
-                                    positionMs = effective,
+                                    playhead = playhead,
                                     playing = state.playing,
                                     autoOffsetMs = autoOffset,
                                     userOffsetMs = userOffset,
@@ -4211,7 +4239,7 @@ private fun PhonePlayer(
                 exit = fadeOut(tween(280)) + slideOutVertically(tween(340, easing = FastOutSlowInEasing)) { it / 3 }
             ) {
                 Column(Modifier.fillMaxWidth()) {
-                    PlayerSeek(position, duration, callbacks.onSeek, playing = state.playing)
+                    PlayerSeek(playhead, duration, callbacks.onSeek, playing = state.playing)
                     Spacer(Modifier.height(14.dp))
                     PlayerTransport(state, track)
                     Spacer(Modifier.height(12.dp))
@@ -4221,7 +4249,7 @@ private fun PhonePlayer(
                         track = track,
                         lyrics = lyrics,
                         lyricsLoading = lyricsLoading,
-                        positionMs = effective,
+                        playhead = playhead,
                         nextTrack = state.queue.getOrNull(state.index + 1),
                         plays = track?.let { t -> library.playEvents.count { it.trackId == t.id } } ?: 0,
                         onOpen = { callbacks.onView(modeOf(target)) },
@@ -4268,7 +4296,7 @@ private fun PlayerHintPill(
     track: Track?,
     lyrics: Lyrics?,
     lyricsLoading: Boolean,
-    positionMs: Long,
+    playhead: Playhead,
     nextTrack: Track?,
     plays: Int,
     onOpen: () -> Unit,
@@ -4378,7 +4406,7 @@ private fun PlayerHintPill(
                     LyricsHintLine(
                         lyrics = lyrics,
                         loading = lyricsLoading,
-                        positionMs = positionMs,
+                        playhead = playhead,
                         fallback = label
                     )
                 } else {
@@ -4416,11 +4444,17 @@ private fun PlayerHintPill(
 private fun LyricsHintLine(
     lyrics: Lyrics?,
     loading: Boolean,
-    positionMs: Long,
+    playhead: Playhead,
     fallback: String
 ) {
     val lines = lyrics?.lines.orEmpty()
-    val index = if (lines.isEmpty()) -1 else Lrc.activeIndex(lines, positionMs)
+    // The line changes a few times a minute; the sweep inside it is read further down, in
+    // the bar's own word composable, so the pill is not rebuilt for every colour step.
+    val index by remember(lines) {
+        androidx.compose.runtime.derivedStateOf {
+            if (lines.isEmpty()) -1 else Lrc.activeIndex(lines, playhead.lyricMs)
+        }
+    }
     val current = lines.getOrNull(index)
     if (current == null) {
         Text(
@@ -4449,9 +4483,10 @@ private fun LyricsHintLine(
         if (line == null) {
             Text(fallback, style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp))
         } else {
-            // The sweep when the source timed the words, the plain line otherwise.
+            // The sweep when the source timed the words, the plain line otherwise. The
+            // clock is read here, inside the bar's own text, at the colour's step.
             val annotated = if (line.words.size >= 2) {
-                buildSweep(line, positionMs, Velo.PlayerInk)
+                buildSweep(line, playhead.sweep, Velo.PlayerInk)
             } else null
             Text(
                 annotated ?: androidx.compose.ui.text.AnnotatedString(line.text),
@@ -4471,7 +4506,7 @@ private fun LyricsView(
     track: Track?,
     lyrics: Lyrics?,
     loading: Boolean,
-    positionMs: Long,
+    playhead: Playhead,
     playing: Boolean,
     autoOffsetMs: Long,
     userOffsetMs: Long,
@@ -4519,7 +4554,7 @@ private fun LyricsView(
                 track = track,
                 lyrics = lyrics,
                 loading = loading,
-                positionMs = positionMs,
+                playhead = playhead,
                 playing = playing,
                 autoOffsetMs = autoOffsetMs,
                 userOffsetMs = userOffsetMs,

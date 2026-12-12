@@ -92,7 +92,9 @@ fun LibraryScreen(
     /** The music files already on this phone (v2.3.0). */
     onOpenLocalFiles: () -> Unit = {}
 ) {
-    val library by vm.library.state.collectAsStateWithLifecycle()
+    // Only the front page follows the library (v2.14.5): a shelf kept behind another tab
+    // kept redrawing for every listen the player counted.
+    val library = rememberLibraryWhileActive()
     val localAudio by vm.localAudio.collectAsStateWithLifecycle()
     val player = rememberNowPlaying()
     val account by vm.ytLibrary.collectAsStateWithLifecycle()
@@ -737,7 +739,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.playlistGrid(
     }
     val shelf = if (all) playlists else playlists.take(6)
     val tiles = shelf.size + 1
-    items((0 until tiles).chunked(columns)) { row ->
+    // A key and a type per row: the shelf is edited in place (a playlist made, renamed or
+    // removed), and a row that keeps its identity keeps its pictures and its state
+    // (v2.14.5).
+    items((0 until tiles).chunked(columns), key = { row -> "shelf-" + row.first() }, contentType = { "shelfRow" }) { row ->
         Row(
             Modifier
                 .fillMaxWidth()

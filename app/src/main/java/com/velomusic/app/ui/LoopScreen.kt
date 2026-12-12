@@ -1,5 +1,6 @@
 package com.velomusic.app.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -195,20 +196,40 @@ private fun LoopPage(
 ) {
     Box(Modifier.fillMaxSize().clickable(onClick = onTap)) {
         // The still of the video behind everything, so the page is never black for the
-        // frame the picture needs to arrive. A 60dp live blur is a full-screen texture on
-        // every frame; a device without the budget for it gets a dim wash instead (v2.13.0).
-        AsyncImage(
-            model = track.thumbnail,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (VeloEffects.lite) Modifier
-                    else Modifier.blur(60.dp)
-                )
-                .background(Color.Black.copy(alpha = if (VeloEffects.lite) 0.55f else 0.35f))
-        )
+        // frame the picture needs to arrive. The picture is the song's own artwork baked
+        // into a wash once (BackdropArt): a 60dp live blur here is a full-screen texture on
+        // every frame, and the pager keeps three of these pages composed, so the Loop page
+        // alone was drawing half a dozen whole-screen blurs at once (v2.14.5). A device
+        // without the budget for the wash gets the dim image it always got.
+        val lite = VeloEffects.lite
+        val context = LocalContext.current
+        val wash by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+            initialValue = BackdropArt.cached(track.thumbnail, BackdropArt.RADIUS_WIDE),
+            track.thumbnail,
+            lite
+        ) {
+            if (!lite && value == null) value = BackdropArt.get(context, track.thumbnail, BackdropArt.RADIUS_WIDE)
+        }
+        val baked = wash
+        if (lite || baked == null) {
+            AsyncImage(
+                model = track.thumbnail,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+            )
+        } else {
+            Image(
+                bitmap = baked,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f))
+            )
+        }
         if (live) {
             VideoSurface(player, Modifier.fillMaxSize())
         } else {
@@ -216,21 +237,31 @@ private fun LoopPage(
             // a sharp poster. A full-screen sharp cover reads as a still video and hides
             // the words behind it; the blurred cover is what the player shows for a song
             // without a Canvas, and this page follows it now (v2.8.0).
-            AsyncImage(
-                model = track.thumbnail,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = 1.18f
-                        scaleY = 1.18f
-                    }
-                    .then(
-                        if (VeloEffects.lite) Modifier
-                        else Modifier.blur(48.dp)
-                    )
-            )
+            if (lite || baked == null) {
+                AsyncImage(
+                    model = track.thumbnail,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.18f
+                            scaleY = 1.18f
+                        }
+                )
+            } else {
+                Image(
+                    bitmap = baked,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.18f
+                            scaleY = 1.18f
+                        }
+                )
+            }
             // The song's own square, small enough to be a cover rather than a background.
             AsyncImage(
                 model = track.thumbnail,

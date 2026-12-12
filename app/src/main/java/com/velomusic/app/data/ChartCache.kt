@@ -1,6 +1,8 @@
 package com.velomusic.app.data
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -28,10 +30,36 @@ object ChartCache {
 
     private fun file(context: Context): File = File(context.applicationContext.filesDir, FILE)
 
-    private fun read(context: Context): JSONObject = runCatching {
+    // The whole file is parsed once per read, and a home load reads it six times in a row
+    // (the chart and five genres). The parsed root is kept here, with the file's own stamp:
+    // a write through [put] changes the stamp, so the next read parses the new file and a
+    // different process' write cannot go unnoticed. Reads and writes are handed the IO
+    // dispatcher by the view model, which is what keeps them off the frame (v2.14.5).
+    @Volatile private var memo: JSONObject? = null
+    @Volatile private var memoStamp: Long = Long.MIN_VALUE
+    private val memoLock = Any()
+
+    private fun read(context: Context): JSONObject {
         val f = file(context)
-        if (!f.exists()) JSONObject() else JSONObject(f.readText())
-    }.getOrDefault(JSONObject())
+        val stamp = if (f.exists()) f.lastModified() else 0L
+        memo?.let { if (stamp == memoStamp) return it }
+        val parsed = runCatching {
+            if (!f.exists()) JSONObject() else JSONObject(f.readText())
+        }.getOrDefault(JSONObject())
+        synchronized(memoLock) {
+            memo = parsed
+            memoStamp = stamp
+        }
+        return parsed
+    }
+
+    /** Forgets the parsed file; the next read starts from the disk again. */
+    fun invalidate() {
+        synchronized(memoLock) {
+            memo = null
+            memoStamp = Long.MIN_VALUE
+        }
+    }
 
     /** The rows saved under [key] inside [TTL_MS], or null when there are none that fresh. */
     fun get(context: Context, key: String, now: Long = System.currentTimeMillis()): List<Track>? {
@@ -78,10 +106,29 @@ object ChartCache {
                 target.writeText(root.toString())
                 tmp.delete()
             }
+            invalidate()
         }
     }
 
+    /**
+     * [get] on the IO dispatcher.
+     *
+     * The home asks for the chart and five genres at once, and the answers come out of this
+     * file: on the main thread that was six disk reads and six JSON parses landing in the
+     * frame that draws the page. The view model calls these instead (v2.14.5).
+     */
+    suspend fun getOnIo(context: Context, key: String, now: Long = System.currentTimeMillis()): List<Track>? =
+        withContext(lane) { get(context, key, now) }
+
+    suspend fun putOnIo(context: Context, key: String, rows: List<Track>, now: Long = System.currentTimeMillis()) {
+        withContext(lane) { put(context, key, rows, now) }
+    }
+
+    /** One read or write at a time, so the parsed root is never mutated under a reader. */
+    private val lane = Dispatchers.IO.limitedParallelism(1)
+
     fun clear(context: Context) {
         runCatching { file(context).delete() }
+        invalidate()
     }
 }
