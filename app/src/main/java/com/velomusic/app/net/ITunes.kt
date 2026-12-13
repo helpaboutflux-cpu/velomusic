@@ -903,8 +903,13 @@ object ITunes {
      * means "not this song". Pure so the choice can be tested without the network.
      */
     fun matchScore(song: Track, candidate: Track): Int {
-        val songTitle = normalize(song.title)
-        val candTitle = normalize(candidate.title)
+        // The title is compared as letters, with Hangul read as Latin (v2.14.7): the store
+        // names the Korean recording "Haru Haru" and the catalogue names it "하루하루",
+        // and comparing the two spellings as they stand left the Korean original as no
+        // match at all - which is how its Japanese rendition, titled "하루하루 Haru Haru",
+        // became the only answer to the store's own name for the song.
+        val songTitle = OfficialAudio.titleShape(normalize(song.title))
+        val candTitle = OfficialAudio.titleShape(normalize(candidate.title))
         if (songTitle.isEmpty() || candTitle.isEmpty()) return -100
         var score = 0
         when {
@@ -913,11 +918,21 @@ object ITunes {
             candTitle.contains(songTitle) -> score += 28
             else -> {
                 // Every meaningful word of the title has to be in the video title.
-                val words = songTitle.split(' ').filter { it.length > 1 }
+                val words = normalize(song.title).split(' ').filter { it.length > 1 }
+                    .map { OfficialAudio.titleShape(it) }
+                    .filter { it.isNotEmpty() }
                 val hit = words.count { candTitle.contains(it) }
                 if (words.isEmpty() || hit * 2 < words.size) return -100
                 score += hit * 12
             }
+        }
+        // The album is the second witness that this upload is the row's own recording: the
+        // Korean 하루하루 is on "Stand Up", the Japanese rendition the catalogue files under
+        // "ALIVE", and the titles say the same words either way (v2.14.7).
+        if (OfficialAudio.albumShape(song.album).isNotEmpty() &&
+            OfficialAudio.albumShape(song.album) == OfficialAudio.albumShape(candidate.album)
+        ) {
+            score += 10
         }
         val artist = normalize(song.artist)
         if (artist.isNotEmpty()) {

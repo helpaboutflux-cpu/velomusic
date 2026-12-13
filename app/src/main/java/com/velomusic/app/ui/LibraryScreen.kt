@@ -565,7 +565,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.likedSection(
             )
         }
     }
-    itemsIndexed(tracks.take(preview), key = { _, t -> "liked-" + t.id }) { index, track ->
+    itemsIndexed(tracks.distinctBy { it.id }.take(preview), key = { _, t -> "liked-" + t.id }) { index, track ->
         Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
             CardSongRow(
                 track = track,
@@ -640,7 +640,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.historySection(
             )
         }
     }
-    itemsIndexed(tracks.take(preview), key = { _, t -> "hist-" + t.id }) { index, track ->
+    itemsIndexed(tracks.distinctBy { it.id }.take(preview), key = { _, t -> "hist-" + t.id }) { index, track ->
         Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
             CardSongRow(
                 track = track,
@@ -906,7 +906,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.downloadList(
         return
     }
     val ready = downloads.filter { it.status == "done" }.map { it.track }
-    itemsIndexed(downloads, key = { _, r -> r.track.id }) { index, record ->
+    itemsIndexed(downloads.distinctBy { it.track.id }, key = { _, r -> r.track.id }) { index, record ->
         val itemReady = record.status == "done"
         val current = record.track.id == currentId
         Box(Modifier.padding(horizontal = ScreenPad, vertical = 4.dp)) {

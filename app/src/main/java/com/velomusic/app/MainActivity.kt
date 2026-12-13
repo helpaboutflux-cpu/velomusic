@@ -134,16 +134,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleIntent(intent)
+        runCatching { com.velomusic.app.LaunchTrace.mark("화면 생성") }
+        // A link the system handed over is read here, on the thread that creates the first
+        // screen: a parser that refused one would have closed the app on open (v2.14.7).
+        runCatching { handleIntent(intent) }
         // Draw behind both system bars. Transparent scrims keep the bars free of the pale
         // strip the platform otherwise puts under the player; the icon appearance follows
         // the app's own theme in the SideEffect below.
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
-        )
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.setBackgroundDrawable(ColorDrawable(Color.parseColor("#000000")))
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
+            )
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.setBackgroundDrawable(ColorDrawable(Color.parseColor("#000000")))
+        }
         val settings = runCatching { SettingsStore.get(this) }.getOrNull()
         setContent {
             val mode by (settings?.theme ?: MutableStateFlow(ThemeMode.Light)).collectAsStateWithLifecycle()
@@ -176,7 +181,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIntent(intent)
+        runCatching { handleIntent(intent) }
     }
 
     private fun handleIntent(intent: Intent?) {

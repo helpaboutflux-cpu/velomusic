@@ -641,7 +641,7 @@ fun MusicHomeScreen(
                                     contentPadding = PaddingValues(horizontal = pad.dp),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    items(musicRecent.take(14), key = { it.id }) { track ->
+                                    items(musicRecent.distinctBy { it.id }.take(14), key = { it.id }) { track ->
                                         RecentCover(
                                             track = track,
                                             width = shelfCard,
@@ -1046,7 +1046,7 @@ private fun HeroCarousel(
                 contentPadding = PaddingValues(horizontal = pad.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(slides, key = { it.id }) { slide ->
+                items(slides.distinctBy { it.id }, key = { it.id }) { slide ->
                     HeroCard(
                         slide = slide,
                         cardHeight = cardHeight,

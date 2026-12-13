@@ -134,10 +134,16 @@ class LibraryStore private constructor(private val context: Context) {
     private val ready = java.util.concurrent.CountDownLatch(1)
 
     init {
-        Thread({ readInBackground() }, "library-read").apply {
-            priority = Thread.MIN_PRIORITY
-            isDaemon = true
-        }.start()
+        // A thread the phone refuses (its pid limit is reached on a low-memory launch) must
+        // not close the app before any screen exists: the file is read on this thread
+        // instead, which is what the store did before the read moved off the launch (v2.14.7).
+        val started = runCatching {
+            Thread({ readInBackground() }, "library-read").apply {
+                priority = Thread.MIN_PRIORITY
+                isDaemon = true
+            }.start()
+        }.isSuccess
+        if (!started) runCatching { readInBackground() }
     }
 
     private fun readInBackground() {

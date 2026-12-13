@@ -181,6 +181,11 @@ object NavSpec {
 @Composable
 fun VeloRoot(vm: MainViewModel = viewModel()) {
     val context = LocalContext.current
+    // The first screen is on the glass: a stop after this is not a start-up failure, and the
+    // crash file says so (v2.14.7).
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        runCatching { com.velomusic.app.LaunchTrace.firstFrameReached() }
+    }
     val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(Tab.Music) }
     var detail by remember { mutableStateOf<Route?>(null) }
@@ -579,7 +584,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, "android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED
         ) {
-            permissionLauncher.launch("android.permission.POST_NOTIFICATIONS")
+            // A launcher that refuses (the activity is already leaving, the system dialog is
+            // locked) is not worth the app: the notice simply has no permission this time.
+            runCatching { permissionLauncher.launch("android.permission.POST_NOTIFICATIONS") }
         }
     }
 
@@ -2111,7 +2118,7 @@ private fun TrackActionsSheet(
                         .heightIn(max = maxBody)
                         .weight(1f, fill = false)
                 ) {
-                    items(library.playlists, key = { it.id }) { playlist ->
+                    items(library.playlists.distinctBy { it.id }, key = { it.id }) { playlist ->
                         val contains = playlist.tracks.any { it.id == track.id }
                         Row(
                             Modifier

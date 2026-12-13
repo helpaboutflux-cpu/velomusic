@@ -166,7 +166,7 @@ fun TimeMachineScreen(
                     )
                 }
             }
-            itemsIndexed(memories, key = { _, memory -> "tm-" + memory.track.id }) { index, memory ->
+            itemsIndexed(memories.distinctBy { it.track.id }, key = { _, memory -> "tm-" + memory.track.id }) { index, memory ->
                 Box(Modifier.padding(horizontal = ScreenPad, vertical = 4.dp)) {
                     CardSongRow(
                         track = memory.track,
@@ -320,7 +320,7 @@ fun TimeMachineScreen(
                         }
                     }
                     val preview = state.tracks.take(12)
-                    itemsIndexed(preview, key = { _, t -> "yc-" + t.id }) { index, track ->
+                    itemsIndexed(preview.distinctBy { it.id }, key = { _, t -> "yc-" + t.id }) { index, track ->
                         Box(Modifier.padding(horizontal = ScreenPad, vertical = 4.dp)) {
                             CardSongRow(
                                 track = track,

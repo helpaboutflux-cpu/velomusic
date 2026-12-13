@@ -216,7 +216,8 @@ class V2144Test {
         // The fixed rule forgets every remembered answer once, so the saved ones are settled
         // again with it.
         assertTrue(source("MainViewModel.kt").contains("OfficialSources.forgetAll()"))
-        assertTrue(source("data/OfficialSources.kt").contains("migrated_v6"))
+        // The key moves with each release that changes the rule (v7 from 2.14.7).
+        assertTrue(source("data/OfficialSources.kt").contains("migrated_v7"))
     }
 
     // ------------------------------------------------------------------

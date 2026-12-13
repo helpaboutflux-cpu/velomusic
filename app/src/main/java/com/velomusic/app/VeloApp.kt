@@ -38,6 +38,21 @@ class VeloApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // Where this launch got to, for the crash file and for the next launch (v2.14.7).
+        val previousTrace = runCatching { com.velomusic.app.LaunchTrace.begin(this) }.getOrNull()
+        // A launch that died before its first screen left the page cache and the saved
+        // session half-way read. They are laid aside once, so the next launch starts from a
+        // clean read instead of walking into the same stop ("두 번 하면 되긴 해", 2026-12-13).
+        runCatching {
+            if (com.velomusic.app.LaunchTrace.stoppedBeforeFirstFrame(this, previousTrace)) {
+                com.velomusic.app.data.HomeCache.clear(this)
+                com.velomusic.app.player.SessionStore.clear(this)
+                com.velomusic.app.player.PlaybackLog.note(
+                    "복구",
+                    "지난 실행이 첫 화면 전에 멈춰 캐시와 세션을 비우고 시작했습니다"
+                )
+            }
+        }
         // The last thing a crash leaves behind, so a report can say what happened instead
         // of "it closed sometimes" (v2.7.0). The previous handler is always called after
         // the file is written: this records the crash, it does not swallow it.
@@ -49,12 +64,26 @@ class VeloApp : Application(), ImageLoaderFactory {
                         appendLine("VeloMusic v" + com.velomusic.app.net.UpdateChecker.currentVersion())
                         appendLine("시각: " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.KOREA)
                             .format(java.util.Date()))
+                        // Which step of the launch was running (v2.14.7): a crash inside the
+                        // first composition leaves no screen to read, and this is the line
+                        // that says where it was.
+                        appendLine(com.velomusic.app.LaunchTrace.describe())
                         appendLine("스레드: " + (thread?.name ?: "?"))
                         appendLine("오류: " + error.javaClass.name + ": " + (error.message ?: ""))
                         appendLine()
                         appendLine(error.stackTraceToString())
+                        // The last lines of the playback log, beside the trace: the song that
+                        // was playing and the steps the player took before the stop.
+                        val recent = runCatching {
+                            com.velomusic.app.player.PlaybackLog.snapshot().takeLast(6).joinToString("\n")
+                        }.getOrNull()
+                        if (!recent.isNullOrBlank()) {
+                            appendLine()
+                            appendLine("최근 기록:")
+                            appendLine(recent.trimEnd())
+                        }
                     }
-                    java.io.File(filesDir, "last_crash.txt").writeText(text)
+                    java.io.File(filesDir, com.velomusic.app.LaunchTrace.CRASH_FILE).writeText(text)
                     // The same line goes into the playback log, so a crash in the middle
                     // of a song is read next to the songs before it (v2.9.3).
                     com.velomusic.app.player.PlaybackLog.note(
@@ -76,10 +105,12 @@ class VeloApp : Application(), ImageLoaderFactory {
         // felt exactly that: "앱 처음 로딩이 너무 느려" (2026-12-11). library.json is now read on
         // a thread of its own inside the store, and the log is restored beside it.
         runCatching { LibraryStore.get(this) }
+        runCatching { com.velomusic.app.LaunchTrace.mark("보관함") }
         // Whether a screen is in front (v2.9.3). Android 12 refuses a foreground service
         // start from the background, and the player needs to know which side of that line
         // it is on before it starts one.
         runCatching { AppForeground.install(this) }
+        runCatching { com.velomusic.app.LaunchTrace.mark("화면 감지") }
         // The effects budget of this device is read once, before any bar is drawn: a low-RAM
         // phone keeps the same glass as a translucent sheet rather than a live backdrop blur
         // on every frame (v2.13.0). It reads one preference and one system service, no file
@@ -95,7 +126,8 @@ class VeloApp : Application(), ImageLoaderFactory {
         // Everything else the launch used to do on the main thread before its first frame -
         // restore the playback log, warm the player and the request layer - runs beside it,
         // so the opening motion is already in the air while these land.
-        Thread {
+        val startUp = Thread {
+            runCatching { com.velomusic.app.LaunchTrace.mark("시작 스레드") }
             runCatching { com.velomusic.app.player.PlaybackLog.attach(this) }
             // The two files the first screen is built from are read here, beside the opening:
             // the page the last launch saved, and the song it was left playing (v2.14.4).
@@ -104,10 +136,19 @@ class VeloApp : Application(), ImageLoaderFactory {
             // disk that was free all along. Reading them here means the view model finds both
             // already parsed, and nothing on the first screen touches the disk.
             runCatching { com.velomusic.app.data.HomeCache.load(this) }
+            runCatching { com.velomusic.app.LaunchTrace.mark("홈 캐시") }
             runCatching { com.velomusic.app.player.SessionStore.preload(this) }
+            runCatching { com.velomusic.app.LaunchTrace.mark("재생 세션") }
             runCatching { YouTubeSource.init() }
             runCatching { com.velomusic.app.net.InnerTube.warmUp() }
-        }.apply { name = "velo-start"; isDaemon = true }.start()
+            runCatching { com.velomusic.app.LaunchTrace.mark("네트워크") }
+        }.apply { name = "velo-start"; isDaemon = true }
+        // A phone that cannot give the process another thread (the pid limit of a low-memory
+        // launch) used to close the app here, before any screen existed: this is the one
+        // start-up step that can fail as an Error rather than an exception (v2.14.7). The
+        // screen comes up without the pre-reads, and the view model reads them on its own
+        // lane as it did before v2.14.4.
+        runCatching { startUp.start() }
     }
 
     override fun onTerminate() {

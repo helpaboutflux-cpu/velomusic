@@ -248,7 +248,7 @@ fun BrowseListScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(cards, key = { it.id }) { card ->
+            items(cards.distinctBy { it.id }, key = { it.id }) { card ->
                 if (which == "quick") {
                     QuickPickTile(card, Modifier.fillMaxWidth()) { onOpenCard(card) }
                 } else {

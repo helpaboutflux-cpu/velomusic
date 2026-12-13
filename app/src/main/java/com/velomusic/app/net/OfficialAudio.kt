@@ -357,6 +357,113 @@ object OfficialAudio {
         return localizedWords.any { countWord(t, it) > countWord(own, it) }
     }
 
+    // ------------------------------------------------------------------
+    // The same name in another script (v2.14.7)
+    // ------------------------------------------------------------------
+
+    /**
+     * Hangul read as Revised Romanisation, letter by letter.
+     *
+     * It is what lets one song's two spellings meet: the store names the Korean recording
+     * "Haru Haru" and the Korean catalogue names it "하루하루", and before this the two
+     * were different songs to every comparison in the app (v2.14.7). The letter-by-letter
+     * form is the one the catalogue's own romanisation uses for these titles; the sound
+     * changes that Revised Romanisation applies between syllables are left out on purpose,
+     * because a title is matched, not pronounced.
+     */
+    private val choseong = arrayOf(
+        "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj",
+        "ch", "k", "t", "p", "h"
+    )
+
+    private val jungseong = arrayOf(
+        "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe",
+        "yo", "u", "wo", "we", "wi", "yu", "eu", "ui", "i"
+    )
+
+    private val jongseong = arrayOf(
+        "", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "l", "l", "p",
+        "l", "m", "p", "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t"
+    )
+
+    /** [text] with its Hangul syllables written in Latin letters; other letters untouched. */
+    fun romanize(text: String): String {
+        if (text.isEmpty()) return text
+        val out = StringBuilder(text.length + 8)
+        for (ch in text) {
+            val s = ch.code
+            if (s in 0xAC00..0xD7A3) {
+                val i = s - 0xAC00
+                out.append(choseong[i / 588])
+                out.append(jungseong[(i % 588) / 28])
+                out.append(jongseong[i % 28])
+            } else {
+                out.append(ch)
+            }
+        }
+        return out.toString()
+    }
+
+    /**
+     * A title as letters and digits alone, with Hangul read as Latin (v2.14.7).
+     *
+     * "하루하루", "Haru Haru" and "하루하루 (Haru Haru)" all start from "haruharu" here,
+     * which is the whole of the fix: the Korean original is an exact match for the name the
+     * store gave it, and a title that spells the name twice is only a longer match. The
+     * caller has already taken the remarks and the upload's own words out of the title.
+     */
+    fun titleShape(title: String): String =
+        // Every script's letters stay (a Japanese title is still a title); Hangul has already
+        // become Latin above, so this only takes the spacing and the punctuation out.
+        romanize(title.lowercase()).replace(Regex("[^\\p{L}\\p{N}]"), "")
+
+    /**
+     * An album's name as a release's name: "Stand Up - EP", "Stand Up - 3rd Mini Album" and
+     * "Stand Up" are the same release (v2.14.7).
+     *
+     * The album is the second witness that two uploads are the same song's recording: the
+     * Korean 하루하루 is on "Stand Up" and the Japanese rendition the catalogue files under
+     * "ALIVE", with titles that are the same words either way.
+     */
+    fun albumShape(album: String?): String {
+        if (album.isNullOrBlank()) return ""
+        var a = remarks.replace(album.lowercase(), " ")
+        a = a.replace(
+            Regex("\\b(ep|single|album|mini|the|repackaged?|remaster(ed)?|deluxe|edition|version|ver)\\b"),
+            " "
+        )
+        return romanize(a).replace(Regex("[^\\p{L}\\p{N}]"), "")
+    }
+
+    private val remarks = Regex("""\([^)]*\)|\[[^\]]*\]|【[^】]*】""")
+
+    /**
+     * True when this title spells the song's own name twice, once in Hangul and once in
+     * Latin (v2.14.7).
+     *
+     * That is the shape YouTube Music gives the Japanese release of a Korean song - the
+     * rendition of 하루하루 is listed as "하루하루 Haru Haru" - so its title carries no word
+     * [isLocalized] recognises, no kana, and a Korean album name. Nothing in the metadata
+     * says "another language"; the duplicate spelling is the one thing it does say. A song
+     * whose own name is already mixed keeps its recording (the question cannot be asked of
+     * it), and a single-script title is never this.
+     */
+    fun isBilingualTitle(title: String, songTitle: String = ""): Boolean {
+        if (title.isBlank() || songTitle.isBlank()) return false
+        val songHangul = songTitle.any { it in '\uAC00'..'\uD7A3' }
+        val songLatin = songTitle.any { it in 'a'..'z' || it in 'A'..'Z' }
+        // The song's name is in one script: only then does a second spelling mean a release
+        // for another audience.
+        if (songHangul == songLatin) return false
+        val hangul = Regex("[\\uAC00-\\uD7A3]+").findAll(title).joinToString("") { it.value }
+        val latin = Regex("[A-Za-z]+").findAll(title).joinToString(" ") { it.value }
+        if (hangul.isEmpty() || latin.isEmpty()) return false
+        val a = romanize(hangul).replace(Regex("[^0-9a-z]"), "")
+        val b = latin.lowercase().replace(Regex("[^0-9a-z]"), "")
+        if (a.isEmpty() || b.isEmpty()) return false
+        return a == b || a.contains(b) || b.contains(a)
+    }
+
     /**
      * The same list without another-language duplicates.
      *

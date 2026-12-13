@@ -162,6 +162,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // and the shelf it was waiting for was already on disk. The file itself is read
             // by the start-up thread beside the opening, so this is usually a memory read.
             publishCachedHome()
+            runCatching { com.velomusic.app.LaunchTrace.mark("홈 발행") }
             // The learned maps the shelves fold their rows through, read once for this
             // process, before the first page is built.
             withContext(Dispatchers.IO) {
@@ -169,6 +170,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { com.velomusic.app.data.SongIdentity.attach(context) }
             }
             loadHome()
+            runCatching { com.velomusic.app.LaunchTrace.mark("홈 로드") }
             // One quiet pass over everything already saved, once the store has really read
             // it: it runs in the background, and a pass that is interrupted is simply run
             // again next launch.
@@ -1474,16 +1476,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (OfficialSources.isMigrated()) return
         officialJob = viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                // v6 (2.14.4): the rule that chooses a song's upload changed - what can be
-                // vouched for as the recording comes before an artist-channel upload - so the
-                // answers the old one chose are forgotten once and settled again below.
-                OfficialSources.forgetAll()
+                // v7 (2.14.7): the rule that chooses a song's upload changed again - a name
+                // is compared across its scripts and the row's album decides between two
+                // releases of one song - so the answers of the old rule are forgotten once
+                // and settled again below. The emptying is remembered by itself, so a pass
+                // that needs more than one launch never throws away the work it has already
+                // done on the previous one.
+                if (!OfficialSources.isForgotten()) {
+                    OfficialSources.forgetAll()
+                    OfficialSources.markForgotten()
+                }
                 val st = library.state.value
                 val rows = (st.favorites + st.recent +
                     st.playlists.flatMap { it.tracks } + st.downloads.map { it.track })
                     .filter { !it.isLocal && it.title.isNotBlank() && it.kind == TrackKind.MUSIC }
                     .distinctBy { SongIdentity.key(it.title, it.artist) }
                 var lookups = 0
+                // Rows this pass could not look up for want of its budget. The pass is only
+                // done when there are none: a library larger than the budget is finished over
+                // the following launches, instead of every row past the budget keeping the
+                // answer the old rule gave it (v2.14.7).
+                var unanswered = 0
                 // Rows that were moved to another upload: their old id's cached audio is
                 // dropped, so the device does not keep a live stage it will never play.
                 val replacedIds = ArrayList<String>()
@@ -1515,9 +1528,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             )
                         }
                     }
-                    val allowed = lookups < MAX_OFFICIAL_LOOKUPS
+                    // A row that is already settled - read from the map, or the recording
+                    // itself - costs no request, so it neither spends the budget nor counts
+                    // as unanswered.
+                    val known = OfficialSources.entryFor(current) != null ||
+                        OfficialSources.isOfficial(current)
+                    val allowed = known || lookups < MAX_OFFICIAL_LOOKUPS
+                    if (!allowed) unanswered++
                     val official = runCatching { officialFor(current, allowNetwork = allowed) }.getOrNull()
-                    if (allowed && official != null && !OfficialSources.isOfficial(current)) lookups++
+                    if (!known && allowed) lookups++
                     val next = official ?: current
                     if (next.id != row.id) replacedIds += row.id
                     if (next.id != row.id || next.title != row.title || next.durationSec != row.durationSec) {
@@ -1550,7 +1569,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         runCatching { PlaybackCache.forget(app, old) }
                     }
                 }
-                OfficialSources.markMigrated()
+                // A pass that ran out of lookups has not finished; it starts again on the next
+                // launch, from the map it has already filled (v2.14.7).
+                if (unanswered == 0) OfficialSources.markMigrated()
                 // The rest of the library (rows this pass did not reach) gets the same
                 // Korean-title pass the app already ran at start-up.
                 localizeSavedTitles()

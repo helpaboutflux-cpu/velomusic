@@ -248,7 +248,15 @@ object OfficialSources {
     // v6: 2.14.4, because a performance could be remembered as the recording - the search
     // gate now prefers what can be vouched for over an artist-channel upload, and the map is
     // emptied once so every saved song is settled again with that rule.
-    private const val KEY_MIGRATED = "migrated_v6"
+    // v7: 2.14.7, because an upload of the wrong language could be remembered as a Korean
+    // song's recording: the Japanese 하루하루 is listed under the Korean spelling and a
+    // Korean album, so nothing said it was the other language, and the map handed it to
+    // every row of the song. A name is now compared across scripts and the album counts, so
+    // the saved answers are emptied and settled once more.
+    private const val KEY_MIGRATED = "migrated_v7"
+
+    /** Set once the v7 map has been emptied, so a long pass can continue over launches. */
+    private const val KEY_FORGOTTEN = "forgotten_v7"
 
     /** One official upload: only the fields a playable row needs. */
     data class Entry(
@@ -348,13 +356,27 @@ object OfficialSources {
      * answer and is looked up again instead (v2.10.0).
      */
     fun entryFor(track: Track): Entry? = SongIdentity.keysOf(track).firstNotNullOfOrNull { k ->
-        get(k)?.takeIf { e -> !OfficialAudio.contradicts(track.artist, e.artist, track.durationSec, e.durationSec) }
+        get(k)?.takeIf { e ->
+            !OfficialAudio.contradicts(track.artist, e.artist, track.durationSec, e.durationSec) &&
+                // A title that spells the song's name twice - "하루하루 Haru Haru" - is the
+                // catalogue's shape for the other language's release, so it is not the
+                // recording of the Korean row that asks for it (v2.14.7). Nothing else had
+                // to be true of it: no tag, no kana, and a Korean album name.
+                !OfficialAudio.isBilingualTitle(e.title, track.title)
+        }
     }
 
     fun isMigrated(): Boolean = prefs?.getBoolean(KEY_MIGRATED, false) ?: false
 
     fun markMigrated() {
         prefs?.edit()?.putBoolean(KEY_MIGRATED, true)?.apply()
+    }
+
+    /** True once the answers of the old rule were dropped (the map is emptied once). */
+    fun isForgotten(): Boolean = prefs?.getBoolean(KEY_FORGOTTEN, false) ?: false
+
+    fun markForgotten() {
+        prefs?.edit()?.putBoolean(KEY_FORGOTTEN, true)?.apply()
     }
 
     fun size(): Int = map.size
@@ -469,6 +491,13 @@ object OfficialSources {
                     song.title
                 )
             }
+            // The original recording, not its Japanese or English release. The same filter
+            // [ITunes.pick] applies: this path asks YouTube Music directly, and a catalogue
+            // row of another language passes every other gate (v2.14.7).
+            .filter {
+                !OfficialAudio.isForeignVersion(it.title, it.album.orEmpty(), song.title) ||
+                    OfficialAudio.isLocalized(song.title)
+            }
             .map { it to ITunes.matchScore(song, it) }
             // The gate above is what decides "is this the recording"; the score only ranks
             // the candidates that passed it. It used to be cut at 40 here, which dropped
@@ -494,6 +523,10 @@ object OfficialSources {
             ?: candidates.asSequence()
                 .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
                 .filterNot { OfficialAudio.contradictedBy(song, it) }
+                .filter {
+                    !OfficialAudio.isForeignVersion(it.title, it.album.orEmpty(), song.title) ||
+                        OfficialAudio.isLocalized(song.title)
+                }
                 .filter {
                     OfficialAudio.isOfficialMusic(
                         it.title,

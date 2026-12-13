@@ -85,6 +85,7 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
 
         PlaybackLog.note("서비스", "시작 · " + (if (AppForeground.visible) "앱 화면" else "백그라운드"))
+        runCatching { com.velomusic.app.LaunchTrace.mark("재생 서비스") }
 
         // The notice's own channel at the lowest importance that is still a media notice:
         // no sound, no heads-up, and One UI keeps it while the song plays (v2.9.3).
