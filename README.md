@@ -4,7 +4,7 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.14.5 (versionCode 50)
+- 버전: 2.14.6 (versionCode 51)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
 
@@ -43,6 +43,27 @@
 - 가사는 단어별 흰색 채움, 비활성 줄 투명도·블러(API 31+), 중앙 부드러운 스크롤, 줄 탭 탐색.
 - 목록·카드는 누를 때 0.97 스케일, 재생 중인 곡 썸네일 위에는 애니메이션 이퀄라이저.
 
+
+## 2.14.6
+- **R8 첫 적용.** `isMinifyEnabled = true`, `isShrinkResources = true`,
+  `proguard-android.txt` + `app/proguard-rules.pro`. 화면·기능·블러는 그대로입니다.
+- **크기**: APK 14,632,576 → **6,438,848 B** (−56.0%), `classes*.dex` 36,182,708 → **12,741,164 B**
+  (−64.8%), dex 5개 → 2개, `resources.arsc` 845,736 → 606,516 B. 앱 리소스는 하나도
+  사라지지 않았고(사라진 64개는 Material3·ExoPlayer 기본값), 리소스 ID도 v2.14.5와 같습니다.
+- **조사**: 앱 코드에 `Class.forName`·`java.lang.reflect`·`getIdentifier()`·JS 브리지가 0건,
+  JSON 631곳은 전부 `org.json` 수동 파싱(Gson/serialization 없음)임을 확인하고 규칙을 정했습니다.
+- **지킨 것**: Rhino 전체(`org.mozilla.javascript.**`·`org.mozilla.classfile.**` — 옵티마이저가
+  바이트코드를 생성), NewPipeExtractor 이름(축소는 허용, 리플렉션 없음), jump3r 이름,
+  앱의 모든 enum 멤버(저장된 이름을 `valueOf`로 읽음), WorkManager `UpdateWorker`(v2.14.5가
+  등록해 둔 15분 작업이 같은 클래스를 찾아야 함), ViewModel 생성자, 매니페스트 컴포넌트.
+- **Missing class**는 개별 확인 후 처리: `jdk.dynalink.**`(Rhino invokedynamic, 인터프리터 모드라
+  미도달), `java.beans.**`(리스너·Java 객체 JSON 변환 경로), `javax.script.**`·`*.tools.**`,
+  `javax.sound.**`(jump3r 데스크톱 출력), OkHttp의 Conscrypt/BouncyCastle/OpenJSSE.
+- **최적화 패스는 미적용**: 빌드 머신의 프로세스당 CPU 300초 제한으로 `-optimize` 빌드가 300초에서
+  종료됐습니다(295초 실측). 축소+난독화+리소스 축소는 266초에 완료. 일반 PC에서는
+  `proguard-android-optimize.txt` 한 줄 교체로 켜집니다.
+- `V2146Test` 8건 추가(R8 설정·keep 규칙·"이름으로 찾지 않음" 불변식), 전체 713건 통과.
+- 릴리스 노트: `release-notes-2.14.6.md`, APK `downloads/VeloMusic-v2.14.6.apk`.
 
 ## 2.14.5
 - **프레임에서 한 일을 건이낸 버전.** 전수 감사(`handoffs/🔍-velomusic-전체-코드-성능-병목-전수-감사/audit.md`)의

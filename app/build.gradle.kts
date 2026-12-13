@@ -26,8 +26,8 @@ android {
         applicationId = "com.velomusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 50
-        versionName = "2.14.5"
+        versionCode = 51
+        versionName = "2.14.6"
     }
 
     signingConfigs {
@@ -46,8 +46,25 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // R8 from v2.14.6: app/proguard-rules.pro carries the keep rules that were
+            // established from a full audit of the reflection, JS-bridge and persisted-name
+            // surfaces of the app and its libraries (Rhino, NewPipeExtractor, jump3r,
+            // WorkManager workers, persisted enum names).
+            //
+            // proguard-android.txt rather than proguard-android-optimize.txt: the machine this
+            // release was built on caps a single process at 300s of CPU time, and R8's
+            // optimization pass over this codebase (~36MB of input dex incl. Compose, media3,
+            // Rhino) needs more than that — with the -optimize defaults the daemon was killed
+            // by the limit at 300s CPU every time (295s/300s measured), while shrinking +
+            // obfuscation + resource shrinking finished at 266s. Switching that one file back
+            // to "proguard-android-optimize.txt" on a normal machine adds the optimizer pass;
+            // no other change is needed.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = if (hasKeystore) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
         debug {
