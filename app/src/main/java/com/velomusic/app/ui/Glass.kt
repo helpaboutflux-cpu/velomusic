@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.velomusic.app.ui.theme.Velo
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -63,6 +65,23 @@ object VeloShapes {
 val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
 /**
+ * How much of the backdrop a glass bar's blur pass samples (v2.14.8).
+ *
+ * The bar keeps its real backdrop blur; what changes is the resolution it is worked out at.
+ * Haze draws the strip of content behind the bar into its own effect layer, blurs that layer
+ * with a RenderEffect and scales it back up. That layer was built at the screen's own
+ * resolution, so a 36dp-radius blur (about 99px at 2.75x) was run over the bar's full pixel
+ * count on every frame the page moved - twice per frame with the bar and the tab capsule.
+ *
+ * A blur is scale invariant: halving the layer's resolution and the radius together leaves
+ * the same picture, only worked out on a quarter of the pixels. 0.6 keeps 36% of them, and
+ * the 28-36dp radii the bars use are far above the point where sampling starts to show
+ * (Haze picks 1/3 by itself for anything over 7dp). What is left is a bar that looks the
+ * same and costs about a third of the blur work per frame.
+ */
+const val GlassBlurScale: Float = 0.6f
+
+/**
  * Frosted glass over the content behind it.
  *
  * On a screen that provides a [HazeState] this is a real backdrop blur: the pixels behind
@@ -73,13 +92,15 @@ val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
  * The fill stays fairly transparent on purpose: the bar has to let the blurred backdrop
  * through, otherwise the blur is covered by an almost opaque scrim and never reads.
  */
+@OptIn(ExperimentalHazeApi::class)
 @Composable
 fun Modifier.glass(
     shape: Shape = VeloShapes.Bar,
     fill: Color = Velo.Glass,
     borderAlpha: Float = 0.14f,
     borderWidth: Dp = 0.7.dp,
-    blurRadius: Dp = 28.dp
+    blurRadius: Dp = 28.dp,
+    blurScale: Float = GlassBlurScale
 ): Modifier {
     val state = LocalHazeState.current
     // The bar is a frosted panel, not a see-through one: the backdrop blur melts what is
@@ -97,20 +118,27 @@ fun Modifier.glass(
     val blur = state != null && !VeloEffects.lite
     val radius = if (VeloEffects.lite) blurRadius * 0.5f else blurRadius
     val base = if (blur) {
-        // The shape overload clips to [shape] internally (`clip(shape).hazeChild(...)`), so
-        // no extra .clip() is applied here: the previous double clip is gone.
-        this.hazeChild(
-            state = state!!,
-            shape = shape,
-            style = HazeStyle(
-                backgroundColor = if (Velo.isDark) Velo.Bg else Color.White,
-                tints = listOf(HazeTint(frost)),
-                blurRadius = radius,
-                // No grain shader on top of the blur: it is a second pass over the same
-                // pixels for a texture nobody can see while the list moves (v2.13.0).
-                noiseFactor = 0f
-            )
-        )
+        // One clip, then the child: the block overload of `hazeChild` (the one that can set
+        // `inputScale`) does not clip to the shape on its own, and the deprecated shape
+        // overload this replaces was only `clip(shape).hazeChild(state, style)` anyway.
+        this
+            .clip(shape)
+            .hazeChild(
+                state = state!!,
+                style = HazeStyle(
+                    backgroundColor = if (Velo.isDark) Velo.Bg else Color.White,
+                    tints = listOf(HazeTint(frost)),
+                    blurRadius = radius,
+                    // No grain shader on top of the blur: it is a second pass over the same
+                    // pixels for a texture nobody can see while the list moves (v2.13.0).
+                    noiseFactor = 0f
+                )
+            ) {
+                // The bar's own layer at [blurScale] (v2.14.8). Haze scales the blur radius
+                // by the same factor, so the picture it produces is the same one, worked out
+                // on a fraction of the pixels.
+                inputScale = HazeInputScale.Fixed(blurScale.coerceIn(0.1f, 1f))
+            }
     } else {
         this
             .clip(shape)

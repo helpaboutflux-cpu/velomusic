@@ -4,7 +4,7 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.14.7 (versionCode 52)
+- 버전: 2.14.8 (versionCode 53)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
 
@@ -43,6 +43,18 @@
 - 가사는 단어별 흰색 채움, 비활성 줄 투명도·블러(API 31+), 중앙 부드러운 스크롤, 줄 탭 탐색.
 - 목록·카드는 누를 때 0.97 스케일, 재생 중인 곡 썸네일 위에는 애니메이션 이퀄라이저.
 
+
+## 2.14.8
+- **유리 블러는 그대로, 계산량은 1/3로.** `ui/Glass.kt`가 Haze 1.1.0의
+  `hazeChild(state, style) { inputScale = ... }`로 바 뒤 이펙트 레이어를 **0.6배(픽셀 36%)** 로
+  만듭니다(`GlassBlurScale`). Haze가 블러 반경도 같은 비율로 줄이므로 만들어지는 그림은 같고
+  (커널의 스케일 불변성), 프레임마다 도는 블러 계산만 줄어듭니다. tint·frost·반경·테두리·
+  도형 클립, `realtimeBlur` 기본값, 블러를 못 쓰는 기기의 폴백은 모두 그대로입니다.
+- **R8 최적화 패스 적용** — `proguard-android-optimize.txt`로 전환(2.14.6/7은 축소+난독화만).
+  2.14.6의 keep 규칙은 그대로이며, 이 환경의 300초 CPU 제한을 넘겨 GitHub Actions
+  (`build-apk.yml`)에서 빌드한 산출물을 릴리스 키로 다시 서명해 배포합니다.
+- `V2148Test` 4건 추가, 전체 730건 중 722건 통과(실패 8건은 이 환경에서 `youtubei/v1/player`
+  403으로 실시간 스트림 조회가 안 되는 4개 라이브 클래스). 릴리스 노트 `release-notes-2.14.8.md`.
 
 ## 2.14.7
 - **「하루하루」가 일본어로 재생되던 문제.** iTunes 이름(영어 "Haru Haru")과 유튜브 뮤직

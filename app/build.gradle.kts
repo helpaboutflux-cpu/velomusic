@@ -26,8 +26,8 @@ android {
         applicationId = "com.velomusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 52
-        versionName = "2.14.7"
+        versionCode = 53
+        versionName = "2.14.8"
     }
 
     signingConfigs {
@@ -51,18 +51,18 @@ android {
             // surfaces of the app and its libraries (Rhino, NewPipeExtractor, jump3r,
             // WorkManager workers, persisted enum names).
             //
-            // proguard-android.txt rather than proguard-android-optimize.txt: the machine this
-            // release was built on caps a single process at 300s of CPU time, and R8's
-            // optimization pass over this codebase (~36MB of input dex incl. Compose, media3,
-            // Rhino) needs more than that — with the -optimize defaults the daemon was killed
-            // by the limit at 300s CPU every time (295s/300s measured), while shrinking +
-            // obfuscation + resource shrinking finished at 266s. Switching that one file back
-            // to "proguard-android-optimize.txt" on a normal machine adds the optimizer pass;
-            // no other change is needed.
+            // v2.14.8 turns the optimizer on too: `proguard-android.txt` in v2.14.6/7 was a
+            // workaround for the machine those releases were built on, which caps a single
+            // process at 300s of CPU time - R8's optimization pass over this codebase
+            // (~36MB of input dex incl. Compose, media3, Rhino) needs more than that in one
+            // go, so the optimizer was left out there. The optimization is part of the
+            // release these files describe: shrinking + obfuscation + the optimizer pass.
+            // If a build machine is CPU-capped, run `:app:minifyReleaseWithR8` as its own
+            // invocation (a fresh process, so a fresh budget) with a large heap.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
-                getDefaultProguardFile("proguard-android.txt"),
+                getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
             signingConfig = if (hasKeystore) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
@@ -105,10 +105,12 @@ android {
             it.systemProperty("user.home", System.getenv("HOME") ?: scratch.resolve("home").absolutePath)
             it.systemProperty("java.io.tmpdir", scratch.resolve("tmp").absolutePath)
             // The same sandbox caps this machine at 256 threads in total. A test worker that
-            // sizes its pools from four cores, next to the build's own daemon, runs out of
-            // them a few hundred tests in ("unable to create native thread") - which the
-            // Robolectric environments then report as a failure of whichever test was next.
-            it.jvmArgs("-XX:ActiveProcessorCount=2", "-XX:+UseSerialGC")
+            // sizes its pools from a handful of cores, next to the build's own daemon, runs
+            // out of them a few hundred tests in ("unable to create native thread") - which
+            // the Robolectric environments then report as a failure of whichever test was
+            // next. One processor for the worker (v2.14.8, measured: zero such failures in
+            // the whole suite, where two still cost 8 tests) keeps every pool at its smallest.
+            it.jvmArgs("-XX:ActiveProcessorCount=1", "-XX:+UseSerialGC")
         }
     }
 
