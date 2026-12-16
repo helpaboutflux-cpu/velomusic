@@ -360,6 +360,7 @@ object VeloSync {
     private var scheduled: Job? = null
     private var watching: Job? = null
     private var lastAt = 0L
+    private var lastStartSyncAt = 0L
     private var applying = false
     private var store: LibraryStore? = null
     private var context: Context? = null
@@ -378,7 +379,14 @@ object VeloSync {
             }
         }
         TasteCenter.observe(lib)
-        if (LkAuth.isSignedIn) syncNow()
+        // A recreated Activity calls start() again in the same process. The last sync of a
+        // moment ago is not repeated: the watch above already schedules the next change
+        // (v2.14.9).
+        val now = System.currentTimeMillis()
+        if (LkAuth.isSignedIn && (lastStartSyncAt == 0L || now - lastStartSyncAt >= MIN_INTERVAL_MS)) {
+            lastStartSyncAt = now
+            syncNow()
+        }
     }
 
     /** Called after a successful sign-in. */

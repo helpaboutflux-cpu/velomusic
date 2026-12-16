@@ -104,10 +104,18 @@ object StatsMemo {
     fun peekMonth(library: LibraryState, now: Long = System.currentTimeMillis()): MonthDigest? =
         monthValue?.takeIf { monthKey == shelfKeyOf(library, now) }
 
-    /** The last digest computed, for a screen to keep drawing while a new one is made. */
+    /**
+     * The last digest computed, for a screen to keep drawing while a new one is made.
+     *
+     * v2.14.9: it no longer computes one synchronously when the cache is empty. A fresh
+     * process has no digest yet, and the caller is a composition (`rememberMonth`): this used
+     * to walk every listen of the library on the main thread on the first frame of a cold
+     * start. The screen draws an empty digest for that moment and the real one arrives from
+     * [com.velomusic.app.ui.rememberMonth]'s `LaunchedEffect(Dispatchers.Default)`.
+     */
     @Synchronized
     fun lastMonth(library: LibraryState, now: Long = System.currentTimeMillis()): MonthDigest =
-        monthValue ?: Monthly.of(library, now)
+        monthValue ?: MonthDigest()
 
     @Synchronized
     fun clearForTest() {

@@ -777,8 +777,10 @@ fun MiniPlayer(
     expandProgress: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
 ) {
     val track = state.current ?: return
-    val position = rememberPlaybackPosition(state.playing, track.id, smooth = false)
-    val duration = state.durationMs.takeIf { it > 0 } ?: track.durationSec * 1000
+    // v2.14.9: the bar used to read rememberPlaybackPosition() here without drawing it, which
+    // cost the bar (and its glass chain) a recomposition ten times a second while a song
+    // played and a binder call every half second while paused. The playhead is drawn by the
+    // screens that show it, not by the mini player.
     val scope = rememberCoroutineScope()
     // The bar's own collapse follows the listener's pace, like the player it grows into.
     val flowSpeed = LocalFlowSpeed.current

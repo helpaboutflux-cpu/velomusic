@@ -140,6 +140,70 @@ object OfficialAudio {
     /** `\b` matching for latin words, plain containment for Korean. */
     private fun hasWord(haystack: String, word: String): Boolean = countWord(haystack, word) > 0
 
+    /**
+     * Every latin word of the lists above, compiled once (v2.14.9).
+     *
+     * [countWord] used to build a fresh `Regex` for every latin word it was asked about, so
+     * judging one row against the gate compiled a hundred patterns and a re-entry that
+     * walked the whole home spent most of the main thread there. The patterns are constant
+     * for the life of the process, so they are built once and looked up by word.
+     */
+    private val latinWordRegex: Map<String, Regex> by lazy {
+        val words = ArrayList<String>(256)
+        words.addAll(stageWords)
+        words.addAll(audioWords)
+        words.addAll(officialTitleWords)
+        words.addAll(nonMusicWords)
+        words.addAll(instrumentalWords)
+        words.addAll(reworkWords)
+        words.addAll(localizedWords)
+        words.add("mr")
+        val out = HashMap<String, Regex>(words.size * 2)
+        for (word in words) {
+            if (word.isNotEmpty() && word.all { it.code < 128 }) {
+                out[word] = Regex("(?<![a-z0-9])${Regex.escape(word)}(?![a-z0-9])")
+            }
+        }
+        out
+    }
+
+    /**
+     * The gate's answers, remembered by the row they were asked about (v2.14.9).
+     *
+     * The same upload is judged again and again - every stage of a home load, every quick
+     * pick, every re-entry - and its title and channel never change. A bounded map keeps the
+     * answer so the rules only ever run once per row in the life of the process.
+     */
+    private const val MEMO_LIMIT = 4096
+    private val instrumentalRowMemo = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val officialMusicMemo = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    private fun memoKey(title: String, channel: String, artist: String, songTitle: String = ""): String =
+        buildString(title.length + channel.length + artist.length + songTitle.length + 4) {
+            append(title).append('\u0001').append(channel).append('\u0001').append(artist)
+            if (songTitle.isNotEmpty()) append('\u0001').append(songTitle)
+        }
+
+    private fun memoized(
+        map: java.util.concurrent.ConcurrentHashMap<String, Boolean>,
+        key: String,
+        compute: () -> Boolean
+    ): Boolean {
+        map[key]?.let { return it }
+        val value = compute()
+        if (map.size >= MEMO_LIMIT) map.clear()
+        map[key] = value
+        return value
+    }
+
+    /** How many answers the two memos hold (for the unit tests). */
+    internal fun memoSizeForTest(): Int = instrumentalRowMemo.size + officialMusicMemo.size
+
+    internal fun clearMemoForTest() {
+        instrumentalRowMemo.clear()
+        officialMusicMemo.clear()
+    }
+
     private fun countWord(haystack: String, word: String): Int {
         if (word.isEmpty() || haystack.isEmpty()) return 0
         val latin = word.all { it.code < 128 }
@@ -152,9 +216,25 @@ object OfficialAudio {
             }
             return count
         }
-        val escaped = Regex.escape(word)
-        return Regex("(?<![a-z0-9])$escaped(?![a-z0-9])").findAll(haystack).count()
+        val regex = latinWordRegex[word]
+            ?: Regex("(?<![a-z0-9])${Regex.escape(word)}(?![a-z0-9])")
+        return regex.findAll(haystack).count()
     }
+
+    // The other patterns the rules below used to build on every call (v2.14.9).
+    private val kanaRegex = Regex("[\\u3040-\\u309F\\u30A0-\\u30FF]")
+    private val nonAlnumUnicode = Regex("[^\\p{L}\\p{N}]")
+    private val nonAlnumAscii = Regex("[^0-9a-z]")
+    private val albumNoise = Regex("\\b(ep|single|album|mini|the|repackaged?|remaster(ed)?|deluxe|edition|version|ver)\\b")
+    private val hangulRun = Regex("[\\uAC00-\\uD7A3]+")
+    private val latinRun = Regex("[A-Za-z]+")
+    private val remarksKey = Regex("\\([^)]*\\)|\\[[^\\]]*\\]|【[^】]*】")
+    private val topicTail = Regex("\\s+-\\s*topic$")
+    private val topicTailAny = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
+    private val officialTail = Regex("\\s+(official|music|vevo)$")
+    private val nameClean = Regex("[^0-9a-z가-힣]")
+    private val nameRemarks = Regex("\\([^)]*\\)|\\[[^]]*]|【[^】]*】")
+    private val wordTokens = Regex("[0-9a-z가-힣]{2,}")
 
     /** True when a channel is one of the broadcaster or music-show channels. */
     fun isStageChannel(channel: String): Boolean {
@@ -173,7 +253,11 @@ object OfficialAudio {
      */
     fun isInstrumentalRow(row: Track): Boolean {
         if (row.isLocal) return false
-        return isInstrumental(row.title, row.sourceChannel ?: row.artist, "")
+        val channel = row.sourceChannel ?: row.artist
+        val key = memoKey(row.title, channel, row.artist)
+        return memoized(instrumentalRowMemo, key) {
+            isInstrumental(row.title, channel, "")
+        }
     }
 
     /**
@@ -214,7 +298,7 @@ object OfficialAudio {
      */
     fun isForeignVersion(title: String, album: String = "", songTitle: String = ""): Boolean {
         if (isLocalized(title, songTitle)) return true
-        val kana = Regex("[\\u3040-\\u309F\\u30A0-\\u30FF]")
+        val kana = kanaRegex
         val songKana = songTitle.isNotEmpty() && kana.containsMatchIn(songTitle)
         if (!songKana && kana.containsMatchIn(title)) return true
         if (songTitle.isBlank() || isLocalized(songTitle)) return false
@@ -415,7 +499,7 @@ object OfficialAudio {
     fun titleShape(title: String): String =
         // Every script's letters stay (a Japanese title is still a title); Hangul has already
         // become Latin above, so this only takes the spacing and the punctuation out.
-        romanize(title.lowercase()).replace(Regex("[^\\p{L}\\p{N}]"), "")
+        romanize(title.lowercase()).replace(nonAlnumUnicode, "")
 
     /**
      * An album's name as a release's name: "Stand Up - EP", "Stand Up - 3rd Mini Album" and
@@ -428,11 +512,8 @@ object OfficialAudio {
     fun albumShape(album: String?): String {
         if (album.isNullOrBlank()) return ""
         var a = remarks.replace(album.lowercase(), " ")
-        a = a.replace(
-            Regex("\\b(ep|single|album|mini|the|repackaged?|remaster(ed)?|deluxe|edition|version|ver)\\b"),
-            " "
-        )
-        return romanize(a).replace(Regex("[^\\p{L}\\p{N}]"), "")
+        a = a.replace(albumNoise, " ")
+        return romanize(a).replace(nonAlnumUnicode, "")
     }
 
     private val remarks = Regex("""\([^)]*\)|\[[^\]]*\]|【[^】]*】""")
@@ -455,11 +536,11 @@ object OfficialAudio {
         // The song's name is in one script: only then does a second spelling mean a release
         // for another audience.
         if (songHangul == songLatin) return false
-        val hangul = Regex("[\\uAC00-\\uD7A3]+").findAll(title).joinToString("") { it.value }
-        val latin = Regex("[A-Za-z]+").findAll(title).joinToString(" ") { it.value }
+        val hangul = hangulRun.findAll(title).joinToString("") { it.value }
+        val latin = latinRun.findAll(title).joinToString(" ") { it.value }
         if (hangul.isEmpty() || latin.isEmpty()) return false
-        val a = romanize(hangul).replace(Regex("[^0-9a-z]"), "")
-        val b = latin.lowercase().replace(Regex("[^0-9a-z]"), "")
+        val a = romanize(hangul).replace(nonAlnumAscii, "")
+        val b = latin.lowercase().replace(nonAlnumAscii, "")
         if (a.isEmpty() || b.isEmpty()) return false
         return a == b || a.contains(b) || b.contains(a)
     }
@@ -474,8 +555,8 @@ object OfficialAudio {
     fun preferOriginal(rows: List<Track>): List<Track> {
         if (rows.size < 2) return rows
         fun key(title: String): String = title.lowercase()
-            .replace(Regex("\\([^)]*\\)|\\[[^\\]]*\\]|【[^】]*】"), " ")
-            .replace(Regex("[^0-9a-z가-힣]"), "")
+            .replace(remarksKey, " ")
+            .replace(nameClean, "")
         // One key per *song*, not per title (v2.14.4). The set used to be the title alone,
         // so every row named "Rebels" - Tom Petty's, and the fifty others the store answers
         // with - collapsed to one, and a search for "rebels" showed "곡 2개": the store's
@@ -498,9 +579,9 @@ object OfficialAudio {
 
     /** True when this channel is the artist's own: "IU", "BTS", "아야츠노 유니 AYATSUNO YUNI". */    private fun channelIsArtist(channel: String, artist: String): Boolean {
         fun norm(value: String): String = value.lowercase()
-            .replace(Regex("\\([^)]*\\)|\\[[^]]*]|【[^】]*】"), " ")
-            .replace(Regex("\\s+-\\s*topic$"), " ")
-            .replace(Regex("[^0-9a-z가-힣]"), "")
+            .replace(nameRemarks, " ")
+            .replace(topicTail, " ")
+            .replace(nameClean, "")
         val c = norm(channel).removeSuffix("official").removeSuffix("topic")
         val a = norm(artist)
         if (c.length < 2 || a.length < 2) return false
@@ -533,6 +614,18 @@ object OfficialAudio {
         channel: String,
         artist: String = "",
         songTitle: String = ""
+    ): Boolean {
+        val key = memoKey(title, channel, artist, songTitle)
+        return memoized(officialMusicMemo, key) {
+            officialMusicUncached(title, channel, artist, songTitle)
+        }
+    }
+
+    private fun officialMusicUncached(
+        title: String,
+        channel: String,
+        artist: String,
+        songTitle: String
     ): Boolean {
         // A Topic channel is the label's audio whatever the title says ("Live Forever").
         if (isTopicChannel(channel)) return true
@@ -633,7 +726,7 @@ object OfficialAudio {
      */
     fun uploaderArtist(track: Track): String {
         val channel = track.sourceChannel.orEmpty().ifBlank { track.artist }
-        val topic = channel.replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "").trim()
+        val topic = channel.replace(topicTailAny, "").trim()
         if (isTopicChannel(channel)) return topic
         // A YouTube Music row has no channel of its own: its artist line is the artist.
         if (track.sourceChannel.isNullOrBlank()) return track.artist.trim()
@@ -641,10 +734,10 @@ object OfficialAudio {
     }
 
     /** Letters and digits only, lowercase - the shape two spellings of a name share. */
-    private fun nameShape(value: String): String = value.lowercase()        .replace(Regex("\\([^)]*\\)|\\[[^]]*]|【[^】]*】"), " ")
-        .replace(Regex("\\s+-\\s*topic$"), " ")
-        .replace(Regex("\\s+(official|music|vevo)$"), " ")
-        .replace(Regex("[^0-9a-z가-힣]"), "")
+    private fun nameShape(value: String): String = value.lowercase()        .replace(nameRemarks, " ")
+        .replace(topicTail, " ")
+        .replace(officialTail, " ")
+        .replace(nameClean, "")
 
     /** Names that say "the player did not tell us": none of them can contradict anybody. */
     private val unknownNames = setOf(
@@ -735,7 +828,7 @@ object OfficialAudio {
         a > 0L && b > 0L && kotlin.math.abs(a - b) > 60L
 
     private fun sharesWord(a: String, b: String): Boolean {
-        val words = Regex("[0-9a-z가-힣]{2,}")
+        val words = wordTokens
         val left = words.findAll(a.lowercase()).map { it.value }.toSet()
         val right = words.findAll(b.lowercase()).map { it.value }.toSet()
         return left.any { it in right }

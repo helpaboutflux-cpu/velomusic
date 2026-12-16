@@ -114,6 +114,8 @@ import com.velomusic.app.util.formatTime
 import com.velomusic.app.util.UpdateWatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.chrisbanes.haze.HazeState
@@ -358,6 +360,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             playerOpen = false
             videoOpen = false
             detail = Route.Settings
+            // Taken in hand: cleared so a recreated Activity does not open 설정 again (v2.14.9).
+            AppIntents.consumeOpenSettings(openSettingsSignal)
         }
     }
 
@@ -367,23 +371,30 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     val openUpdateSignal by AppIntents.openUpdate.collectAsStateWithLifecycle()
     LaunchedEffect(openUpdateSignal) {
         if (openUpdateSignal <= 0) return@LaunchedEffect
-        if (UpdateCenter.state.value is UpdateState.Available ||
-            UpdateCenter.state.value is UpdateState.Ready ||
-            UpdateCenter.state.value is UpdateState.NeedsPermission
-        ) {
-            UpdateCenter.update(context)
-            return@LaunchedEffect
-        }
-        UpdateCenter.check(context)
-        repeat(30) {
-            delay(500)
-            when (UpdateCenter.state.value) {
-                is UpdateState.Available -> {
-                    UpdateCenter.download(context)
-                    return@LaunchedEffect
+        val signal = openUpdateSignal
+        // Consumed before the wait starts: clearing the signal re-keys this effect, so the
+        // wait itself runs in the composition's scope and is not cancelled by its own
+        // cleanup (v2.14.9). A recreated Activity no longer downloads the build again.
+        AppIntents.consumeOpenUpdate(signal)
+        scope.launch {
+            if (UpdateCenter.state.value is UpdateState.Available ||
+                UpdateCenter.state.value is UpdateState.Ready ||
+                UpdateCenter.state.value is UpdateState.NeedsPermission
+            ) {
+                UpdateCenter.update(context)
+                return@launch
+            }
+            UpdateCenter.check(context)
+            repeat(30) {
+                delay(500)
+                when (UpdateCenter.state.value) {
+                    is UpdateState.Available -> {
+                        UpdateCenter.download(context)
+                        return@launch
+                    }
+                    is UpdateState.UpToDate, is UpdateState.Failed -> return@launch
+                    else -> Unit
                 }
-                is UpdateState.UpToDate, is UpdateState.Failed -> return@LaunchedEffect
-                else -> Unit
             }
         }
     }
@@ -394,12 +405,17 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     val creamRequest by AppIntents.creamImport.collectAsStateWithLifecycle()
     LaunchedEffect(creamRequest) {
         val request = creamRequest ?: return@LaunchedEffect
-        val playlist = runCatching { vm.importCream(request.payload) }.getOrNull()
-        if (playlist != null) {
-            playerOpen = false
-            videoOpen = false
-            tab = Tab.Library
-            detail = Route.LocalPlaylist(playlist.id)
+        AppIntents.consumeCream(request)
+        // The import awaits the library read and write, so it runs in the composition's own
+        // scope: consuming the request re-keys this effect at once (v2.14.9).
+        scope.launch {
+            val playlist = runCatching { vm.importCream(request.payload) }.getOrNull()
+            if (playlist != null) {
+                playerOpen = false
+                videoOpen = false
+                tab = Tab.Library
+                detail = Route.LocalPlaylist(playlist.id)
+            }
         }
     }
 
@@ -409,6 +425,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     LaunchedEffect(reportRequest) {
         val request = reportRequest ?: return@LaunchedEffect
         reportTrack = request.track to request.kind
+        AppIntents.consumeReport(request)
     }
 
     val momentRequest by AppIntents.openMoment.collectAsStateWithLifecycle()
@@ -417,6 +434,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             playerOpen = false
             videoOpen = false
             detail = Route.MomentHome
+            AppIntents.consumeOpenMoment(momentRequest)
         }
     }
 
@@ -500,6 +518,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             com.velomusic.app.data.MusicLink.Unknown ->
                 PlaybackManager.setNotice("이 링크에서 재생할 곡을 찾지 못했습니다")
         }
+        AppIntents.consumeMusicLink(request)
     }
 
     // An audio file handed over by the system (v2.9.2): it plays as itself, as a local row.
@@ -519,6 +538,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         playerOpen = true
         queueOnOpen = false
         PlaybackManager.play(context, listOf(track), 0, "", source = ListenSource.Library)
+        AppIntents.consumeAudioFile(request)
     }
 
     // "Play a song called …" from the system or an assistant (v2.9.2): the words are searched
@@ -530,6 +550,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         vm.onQueryChange(request.words)
         vm.submitSearch()
         tab = Tab.Search
+        AppIntents.consumePlayFromSearch(request)
     }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -850,6 +871,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 if (liked.isNotEmpty()) playTracks(liked, 0, "좋아요", single = false, source = ListenSource.Library)
             }
         }
+        AppIntents.consumeStart(request)
     }
 
     // The story is its own screen. While it is open the whole shell - the rail, the content
@@ -2775,6 +2797,22 @@ private fun rememberShellPlayer(): ShellPlayer {
     return shell
 }
 
+/** What the mini player bar draws: the song, whether it plays, its length (v2.14.9). */
+private data class MiniBar(val track: Track?, val playing: Boolean, val durationMs: Long)
+
+/**
+ * The mini player's inputs, without the playhead (v2.14.9).
+ *
+ * The player's state is written once a second while a song plays (positionMs) and on every
+ * player callback besides. Collecting the whole state recomposed the bar and its glass at
+ * that rate; the bar never draws the playhead, so only a change of song, of play/pause or of
+ * the length is passed through.
+ */
+private fun miniPlayerBars(): kotlinx.coroutines.flow.Flow<MiniBar> =
+    PlaybackManager.state
+        .map { MiniBar(it.current, it.playing, it.durationMs) }
+        .distinctUntilChanged()
+
 /** The phone's mini player, which reads the player it draws. */
 @Composable
 private fun LiveMiniPlayer(
@@ -2783,10 +2821,16 @@ private fun LiveMiniPlayer(
     onNext: () -> Unit,
     expandProgress: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
 ) {
-    val state by PlaybackManager.state.collectAsStateWithLifecycle()
-    if (state.current == null) return
+    val bar by remember { miniPlayerBars() }.collectAsStateWithLifecycle(
+        initialValue = PlaybackManager.state.value.let { MiniBar(it.current, it.playing, it.durationMs) }
+    )
+    val track = bar.track ?: return
     MiniPlayer(
-        state = state,
+        state = com.velomusic.app.player.PlayerState(
+            current = track,
+            playing = bar.playing,
+            durationMs = bar.durationMs
+        ),
         onOpen = onOpen,
         onPlayPause = onPlayPause,
         onNext = onNext,

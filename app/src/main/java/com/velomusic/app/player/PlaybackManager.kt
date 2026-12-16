@@ -432,6 +432,17 @@ object PlaybackManager {
         // The session is written one last time before the player goes: the app may be swiped
         // away while a song is paused, and the next launch still has to know it.
         runCatching { persistSession() }
+        // v2.14.9: the service's own loops stop with the service. The watchdog and the listen
+        // ticker used to keep polling a player that no longer existed, and the session writer
+        // kept serialising the whole queue and rewriting the file every four seconds for the
+        // rest of the process even after playback had stopped. A later attach or ensureController
+        // starts them again from null.
+        watchdog?.cancel()
+        watchdog = null
+        listenJob?.cancel()
+        listenJob = null
+        sessionJob?.cancel()
+        sessionJob = null
         player = null
         exo = null
         _servicePlayer.value = null
@@ -1968,9 +1979,18 @@ object PlaybackManager {
      * The first play after a launch (v2.9.3): the song the bar is showing and the two after
      * it are looked up and warmed, so the tap makes sound instead of waiting for YouTube.
      */
+    /** How long a warm-up of the first play is reused across Activity recreation (v2.14.9). */
+    private const val WARM_FIRST_PLAY_MS = 60_000L
+    private var lastWarmPlayAt = 0L
+
     fun warmFirstPlay(context: Context) {
         val st = _state.value
         val current = st.current ?: return
+        // A recreated Activity calls this again a moment after the last call; the streams
+        // warmed a minute ago are still warm, so the lookup and prefetch are not repeated.
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastWarmPlayAt != 0L && now - lastWarmPlayAt < WARM_FIRST_PLAY_MS) return
+        lastWarmPlayAt = now
         val rows = (listOf(current) + Prefetch.upcoming(st.queue, st.index, 2))
             .distinctBy { it.id }
         Prefetch.warmLater(context, rows, 500L, resolveTrack)

@@ -74,8 +74,11 @@ data class TasteProfile(
     }
 
     companion object {
+        /** Compiled once: [normalize] runs for every artist, title and album of every row. */
+        private val whitespace = Regex("\\s+")
+
         fun normalize(raw: String?): String =
-            raw.orEmpty().trim().lowercase().replace(Regex("\\s+"), " ")
+            raw.orEmpty().trim().lowercase().replace(whitespace, " ")
 
         fun trackKey(track: Track): String =
             if (track.id.isNotBlank()) track.id
@@ -250,19 +253,35 @@ object Taste {
         val hasProfile = profile != null && !profile.isEmpty
         val hasSignals = signals != null && !signals.isEmpty
         if (!hasProfile && !hasSignals) return tracks
-        val best = if (hasProfile) tracks.maxOfOrNull { profile!!.trackScore(it) } ?: 0.0 else 0.0
-        val bestSignal = if (hasSignals) tracks.maxOfOrNull { signals!!.score(it) } ?: 0.0 else 0.0
-        return tracks.withIndex()
-            .sortedWith(
-                compareByDescending<IndexedValue<Track>> {
-                    val taste = if (hasProfile && best > 0.0) profile!!.trackScore(it.value) / best else 0.0
-                    val signal = if (hasSignals && bestSignal > 0.0) {
-                        (signals!!.score(it.value) / bestSignal).coerceIn(-1.0, 1.0)
-                    } else 0.0
-                    taste + 0.6 * signal
-                }.thenBy { it.index }
-            )
-            .map { it.value }
+        // Score every track once before sorting (v2.14.9): the comparator used to call
+        // trackScore() and signals.score() on both sides of every comparison, so a shelf of
+        // sixty rows ran the whole profile look-up a few hundred times per publish.
+        val taste = DoubleArray(tracks.size)
+        val signal = DoubleArray(tracks.size)
+        var best = 0.0
+        var bestSignal = 0.0
+        for (i in tracks.indices) {
+            if (hasProfile) {
+                val s = profile!!.trackScore(tracks[i])
+                taste[i] = s
+                if (s > best) best = s
+            }
+            if (hasSignals) {
+                val s = signals!!.score(tracks[i])
+                signal[i] = s
+                if (s > bestSignal) bestSignal = s
+            }
+        }
+        val combined = DoubleArray(tracks.size) { i ->
+            val t = if (hasProfile && best > 0.0) taste[i] / best else 0.0
+            val s = if (hasSignals && bestSignal > 0.0) {
+                (signal[i] / bestSignal).coerceIn(-1.0, 1.0)
+            } else 0.0
+            t + 0.6 * s
+        }
+        return tracks.indices
+            .sortedWith(compareByDescending<Int> { combined[it] }.thenBy { it })
+            .map { tracks[it] }
     }
 
     /** The same ordering for browse cards (a curated playlist named after an artist). */

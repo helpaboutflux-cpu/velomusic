@@ -1558,9 +1558,12 @@ internal fun similarTracks(
     sections: List<MusicSection>,
     chart: List<Track> = emptyList()
 ): List<Track> {
+    // The artist key is built once per row and compared as a plain string (v2.14.9): the
+    // comparator used to lowercase and strip spaces over and over while sorting.
+    fun artistKey(name: String): String = name.lowercase().replace(" ", "")
     val likedArtists = (library.favorites.map { it.artist } + library.recent.take(12).map { it.artist })
         .filter { it.isNotBlank() }
-        .map { it.lowercase().replace(" ", "") }
+        .map { artistKey(it) }
         .toSet()
     if (likedArtists.isEmpty()) return emptyList()
     val pool = sections.flatMap { it.tracks } + chart + library.recent
@@ -1569,7 +1572,7 @@ internal fun similarTracks(
     // catalogue answer happened to end.
     val affinity = HashMap<String, Int>()
     (library.favorites + library.recent).forEach { track ->
-        val key = track.artist.lowercase().replace(" ", "")
+        val key = artistKey(track.artist)
         if (key.isNotBlank()) affinity[key] = (affinity[key] ?: 0) + 1
     }
     // A song that is already liked is not a recommendation: it is already in the library,
@@ -1578,23 +1581,29 @@ internal fun similarTracks(
     val likedKeys = library.favorites.mapTo(HashSet()) {
         it.title.lowercase().trim() + "|" + it.artist.lowercase().trim()
     }
+    fun affinityOf(artist: String): Int {
+        affinity[artist]?.let { return it }
+        var best = 0
+        for ((name, count) in affinity) {
+            if (artist.contains(name) || name.contains(artist)) {
+                if (count > best) best = count
+            }
+        }
+        return best
+    }
     val seen = HashSet<String>()
-    return pool.filter { track ->
-        val artist = track.artist.lowercase().replace(" ", "")
+    val matched = ArrayList<Pair<Track, Int>>()
+    for (track in pool) {
+        val artist = artistKey(track.artist)
         val match = likedArtists.any { a -> artist.contains(a) || a.contains(artist) }
+        if (!match || track.id.isBlank() || track.kind != TrackKind.MUSIC || track.id in likedIds) continue
         val key = track.title.lowercase().trim() + "|" + track.artist.lowercase().trim()
-        match && track.id.isNotBlank() && track.kind == TrackKind.MUSIC &&
-            track.id !in likedIds && key !in likedKeys && seen.add(track.id)
-    }.distinctBy { it.id }
-        .withIndex()
-        .sortedWith(
-            compareByDescending<IndexedValue<Track>> { entry ->
-                affinity.entries.firstOrNull { (name, _) ->
-                    entry.value.artist.lowercase().replace(" ", "").let { it.contains(name) || name.contains(it) }
-                }?.value ?: 0
-            }.thenBy { it.index }
-        )
-        .map { it.value }
+        if (key in likedKeys || !seen.add(track.id)) continue
+        matched.add(track to affinityOf(artist))
+    }
+    return matched
+        .sortedWith(compareByDescending<Pair<Track, Int>> { it.second })
+        .map { it.first }
         .take(12)
 }
 

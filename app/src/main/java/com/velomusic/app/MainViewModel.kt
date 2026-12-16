@@ -14,6 +14,7 @@ import com.velomusic.app.data.TimeMachine
 import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.ArtistHit
 import com.velomusic.app.data.HomeCache
+import com.velomusic.app.data.HomeSession
 import com.velomusic.app.data.ChartCache
 import com.velomusic.app.data.HomeMerge
 import com.velomusic.app.data.HomeRows
@@ -136,7 +137,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var feedJob: Job? = null
     private var recsLoadedFor: String? = null
 
-    private val _home = MutableStateFlow<UiState<List<MusicSection>>>(UiState.Loading)
+    private val _home = MutableStateFlow<UiState<List<MusicSection>>>(
+        // The page this process built a moment ago is shown from the first frame of a
+        // recreated Activity, before any coroutine runs (v2.14.9).
+        HomeSession.recent()?.let { UiState.Ready(it) } ?: UiState.Loading
+    )
     val home: StateFlow<UiState<List<MusicSection>>> = _home.asStateFlow()
 
     /**
@@ -192,14 +197,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun publishCachedHome() {
         if (cacheChecked) return
         cacheChecked = true
+        // A re-entry into the same process already has this launch's page in memory.
+        if (HomeSession.isFresh()) {
+            homeLoaded = true
+            return
+        }
         viewModelScope.launch {
-            val cached = withContext(Dispatchers.IO) {
-                runCatching { HomeCache.load(context) }.getOrDefault(emptyList())
-            }
+            val cached = awaitCachedHome()
             if (cached.isNotEmpty() && _home.value !is UiState.Ready) {
-                _home.value = UiState.Ready(recSections(cached))
+                val reduced = withContext(Dispatchers.Default) { recSections(cached) }
+                if (_home.value !is UiState.Ready) _home.value = UiState.Ready(reduced)
             }
         }
+    }
+
+    /**
+     * The saved page, read once per view model (v2.14.9).
+     *
+     * Both [publishCachedHome] and [loadHome] await this one read. Before, each checked and
+     * set `cacheChecked` on its own: the home's boot published the cache on a second coroutine
+     * while `loadHome` saw the flag already set, skipped the read and published placeholders
+     * over the page that was still loading - the cache was then discarded as "already Ready"
+     * was false and the saved page was lost.
+     */
+    private var cacheJob: kotlinx.coroutines.Deferred<List<MusicSection>>? = null
+
+    private suspend fun awaitCachedHome(): List<MusicSection> {
+        val job = cacheJob ?: viewModelScope.async {
+            withContext(Dispatchers.IO) {
+                runCatching { HomeCache.load(context) }.getOrDefault(emptyList())
+            }
+        }.also { cacheJob = it }
+        return runCatching { job.await() }.getOrDefault(emptyList())
     }
 
     private val _charts = MutableStateFlow<UiState<List<MusicSection>>>(UiState.Loading)
@@ -301,29 +330,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * home is where that is decided - every stage of 나눠 불러오기 and the finished page alike.
      * The switch in the settings turns it off; a search they typed is never touched.
      */
+    private val recSectionCache = java.util.Collections.synchronizedMap(
+        java.util.IdentityHashMap<MusicSection, MusicSection>()
+    )
+
+    private fun recSection(section: MusicSection): MusicSection {
+        if (section.tracks.isEmpty()) return section
+        recSectionCache[section]?.let { return it }
+        val filtered = section.copy(
+            tracks = section.tracks.filterNot {
+                com.velomusic.app.net.OfficialAudio.isInstrumentalRow(it)
+            }
+        )
+        if (recSectionCache.size > 256) recSectionCache.clear()
+        recSectionCache[section] = filtered
+        return filtered
+    }
+
     private fun recSections(sections: List<MusicSection>): List<MusicSection> {
         if (!settings.excludeInstrumentalRecommendations.value) return sections
-        return sections.map { section ->
-            if (section.tracks.isEmpty()) section
-            else section.copy(tracks = section.tracks.filterNot { com.velomusic.app.net.OfficialAudio.isInstrumentalRow(it) })
-        }
+        return sections.map { recSection(it) }
     }
 
     fun loadHome(force: Boolean = false) {
         if (homeJob?.isActive == true) return
+        if (!force && HomeSession.isFresh()) {
+            // This process built the page a moment ago (an Activity recreated while the
+            // player service kept the process alive): show it and ask nothing of the
+            // network again (v2.14.9).
+            homeLoaded = true
+            HomeSession.sections?.let { if (_home.value !is UiState.Ready) _home.value = UiState.Ready(it) }
+            if (_charts.value !is UiState.Ready) {
+                HomeSession.charts?.let {
+                    _charts.value = UiState.Ready(it)
+                    chartsLoaded = true
+                }
+            }
+            return
+        }
         if (homeLoaded && !force) return
         homeJob = viewModelScope.launch {
-            // The page the last launch saved is read here, on a background lane, before the
-            // first placeholder is drawn (v2.14.1). It used to be read in the constructor, on
-            // the thread composing the shell - and when this load was the one that started
-            // first, the placeholders it published hid the cached page underneath them.
-            if (!cacheChecked) {
-                cacheChecked = true
-                val cached = withContext(Dispatchers.IO) {
-                    runCatching { HomeCache.load(context) }.getOrDefault(emptyList())
-                }
+            // The page the last launch saved is awaited on a background lane, before the
+            // first placeholder is drawn (v2.14.1), and through the same single read as
+            // publishCachedHome so the two can no longer race and drop it (v2.14.9).
+            if (_home.value !is UiState.Ready) {
+                val cached = awaitCachedHome()
                 if (cached.isNotEmpty() && _home.value !is UiState.Ready) {
-                    _home.value = UiState.Ready(cached)
+                    val reduced = withContext(Dispatchers.Default) { recSections(cached) }
+                    if (_home.value !is UiState.Ready) _home.value = UiState.Ready(reduced)
                 }
             }
             // A page that is already drawn - the cache, or the previous load in this
@@ -336,15 +390,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             var published = shown
             suspend fun publish(stage: List<MusicSection>) {
                 if (stage.isEmpty()) return
-                val orderedStage = Taste.orderSections(
-                    TasteCenter.profile.value,
-                    stage,
-                    RecommendCenter.current()
-                )
-                // Rows keep their place and are filled in it, so the page does not move
-                // under the listener's eyes as the answers arrive (v2.9.2).
-                published = HomeMerge.fill(published, orderedStage)
-                _home.value = UiState.Ready(recSections(published))
+                // Taste order, the merge and the instrumental filter walk every row of the
+                // page: they run on the Default lanes and only the finished page is posted
+                // to the main thread (v2.14.9).
+                val reduced = withContext(Dispatchers.Default) {
+                    val orderedStage = Taste.orderSections(
+                        TasteCenter.profile.value,
+                        stage,
+                        RecommendCenter.current()
+                    )
+                    // Rows keep their place and are filled in it, so the page does not move
+                    // under the listener's eyes as the answers arrive (v2.9.2).
+                    published = HomeMerge.fill(published, orderedStage)
+                    recSections(published)
+                }
+                _home.value = UiState.Ready(reduced)
             }
             // The page's own rows are on screen before the first answer: each one shows its
             // title and a quiet "불러오는 중", and fills the moment its songs arrive
@@ -354,28 +414,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .getOrDefault(emptyList())
             // The shelves are re-ordered with the listener's own taste profile before they
             // are drawn, so the songs and playlists already loved come first.
-            val ordered = Taste.orderSections(
-                TasteCenter.profile.value,
-                fetched,
-                RecommendCenter.current()
-            )
-            // A row that answered with nothing is taken off the page now; a row nobody
-            // answered for keeps its place only while nothing has been confirmed.
-            val confirmed = ordered
-                .filter { it.tracks.isNotEmpty() || it.cards.isNotEmpty() }
-                .mapTo(HashSet()) { it.title }
-            // Nothing a short or failed answer says may take a shelf off the page: the
-            // rows already drawn fill what the answer left empty, and the shelves it did not
-            // name stay where they were (v2.8.0).
-            val sections = HomeMerge.fill(published, ordered)
-                .filter { !it.loading || it.title in confirmed }
+            val built = withContext(Dispatchers.Default) {
+                val ordered = Taste.orderSections(
+                    TasteCenter.profile.value,
+                    fetched,
+                    RecommendCenter.current()
+                )
+                // A row that answered with nothing is taken off the page now; a row nobody
+                // answered for keeps its place only while nothing has been confirmed.
+                val confirmed = ordered
+                    .filter { it.tracks.isNotEmpty() || it.cards.isNotEmpty() }
+                    .mapTo(HashSet()) { it.title }
+                // Nothing a short or failed answer says may take a shelf off the page: the
+                // rows already drawn fill what the answer left empty, and the shelves it did not
+                // name stay where they were (v2.8.0).
+                val sections = HomeMerge.fill(published, ordered)
+                    .filter { !it.loading || it.title in confirmed }
+                sections to ordered.isNotEmpty()
+            }
+            val sections = built.first
+            val answered = built.second
+            val reducedFinal = withContext(Dispatchers.Default) { recSections(sections) }
             homeLoaded = sections.isNotEmpty()
             _home.value = if (sections.isEmpty()) {
                 UiState.Failed("추천 목록을 불러오지 못했습니다")
             } else {
-                UiState.Ready(recSections(sections))
+                UiState.Ready(reducedFinal)
             }
-            if (ordered.isNotEmpty()) {
+            if (sections.isNotEmpty()) {
+                // The page this process built is kept for an Activity that is recreated a
+                // moment later (v2.14.9).
+                HomeSession.remember(reducedFinal)
+            }
+            if (answered) {
                 // The page's copy on disk is written beside the frame, not on it (v2.14.2):
                 // a serialised page of several hundred rows of covers was a disk write of a
                 // few hundred kilobytes on the thread that had just published the shelves.
@@ -388,14 +459,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { warmFirstRows(sections) }
         }
         if (chartJob?.isActive != true && (!chartsLoaded || force)) {
-            chartJob = viewModelScope.launch {
-                if (force || _charts.value !is UiState.Ready) _charts.value = UiState.Loading
-                runCatching { InnerTube.musicCharts() }
-                    .onSuccess {
-                        chartsLoaded = true
-                        _charts.value = if (it.isEmpty()) UiState.Failed("차트를 불러오지 못했습니다") else UiState.Ready(it)
-                    }
-                    .onFailure { _charts.value = UiState.Failed(it.message ?: "네트워크 오류") }
+            val kept = if (!force && HomeSession.chartsFresh()) HomeSession.charts else null
+            if (kept != null) {
+                chartsLoaded = true
+                if (_charts.value !is UiState.Ready) _charts.value = UiState.Ready(kept)
+            } else {
+                chartJob = viewModelScope.launch {
+                    if (force || _charts.value !is UiState.Ready) _charts.value = UiState.Loading
+                    runCatching { InnerTube.musicCharts() }
+                        .onSuccess {
+                            chartsLoaded = true
+                            HomeSession.rememberCharts(it)
+                            _charts.value = if (it.isEmpty()) UiState.Failed("차트를 불러오지 못했습니다") else UiState.Ready(it)
+                        }
+                        .onFailure { _charts.value = UiState.Failed(it.message ?: "네트워크 오류") }
+                }
             }
         }
     }
@@ -510,7 +588,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // The curated shelf is rebuilt every launch, whatever else the home answered:
         // its whole point is that it is not the same list twice (v2.5.0).
         if (out.none { it.title == CURATION_TITLE }) {
-            val curated = runCatching { curationCards() }.getOrDefault(emptyList())
+            val curated = runCatching { loadCurationCards(15_000L) }.getOrDefault(emptyList())
             if (curated.isNotEmpty()) {
                 out.add(MusicSection(CURATION_TITLE, cards = curated))
             }
@@ -605,7 +683,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * never more than two of one artist, up to the 30 the 전체 보기 page holds; the home row
      * simply draws the first five of them.
      */
-    private suspend fun quickPickSongs(network: Boolean = true): List<Track> = coroutineScope {
+    private suspend fun quickPickSongs(network: Boolean = true): List<Track> = withContext(Dispatchers.Default) { coroutineScope {
         val signals = RecommendCenter.current()
         val state = library.state.value
         val profile = TasteCenter.profile.value
@@ -659,7 +737,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .take(QuickPicks.PAGE)
         }
         mixed
-    }
+    } }
 
     /**
      * The songs of 새로 들어보기: never-heard songs from the artists this listener plays most,
@@ -668,7 +746,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * A listener with no history gets no row: there is nothing to point the taste at, and a
      * random shelf would not be what the row promises.
      */
-    private suspend fun freshPickSongs(): List<Track> = coroutineScope {
+    private suspend fun freshPickSongs(): List<Track> = withContext(Dispatchers.Default) { coroutineScope {
         val profile = TasteCenter.profile.value
             ?: Taste.compute(library.state.value.playEvents)
         if (profile.isEmpty) return@coroutineScope emptyList()
@@ -687,7 +765,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             heard = heard,
             limit = FreshPicks.LIMIT
         )
-    }
+    } }
 
     /** Every title and id this device's listens hold, when the signals are not ready yet. */
     private fun heardKeysFromLibrary(): Set<String> {
@@ -731,14 +809,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private var curationAt = 0L
     private var curationJob: Job? = null
+    private var curationDeferred: kotlinx.coroutines.Deferred<List<BrowseCard>>? = null
+    private var curationCardsCache: List<BrowseCard> = emptyList()
+
+    /**
+     * The curated cards, searched once at a time (v2.14.9).
+     *
+     * The home build and the foreground refresh each used to start their own curation search
+     * when an Activity was recreated: the build asked for six playlist searches while
+     * `refreshCuration` began the same six again a moment later. Both now share one in-flight
+     * answer and reuse a fresh one, so a re-entry costs one search instead of two.
+     */
+    private suspend fun loadCurationCards(maxAgeMs: Long): List<BrowseCard> {
+        val now = System.currentTimeMillis()
+        if (curationCardsCache.isNotEmpty() && now - curationAt in 0 until maxAgeMs) {
+            return curationCardsCache
+        }
+        val running = curationDeferred
+        val shared = if (running != null && running.isActive) running else {
+            curationAt = now
+            viewModelScope.async {
+                runCatching { curationCards() }.getOrDefault(emptyList())
+            }.also { curationDeferred = it }
+        }
+        val cards = runCatching { shared.await() }.getOrDefault(emptyList())
+        if (cards.isNotEmpty()) curationCardsCache = cards
+        return cards.ifEmpty { curationCardsCache }
+    }
 
     fun refreshCuration(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - curationAt < 15_000) return
         if (curationJob?.isActive == true) return
-        curationAt = now
         curationJob = viewModelScope.launch {
-            val cards = runCatching { curationCards() }.getOrDefault(emptyList())
+            val cards = loadCurationCards(if (force) 0L else 15_000L)
             if (cards.isEmpty()) return@launch
             val current = _home.value as? UiState.Ready ?: return@launch
             val at = current.data.indexOfFirst { it.title == CURATION_TITLE }
@@ -1802,6 +1906,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * not on the home for the same artist (v2.0.0).
      */
     fun warmArtistPhotos(names: List<String>) {
+        // The faces found on earlier launches come back before anything is asked (v2.14.9).
+        runCatching { com.velomusic.app.data.ArtistPhotos.attach(context) }
         val wanted = names.map { it.trim() }
             .filter { it.isNotBlank() }
             .distinctBy { com.velomusic.app.data.ArtistPhotos.key(it) }
@@ -1824,6 +1930,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }.getOrNull()
                 com.velomusic.app.data.ArtistPhotos.put(name, url)
+                // A miss is not remembered across launches: a search that timed out once is
+                // tried again next time instead of leaving the artist faceless for ever.
+                if (url == null) com.velomusic.app.data.ArtistPhotos.forgetAsked(name)
                 kotlinx.coroutines.delay(120)
             }
         }
@@ -1939,6 +2048,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // lists the recordings only (v2.1.0).
             val discography = com.velomusic.app.data.ArtistCatalog.officialOnly(merged)
             // The page's own portrait is the home row's portrait from now on.
+            runCatching { com.velomusic.app.data.ArtistPhotos.attach(context) }
             com.velomusic.app.data.ArtistPhotos.put(key, channelHit?.thumbnail)
             val page = ArtistPage(
                 name = key,

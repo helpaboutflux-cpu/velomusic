@@ -128,6 +128,54 @@ object AppIntents {
         searches += 1
         playFromSearch.value = PlayFromSearch(words, searches)
     }
+
+    // ------------------------------------------------------------------
+    // Consuming a request once it has been handled (v2.14.9)
+    // ------------------------------------------------------------------
+    //
+    // These flows live in the process, not in the Activity. A request that was handled used
+    // to be left as it was, so when the same process created MainActivity again (the app
+    // reopened while a song kept the process alive) every `LaunchedEffect` replayed the old
+    // request: the song of a link played again, the widget's mix started again, the app
+    // jumped back to 설정 or Moment, an update downloaded again. Each handler now clears its
+    // own value as soon as it has taken the request in hand. `seen` is checked so a newer
+    // request that arrived meanwhile is never wiped by the old one's cleanup.
+
+    fun consumeOpenSettings(seen: Int = openSettings.value) {
+        if (openSettings.value == seen) openSettings.value = 0
+    }
+
+    fun consumeOpenUpdate(seen: Int = openUpdate.value) {
+        if (openUpdate.value == seen) openUpdate.value = 0
+    }
+
+    fun consumeOpenMoment(seen: Int = openMoment.value) {
+        if (openMoment.value == seen) openMoment.value = 0
+    }
+
+    fun consumeStart(seen: Start? = start.value) {
+        if (start.value == seen) start.value = null
+    }
+
+    fun consumeReport(seen: Report? = report.value) {
+        if (report.value == seen) report.value = null
+    }
+
+    fun consumeCream(seen: Cream? = creamImport.value) {
+        if (creamImport.value == seen) creamImport.value = null
+    }
+
+    fun consumeMusicLink(seen: Link? = musicLink.value) {
+        if (musicLink.value == seen) musicLink.value = null
+    }
+
+    fun consumeAudioFile(seen: AudioFile? = audioFile.value) {
+        if (audioFile.value == seen) audioFile.value = null
+    }
+
+    fun consumePlayFromSearch(seen: PlayFromSearch? = playFromSearch.value) {
+        if (playFromSearch.value == seen) playFromSearch.value = null
+    }
 }
 
 class MainActivity : ComponentActivity() {

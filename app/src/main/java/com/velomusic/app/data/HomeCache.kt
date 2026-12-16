@@ -28,6 +28,17 @@ object HomeCache {
     /** A cached page older than this is only used when the network could not answer at all. */
     const val FRESH_MS = 12L * 60 * 60 * 1000
 
+    /**
+     * How many shelves the saved page may hold (v2.14.9).
+     *
+     * The page used to keep every shelf it had ever seen: a YouTube Music carousel title that
+     * came back one week and not the next stayed at the end of the cache for ever, so every
+     * launch saved - and parsed, and sorted, and searched - a page that grew by a shelf or two
+     * each time. The cap is far above the twelve-odd shelves a real home holds; anything
+     * beyond it is an old shelf the answer no longer names.
+     */
+    const val MAX_SECTIONS = 16
+
     private fun file(context: Context): File = File(context.applicationContext.filesDir, FILE)
 
     /**
@@ -43,10 +54,17 @@ object HomeCache {
 
     fun save(context: Context, sections: List<MusicSection>) {
         if (sections.isEmpty()) return
-        memo = sections
+        // The save is bounded so a shelf that stops arriving cannot stay in the file for ever
+        // (v2.14.9). The page is in the answer's own order, so the stale rows - which the merge
+        // puts last - are the ones this cuts.
+        val kept = sections
+            .filter { it.tracks.isNotEmpty() || it.cards.isNotEmpty() }
+            .take(MAX_SECTIONS)
+        if (kept.isEmpty()) return
+        memo = kept
         runCatching {
             val rows = JSONArray()
-            sections.forEach { rows.put(sectionToJson(it)) }
+            kept.forEach { rows.put(sectionToJson(it)) }
             val root = JSONObject()
                 .put("savedAt", System.currentTimeMillis())
                 .put("sections", rows)
@@ -154,9 +172,13 @@ object HomeMerge {
      * keeps its place and is replaced in it, and a title the page does not have yet is added
      * at the end. A placeholder row (titled, no songs) is replaced by its own answer.
      */
-    fun fill(shown: List<MusicSection>, incoming: List<MusicSection>): List<MusicSection> {
+    fun fill(
+        shown: List<MusicSection>,
+        incoming: List<MusicSection>,
+        limit: Int = HomeCache.MAX_SECTIONS
+    ): List<MusicSection> {
         if (incoming.isEmpty()) return shown
-        if (shown.isEmpty()) return incoming
+        if (shown.isEmpty()) return if (incoming.size > limit) incoming.take(limit) else incoming
         val byTitle = incoming.associateBy { it.title }
         val out = ArrayList<MusicSection>(shown.size + incoming.size)
         val used = HashSet<String>()
@@ -167,7 +189,19 @@ object HomeMerge {
             out.add(if (hasData) fresh!! else row)
         }
         incoming.forEach { row -> if (row.title !in used) out.add(row) }
-        return out
+        if (out.size <= limit) return out
+        // v2.14.9: a shelf the new answer no longer names is dropped from the oldest end first
+        // once the page is over its cap; shelves that arrived with this answer always stay.
+        val freshTitles = byTitle.keys
+        var excess = out.size - limit
+        for (i in out.indices.reversed()) {
+            if (excess <= 0) break
+            if (out[i].title !in freshTitles) {
+                out.removeAt(i)
+                excess--
+            }
+        }
+        return if (out.size > limit) out.take(limit) else out
     }
 
     fun merge(cached: List<MusicSection>, fresh: List<MusicSection>): List<MusicSection> {

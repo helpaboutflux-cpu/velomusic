@@ -139,6 +139,8 @@ class VeloApp : Application(), ImageLoaderFactory {
             runCatching { com.velomusic.app.LaunchTrace.mark("홈 캐시") }
             runCatching { com.velomusic.app.player.SessionStore.preload(this) }
             runCatching { com.velomusic.app.LaunchTrace.mark("재생 세션") }
+            // The artist faces found on earlier launches, read beside the opening (v2.14.9).
+            runCatching { com.velomusic.app.data.ArtistPhotos.attach(this) }
             runCatching { YouTubeSource.init() }
             runCatching { com.velomusic.app.net.InnerTube.warmUp() }
             runCatching { com.velomusic.app.LaunchTrace.mark("네트워크") }
