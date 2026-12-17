@@ -57,7 +57,11 @@ fun SettingsScreen(
     /** The storage page: cache, covers and downloads with their sizes (v2.7.0). */
     onOpenStorage: () -> Unit = {},
     /** Plays the first-run tour again (v2.7.0). */
-    onReplayOnboarding: () -> Unit = {}
+    onReplayOnboarding: () -> Unit = {},
+    /** The profile picker over the app (v2.15.0). */
+    onOpenProfilePicker: () -> Unit = {},
+    /** 프로필 관리: the roster and the editor (v2.15.0). */
+    onOpenProfiles: () -> Unit = {}
 ) {
     var licensesOpen by remember { mutableStateOf(false) }
     var privacyOpen by remember { mutableStateOf(false) }
@@ -102,6 +106,22 @@ fun SettingsScreen(
         contentPadding = PaddingValues(bottom = NavStackInset)
     ) {
         item { SettingsHeader(onBack) }
+
+        // ---- who is listening (v2.15.0) -------------------------------------
+        // The profile card sits first, above the page's own search: it is the one setting
+        // that changes every other one, because each profile has its own library, taste and
+        // LK account behind it.
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "프로필") {
+                    ProfileCard(
+                        onSwitch = onOpenProfilePicker,
+                        onEdit = onOpenProfiles,
+                        onAdd = onOpenProfiles
+                    )
+                }
+            }
+        }
 
         // ---- the page's search and its eight subjects ----------------------
         item {

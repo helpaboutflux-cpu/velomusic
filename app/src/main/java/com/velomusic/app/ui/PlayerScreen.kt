@@ -5033,7 +5033,11 @@ private fun SongInfoSection(
             RowDivider()
             InfoLine("아티스트", track?.artist.orEmpty())
             RowDivider()
-            InfoLine("앨범", track?.album.orEmpty().ifBlank { "앨범 정보 없음" })
+            InfoLine("앨범", track?.album.orEmpty().ifBlank { "앨범 정보 없음" }) {
+                // The album line opens the record itself when the song knows one (v2.15.0).
+                val album = track?.album?.trim().orEmpty()
+                if (album.isNotBlank()) com.velomusic.app.AppIntents.requestAlbum(track?.artist.orEmpty(), album)
+            }
             RowDivider()
             InfoLine("길이", formatTime(state.durationMs.takeIf { it > 0 } ?: (track?.durationSec ?: 0L) * 1000))
             RowDivider()
@@ -5055,6 +5059,15 @@ private fun SongInfoSection(
         Spacer(Modifier.height(6.dp))
         Box(Modifier.fillMaxWidth().height(0.7.dp).background(Velo.PlayerInk.copy(alpha = 0.10f)))
         Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            // 앨범 보기: the record the song belongs to, on its own page - the whole track
+            // list, a play and a shuffle, and the key that keeps it in 보관함 (v2.15.0).
+            val albumName = track?.album?.trim().orEmpty()
+            if (albumName.isNotBlank()) {
+                SectionAction(VeloIcons.Library, "앨범 보기") {
+                    com.velomusic.app.AppIntents.requestAlbum(track?.artist.orEmpty(), albumName)
+                }
+                RowDivider()
+            }
             SectionAction(if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline, if (favorite) "좋아요에서 빼기" else "좋아요") {
                 track?.let(onToggleFavorite)
             }

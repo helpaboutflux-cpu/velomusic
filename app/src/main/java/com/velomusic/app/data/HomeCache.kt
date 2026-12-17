@@ -23,6 +23,20 @@ import java.io.File
  */
 object HomeCache {
 
+    /**
+     * Whose page this is (v2.15.0). Every profile builds its own home from its own taste, so
+     * the saved page is per profile; the first profile keeps the file the app has always used.
+     */
+    @Volatile private var profileId: String = Profiles.DEFAULT_ID
+
+    /** Switches the cached page to another profile's (v2.15.0). */
+    fun useProfile(id: String) {
+        val target = Profiles.normalize(id)
+        if (target == profileId) return
+        profileId = target
+        memo = null
+    }
+
     private const val FILE = "home_sections.json"
 
     /** A cached page older than this is only used when the network could not answer at all. */
@@ -39,7 +53,8 @@ object HomeCache {
      */
     const val MAX_SECTIONS = 16
 
-    private fun file(context: Context): File = File(context.applicationContext.filesDir, FILE)
+    private fun file(context: Context): File =
+        File(context.applicationContext.filesDir, Profiles.homeCacheFileName(profileId))
 
     /**
      * The page this process has already parsed (v2.14.1).
@@ -69,7 +84,7 @@ object HomeCache {
                 .put("savedAt", System.currentTimeMillis())
                 .put("sections", rows)
             val target = file(context)
-            val tmp = File(target.parentFile, "$FILE.tmp")
+            val tmp = File(target.parentFile, target.name + ".tmp")
             tmp.writeText(root.toString())
             if (!tmp.renameTo(target)) {
                 target.writeText(root.toString())

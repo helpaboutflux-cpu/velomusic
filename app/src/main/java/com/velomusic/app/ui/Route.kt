@@ -87,6 +87,15 @@ sealed interface Route {
      */
     data class Album(val artist: String, val album: String) : Route
 
+    /**
+     * One album, opened from the song on the player or from 보관함 (v2.15.0).
+     *
+     * The existing [Album] page reaches an album through its artist's rows; this page reaches
+     * it through the song that was playing - its own catalogue answer, with the whole record
+     * and the key that keeps it in 보관함.
+     */
+    data class AlbumView(val artist: String, val album: String) : Route
+
     /** Everything behind a library shelf's "모두 보기": liked songs, or the play history. */
     data class SavedList(val kind: String, val media: String) : Route
 

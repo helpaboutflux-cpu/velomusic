@@ -281,6 +281,33 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         if (!settingsStore.onboarded) onboardingOpen = true
     }
 
+    // ---- profiles (v2.15.0) ----------------------------------------------
+    // Who is listening decides the library, the taste, the bans, the home page and the LK
+    // account this shell draws from, so the switch lives at the shell's own level: every
+    // page below it reads the stores, and a switch is a new state on them.
+    val profileStore = remember { com.velomusic.app.data.ProfileStore.get(context) }
+    val profileRoster by profileStore.profiles.collectAsStateWithLifecycle()
+    val activeProfileId by profileStore.activeId.collectAsStateWithLifecycle()
+    val activeProfile = profileRoster.firstOrNull { it.id == activeProfileId } ?: profileRoster.firstOrNull()
+    var profilePickerOpen by remember { mutableStateOf(false) }
+    // A launch that was not asked to choose can dismiss the picker; one that was asked
+    // (the switch is on) has to answer it.
+    var profilePickerRequired by remember { mutableStateOf(false) }
+    var profilePageOpen by remember { mutableStateOf(false) }
+    // The active profile's colour is the app's accent, laid on the theme when it changes.
+    LaunchedEffect(activeProfile?.color) {
+        runCatching { com.velomusic.app.ui.theme.Velo.setAccent(activeProfile?.color) }
+    }
+    // The launch's own question, asked once the opening has landed - and only when there is
+    // a real choice: one profile is not a question (v2.15.0).
+    LaunchedEffect(Unit) {
+        IntroState.awaitLanded()
+        if (profileStore.needsPick() && profileRoster.size > 1) {
+            profilePickerRequired = true
+            profilePickerOpen = true
+        }
+    }
+
     // The shell itself only ever asks the player three yes/no questions - is there a song on
     // the bar, is it playing, is the picture on - while the bars that draw the playhead read
     // the player themselves ([LiveMiniPlayer], [LiveTabletNowPlayingBar]). Collecting the whole
@@ -436,6 +463,18 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             detail = Route.MomentHome
             AppIntents.consumeOpenMoment(momentRequest)
         }
+    }
+
+    // `앨범 보기` on the player (v2.15.0): the player folds away and the song's album opens
+    // under it, the same way the report and the Moment link land.
+    val albumRequest by AppIntents.album.collectAsStateWithLifecycle()
+    LaunchedEffect(albumRequest) {
+        val request = albumRequest ?: return@LaunchedEffect
+        AppIntents.consumeAlbum(request)
+        playerOpen = false
+        queueOnOpen = false
+        videoOpen = false
+        detail = Route.AlbumView(request.artist, request.album)
     }
 
     // A `music.youtube.com` link handed over by the system's chooser (v2.9.0). The address
@@ -1106,7 +1145,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             },
                             onOpenAllPlaylists = { detail = Route.Playlists },
                             onOpenLocalFiles = { detail = Route.LocalFiles },
-                            onOpenSaved = { kind, media -> detail = Route.SavedList(kind, media) }
+                            onOpenSaved = { kind, media -> detail = Route.SavedList(kind, media) },
+                            onOpenAlbum = { artist, album -> detail = Route.AlbumView(artist, album) }
                         )
                     }
             }
@@ -1173,7 +1213,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         onChartSourceChanged = { vm.setChartSource(it) },
                         onHotSourceChanged = { vm.setHotSource(it) },
                         onOpenStorage = { detail = Route.Storage },
-                        onReplayOnboarding = { onboardingOpen = true }
+                        onReplayOnboarding = { onboardingOpen = true },
+                        onOpenProfilePicker = {
+                            profilePickerRequired = false
+                            profilePickerOpen = true
+                        },
+                        onOpenProfiles = { profilePageOpen = true }
                     )
                     route is Route.YoutubeLogin -> YouTubeLoginScreen(
                         onBack = { detail = if (loginFromSettings) Route.Settings else null },
@@ -1198,6 +1243,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     route is Route.Storage -> StorageScreen(
                         vm = vm,
                         onBack = { detail = null }
+                    )
+                    route is Route.AlbumView -> AlbumScreen(
+                        vm = vm,
+                        artist = route.artist,
+                        album = route.album,
+                        onBack = { detail = null },
+                        onPlay = { list, index, title ->
+                            playTracks(list, index, title, single = false, source = ListenSource.Library)
+                        }
                     )
                     route is Route.Stats -> StatsScreen(
                         vm = vm,
@@ -1656,6 +1710,51 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     }
                 },
                 onDismiss = { createPlaylistOpen = false }
+            )
+        }
+
+        // 프로필 관리 is a page of its own over the shell: the roster, the editor, the
+        // picture and the colour, all in one place (v2.15.0).
+        if (profilePageOpen) {
+            Box(Modifier.fillMaxSize().background(Velo.Bg)) {
+                ProfilePage(
+                    onBack = { profilePageOpen = false },
+                    onSwitched = {
+                        // The new profile's library, taste and home were switched by the
+                        // time this lands: the shell's pages are rebuilt from them.
+                        vm.onProfileSwitched()
+                        profilePageOpen = false
+                    }
+                )
+            }
+        }
+
+        // The launch's own question: who is listening? Drawn over everything, under the
+        // first-run tour only when both are asking (a fresh install is one profile and no
+        // question at all).
+        if (profilePickerOpen) {
+            ProfilePickerOverlay(
+                canDismiss = !profilePickerRequired,
+                onPick = { picked ->
+                    profileStore.picked()
+                    profilePickerOpen = false
+                    profilePickerRequired = false
+                    if (picked.id != activeProfileId) {
+                        com.velomusic.app.data.ProfileSwitch.switchTo(context, picked.id) {
+                            vm.onProfileSwitched()
+                        }
+                    }
+                },
+                onManage = {
+                    profilePickerOpen = false
+                    profilePickerRequired = false
+                    profilePageOpen = true
+                },
+                onDismiss = {
+                    profileStore.picked()
+                    profilePickerOpen = false
+                    profilePickerRequired = false
+                }
             )
         }
 

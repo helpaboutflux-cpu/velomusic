@@ -106,6 +106,16 @@ class VeloApp : Application(), ImageLoaderFactory {
         // a thread of its own inside the store, and the log is restored beside it.
         runCatching { LibraryStore.get(this) }
         runCatching { com.velomusic.app.LaunchTrace.mark("보관함") }
+        // Which profile is listening (v2.15.0): its home page, its LK account and its colour
+        // are the ones this launch opens with. The first profile keeps the files the app has
+        // always used, so a phone that listened before this build opens exactly as it did.
+        runCatching {
+            val profiles = com.velomusic.app.data.ProfileStore.get(this)
+            val active = profiles.activeId.value
+            com.velomusic.app.data.HomeCache.useProfile(active)
+            com.velomusic.app.data.LkAuth.init(this)
+            com.velomusic.app.ui.theme.Velo.setAccent(profiles.active().color)
+        }
         // Whether a screen is in front (v2.9.3). Android 12 refuses a foreground service
         // start from the background, and the player needs to know which side of that line
         // it is on before it starts one.

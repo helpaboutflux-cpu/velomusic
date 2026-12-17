@@ -49,7 +49,14 @@ data class LibraryState(
      * dropped on this device and never merged back from the account, so the deletion holds
      * (v2.7.0).
      */
-    val hiddenHistoryArtists: Set<String> = emptySet()
+    val hiddenHistoryArtists: Set<String> = emptySet(),
+    /** The albums kept in 보관함, newest save first (v2.15.0). */
+    val albums: List<SavedAlbum> = emptyList(),
+    /**
+     * Albums removed from the library here. A sync must not put them back: the removal is the
+     * listener's own action, as with a hidden like (v2.15.0).
+     */
+    val hiddenAlbums: Set<String> = emptySet()
 ) { 
     fun stats(): ListeningStats = Listening.aggregate(playEvents)
 
@@ -72,6 +79,9 @@ data class LibraryState(
     }
 
     fun playlistsWith(trackId: String): List<Playlist> = playlists.filter { p -> p.tracks.any { it.id == trackId } }
+
+    /** Whether this album is already kept in 보관함. */
+    fun isAlbumSaved(albumId: String): Boolean = albums.any { it.id == albumId }
 }
 
 /**
@@ -79,7 +89,10 @@ data class LibraryState(
  * playlists, the play history and offline downloads. One JSON file, written off the
  * main thread.
  */
-class LibraryStore private constructor(private val context: Context) {
+class LibraryStore private constructor(
+    private val context: Context,
+    initialProfile: String = Profiles.DEFAULT_ID
+) {
 
     /**
      * Every write goes through this one lane. Two saves running at the same time used to
@@ -87,7 +100,19 @@ class LibraryStore private constructor(private val context: Context) {
      * whole library could end up empty after a fast burst of likes.
      */
     private val writes = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    private val file = File(context.filesDir, "library.json")
+
+    /**
+     * The profile this library belongs to (v2.15.0).
+     *
+     * Every profile keeps its own file - the first one keeps `library.json`, so the library
+     * that was on the phone before this build is its own, unchanged - and [useProfile] swaps
+     * the whole file and the state that is published from it. Nothing that reads
+     * [state] has to know: a switch is a new state on the same flow.
+     */
+    @Volatile var profileId: String = Profiles.normalize(initialProfile)
+        private set
+
+    @Volatile private var file = Profiles.libraryFile(context, profileId)
 
     /**
      * The state's own lock, and the file's.
@@ -100,8 +125,11 @@ class LibraryStore private constructor(private val context: Context) {
     private val stateLock = Any()
     private val fileLock = Any()
 
+    /** A snapshot waiting to be written, and which profile's file it belongs to. */
+    private class Pending(val state: LibraryState, val file: File, val profileId: String)
+
     /** The newest snapshot waiting to be written, and whether the lane is already on it. */
-    @Volatile private var queued: LibraryState? = null
+    @Volatile private var queued: Pending? = null
     private val lane = Any()
     private var writing = false
 
@@ -131,26 +159,42 @@ class LibraryStore private constructor(private val context: Context) {
     private val earlyOps = ArrayList<(LibraryState) -> LibraryState>()
 
     /** Released once the first read has landed; a background caller may wait for it. */
-    private val ready = java.util.concurrent.CountDownLatch(1)
+    @Volatile private var ready = java.util.concurrent.CountDownLatch(1)
 
     init {
-        // A thread the phone refuses (its pid limit is reached on a low-memory launch) must
-        // not close the app before any screen exists: the file is read on this thread
-        // instead, which is what the store did before the read moved off the launch (v2.14.7).
+        startRead(ready, profileId, file)
+    }
+
+    /**
+     * Reads one profile's file on a thread of its own.
+     *
+     * A thread the phone refuses (its pid limit is reached on a low-memory launch) must not
+     * close the app before any screen exists: the file is read on this thread instead, which
+     * is what the store did before the read moved off the launch (v2.14.7).
+     */
+    private fun startRead(latch: java.util.concurrent.CountDownLatch, forProfile: String, target: File) {
         val started = runCatching {
-            Thread({ readInBackground() }, "library-read").apply {
+            Thread({ readInBackground(latch, forProfile, target) }, "library-read").apply {
                 priority = Thread.MIN_PRIORITY
                 isDaemon = true
             }.start()
         }.isSuccess
-        if (!started) runCatching { readInBackground() }
+        if (!started) runCatching { readInBackground(latch, forProfile, target) }
     }
 
-    private fun readInBackground() {
-        val fromDisk = runCatching { read() }.getOrDefault(LibraryState())
+    private fun readInBackground(
+        latch: java.util.concurrent.CountDownLatch,
+        forProfile: String,
+        target: File
+    ) {
+        val fromDisk = runCatching { read(target) }.getOrDefault(LibraryState())
         var replay = false
+        var accepted = false
         synchronized(stateLock) {
-            if (!loaded) {
+            // A switch that happened while this file was being read owns the state now: the
+            // answer is the library of a profile that is no longer on screen, and it must not
+            // be published over the one that is (v2.15.0).
+            if (!loaded && forProfile == profileId) {
                 var next = fromDisk
                 for (op in earlyOps) {
                     next = runCatching { op(next) }.getOrDefault(next)
@@ -159,12 +203,49 @@ class LibraryStore private constructor(private val context: Context) {
                 earlyOps.clear()
                 _state.value = next
                 loaded = true
+                accepted = true
             }
         }
-        ready.countDown()
+        latch.countDown()
         // A change made while the file was being read is written back now, once, with the
         // whole library - the early change is already inside it.
-        if (replay) enqueue(_state.value)
+        if (replay && accepted) enqueue(_state.value)
+    }
+
+    /**
+     * Switches the library to another profile (v2.15.0).
+     *
+     * Whatever the current profile has is written to its own file first, so a like made a
+     * second before the switch is not lost; then the new profile's file is read and its
+     * library published on the same flow. Call it off the main thread ([wait] is for a
+     * background caller that must have the answer before it continues, such as a test).
+     */
+    fun useProfile(id: String, wait: Boolean = false) {
+        val target = Profiles.normalize(id)
+        val oldState: LibraryState
+        val oldFile: File
+        synchronized(stateLock) {
+            if (target == profileId && loaded) return
+            oldState = _state.value
+            oldFile = file
+        }
+        // The listen that was open belongs to the profile that was listening.
+        endListen()
+        if (loaded) {
+            runCatching { synchronized(fileLock) { write(oldState, oldFile) } }
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val targetFile = Profiles.libraryFile(context, target)
+        synchronized(stateLock) {
+            profileId = target
+            file = targetFile
+            loaded = false
+            earlyOps.clear()
+            ready = latch
+            _state.value = LibraryState()
+        }
+        startRead(latch, target, targetFile)
+        if (wait) runCatching { latch.await(4_000L, java.util.concurrent.TimeUnit.MILLISECONDS) }
     }
 
     /**
@@ -178,10 +259,10 @@ class LibraryStore private constructor(private val context: Context) {
         runCatching { ready.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
             .getOrDefault(false) && loaded
 
-    private fun read(): LibraryState {
-        if (!file.exists()) return LibraryState()
+    private fun read(target: File = file): LibraryState {
+        if (!target.exists()) return LibraryState()
         return runCatching {
-            val root = JSONObject(file.readText())
+            val root = JSONObject(target.readText())
             LibraryState(
                 favorites = tracks(root.optJSONArray("favorites")),
                 playlists = playlists(root.optJSONArray("playlists")),
@@ -195,9 +276,18 @@ class LibraryStore private constructor(private val context: Context) {
                 followedArtists = stringList(root.optJSONArray("followedArtists")),
                 followedAt = offsets(root.optJSONObject("followedAt")),
                 releaseWatch = strings(root.optJSONObject("releaseWatch")),
-                hiddenHistoryArtists = stringSet(root.optJSONArray("hiddenHistoryArtists"))
+                hiddenHistoryArtists = stringSet(root.optJSONArray("hiddenHistoryArtists")),
+                albums = albums(root.optJSONArray("albums")),
+                hiddenAlbums = stringSet(root.optJSONArray("hiddenAlbums"))
             )
         }.getOrDefault(LibraryState())
+    }
+
+    private fun albums(arr: JSONArray?): List<SavedAlbum> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<SavedAlbum>(arr.length())
+        for (i in 0 until arr.length()) SavedAlbum.fromJson(arr.optJSONObject(i))?.let { out.add(it) }
+        return out
     }
 
     private fun offsets(obj: JSONObject?): Map<String, Long> {
@@ -354,16 +444,13 @@ class LibraryStore private constructor(private val context: Context) {
         return out
     }
 
-    private fun persist(snapshot: LibraryState) {
-        // Nothing is written before the file has been read: the state an early write came
-        // from is the empty one a launch starts with, and writing it would erase the
-        // listener's whole history (v2.14.1). The replay after the read queues the write.
-        if (!loaded) return
-        if (!_state.value.equals(snapshot)) {
-            // A save that is already out of date never rewrites the file: the next one,
-            // queued behind it on the same lane, carries the newer state.
-            return
-        }
+    /**
+     * The library as the JSON file holds it.
+     *
+     * One writer, one shape: the file of the profile it belongs to, whichever profile that
+     * is by the time the write runs (v2.15.0).
+     */
+    private fun document(snapshot: LibraryState): JSONObject {
         val root = JSONObject().apply {
             put("favorites", JSONArray().apply { snapshot.favorites.forEach { put(it.toJson()) } })
             put("playlists", JSONArray().apply { snapshot.playlists.forEach { put(it.toJson()) } })
@@ -401,12 +488,23 @@ class LibraryStore private constructor(private val context: Context) {
                 snapshot.releaseWatch.forEach { (artist, signature) -> put(artist, signature) }
             })
             put("hiddenHistoryArtists", JSONArray().apply { snapshot.hiddenHistoryArtists.forEach { put(it) } })
+            put("albums", JSONArray().apply { snapshot.albums.forEach { put(it.toJson()) } })
+            put("hiddenAlbums", JSONArray().apply { snapshot.hiddenAlbums.forEach { put(it) } })
         }
+        return root
+    }
+
+    /** Serialises one snapshot into one profile's file, atomically. */
+    private fun write(snapshot: LibraryState, target: File) {
+        val root = document(snapshot)
         synchronized(fileLock) {
-            val tmp = File(context.filesDir, "library.json.tmp")
+            val tmp = File(target.parentFile, target.name + ".tmp")
             tmp.writeText(root.toString())
-            if (file.exists()) file.delete()
-            tmp.renameTo(file)
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                target.writeText(root.toString())
+                tmp.delete()
+            }
         }
     }
 
@@ -417,7 +515,10 @@ class LibraryStore private constructor(private val context: Context) {
      * newest snapshot: the lane writes what is current and never a queue of older copies.
      */
     private fun enqueue(snapshot: LibraryState) {
-        queued = snapshot
+        // The file is taken with the snapshot: a write that is still queued when the listener
+        // switches profiles must land in the file it was made for, not in the new one
+        // (v2.15.0).
+        queued = Pending(snapshot, file, profileId)
         synchronized(lane) {
             if (writing) return
             writing = true
@@ -437,7 +538,14 @@ class LibraryStore private constructor(private val context: Context) {
                     continue
                 }
                 queued = null
-                persist(next)
+                // Nothing is written before the file has been read: the state an early write
+                // came from is the empty one a launch starts with, and writing it would erase
+                // the listener's whole history (v2.14.1). A save that is already out of date
+                // never rewrites the file: the next one, queued behind it, carries the newer
+                // state.
+                if (next.profileId != profileId || next.state.equals(_state.value)) {
+                    write(next.state, next.file)
+                }
             }
         }
     }
@@ -1021,11 +1129,14 @@ class LibraryStore private constructor(private val context: Context) {
     }
 
     /** Replaces the whole library with a merged snapshot (used by the LK sync). */
-    fun replaceAll(next: LibraryState) {
+    fun replaceAll(next: LibraryState, forProfile: String = profileId) {
         // A sync runs on its own thread, and its merge is built from what it can see: it
         // waits for the file here so it merges over the listener's own library rather than
-        // over an empty one (v2.14.1).
+        // over an empty one (v2.14.1). A merge for a profile that is no longer listening is
+        // dropped: its account answered after the switch, and it belongs to that profile's
+        // file, not to the one on screen (v2.15.0).
         if (!loaded) awaitLoaded()
+        if (Profiles.normalize(forProfile) != profileId) return
         synchronized(stateLock) {
             _state.value = next
             // A whole library handed over supersedes the file on disk: a read that is still
@@ -1038,6 +1149,51 @@ class LibraryStore private constructor(private val context: Context) {
     }
 
     fun clearListening() = mutate { it.copy(playEvents = emptyList()) }
+
+    // ---- albums ---------------------------------------------------------
+
+    /**
+     * Keeps an album in 보관함 (v2.15.0).
+     *
+     * The rows are the album's own songs as the page found them, stored beside the records
+     * already kept so it opens from 보관함 without a search. Keeping the same album twice
+     * replaces its rows instead of doubling it, and an album removed before is kept again
+     * from the same tap (its removal tombstone is lifted here).
+     */
+    fun saveAlbum(album: SavedAlbum) {
+        if (album.id.isBlank() || album.title.isBlank()) return
+        mutate { st ->
+            val rows = album.tracks.filter { it.id.isNotBlank() }.distinctBy { it.id }
+            val kept = album.copy(tracks = rows, savedAt = System.currentTimeMillis())
+            val others = st.albums.filterNot { it.id == album.id }
+            st.copy(
+                albums = listOf(kept) + others,
+                hiddenAlbums = st.hiddenAlbums - album.id
+            )
+        }
+    }
+
+    /** Takes an album out of 보관함, and keeps it out of a sync that would carry it back. */
+    fun removeAlbum(albumId: String) {
+        if (albumId.isBlank()) return
+        mutate { st ->
+            st.copy(
+                albums = st.albums.filterNot { it.id == albumId },
+                hiddenAlbums = st.hiddenAlbums + albumId
+            )
+        }
+    }
+
+    /** 저장 / 저장됨: what the album page's own key does. Returns whether it is now kept. */
+    fun toggleAlbum(album: SavedAlbum): Boolean {
+        val saved = state.value.isAlbumSaved(album.id)
+        if (saved) removeAlbum(album.id) else saveAlbum(album)
+        return !saved
+    }
+
+    fun isAlbumSaved(albumId: String): Boolean = state.value.isAlbumSaved(albumId)
+
+    fun savedAlbum(albumId: String): SavedAlbum? = state.value.albums.firstOrNull { it.id == albumId }
 
     // ---- data reset ------------------------------------------------------
 
@@ -1100,9 +1256,16 @@ class LibraryStore private constructor(private val context: Context) {
             synchronized(this) { instance = null }
         }
 
+        /**
+         * The one store of the process, filed under the profile that is listening now
+         * (v2.15.0). The first profile keeps `library.json`, so a phone that has been
+         * listening before this build finds its own library there.
+         */
         fun get(context: Context): LibraryStore =
             instance ?: synchronized(this) {
-                instance ?: LibraryStore(context.applicationContext).also { instance = it }
+                val active = runCatching { ProfileStore.get(context).activeId.value }
+                    .getOrDefault(Profiles.DEFAULT_ID)
+                instance ?: LibraryStore(context.applicationContext, active).also { instance = it }
             }
     }
 }

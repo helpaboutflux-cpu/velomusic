@@ -88,13 +88,36 @@ data class Blocklist(
  */
 class BlockStore private constructor(context: Context) {
 
-    private val prefs = context.getSharedPreferences("velo_blocks", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
 
-    private val _state = MutableStateFlow(
-        runCatching { Blocklist.fromJson(JSONObject(prefs.getString("list", "{}").orEmpty())) }
-            .getOrDefault(Blocklist())
+    /**
+     * The profile whose bans these are (v2.15.0). Every profile has its own file, so a
+     * song told never to play again under one profile still plays under another.
+     */
+    @Volatile private var profileId: String = Profiles.normalize(
+        runCatching { ProfileStore.get(app).activeId.value }.getOrDefault(Profiles.DEFAULT_ID)
     )
+
+    @Volatile private var prefs = app.getSharedPreferences(
+        Profiles.blocksPrefsName(profileId),
+        Context.MODE_PRIVATE
+    )
+
+    private val _state = MutableStateFlow(read())
     val state: StateFlow<Blocklist> = _state.asStateFlow()
+
+    private fun read(): Blocklist = runCatching {
+        Blocklist.fromJson(JSONObject(prefs.getString("list", "{}").orEmpty()))
+    }.getOrDefault(Blocklist())
+
+    /** Switches to another profile's list (v2.15.0). */
+    fun useProfile(id: String) {
+        val target = Profiles.normalize(id)
+        if (target == profileId) return
+        profileId = target
+        prefs = app.getSharedPreferences(Profiles.blocksPrefsName(target), Context.MODE_PRIVATE)
+        _state.value = read()
+    }
 
     private fun write(next: Blocklist) {
         _state.value = next
@@ -167,6 +190,12 @@ class BlockStore private constructor(context: Context) {
 
         /** The current list without needing a Context (already-read preferences). */
         fun current(context: Context): Blocklist = get(context).state.value
+
+        /** Drops the cached store; the tests each read their own file. */
+        @Synchronized
+        internal fun resetForTest() {
+            instance = null
+        }
 
         /**
          * The list for the recommendation paths that have no Context at hand (the radio

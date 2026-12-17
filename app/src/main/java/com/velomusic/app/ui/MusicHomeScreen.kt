@@ -204,8 +204,19 @@ fun MusicHomeScreen(
     val selection = remember { SelectionState() }
     var pickerOpen by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
+    // The recommendation songs the listener may say "이 노래 추천 안 함" about, and the one
+    // they just said it for: the sheet asks whether the song or its artist (v2.15.0).
+    val blockStore = remember { com.velomusic.app.data.BlockStore.get(context) }
+    val blocked by blockStore.state.collectAsStateWithLifecycle()
+    var blockTarget by remember { mutableStateOf<Track?>(null) }
 
     val sections = (homeState as? UiState.Ready)?.data.orEmpty()
+        // A song or an artist told never to be recommended again leaves the page the moment
+        // it is chosen, not on the next rebuild (v2.15.0).
+        .map { section ->
+            if (blocked.isEmpty) section
+            else section.copy(tracks = section.tracks.filterNot { blocked.blocks(it) })
+        }
     val hot = sections.firstOrNull { it.title == "빠르게 선택" } ?: sections.firstOrNull { it.tracks.isNotEmpty() }
     val allCards = sections.flatMap { it.cards }.distinctBy { it.id }
     val quickSection = sections.firstOrNull { it.title == "빠르게 선택" }
@@ -220,7 +231,6 @@ fun MusicHomeScreen(
     val curatedCards = curatedSection?.cards?.distinctBy { it.id }.orEmpty().ifEmpty {
         allCards.filter { it !in quickCards }
     }
-    val blocked by remember { com.velomusic.app.data.BlockStore.get(context).state }.collectAsStateWithLifecycle()
     val stats = rememberStats(library.playEvents)
     val chartTracks = (top100State as? UiState.Ready)?.data.orEmpty()
     // The official channel portrait of each artist, filled in the background as the row is
@@ -626,6 +636,7 @@ fun MusicHomeScreen(
                                         width = shelfCard,
                                         current = track.id == currentId,
                                         playing = player.playing,
+                                        onLongClick = { blockTarget = track },
                                         onClick = { onPlay(similar, similar.indexOf(track).coerceAtLeast(0), "비슷한 추천") }
                                     )
                                 }
@@ -730,7 +741,8 @@ fun MusicHomeScreen(
                                     playing = player.playing,
                                     pad = pad,
                                     onPlay = { index -> onPlayList(chart, index, "TOP 100 차트") },
-                                    onMore = onTrackMore
+                                    onMore = onTrackMore,
+                                    onLongPress = { blockTarget = it }
                                 )
                             }
                         } else if (top100State is UiState.Loading || top100State is UiState.Idle) {
@@ -865,7 +877,8 @@ fun MusicHomeScreen(
                     contentWidth = width,
                     onOpenCard = onOpenCard,
                     onTrackMore = onTrackMore,
-                    onPlay = onPlay
+                    onPlay = onPlay,
+                    onLongPress = { blockTarget = it }
                 )
             }
 
@@ -954,6 +967,11 @@ fun MusicHomeScreen(
                 picked.firstOrNull()?.let(onTrackMore)
                 selection.clear()
             },
+            onBlock = {
+                picked.forEach { blockStore.blockTrack(it) }
+                toast = "${picked.size}곡을 추천에서 뺐습니다"
+                selection.clear()
+            },
             onCancel = { selection.clear() },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -997,6 +1015,107 @@ fun MusicHomeScreen(
             },
             onDismiss = { editing = false }
         )
+    }
+
+    // A long press on any recommended song asks what to take out of the recommendations
+    // (v2.15.0): the song, or its artist. The choice is this profile's own ban and is
+    // published to the account the way a like is.
+    blockTarget?.let { target ->
+        HomeBlockSheet(
+            track = target,
+            onSong = {
+                blockStore.blockTrack(target)
+                toast = "‘${target.title}’을 추천에서 뺐습니다"
+                blockTarget = null
+            },
+            onArtist = {
+                blockStore.blockArtist(target.artist)
+                toast = "‘${target.artist}’을 추천에서 뺐습니다"
+                blockTarget = null
+            },
+            onDismiss = { blockTarget = null }
+        )
+    }
+}
+
+/**
+ * The choice a long press on a home card offers (v2.15.0): this song, or this artist, never
+ * in the recommendations again. It is the same list the settings' 추천 제외 shows, kept per
+ * profile and synced to the account.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeBlockSheet(
+    track: Track,
+    onSong: () -> Unit,
+    onArtist: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Velo.Surface,
+        contentColor = Velo.Text,
+        dragHandle = { SheetHandle() }
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ArtImage(track.thumbnail, Modifier.size(52.dp), corner = 12.dp, iconSize = 18.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        track.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Velo.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        track.artist,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Velo.Muted2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "홈 추천에서 빼기",
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.Muted
+            )
+            Spacer(Modifier.height(6.dp))
+            BlockSheetRow("이 노래 추천 안 함", "홈·대기열·오늘의 믹스에서 다시 나오지 않습니다", onSong)
+            BlockSheetRow("이 아티스트 추천 안 함", "${track.artist}의 곡을 모두 추천에서 뻐니다", onArtist)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "추천 제외는 이 프로필의 목록에 담기고, LK 계정이 연결돼 있으면 그 계정의 이 프로필 자리에 동기화됩니다. " +
+                    "설정 > 추천 제외에서 언제든 풀 수 있습니다.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.Muted2
+            )
+        }
+    }
+}
+
+@Composable
+private fun BlockSheetRow(title: String, detail: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 11.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(VeloIcons.Filter, null, tint = Velo.Text, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Velo.Text, maxLines = 1)
+            Text(detail, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2, maxLines = 2)
+        }
+        Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -1613,9 +1732,10 @@ private fun RecommendCard(
     width: androidx.compose.ui.unit.Dp,
     current: Boolean,
     playing: Boolean,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    Column(Modifier.width(width)) {
+    Column(Modifier.width(width).pressScale(onClick = onClick, onLongClick = onLongClick)) {
         Box {
             ArtImage(track.thumbnail, Modifier.size(width), corner = 18.dp)
             if (current) NowPlayingOverlay(playing, corner = 18.dp, modifier = Modifier.size(width))
@@ -1659,7 +1779,9 @@ private fun ChartTwoRows(
     playing: Boolean,
     pad: Float,
     onPlay: (Int) -> Unit,
-    onMore: (Track) -> Unit
+    onMore: (Track) -> Unit,
+    /** A long press on a row: the song is not recommended again (v2.15.0). */
+    onLongPress: ((Track) -> Unit)? = null
 ) {
     val columnWidth = 262.dp
     val columns = chart.take(30).withIndex().toList().chunked(2)
@@ -1680,7 +1802,10 @@ private fun ChartTwoRows(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { onPlay(entry.index) }
+                            .pressScale(
+                                onClick = { onPlay(entry.index) },
+                                onLongClick = onLongPress?.let { block -> { block(track) } }
+                            )
                             .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2007,7 +2132,9 @@ private fun LazyListScope.magazineSection(
     contentWidth: Float,
     onOpenCard: (BrowseCard) -> Unit,
     onTrackMore: (Track) -> Unit,
-    onPlay: (List<Track>, Int, String) -> Unit
+    onPlay: (List<Track>, Int, String) -> Unit,
+    /** A long press on any recommended song: no more of it in the recommendations (v2.15.0). */
+    onLongPress: ((Track) -> Unit)? = null
 ) {
     val cardWidth = if (contentWidth >= 600f) 168.dp else 146.dp
     // The row's place is kept while its answer is still travelling (v2.9.2): its title, a
@@ -2043,9 +2170,12 @@ private fun LazyListScope.magazineSection(
                     Column(
                         Modifier
                             .width(cardWidth)
-                            .pressScale(onClick = {
-                                onPlay(queue, queue.indexOf(track).coerceAtLeast(0), label)
-                            })
+                            .pressScale(
+                                onClick = {
+                                    onPlay(queue, queue.indexOf(track).coerceAtLeast(0), label)
+                                },
+                                onLongClick = onLongPress?.let { block -> { block(track) } }
+                            )
                     ) {
                         Box {
                             ArtImage(track.thumbnail, Modifier.size(cardWidth), corner = 18.dp)

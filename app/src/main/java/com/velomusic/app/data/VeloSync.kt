@@ -68,6 +68,9 @@ object SyncMerge {
         put("likedTimes", JSONObject().apply { state.likedTimes.forEach { (id, at) -> put(id, at) } })
         put("playlists", JSONArray().apply { state.playlists.forEach { put(it.toJson()) } })
         put("events", JSONArray().apply { state.playEvents.forEach { put(it.toJson()) } })
+        // The albums kept in 보관함, and the ones removed, travel with the profile (v2.15.0).
+        put("albums", JSONArray().apply { state.albums.forEach { put(it.toJson()) } })
+        put("hiddenAlbums", JSONArray().apply { state.hiddenAlbums.forEach { put(it) } })
         if (taste != null) put("taste", taste.toJson())
         put("queue", JSONArray().apply {
             queue.take(RemoteControl.MAX_QUEUE_ROWS).forEach { track ->
@@ -144,8 +147,44 @@ object SyncMerge {
             likedTimes = likedTimes,
             followedArtists = mergeFollows(local.followedArtists, remote.optJSONArray("followedArtists")),
             followedAt = mergeFollowTimes(local.followedAt, remote.optJSONObject("followedAt")),
-            hiddenHistoryArtists = hiddenArtists
+            hiddenHistoryArtists = hiddenArtists,
+            albums = mergeAlbums(local, remote),
+            hiddenAlbums = mergedHiddenAlbums(local, remote)
         )
+    }
+
+    /** The albums removed here and there, as one set: a removal is never undone by a sync. */
+    fun mergedHiddenAlbums(local: LibraryState, remote: JSONObject?): Set<String> {
+        val hidden = LinkedHashSet(local.hiddenAlbums)
+        remote?.optJSONArray("hiddenAlbums")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { hidden.add(it) }
+        }
+        return hidden
+    }
+
+    /**
+     * Kept albums are a union by their key, newest save first; an album removed on either
+     * side is not put back by the other copy (v2.15.0).
+     */
+    fun mergeAlbums(local: LibraryState, remote: JSONObject?): List<SavedAlbum> {
+        if (remote == null) return local.albums
+        val hidden = LinkedHashSet(local.hiddenAlbums)
+        remote.optJSONArray("hiddenAlbums")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { hidden.add(it) }
+        }
+        val byId = LinkedHashMap<String, SavedAlbum>()
+        local.albums.forEach { if (it.id !in hidden) byId[it.id] = it }
+        remote.optJSONArray("albums")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val other = SavedAlbum.fromJson(arr.optJSONObject(i)) ?: continue
+                if (other.id in hidden) continue
+                val mine = byId[other.id]
+                byId[other.id] = if (mine == null) other
+                else if (other.tracks.size > mine.tracks.size) other.copy(savedAt = minOf(mine.savedAt, other.savedAt).takeIf { it > 0 } ?: other.savedAt)
+                else mine
+            }
+        }
+        return byId.values.sortedByDescending { it.savedAt }
     }
 
     /**
@@ -409,24 +448,53 @@ object VeloSync {
      * the account's old copy and put every erased like and listen back on the screen. A
      * different device that still holds the old rows publishes them again on its own next
      * sync; that is that device's own library, which this wipe cannot reach.
+     *
+     * Only this profile's share is emptied (v2.15.0): the other profiles on the same account
+     * keep theirs.
      */
     fun afterWipe(lib: LibraryStore) {
         if (!LkAuth.isSignedIn) return
-        val payload = SyncMerge.toPayload(
-            lib.state.value,
-            null,
-            deviceName,
-            emptyList(),
-            "",
-            blocksOf()
-        )
-        scope.launch { runCatching { LkAuth.putState(payload) } }
+        val profileId = Profiles.normalize(lib.profileId)
+        val roster = profileRoster()
+        scope.launch {
+            runCatching {
+                val previous = LkAuth.fetchState()
+                val payload = SyncProfiles.toPayload(
+                    roster,
+                    profileId,
+                    lib.state.value,
+                    null,
+                    deviceName,
+                    emptyList(),
+                    "",
+                    blocksOf(),
+                    previous
+                )
+                LkAuth.putState(payload)
+            }
+        }
     }
 
     /** A ban or its undo: publish it on the account in the same quiet rhythm as a like. */
     fun blockChanged() {
         if (!LkAuth.isSignedIn) return
         schedule()
+    }
+
+    private fun profileRoster(): List<Profile> =
+        context?.let { runCatching { ProfileStore.get(it).profiles.value }.getOrNull() } ?: emptyList()
+
+    /**
+     * The listener switched profiles (v2.15.0).
+     *
+     * The account in hand is now the new profile's ([LkAuth.useProfile] ran first), and its
+     * own share of that account is what this device is about to read and write. A sync that
+     * was queued for the old profile is dropped.
+     */
+    fun onProfileSwitched() {
+        scheduled?.cancel()
+        _state.value = SyncState(signedIn = LkAuth.isSignedIn, lastAt = lastAt)
+        if (LkAuth.isSignedIn) syncNow()
     }
 
     private fun blocksOf(): Blocklist =
@@ -466,17 +534,26 @@ object VeloSync {
     }
 
     private suspend fun syncOnce(lib: LibraryStore): Int {
+        val profileId = Profiles.normalize(lib.profileId)
         val remote = LkAuth.fetchState()
-        val remoteTaste = SyncMerge.remoteTaste(remote)
-        val merged = SyncMerge.merge(lib.state.value, remote)
+        // Only this profile's share of the account is read: a song liked under another
+        // profile on the same LK ID is not this profile's like (v2.15.0).
+        val mine = SyncProfiles.dataFor(remote, profileId)
+        val remoteTaste = SyncMerge.remoteTaste(mine)
+        val merged = SyncMerge.merge(lib.state.value, mine)
         val before = lib.state.value
         if (merged != before) {
             applying = true
             try {
-                lib.replaceAll(merged)
+                lib.replaceAll(merged, profileId)
             } finally {
                 applying = false
             }
+        }
+        // The roster travels with the document: a profile made on the other device is added
+        // here, and one made here is added there on its next sync.
+        runCatching { SyncProfiles.profilesOf(remote) }.getOrNull()?.let { roster ->
+            context?.let { ctx -> runCatching { ProfileStore.get(ctx).mergeRemote(roster) } }
         }
         TasteCenter.refresh(merged.playEvents)
         TasteCenter.mergeRemote(remoteTaste)
@@ -487,16 +564,19 @@ object VeloSync {
         // a preference of the listener, and both copies end up as one list (v2.5.0).
         context?.let { ctx ->
             val blockStore = BlockStore.get(ctx)
-            val remoteBlocks = SyncMerge.remoteBlocks(remote)
+            val remoteBlocks = SyncMerge.remoteBlocks(mine)
             blockStore.mergeFrom(remoteBlocks)
         }
-        val payload = SyncMerge.toPayload(
+        val payload = SyncProfiles.toPayload(
+            profileRoster(),
+            profileId,
             merged,
             TasteCenter.profile.value,
             deviceName,
             playing.queue,
             playing.queueTitle,
-            blocksOf()
+            blocksOf(),
+            remote
         )
         LkAuth.putState(payload)
         return merged.playEvents.size

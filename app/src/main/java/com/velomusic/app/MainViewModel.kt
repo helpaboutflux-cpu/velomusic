@@ -996,6 +996,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * The listener switched profile (v2.15.0).
+     *
+     * Everything on screen that was built from the library - the home shelves, the chart
+     * rows the taste re-orders, the learned artist pages, the recommendation sections the
+     * instrumental filter kept - belonged to the profile that left. They are dropped and the
+     * page is built again from the library and the account that are on now. The stores have
+     * already been switched by [com.velomusic.app.data.ProfileSwitch] when this runs.
+     */
+    fun onProfileSwitched() {
+        homeJob?.cancel()
+        chartJob?.cancel()
+        trendJob?.cancel()
+        mixJob?.cancel()
+        homeLoaded = false
+        cacheChecked = false
+        cacheJob = null
+        chartsLoaded = false
+        trendingLoaded = false
+        top100Loaded = false
+        recsLoadedFor = null
+        recSectionCache.clear()
+        artistCache.clear()
+        artistPlaylistJobs.clear()
+        suggestJobs.clear()
+        _home.value = UiState.Loading
+        _charts.value = UiState.Loading
+        _top100.value = UiState.Idle
+        _recommendations.value = UiState.Idle
+        _shorts.value = UiState.Idle
+        _timeMachine.value = emptyList()
+        bootHome()
+    }
+
     /** Where the chart on screen really came from, for the settings and the chart header. */
     private val chartSourceLabel = MutableStateFlow("")
     val chartSourceName: StateFlow<String> = chartSourceLabel.asStateFlow()

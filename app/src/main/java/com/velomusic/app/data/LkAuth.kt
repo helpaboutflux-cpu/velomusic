@@ -38,6 +38,52 @@ object LkAuth {
     private const val PREF_SESSION = "lk_session"
     private const val REFRESH_MARGIN_MS = 90_000L
 
+    /**
+     * Which profile's account is open right now (v2.15.0).
+     *
+     * A profile may be signed in as its own LK ID, so each keeps its session under its own
+     * key (`lk_session_<id>`, and the first profile the key it has always used). Switching a
+     * profile swaps the session the same way it swaps the library: the token that answers
+     * the next request is the new profile's, and the old one stays in the keystore for when
+     * that profile comes back.
+     */
+    @Volatile private var slot: String = Profiles.DEFAULT_ID
+
+    private fun prefKey(): String = Profiles.sessionPrefKey(slot)
+
+    /** Switches the account in hand to another profile's (v2.15.0). */
+    fun useProfile(id: String) {
+        val target = Profiles.normalize(id)
+        if (target == slot) return
+        slot = target
+        val ctx = appContext ?: return
+        _session.value = readStored(ctx)
+    }
+
+    private fun readStored(context: Context): Session? {
+        val raw = SecurePrefs.get(context, prefKey()) ?: return null
+        return runCatching { Session.fromJson(JSONObject(raw)) }.getOrNull()
+    }
+
+    /**
+     * Runs [block] as another profile's account, then puts this profile's account back
+     * (v2.15.0). The profile editor signs a profile in without disturbing the one that is
+     * listening now.
+     */
+    suspend fun <T> inSlot(profileId: String, block: suspend () -> T): T {
+        val previous = slot
+        val target = Profiles.normalize(profileId)
+        if (target == previous) return block()
+        slot = target
+        appContext?.let { ctx -> _session.value = readStored(ctx) }
+        try {
+            return block()
+        } finally {
+            slot = previous
+            appContext?.let { ctx -> _session.value = readStored(ctx) }
+        }
+    }
+
     data class Session(
         val accessToken: String,
         val refreshToken: String,
@@ -84,8 +130,11 @@ object LkAuth {
     fun init(context: Context) {
         appContext = context.applicationContext
         if (_session.value != null) return
-        val raw = SecurePrefs.get(context, PREF_SESSION) ?: return
-        _session.value = runCatching { Session.fromJson(JSONObject(raw)) }.getOrNull()
+        // The profile that is listening now opens with its own account (v2.15.0).
+        val active = runCatching { ProfileStore.get(context).activeId.value }
+            .getOrDefault(Profiles.DEFAULT_ID)
+        slot = Profiles.normalize(active)
+        _session.value = readStored(context)
     }
 
     val isSignedIn: Boolean get() = _session.value != null
@@ -96,8 +145,8 @@ object LkAuth {
     private fun store(session: Session?) {
         _session.value = session
         val ctx = appContext ?: return
-        if (session == null) SecurePrefs.remove(ctx, PREF_SESSION)
-        else SecurePrefs.put(ctx, PREF_SESSION, session.toJson().toString())
+        if (session == null) SecurePrefs.remove(ctx, prefKey())
+        else SecurePrefs.put(ctx, prefKey(), session.toJson().toString())
     }
 
     // ------------------------------------------------------------------
@@ -242,6 +291,25 @@ object LkAuth {
             }.apply { isDaemon = true }.start()
         }
         store(null)
+    }
+
+    /**
+     * The account saved for one profile, read without switching to it (v2.15.0).
+     *
+     * The profile card and the editor name the LK ID a profile is signed in to - or say it
+     * is local - before anything is switched, so both read the stored session directly.
+     */
+    fun storedSession(context: Context, profileId: String): Session? = runCatching {
+        val raw = SecurePrefs.get(context, Profiles.sessionPrefKey(Profiles.normalize(profileId)))
+        if (raw.isNullOrBlank()) null else Session.fromJson(JSONObject(raw))
+    }.getOrNull()
+
+    fun storedEmail(context: Context, profileId: String): String? =
+        storedSession(context, profileId)?.email?.takeIf { it.isNotBlank() }
+
+    /** Signs one profile out of its own account, the one listening now or another (v2.15.0). */
+    suspend fun signOutOf(profileId: String) {
+        inSlot(profileId) { signOut() }
     }
 
     // ------------------------------------------------------------------

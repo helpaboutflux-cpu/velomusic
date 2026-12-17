@@ -85,7 +85,9 @@ fun SelectionBar(
     onLike: () -> Unit,
     onMore: () -> Unit,
     onCancel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** "추천 안 함" for the songs held, when the page is a recommendation shelf (v2.15.0). */
+    onBlock: (() -> Unit)? = null
 ) {
     AnimatedVisibility(
         visible = count > 0,
@@ -120,6 +122,10 @@ fun SelectionBar(
                 Spacer(Modifier.width(6.dp))
                 SelectionKey(VeloIcons.Heart, "좋아요", onLike)
                 Spacer(Modifier.width(6.dp))
+                if (onBlock != null) {
+                    SelectionKey(VeloIcons.Filter, "추천 안 함", onBlock)
+                    Spacer(Modifier.width(6.dp))
+                }
                 SelectionKey(VeloIcons.More, "더보기", onMore)
             }
         }

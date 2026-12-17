@@ -1178,6 +1178,29 @@ object PlaybackManager {
      * press. If no controller has connected yet the key waits for it instead of doing
      * nothing, so the first tap after a cold start is never swallowed (v2.6.0).
      */
+    /**
+     * Stops the queue for a profile switch (v2.15.0).
+     *
+     * The song, the queue and the playhead belong to the listener who was using the app: a
+     * player carrying them into another profile would count the listen there and show that
+     * profile's bar with music it never chose. The service is told to stop, the rows are
+     * dropped and the saved session is cleared, so the next launch opens that profile on its
+     * own last song instead of this one's.
+     */
+    fun stopForProfileSwitch(context: Context) {
+        refillJob?.cancel()
+        refillJob = null
+        runCatching { controller?.stop() }
+        runCatching { controller?.clearMediaItems() }
+        runCatching { exo?.stop() }
+        runCatching { exo?.clearMediaItems() }
+        lastMediaId = null
+        retried.clear()
+        pendingStart = null
+        _state.value = PlayerState()
+        runCatching { SessionStore.clear(context) }
+    }
+
     fun toggle() {
         pressCount++
         gapJob?.cancel()

@@ -75,6 +75,30 @@ object Velo {
 
     fun wash(alpha: Float): Color = Wash.copy(alpha = alpha)
 
+    /**
+     * The active profile's own colour, laid over the theme's accent (v2.15.0).
+     *
+     * It is kept beside the theme rather than baked into it, so switching a profile - or a
+     * theme - never loses the other: [apply] paints the canvas and then lays the profile's
+     * colour down on the accent, which is what the chips, the badges and the selected rows
+     * read.
+     */
+    var accentOverride: Color? = null
+        private set
+
+    /**
+     * Paints the app in a profile's colour. A blank or unreadable colour falls back to the
+     * theme's own accent.
+     */
+    fun setAccent(hex: String?) {
+        val next = hex?.trim()?.takeIf { it.startsWith("#") }?.let { raw ->
+            runCatching { Color(android.graphics.Color.parseColor(raw)) }.getOrNull()
+        }
+        if (next == accentOverride) return
+        accentOverride = next
+        apply(isDark)
+    }
+
     fun apply(dark: Boolean) {
         isDark = dark
         if (dark) {
@@ -123,6 +147,12 @@ object Velo {
             PlayerInk = Color(MagazineColors.LIGHT_INK)
             PlayerChip = Color(0xF2FFFFFF)
             PlayerChipStrong = Color(MagazineColors.LIGHT_CARD_INSET)
+        }
+        // The profile's colour is laid over the accent last, and only the accent: the rest
+        // of the canvas keeps the calm the magazine design is built on (v2.15.0).
+        accentOverride?.let { own ->
+            Accent = own
+            if (!dark) AccentSoft = own
         }
     }
 }

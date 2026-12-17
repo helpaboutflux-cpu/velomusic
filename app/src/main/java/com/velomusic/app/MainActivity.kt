@@ -72,6 +72,29 @@ object AppIntents {
     }
 
     /**
+     * `앨범 보기` on the player (v2.15.0): the song's album, opened as its own page.
+     *
+     * The player is a full-screen surface of its own and is not part of the detail stack, so
+     * the request travels the same way the report and the Moment link do: a counter, read by
+     * the shell, which closes the player and opens the album under it.
+     */
+    data class AlbumRequest(val artist: String, val album: String, val n: Int)
+
+    val album = MutableStateFlow<AlbumRequest?>(null)
+    private var albums = 0
+
+    fun requestAlbum(artist: String, album: String) {
+        val name = album.trim()
+        if (name.isBlank()) return
+        albums += 1
+        this.album.value = AlbumRequest(artist.trim(), name, albums)
+    }
+
+    fun consumeAlbum(request: AlbumRequest) {
+        album.compareAndSet(request, null)
+    }
+
+    /**
      * A playlist handed over by Cream ai Hub: `velomusic://import?d=…`.
      *
      * The activity can receive the same link twice - once in `onCreate` for the launch, once

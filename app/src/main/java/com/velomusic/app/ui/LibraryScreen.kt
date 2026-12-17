@@ -90,7 +90,9 @@ fun LibraryScreen(
      */
     onOpenSaved: (String, String) -> Unit = { _, _ -> },
     /** The music files already on this phone (v2.3.0). */
-    onOpenLocalFiles: () -> Unit = {}
+    onOpenLocalFiles: () -> Unit = {},
+    /** An album kept in 보관함, opened from its shelf (v2.15.0). */
+    onOpenAlbum: (String, String) -> Unit = { _, _ -> }
 ) {
     // Only the front page follows the library (v2.14.5): a shelf kept behind another tab
     // kept redrawing for every listen the player counted.
@@ -314,6 +316,12 @@ fun LibraryScreen(
                         onRemove = { vm.library.removeHistory(it) },
                         onOpen = { onOpenSaved("history", "all") }
                     )
+                    albumShelf(
+                        albums = library.albums,
+                        pad = pad,
+                        onOpen = { onOpenAlbum(it.artist, it.title) },
+                        onRemove = { vm.library.removeAlbum(it.id) }
+                    )
                 }
 
                 LibraryView.Music -> {
@@ -385,6 +393,12 @@ fun LibraryScreen(
                         onMore = onTrackMoreInHistory,
                         onRemove = { vm.library.removeHistory(it) },
                         onOpen = { onOpenSaved("history", "music") }
+                    )
+                    albumShelf(
+                        albums = library.albums,
+                        pad = pad,
+                        onOpen = { onOpenAlbum(it.artist, it.title) },
+                        onRemove = { vm.library.removeAlbum(it.id) }
                     )
                 }
 
@@ -1118,5 +1132,37 @@ private fun AccountPlaylistCard(
                 .clickable(enabled = !importing, onClick = onImport)
                 .padding(horizontal = 11.dp, vertical = 7.dp)
         )
+    }
+}
+
+/**
+ * The albums kept in 보관함 (v2.15.0): one card per record, newest save first.
+ *
+ * A tap opens the album page; a long press takes it out of the library. The shelf is the
+ * profile's own, like every other shelf of this page.
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.albumShelf(
+    albums: List<com.velomusic.app.data.SavedAlbum>,
+    pad: Float,
+    onOpen: (com.velomusic.app.data.SavedAlbum) -> Unit,
+    onRemove: (com.velomusic.app.data.SavedAlbum) -> Unit
+) {
+    if (albums.isEmpty()) return
+    item {
+        SectionBar("앨범", subtitle = "${albums.size}개")
+    }
+    item {
+        androidx.compose.foundation.lazy.LazyRow(
+            contentPadding = PaddingValues(horizontal = pad.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            items(albums, key = { "alb-" + it.id }) { album ->
+                SavedAlbumCard(
+                    album = album,
+                    onClick = { onOpen(album) },
+                    onRemove = { onRemove(album) }
+                )
+            }
+        }
     }
 }
