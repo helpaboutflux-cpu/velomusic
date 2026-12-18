@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The three actions a long press on the app icon shows, and the ones Samsung
+         Modes and Routines lists under "앱 동작 실행" (v2.15.2). Each launches
+         MainActivity with a `velomusic://action/<id>` link that AppShortcut parses. -->
+    <shortcut
+        android:shortcutId="profile"
+        android:enabled="true"
+        android:exported="true"
+        android:icon="@drawable/ic_shortcut_profile"
+        android:shortcutShortLabel="@string/shortcut_profile_short"
+        android:shortcutLongLabel="@string/shortcut_profile_long"
+        android:shortcutDisabledMessage="@string/shortcut_disabled">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="velomusic://action/profile"
+            android:targetPackage="com.velomusic.app"
+            android:targetClass="com.velomusic.app.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="mix"
+        android:enabled="true"
+        android:exported="true"
+        android:icon="@drawable/ic_shortcut_mix"
+        android:shortcutShortLabel="@string/shortcut_mix_short"
+        android:shortcutLongLabel="@string/shortcut_mix_long"
+        android:shortcutDisabledMessage="@string/shortcut_disabled">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="velomusic://action/mix"
+            android:targetPackage="com.velomusic.app"
+            android:targetClass="com.velomusic.app.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:exported="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search_short"
+        android:shortcutLongLabel="@string/shortcut_search_long"
+        android:shortcutDisabledMessage="@string/shortcut_disabled">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="velomusic://action/search"
+            android:targetPackage="com.velomusic.app"
+            android:targetClass="com.velomusic.app.MainActivity" />
+    </shortcut>
+
+</shortcuts>

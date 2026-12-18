@@ -176,6 +176,35 @@ fun CollectionScreen(
                             tracks = playlist?.tracks.orEmpty()
                         )
                     }
+                    // 새로 들어보기 (v2.15.2): the home's own never-heard list. The banner
+                    // card's `fresh:` key used to reach InnerTube.musicBrowse as a browse
+                    // id and came back `browse 400`; it is this app's list, read from the
+                    // same home section the row and the banner draw from.
+                    is Route.Fresh -> {
+                        fun freshRows(): List<Track> {
+                            val home = vm.home.value as? UiState.Ready ?: return emptyList()
+                            return home.data
+                                .firstOrNull { it.title == com.velomusic.app.data.FreshPicks.TITLE }
+                                ?.tracks.orEmpty().distinctBy { it.id }
+                        }
+                        var rows = freshRows()
+                        if (rows.isEmpty()) {
+                            vm.loadHome()
+                            var waited = 0
+                            while (rows.isEmpty() && waited < 60) {
+                                kotlinx.coroutines.delay(150)
+                                waited++
+                                rows = freshRows()
+                            }
+                        }
+                        Collection(
+                            id = "fresh:",
+                            title = com.velomusic.app.data.FreshPicks.TITLE,
+                            subtitle = "${rows.size}곡",
+                            thumbnail = rows.firstOrNull()?.thumbnail,
+                            tracks = rows
+                        )
+                    }
                     // 아티스트 page's `모든 노래`: the discography on the playlist design,
                     // headed by the artist. The artist page has already loaded it, so the
                     // first frame is usually the finished list; a page opened cold asks
@@ -282,6 +311,7 @@ fun CollectionScreen(
     }
     val fallbackTitle = when (route) {
         is Route.MusicBrowse -> route.title
+        is Route.Fresh -> com.velomusic.app.data.FreshPicks.TITLE
         is Route.YtChannel -> route.name
         is Route.YtPlaylist -> route.title.ifBlank { "재생목록" }
         is Route.LocalPlaylist -> local?.name ?: "재생목록"

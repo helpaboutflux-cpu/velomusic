@@ -58,9 +58,10 @@ fun PlaylistsScreen(
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var confirmDelete by remember { mutableStateOf(false) }
-    // The day's mix is generated, not made: it gets its own row above the lists the
-    // listener made, and is neither selected nor deleted in bulk.
-    val mixes = library.playlists.filter { DailyMix.isMix(it.id) }.sortedByDescending { it.id }
+    // The day's mix is generated, not made: only today's own mix is offered here, and only
+    // until it is kept (v2.15.2). Older dates are not listed - a mix enters the library
+    // only when the listener saves that day's mix, and only that day's snapshot is added.
+    val mixes = DailyMix.listed(library.playlists)
     // Newest first: the list the listener just made is the one on top, instead of the
     // order the storage happened to hand back (v2.5.0).
     val playlists = library.playlists

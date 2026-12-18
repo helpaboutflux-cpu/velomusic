@@ -13,4 +13,13 @@
     <string name="widget_mix_desc">오늘의 나만의 믹스를 바로 재생하는 위젯</string>
     <string name="widget_recent_label">VeloMusic 최근 재생</string>
     <string name="widget_recent_desc">최근 들은 곡과 좋아요한 곡을 넘겨 보는 위젯</string>
+
+    <!-- Static shortcuts: launcher long press and Samsung Modes and Routines "앱 동작 실행" (v2.15.2). -->
+    <string name="shortcut_profile_short">프로필 변경</string>
+    <string name="shortcut_profile_long">프로필 변경</string>
+    <string name="shortcut_mix_short">오늘의 믹스</string>
+    <string name="shortcut_mix_long">오늘의 믹스 재생</string>
+    <string name="shortcut_search_short">검색</string>
+    <string name="shortcut_search_long">검색</string>
+    <string name="shortcut_disabled">지금은 사용할 수 없습니다</string>
 </resources>

@@ -152,6 +152,21 @@ object AppIntents {
         playFromSearch.value = PlayFromSearch(words, searches)
     }
 
+    /**
+     * A static launcher shortcut or a Samsung Modes and Routines "앱 동작 실행" (v2.15.2):
+     * "프로필 변경", "오늘의 믹스 재생" or "검색". A counter, so the same action asked for
+     * twice in a row is handled twice, and cleared once the shell has taken it in hand.
+     */
+    data class ShortcutRequest(val action: com.velomusic.app.data.AppShortcut.Action, val n: Int)
+
+    val shortcut = MutableStateFlow<ShortcutRequest?>(null)
+    private var shortcuts = 0
+
+    fun requestShortcut(action: com.velomusic.app.data.AppShortcut.Action) {
+        shortcuts += 1
+        shortcut.value = ShortcutRequest(action, shortcuts)
+    }
+
     // ------------------------------------------------------------------
     // Consuming a request once it has been handled (v2.14.9)
     // ------------------------------------------------------------------
@@ -198,6 +213,10 @@ object AppIntents {
 
     fun consumePlayFromSearch(seen: PlayFromSearch? = playFromSearch.value) {
         if (playFromSearch.value == seen) playFromSearch.value = null
+    }
+
+    fun consumeShortcut(seen: ShortcutRequest? = shortcut.value) {
+        if (shortcut.value == seen) shortcut.value = null
     }
 }
 
@@ -257,6 +276,17 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
+        // A static shortcut / Samsung Modes and Routines "앱 동작" (v2.15.2): the action is
+        // read from the custom action, the `velomusic://action/...` link or the extra. It is
+        // taken once and cleared from the intent, so the other handlers below - and a
+        // recreated Activity that is handed the same intent again - never run it twice.
+        val shortcut = shortcutOf(intent)
+        if (shortcut != null) {
+            intent.action = Intent.ACTION_MAIN
+            intent.data = null
+            intent.removeExtra(com.velomusic.app.data.AppShortcut.EXTRA_ACTION)
+            AppIntents.requestShortcut(shortcut)
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
             intent.removeExtra(EXTRA_OPEN_SETTINGS)
             AppIntents.openSettings.value = AppIntents.openSettings.value + 1
@@ -328,5 +358,15 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_OPEN_SETTINGS = "open_settings"
         const val EXTRA_OPEN_UPDATE = "open_update"
         const val EXTRA_START = "velo_start"
+
+        /** The static-shortcut action an incoming intent names, or null (v2.15.2). */
+        fun shortcutOf(intent: Intent?): com.velomusic.app.data.AppShortcut.Action? {
+            if (intent == null) return null
+            return com.velomusic.app.data.AppShortcut.parse(
+                action = intent.action,
+                data = intent.data?.toString(),
+                extra = intent.getStringExtra(com.velomusic.app.data.AppShortcut.EXTRA_ACTION)
+            )
+        }
     }
 }

@@ -150,6 +150,22 @@ object DailyMix {
         return (head + shuffled).distinctBy { it.id }.take(limit)
     }
 
+    /**
+     * The mixes the playlist page may list (v2.15.2).
+     *
+     * Only the day's own mix is offered here, and only while it has not been kept: a mix is
+     * added to the library only when the listener presses 보관함에 저장, and that snapshot is
+     * for that one day. Before this the page listed every generated mix (`12월 15일의 선곡`,
+     * `12월 16일의 선곡`, …), so keeping one mix made every following day's mix look as if it
+     * had been added to the library by itself.
+     */
+    fun listed(playlists: List<Playlist>, todayKey: String = key()): List<Playlist> {
+        val today = playlists.firstOrNull { it.id == playlistId(todayKey) } ?: return emptyList()
+        if (today.tracks.isEmpty()) return emptyList()
+        val kept = playlists.any { it.sourceId == today.id }
+        return if (kept) emptyList() else listOf(today)
+    }
+
     /** The keys of the mixes that are older than [KEEP_DAYS], newest first among them. */
     fun stale(ids: List<String>, now: Long = System.currentTimeMillis(), keep: Int = KEEP_DAYS): Set<String> {
         val mixes = ids.filter { isMix(it) }.sortedDescending()

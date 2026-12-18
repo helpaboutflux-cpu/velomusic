@@ -38,8 +38,8 @@ class V2146Test {
     @Test
     fun theReleaseIsShrunkAndResourceShrunk() {
         val gradle = gradle()
-        assertTrue(gradle.contains("versionCode = 56"))
-        assertTrue(gradle.contains("versionName = \"2.15.1\""))
+        assertTrue(gradle.contains("versionCode = 57"))
+        assertTrue(gradle.contains("versionName = \"2.15.2\""))
         assertTrue(gradle.contains("isMinifyEnabled = true"))
         assertTrue(gradle.contains("isShrinkResources = true"))
         assertTrue(gradle.contains("proguard-rules.pro"))

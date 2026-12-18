@@ -7,6 +7,7 @@ import com.velomusic.app.data.MusicSection
 import com.velomusic.app.data.PlaylistCard
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
+import com.velomusic.app.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -667,11 +668,11 @@ object InnerTube {
     ): List<Track> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isEmpty()) return@withContext emptyList()
-        val songs = runCatching { musicSearch(q, SONGS) }.getOrDefault(emptyList())
+        val songs = runCatchingCancellable { musicSearch(q, SONGS) }.getOrDefault(emptyList())
             .filter { it.id.length == 11 }
             .distinctBy { it.id }
         if (songs.isNotEmpty()) return@withContext songs.take(limit)
-        val web = runCatching { webSearch(q, limit = limit * 2) }.getOrDefault(emptyList())
+        val web = runCatchingCancellable { webSearch(q, limit = limit * 2) }.getOrDefault(emptyList())
             .filter { it.id.length == 11 }
             // The softer search gate: a row is refused when it is a stage, a cover, a backing
             // track or a clip about the song - not because no channel could vouch for it.
@@ -679,7 +680,7 @@ object InnerTube {
             .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
             .distinctBy { it.id }
         if (web.isNotEmpty()) return@withContext web.take(limit)
-        runCatching { fallback() }.getOrDefault(emptyList())
+        runCatchingCancellable { fallback() }.getOrDefault(emptyList())
             .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
             .take(limit)
     }
@@ -1286,7 +1287,7 @@ object InnerTube {
      * same parsing the feed uses. Used first when matching an iTunes row to a stream.
      */
     suspend fun webSearch(query: String, limit: Int = 12): List<Track> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val body = JSONObject()
                 .put("query", query)
                 .put("context", context(webClient.json))
@@ -1458,7 +1459,7 @@ object InnerTube {
      * which is the only place the search endpoint marks a short as a short.
      */
     suspend fun searchShorts(query: String): List<Track> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val body = JSONObject()
                 .put("query", query)
                 .put("context", context(webClient.json))

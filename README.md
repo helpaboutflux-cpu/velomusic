@@ -4,9 +4,27 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.15.1 (versionCode 56)
+- 버전: 2.15.2 (versionCode 57)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
+
+## 2.15.2 — 모드 및 루틴 바로가기, 검색 오류 수정
+
+삼성 모드 및 루틴·앱 아이콘 바로가기 3종과 검색·배너·오늘의 믹스 버그 수정.
+- **바로가기 3종**: `shortcuts.xml` 정적 바로가기(`profile`, `mix`, `search`)와
+  `android.app.shortcuts` 메타데이터, `velomusic://action/...` 라우팅. 프로필 변경(선택 화면),
+  오늘의 믹스 재생(없으면 만들어 즉시 재생, 콜드 스타트·`onNewIntent` 모두), 검색(탐색 탭·입력 포커스).
+  처리한 인텐트는 action/data를 비워 재생성 시 중복 실행 방지. `AppShortcut.parse`·`AppIntents.shortcut` 추가.
+- **미디어 플레이어**: `androidx.media3.session.MediaButtonReceiver`(`MEDIA_BUTTON`) 리시버 보강.
+- **검색 취소 오류**: `runCatchingCancellable`/`rethrowIfCancellation` 도입 — Job 취소
+  (`CancellationException`)가 `"w0 was cancelled"` 오류+다시 시도로 뜨지 않고 그대로 전파. 검색·InnerTube·
+  iTunes·LyricsSearch·차트 등 관련 블록에 적용.
+- **홈 배너 새로 들어보기**: `fresh:` 카드를 `Route.Fresh`로 라우팅해 `InnerTube browse 400` 수정,
+  홈의 새로 들어보기 곡 목록을 상세 화면에서 재생. 카드 라우팅은 `routeForCard()`로 통일.
+- **오늘의 믹스**: 저장을 누른 날짜만 스냅샷 `오늘의 믹스 (12월 O일)`으로 1회 추가. 플레이리스트
+  화면에는 오늘의(미저장) 믹스만 나열(`DailyMix.listed`), 이전 날짜 생성형 믹스는 정리(`keep = 1`).
+- 테스트: `V2152Test` 추가(23건), 전체 통과(네트워크 403 테스트 제외).
+- 릴리스 노트 `release-notes-2.15.2.md`.
 
 ## 2.15.1 — 다듬기
 

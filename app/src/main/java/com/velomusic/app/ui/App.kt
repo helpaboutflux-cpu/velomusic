@@ -96,6 +96,8 @@ import com.velomusic.app.SearchMode
 import com.velomusic.app.AppIntents
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.ListenSource
+import com.velomusic.app.data.AppShortcut
+import com.velomusic.app.data.DailyMix
 import com.velomusic.app.net.InnerTube
 import com.velomusic.app.data.MoodPages
 import com.velomusic.app.data.VeloSync
@@ -111,6 +113,7 @@ import com.velomusic.app.util.ExportCenter
 import com.velomusic.app.util.ExportFormat
 import com.velomusic.app.util.ExportState
 import com.velomusic.app.util.formatTime
+import com.velomusic.app.util.runCatchingCancellable
 import com.velomusic.app.util.UpdateWatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -126,10 +129,24 @@ import dev.chrisbanes.haze.hazeChild
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 
-/** The page a browse card opens: an artist, a real YouTube playlist, or a catalogue page. */
-private fun cardRoute(card: com.velomusic.app.data.BrowseCard): Route = when {
+/**
+ * The page a home card key opens: one of this app's own lists, an artist, a real YouTube
+ * playlist, or a catalogue page.
+ *
+ * Pure, so the banner's own keys are checked without a screen (v2.15.2). `fresh:` is the
+ * 새로 들어보기 list the home holds itself - it is not a YouTube browse id, and asking
+ * InnerTube for it answered `browse 400` on the playlist page.
+ */
+internal fun routeForCard(card: com.velomusic.app.data.BrowseCard): Route = when {
     card.id.startsWith("artist:") -> Route.Artist(card.title)
     card.id.startsWith("ytpl:") -> Route.YtPlaylist(card.id.removePrefix("ytpl:"), card.title, card.thumbnail)
+    // The day's own mix is a real playlist, opened like one.
+    card.id.startsWith("mix:") -> Route.LocalPlaylist(card.id.removePrefix("mix:"))
+    // 새로 들어보기: the banner's `처음 듣는 곡 N곡` card (v2.15.2).
+    card.id.startsWith("fresh:") -> Route.Fresh
+    // The banner's own cards: one of this app's playlists, or the month's numbers (v2.1.0).
+    card.id.startsWith("pl:") -> Route.LocalPlaylist(card.id.removePrefix("pl:"))
+    card.id.startsWith("stats:") -> Route.Stats
     else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
 }
 
@@ -881,24 +898,48 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
+    /**
+     * Plays the day's own mix: the home widget's play-mix key and the "오늘의 믹스 재생"
+     * shortcut (v2.15.2).
+     *
+     * On a cold start the library file is still being read when the first screen appears, so
+     * the read is awaited off the main thread first. Today's mix is built when it is missing
+     * and the play starts as soon as it lands; a day the mix cannot be built still plays the
+     * newest mix on the device.
+     */
+    suspend fun playTodayMix() {
+        withContext(Dispatchers.IO) {
+            runCatching { vm.library.awaitLoaded(3_000L) }
+        }
+        val todayId = DailyMix.playlistId(DailyMix.key())
+        fun todayMix(): com.velomusic.app.data.Playlist? = vm.library.state.value.playlists
+            .firstOrNull { it.id == todayId }
+            ?.takeIf { it.tracks.isNotEmpty() }
+        var mix = todayMix()
+        if (mix == null) {
+            mix = runCatchingCancellable { vm.ensureDailyMixAndWait() }.getOrNull()
+        }
+        if (mix == null) {
+            mix = vm.library.state.value.playlists
+                .filter { DailyMix.isMix(it.id) }
+                .maxByOrNull { it.createdAt }
+                ?.takeIf { it.tracks.isNotEmpty() }
+        }
+        if (mix != null) {
+            playTracks(mix.tracks, 0, mix.name, single = false, source = ListenSource.Home)
+        } else {
+            tab = Tab.Music
+            PlaybackManager.setNotice("오늘의 믹스를 준비하지 못했습니다")
+        }
+    }
+
     // A press on a widget's play key: what to start is decided here, with the library in
     // hand, because the app is already in the foreground when the intent arrives.
     val startRequest by AppIntents.start.collectAsStateWithLifecycle()
     LaunchedEffect(startRequest) {
         val request = startRequest ?: return@LaunchedEffect
-        val playlists = vm.library.state.value.playlists
         when (request.kind) {
-            "mix" -> {
-                val mix = playlists.firstOrNull {
-                    it.id == com.velomusic.app.data.DailyMix.playlistId(com.velomusic.app.data.DailyMix.key())
-                } ?: playlists.filter { com.velomusic.app.data.DailyMix.isMix(it.id) }.maxByOrNull { it.createdAt }
-                if (mix != null && mix.tracks.isNotEmpty()) {
-                    playTracks(mix.tracks, 0, mix.name, single = false, source = ListenSource.Home)
-                } else {
-                    vm.ensureDailyMix()
-                    tab = Tab.Music
-                }
-            }
+            "mix" -> playTodayMix()
             "recent" -> {
                 val recent = vm.library.state.value.recent
                     .filter { it.kind == com.velomusic.app.data.TrackKind.MUSIC }
@@ -911,6 +952,46 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             }
         }
         AppIntents.consumeStart(request)
+    }
+
+    // A static launcher shortcut or Samsung Modes and Routines "앱 동작 실행" (v2.15.2):
+    // "프로필 변경", "오늘의 믹스 재생", "검색". MainActivity has already read the intent
+    // once and cleared it, so a recreated Activity never runs the same action again.
+    val shortcutRequest by AppIntents.shortcut.collectAsStateWithLifecycle()
+    LaunchedEffect(shortcutRequest) {
+        val request = shortcutRequest ?: return@LaunchedEffect
+        AppIntents.consumeShortcut(request)
+        when (request.action) {
+            AppShortcut.Action.Profile -> {
+                playerOpen = false
+                videoOpen = false
+                detail = null
+                // The picker the shortcut asked for is a question to answer, not a required
+                // one: it can be put away like the one from 설정 > 프로필 전환.
+                profilePickerRequired = false
+                profilePickerOpen = true
+            }
+            AppShortcut.Action.TodayMix -> {
+                videoOpen = false
+                shorts = null
+                if (loopOpen) closeLoop()
+                detail = null
+                tab = Tab.Music
+                playTodayMix()
+            }
+            AppShortcut.Action.Search -> {
+                playerOpen = false
+                videoOpen = false
+                shorts = null
+                if (loopOpen) closeLoop()
+                detail = null
+                vm.setMode(SearchMode.MUSIC)
+                tab = Tab.Search
+                // The same request as a second tap on the 탐색 tab: the field takes focus and
+                // the keyboard comes up once the page is in front.
+                SearchFocus.bump()
+            }
+        }
     }
 
     // The story is its own screen. While it is open the whole shell - the rail, the content
@@ -1022,22 +1103,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             vm = vm,
                             onSearch = { vm.setMode(SearchMode.MUSIC); tab = Tab.Search },
                             onOpenSettings = { detail = Route.Settings },
-                            onOpenCard = { card ->
-                                detail = when {
-                                    // A tile built without YouTube Music: an artist page
-                                    // or a real YouTube playlist, opened as itself.
-                                    card.id.startsWith("artist:") -> Route.Artist(card.title)
-                                    // The day's own mix is a real playlist, opened like one.
-                                    card.id.startsWith("mix:") -> Route.LocalPlaylist(card.id.removePrefix("mix:"))
-                                    // The banner's own cards: one of this app's playlists,
-                                    // or the month's numbers (v2.1.0).
-                                    card.id.startsWith("pl:") -> Route.LocalPlaylist(card.id.removePrefix("pl:"))
-                                    card.id.startsWith("stats:") -> Route.Stats
-                                    card.id.startsWith("ytpl:") ->
-                                        Route.YtPlaylist(card.id.removePrefix("ytpl:"), card.title, card.thumbnail)
-                                    else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
-                                }
-                            },
+                            onOpenCard = { card -> detail = routeForCard(card) },
                             onTrackMore = { actionTrack = it },
                             onOpenTop100 = { detail = Route.Top100 },
                             onOpenArtists = { detail = Route.Artists },
@@ -1342,7 +1408,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         vm = vm,
                         which = route.which,
                         onBack = { detail = null },
-                        onOpenCard = { card -> detail = cardRoute(card) },
+                        onOpenCard = { card -> detail = routeForCard(card) },
                         onPlayTrack = { track ->
                             playTracks(listOf(track), 0, "빠르게 선택", single = true, source = ListenSource.Home)
                         },

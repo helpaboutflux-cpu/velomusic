@@ -47,6 +47,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Static shortcuts (v2.15.2): the three actions long-pressing the app icon
+                 shows, and the ones Samsung Modes and Routines lists under "앱 동작 실행".
+                 Each shortcut starts this activity with a `velomusic://action/<id>` link. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="velomusic" android:host="action" />
+            </intent-filter>
             <!-- A playlist handed over by Cream ai Hub. The browser opens
                  `velomusic://import?d=…`; the app reads `d` and saves the playlist, or the
                  site's own browser_fallback_url opens the web app when VeloMusic is absent. -->
@@ -138,6 +150,18 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <!-- Headset, Bluetooth and routine MEDIA_BUTTON keys (v2.15.2): the media3 receiver
+             forwards them to the MediaSessionService above, which answers them on the
+             playing session. Without it the system had no receiver for the keys when the
+             session itself was not the active media button session. -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".util.DownloadService"

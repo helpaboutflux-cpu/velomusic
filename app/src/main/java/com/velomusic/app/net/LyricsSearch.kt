@@ -1,6 +1,7 @@
 package com.velomusic.app.net
 
 import com.velomusic.app.data.Track
+import com.velomusic.app.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -38,8 +39,8 @@ object LyricsSearch {
         if (q.length < 2) return@withContext emptyList()
         val phrase = normalize(q)
 
-        val fromDb = runCatching { fromLrclib(phrase, q, limit) }.getOrDefault(emptyList())
-        val fromYt = runCatching {
+        val fromDb = runCatchingCancellable { fromLrclib(phrase, q, limit) }.getOrDefault(emptyList())
+        val fromYt = runCatchingCancellable {
             YouTubeSource.search("$q 가사", YouTubeSource.Filter.VIDEOS).videos.take(8).map { video ->
                 LyricHit(
                     title = video.title,
@@ -99,7 +100,7 @@ object LyricsSearch {
     /** "title artist" on YouTube, narrowed to the first result that really plays. */
     private suspend fun playableTrack(title: String, artist: String): Track? {
         val q = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
-        val rows = runCatching {
+        val rows = runCatchingCancellable {
             YouTubeSource.search(q, YouTubeSource.Filter.VIDEOS).videos
         }.getOrDefault(emptyList())
         return rows.firstOrNull { it.id.length == 11 }

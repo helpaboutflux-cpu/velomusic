@@ -4,6 +4,7 @@ import com.velomusic.app.data.ArtistHit
 import com.velomusic.app.data.BrowseCard
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
+import com.velomusic.app.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -346,7 +347,7 @@ object ITunes {
     suspend fun koreanFor(track: Track): Track? {
         if (track.title.isBlank() || hangul.containsMatchIn(track.title)) return null
         val term = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
-        val rows = runCatching { search(term, limit = 12) }.getOrDefault(emptyList())
+        val rows = runCatchingCancellable { search(term, limit = 12) }.getOrDefault(emptyList())
         if (rows.isEmpty()) return null
         val mine = normalize(track.artist)
         val sameArtist = rows.filter { row ->
@@ -419,7 +420,7 @@ object ITunes {
             charts[key]?.let { cached ->
                 if (System.currentTimeMillis() - cached.at < CHART_TTL_MS) return@withContext cached.tracks
             }
-            val tracks = runCatching { load() }.getOrDefault(emptyList())
+            val tracks = runCatchingCancellable { load() }.getOrDefault(emptyList())
             if (tracks.isNotEmpty()) charts[key] = CachedChart(System.currentTimeMillis(), tracks)
             tracks
         }
@@ -1087,7 +1088,7 @@ object ITunes {
         // original name: every phrase the row knows is searched, and the best candidate of
         // all the answers wins. One request is still the common case.
         var answered = true
-        val found = runCatching {
+        val found = runCatchingCancellable {
             val candidates = ArrayList<Track>()
             var best: Track? = null
             for (phrase in matchPhrases(song)) {

@@ -54,6 +54,8 @@ import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.player.Prefetch
 import com.velomusic.app.player.QueuePlan
 import com.velomusic.app.util.DownloadService
+import com.velomusic.app.util.rethrowIfCancellation
+import com.velomusic.app.util.runCatchingCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -66,6 +68,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -481,7 +484,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             HomeSession.rememberCharts(it)
                             _charts.value = if (it.isEmpty()) UiState.Failed("차트를 불러오지 못했습니다") else UiState.Ready(it)
                         }
-                        .onFailure { _charts.value = UiState.Failed(it.message ?: "네트워크 오류") }
+                        .onFailure { error ->
+                            error.rethrowIfCancellation()
+                            _charts.value = UiState.Failed(error.message ?: "네트워크 오류")
+                        }
                 }
             }
         }
@@ -920,9 +926,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 if (tracks.isEmpty()) return@launch
                 library.saveDailyMix(id, DailyMix.name(key), tracks)
-                val stale = DailyMix.stale(library.state.value.playlists.map { it.id })
+                // Only today's generated mix stays on the device (v2.15.2). A mix is kept in
+                // the library only when the listener presses 보관함에 저장, and that snapshot
+                // is for that one day: yesterday's generated mixes are not left behind as
+                // library playlists for every date the app is opened.
+                val stale = DailyMix.stale(library.state.value.playlists.map { it.id }, keep = 1)
                 stale.forEach { library.deletePlaylist(it) }
             }
+        }
+    }
+
+    /**
+     * Today's mix, built if it is not on the device yet (v2.15.2).
+     *
+     * The "오늘의 믹스 재생" shortcut waits here instead of opening on a home that is still
+     * empty: the build already running (from the home page or the widget) is joined, and the
+     * answer is the playlist once it has landed. Null when the mix cannot be built or does
+     * not arrive in [timeoutMs].
+     */
+    suspend fun ensureDailyMixAndWait(timeoutMs: Long = 20_000L): Playlist? {
+        val id = DailyMix.playlistId(DailyMix.key())
+        library.state.value.playlists.firstOrNull { it.id == id }
+            ?.takeIf { it.tracks.isNotEmpty() }?.let { return it }
+        if (!settings.dailyMixEnabled) return null
+        ensureDailyMix()
+        val job = mixJob
+        return withTimeoutOrNull(timeoutMs) {
+            if (job != null) runCatchingCancellable { job.join() }
+            library.state.value.playlists.firstOrNull { it.id == id }
+                ?.takeIf { it.tracks.isNotEmpty() }
         }
     }
 
@@ -1001,7 +1033,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     _popularTerms.value = Charts.popularTerms(songs)
                 }
-                .onFailure { _top100.value = UiState.Failed(it.message ?: "네트워크 오류") }
+                .onFailure { error ->
+                    error.rethrowIfCancellation()
+                    _top100.value = UiState.Failed(error.message ?: "네트워크 오류")
+                }
         }
     }
 
@@ -1141,7 +1176,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     trendingLoaded = it.isNotEmpty()
                     _trending.value = if (it.isEmpty()) UiState.Failed("인기 영상을 불러오지 못했습니다") else UiState.Ready(it)
                 }
-                .onFailure { _trending.value = UiState.Failed(it.message ?: "네트워크 오류") }
+                .onFailure { error ->
+                    error.rethrowIfCancellation()
+                    _trending.value = UiState.Failed(error.message ?: "네트워크 오류")
+                }
         }
     }
 
@@ -1221,7 +1259,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         lyricsJob = viewModelScope.launch {
             _lyrics.value = UiState.Loading
-            val hits = runCatching { withTimeout(20_000) { LyricsSearch.search(q) } }.getOrDefault(emptyList())
+            // Cancellation (the words changed, a new lyric search began) is rethrown by
+            // this helper, so a cancelled job can never draw "… was cancelled" as the answer.
+            val hits = runCatchingCancellable { withTimeout(20_000) { LyricsSearch.search(q) } }
+                .getOrDefault(emptyList())
             _lyrics.value = if (hits.isEmpty()) UiState.Failed("가사를 찾지 못했습니다") else UiState.Ready(hits)
         }
     }
@@ -1248,18 +1289,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _searchNotice.value = null
             val mode = _mode.value
             val method = settings.musicSearch.value
-            runCatching {
+            // runCatchingCancellable, not runCatching (v2.15.2): a newer search or a changed
+            // query cancels this job, and that CancellationException must end the job here
+            // instead of landing in onFailure as the error message (R8 left "w0 was cancelled"
+            // on the search page with a 다시 시도 button).
+            runCatchingCancellable {
                 if (mode == SearchMode.MUSIC) {
                     coroutineScope {
                         // Artists are asked for in the same round as the songs, so the row
                         // above the songs is already there when the answer arrives.
-                        val artists = runCatching {
+                        val artists = runCatchingCancellable {
                             withTimeout(6_000) { ITunes.artistSearch(q, 6) }
                         }.getOrDefault(emptyList())
                         // Playlists other people made are searched beside the songs; a
                         // playlist is a way into a whole mood in one tap.
                         val people = async {
-                            runCatching {
+                            runCatchingCancellable {
                                 withTimeout(9_000) {
                                     YouTubeSource.search(q, YouTubeSource.Filter.PLAYLISTS)
                                 }
@@ -1271,13 +1316,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 // typed plus an artist of the listener's own library finds a
                                 // song the store's popularity order leaves out (v2.10.0).
                                 val taste = async {
-                                    runCatching {
+                                    runCatchingCancellable {
                                         withTimeout(8_000) {
                                             val phrases = com.velomusic.app.data.SearchFill
                                                 .tastePhrases(q, tasteLibrary())
                                             if (phrases.isEmpty()) emptyList()
                                             else phrases.flatMap { phrase ->
-                                                runCatching { youtubeMusicSearch(phrase) }
+                                                runCatchingCancellable { youtubeMusicSearch(phrase) }
                                                     .getOrDefault(emptyList())
                                             }
                                         }
@@ -1289,7 +1334,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 // Korean storefront empty for an English title, that one
                                 // timeout was the difference between finding REBELS and not.
                                 val catalogue = async {
-                                    runCatching {
+                                    runCatchingCancellable {
                                         withTimeout(6_500) { InnerTube.musicSearch(q) }
                                     }.getOrDefault(emptyList())
                                 }
@@ -1297,7 +1342,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 // minute. A failure or an empty answer is not the end of the
                                 // search, it is the reason to ask YouTube - which is where the
                                 // song would be played from anyway.
-                                val store = runCatching { withTimeout(15_000) { ITunes.search(q, 50) } }
+                                val store = runCatchingCancellable { withTimeout(15_000) { ITunes.search(q, 50) } }
                                 val fromStore = store.getOrNull().orEmpty()
                                 // The YouTube Music catalogue is asked beside the store, not
                                 // only after it (v2.14.0). A store is its own catalogue: the
@@ -1345,7 +1390,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             MusicSearch.YOUTUBE_AUDIO ->
                                 SearchPayload(music = youtubeMusicSearch(q), artists = artists)
                             MusicSearch.YOUTUBE_MUSIC -> {
-                                val fromMusic = runCatching {
+                                val fromMusic = runCatchingCancellable {
                                     withTimeout(14_000) { InnerTube.musicSearch(q) }
                                 }.getOrNull().orEmpty()
                                 if (fromMusic.isNotEmpty()) {
@@ -1362,7 +1407,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         // few more of them are asked for when the literal answer is thin.
                         val mood = com.velomusic.app.data.Moods.ofQuery(q)
                         val moodRows = if (mood == null) emptyList() else {
-                            runCatching {
+                            runCatchingCancellable {
                                 withTimeout(10_000) { ITunes.search(mood.search, 15) }
                             }.getOrDefault(emptyList())
                         }
@@ -1418,8 +1463,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (payload.music.any { needsKorean(it.title) }) {
                     localizeSearchRows(q, payload.music)
                 }
-            }.onFailure {
-                _search.value = UiState.Failed(it.message ?: "검색에 실패했습니다")
+            }.onFailure { error ->
+                // A cancelled job (a newer search, a changed query) must not draw an error.
+                error.rethrowIfCancellation()
+                _search.value = UiState.Failed(error.message ?: "검색에 실패했습니다")
             }
         }
     }
@@ -1428,7 +1475,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * The YouTube fallback of a music search: one source, one budget, and an empty answer
      * instead of an exception, because it is already the second chance.
      */
-    private suspend fun youtubeMusicSearch(q: String): List<Track> = runCatching {
+    private suspend fun youtubeMusicSearch(q: String): List<Track> = runCatchingCancellable {
         withTimeout(15_000) { YouTubeSource.musicSearch(q) }
     }.getOrDefault(emptyList())
 
@@ -1451,7 +1498,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * second failure is a real failure.
      */
     private suspend fun youtubeSearch(q: String, filter: YouTubeSource.Filter): SearchResults =
-        runCatching { withTimeout(15_000) { YouTubeSource.search(q, filter) } }
+        runCatchingCancellable { withTimeout(15_000) { YouTubeSource.search(q, filter) } }
             .recoverCatching { withTimeout(15_000) { YouTubeSource.search(q, filter) } }
             .getOrThrow()
 
@@ -1466,8 +1513,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val targets = songs.filter { it.needsMatch }.take(20)
             targets.chunked(4).forEach { chunk ->
                 val results = coroutineScope {
-                    chunk.map { song -> async { song to runCatching { ITunes.match(song) }.getOrNull() } }
-                        .awaitAll()
+                    chunk.map { song ->
+                        async {
+                            song to runCatchingCancellable { ITunes.match(song) }.getOrNull()
+                        }
+                    }.awaitAll()
                 }
                 val current = _search.value
                 if (query != _query.value.trim() || current !is UiState.Ready) return@launch
@@ -1533,7 +1583,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (targets.isEmpty()) return@launch
             val renamed = HashMap<String, Track>()
             targets.forEach { row ->
-                val korean = runCatching { ITunes.koreanFor(row) }.getOrNull()
+                val korean = runCatchingCancellable { ITunes.koreanFor(row) }.getOrNull()
                 if (korean != null && korean.title != row.title) {
                     renamed[row.id] = row.copy(
                         title = korean.title,
@@ -1798,8 +1848,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Every playlist of the account becomes a playlist of this app, in the
                 // background, so the library screen is the same list with or without a VPN.
                 syncAccountPlaylists(loaded.playlists, force)
-            }.onFailure {
-                _ytLibrary.value = UiState.Failed(it.message ?: "계정의 보관함을 불러오지 못했습니다")
+            }.onFailure { error ->
+                error.rethrowIfCancellation()
+                _ytLibrary.value = UiState.Failed(error.message ?: "계정의 보관함을 불러오지 못했습니다")
             }
         }
     }

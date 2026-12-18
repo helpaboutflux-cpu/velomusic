@@ -68,6 +68,14 @@ sealed interface Route {
     /** The full list behind a home row: "quick" or "curated". */
     data class BrowseList(val which: String) : Route
 
+    /**
+     * 새로 들어보기: the never-heard songs of the home (v2.15.2). The home banner's
+     * `처음 듣는 곡 N곡` card and the row behind 전체 보기 are the same list. Before this
+     * route the banner card's `fresh:` key fell through to [MusicBrowse] and was asked of
+     * InnerTube as a browse id, which answered `browse 400`.
+     */
+    data object Fresh : Route
+
     /** Full screen Google sign-in for YouTube (no popup, its own route). */
     data object YoutubeLogin : Route
 
