@@ -17,7 +17,7 @@
         android:textColor="#FFFFFFFF"
         android:textSize="15sp"
         android:textStyle="bold"
-        android:text="너는 나의 빛이 되어" />
+        android:text="이 밤 그날의 반딧불을" />
 
     <TextView
         android:layout_width="match_parent"
@@ -27,5 +27,5 @@
         android:ellipsize="end"
         android:textColor="#99FFFFFF"
         android:textSize="11sp"
-        android:text="Be My Light · 이세계아이돌" />
+        android:text="밤편지 · 아이유" />
 </LinearLayout>

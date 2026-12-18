@@ -87,12 +87,15 @@ object Velo {
         private set
 
     /**
-     * Paints the app in a profile's colour. A blank or unreadable colour falls back to the
-     * theme's own accent.
+     * Paints the app in a profile's colour. A profile's colour is a soft gradient
+     * (`start-end`, v2.15.1) or a single hex; its deeper accent is what the theme's one
+     * accent slot reads. A blank or unreadable colour falls back to the theme's own accent.
      */
     fun setAccent(hex: String?) {
-        val next = hex?.trim()?.takeIf { it.startsWith("#") }?.let { raw ->
-            runCatching { Color(android.graphics.Color.parseColor(raw)) }.getOrNull()
+        val raw = runCatching { com.velomusic.app.data.Profiles.accentOf(hex) }.getOrNull()
+            ?: hex
+        val next = raw?.trim()?.takeIf { it.startsWith("#") }?.let { value ->
+            runCatching { Color(android.graphics.Color.parseColor(value)) }.getOrNull()
         }
         if (next == accentOverride) return
         accentOverride = next

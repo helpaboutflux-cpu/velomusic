@@ -36,6 +36,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.infiniteRepeatable
@@ -2125,6 +2128,7 @@ private fun LoadingShelf(width: androidx.compose.ui.unit.Dp, pad: Float) {
 }
 
 /** A remaining music section: its browse cards, then its songs, both scrolling sideways. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun LazyListScope.magazineSection(
     section: MusicSection,
     player: NowPlaying,
@@ -2152,7 +2156,19 @@ private fun LazyListScope.magazineSection(
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 items(section.cards.distinctBy { it.id }, key = { "s-" + it.id }) { card ->
-                    MagazineAlbumCard(card, cardWidth) { onOpenCard(card) }
+                    MagazineAlbumCard(
+                        card,
+                        cardWidth,
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(220),
+                            placementSpec = spring(
+                                dampingRatio = 0.86f,
+                                stiffness = 320f,
+                                visibilityThreshold = IntOffset.VisibilityThreshold
+                            ),
+                            fadeOutSpec = tween(220)
+                        )
+                    ) { onOpenCard(card) }
                 }
             }
         }
@@ -2169,6 +2185,17 @@ private fun LazyListScope.magazineSection(
                 items(queue, key = { "t-" + it.id }) { track ->
                     Column(
                         Modifier
+                            // Blocking a song takes it out of the row with a fade and lets the
+                            // songs after it glide forward on a soft spring (v2.15.1).
+                            .animateItem(
+                                fadeInSpec = tween(220),
+                                placementSpec = spring(
+                                    dampingRatio = 0.86f,
+                                    stiffness = 320f,
+                                    visibilityThreshold = IntOffset.VisibilityThreshold
+                                ),
+                                fadeOutSpec = tween(220)
+                            )
                             .width(cardWidth)
                             .pressScale(
                                 onClick = {
@@ -2221,9 +2248,14 @@ private fun LazyListScope.magazineSection(
 }
 
 @Composable
-private fun MagazineAlbumCard(card: BrowseCard, width: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+private fun MagazineAlbumCard(
+    card: BrowseCard,
+    width: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     Column(
-        Modifier
+        modifier
             .width(width)
             .containerOrigin(morphKeyOf(card), 18.dp)
             .pressScale(onClick = onClick)

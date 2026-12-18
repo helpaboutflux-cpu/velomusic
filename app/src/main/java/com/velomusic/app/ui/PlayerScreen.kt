@@ -145,7 +145,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
@@ -865,46 +867,60 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
             // every frame the field moves: two full-screen render-effect blurs were the
             // heaviest thing the player drew, and they were redrawn whenever the drift
             // stepped (v2.14.5).
+            //
+            // v2.15.1: the producer is keyed by the artwork, and Compose REMEMBERS its state
+            // across that key. It used to see the previous song's bitmap (non-null), skip
+            // `if (value == null)`, and never load the new picture - which is why the
+            // backdrop stayed on the song before it when the next one started. The producer
+            // now always resolves this artwork, and the two pictures cross-fade so a change
+            // of cover dissolves instead of cutting.
             val wash by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(
                 initialValue = BackdropArt.cached(art),
                 art
             ) {
-                if (value == null) value = BackdropArt.get(context, art)
+                value = BackdropArt.cached(art) ?: BackdropArt.get(context, art)
             }
-            // The far layer: the same cover, larger and slower, so the field has depth.
-            Image(
-                bitmap = wash ?: androidx.compose.ui.graphics.ImageBitmap(1, 1),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val t = if (moving) slowStep else 0f
-                        scaleX = 1.75f + 0.10f * t
-                        scaleY = 1.75f + 0.10f * t
-                        rotationZ = -6f + 12f * t
-                        alpha = 0.42f
-                        translationX = -size.width * 0.04f * t
-                    }
-            )
-            Image(
-                bitmap = wash ?: androidx.compose.ui.graphics.ImageBitmap(1, 1),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val angle = driftStep * 2f * Math.PI.toFloat()
-                        val t = if (moving) 1f else 0f
-                        translationX = (kotlin.math.sin(angle) * size.width * 0.035f) * t
-                        translationY = (kotlin.math.cos(angle * 0.7f) * size.height * 0.02f) * t
-                        // Enlarged so the blurred edges never show the cover's border; it
-                        // breathes a little so the field is never frozen.
-                        val grow = 1.28f + 0.05f * breatheStep * t
-                        scaleX = grow
-                        scaleY = grow
-                    }
-            )
+            androidx.compose.animation.Crossfade(
+                targetState = wash,
+                animationSpec = tween(620, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                label = "backdropWash"
+            ) { bitmap ->
+                if (bitmap == null) return@Crossfade
+                // The far layer: the same cover, larger and slower, so the field has depth.
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val t = if (moving) slowStep else 0f
+                            scaleX = 1.75f + 0.10f * t
+                            scaleY = 1.75f + 0.10f * t
+                            rotationZ = -6f + 12f * t
+                            alpha = 0.42f
+                            translationX = -size.width * 0.04f * t
+                        }
+                )
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val angle = driftStep * 2f * Math.PI.toFloat()
+                            val t = if (moving) 1f else 0f
+                            translationX = (kotlin.math.sin(angle) * size.width * 0.035f) * t
+                            translationY = (kotlin.math.cos(angle * 0.7f) * size.height * 0.02f) * t
+                            // Enlarged so the blurred edges never show the cover's border; it
+                            // breathes a little so the field is never frozen.
+                            val grow = 1.28f + 0.05f * breatheStep * t
+                            scaleX = grow
+                            scaleY = grow
+                        }
+                )
+            }
         }
         // The song's own moving picture, when it has one: a kept Canvas loop first, then -
         // if the listener kept the switch on - the official music video, muted and looping.
@@ -1572,7 +1588,6 @@ private fun TabletPlayer(
                     .padding(start = 8.dp, end = 26.dp, top = 14.dp, bottom = 18.dp)
             ) {
                 LyricsInfoStrip(
-                    source = lyrics?.source,
                     translateOn = tabletTranslate,
                     onTranslate = {
                         tabletTranslate = it
@@ -1601,9 +1616,10 @@ private fun TabletPlayer(
 }
 
 /**
- * Everything about the words in one card: which provider answered, the half-second nudge,
- * the translation switch and a fresh lookup. It opens from the "i" key so the top of the
- * lyrics screen stays empty of chips.
+ * Everything about the words in one card: a fresh lookup, the sync report, the half-second
+ * nudge and the translation switch. It opens from the "i" key so the top of the lyrics
+ * screen stays empty of chips. No provider name is shown anywhere on the lyrics UI
+ * (v2.15.1): the words are the words, whichever source answered.
  */
 @Composable
 private fun LyricsInfoPanel(
@@ -1613,19 +1629,12 @@ private fun LyricsInfoPanel(
     onTranslate: (Boolean) -> Unit,
     autoOffsetMs: Long,
     userOffsetMs: Long,
-    sources: List<LyricsRepository.SourceOffer> = emptyList(),
-    lockedSource: String? = null,
-    onChooseSource: (String) -> Unit = {},
-    onChooseAuto: () -> Unit = {},
     onOffset: (Long) -> Unit,
     onReset: () -> Unit,
     onRetry: () -> Unit,
     /** Closes the panel and returns to the words. */
     onClose: () -> Unit = {}
 ) {
-    // The pin is per song and survives a restart: it is the library's, not this panel's.
-    val syncState by LyricsSync.state.collectAsStateWithLifecycle()
-    val pinned = syncState.lockedSource.takeIf { syncState.trackId != null }
     Column(
         Modifier
             .fillMaxWidth()
@@ -1636,7 +1645,7 @@ private fun LyricsInfoPanel(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "가사 제공처",
+                    "가사",
                     style = MaterialTheme.typography.labelSmall,
                     color = Velo.PlayerInk.copy(alpha = 0.5f)
                 )
@@ -1644,7 +1653,7 @@ private fun LyricsInfoPanel(
                     when {
                         loading -> "찾는 중"
                         lyrics == null -> "아직 없음"
-                        else -> lyrics.source
+                        else -> "준비됨"
                     },
                     style = MaterialTheme.typography.titleMedium,
                     color = Velo.PlayerInk,
@@ -1662,27 +1671,7 @@ private fun LyricsInfoPanel(
                 size = 32.dp,
                 iconSize = 15.dp
             )
-            Spacer(Modifier.width(6.dp))
-            // `출처 고정`: keeps the provider on screen for this song, today and after a
-            // restart. Pressed again, the song follows the app's own pick (v2.2.0). The pin
-            // applies at once - there is no second confirmation to press.
-            Text(
-                if (pinned != null) "출처 고정됨" else "출처 고정",
-                style = MaterialTheme.typography.labelLarge,
-                color = if (pinned != null) Velo.PlayerInk else Velo.PlayerInk.copy(alpha = 0.85f),
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(
-                        if (pinned != null) Velo.PlayerInk.copy(alpha = 0.20f)
-                        else Velo.PlayerInk.copy(alpha = 0.07f)
-                    )
-                    .clickable(enabled = lyrics != null || pinned != null) {
-                        if (pinned != null) LyricsSync.unpin() else LyricsSync.pinCurrent()
-                    }
-                    .padding(horizontal = 11.dp, vertical = 8.dp)
-            )
-            // The panel closes where it ends: an X on the right of the pin (v2.4.0).
+            // The panel closes where it ends: an X on the right of the refresh key.
             Spacer(Modifier.width(6.dp))
             RoundGlassButton(
                 VeloIcons.Close,
@@ -1693,8 +1682,7 @@ private fun LyricsInfoPanel(
                 iconSize = 15.dp
             )
         }
-        // The sync report sits under the pin: the two facts a report needs - the song and
-        // its source - are exactly what this panel shows (v2.7.0).
+        // The sync report sits under the header: the song is what a report is about (v2.7.0).
         val reportSong = PlaybackManager.state.collectAsStateWithLifecycle().value.current
         if (reportSong != null) {
             Spacer(Modifier.height(8.dp))
@@ -1707,73 +1695,6 @@ private fun LyricsInfoPanel(
                     .clickable { com.velomusic.app.AppIntents.requestReport(reportSong, "sync") }
                     .padding(horizontal = 2.dp, vertical = 4.dp)
             )
-        }
-        if (sources.isNotEmpty()) {
-            Spacer(Modifier.height(9.dp))
-            Text(
-                "소스",
-                style = MaterialTheme.typography.labelSmall,
-                color = Velo.PlayerInk.copy(alpha = 0.45f)
-            )
-            Spacer(Modifier.height(2.dp))
-            // "자동" is the app's own pick: a word-timed file first, then a lined one.
-            // Every provider is listed under it with the timing it actually carries, so
-            // the choice is visible instead of hidden behind one name in the header.
-            LyricsSourceRow(
-                // 자동 names the source its own pick came from ("자동 (KuGou)"), so the
-                // listener can see which provider answered without opening each one.
-                name = if (lockedSource == null && lyrics != null)
-                    "자동 (${LyricsRepository.displayName(lyrics.source)})" else "자동",
-                state = if (lockedSource == null && lyrics != null) "사용 중" else "",
-                selected = lockedSource == null,
-                enabled = true,
-                onClick = onChooseAuto
-            )
-            val primary = sources.filter { it.name in LyricsRepository.primaryProviders }
-            val extra = sources.filter { it.name !in LyricsRepository.primaryProviders }
-            primary.forEach { offer ->
-                LyricsSourceRow(
-                    name = offer.label,
-                    state = offer.state,
-                    selected = lockedSource == offer.name,
-                    enabled = offer.lyrics != null,
-                    onClick = { onChooseSource(offer.name) }
-                )
-            }
-            if (extra.isNotEmpty()) {
-                var extraOpen by remember { mutableStateOf(false) }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { extraOpen = !extraOpen }
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "다른 출처",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Velo.PlayerInk.copy(alpha = 0.62f),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        if (extraOpen) "︿" else "﹀",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Velo.PlayerInk.copy(alpha = 0.55f)
-                    )
-                }
-                if (extraOpen) {
-                    extra.forEach { offer ->
-                        LyricsSourceRow(
-                            name = offer.label,
-                            state = offer.state,
-                            selected = lockedSource == offer.name,
-                            enabled = offer.lyrics != null,
-                            onClick = { onChooseSource(offer.name) }
-                        )
-                    }
-                }
-            }
         }
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.PlayerInk.copy(alpha = 0.10f)))
@@ -1821,57 +1742,8 @@ private fun LyricsInfoPanel(
 }
 
 /**
- * One row of the source list: the provider, the timing it carries, and a tick on the one
- * whose words are on screen.
+ * A half-second nudge of the lyrics' clock, held down to keep stepping (v2.4.0).
  */
-@Composable
-private fun LyricsSourceRow(
-    name: String,
-    state: String,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            name,
-            style = MaterialTheme.typography.bodyMedium,
-            color = Velo.PlayerInk.copy(alpha = when {
-                !enabled -> 0.35f
-                selected -> 1f
-                else -> 0.86f
-            }),
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            state,
-            style = MaterialTheme.typography.labelSmall,
-            color = Velo.PlayerInk.copy(
-                alpha = when {
-                    state == "단어별" -> 0.9f
-                    state == "줄별" -> 0.68f
-                    state == "가사 없음" || state == LyricsRepository.NO_KEY_STATE -> 0.35f
-                    else -> 0.55f
-                }
-            )
-        )
-        if (selected) {
-            Spacer(Modifier.width(6.dp))
-            Text("✓", style = MaterialTheme.typography.labelMedium, color = Velo.PlayerInk)
-        }
-    }
-}
-
 @Composable
 private fun SyncStep(
     label: String,
@@ -1914,27 +1786,14 @@ private fun SyncStep(
 /** The tablet's one-line version: provider, translation and retry above the lyrics. */
 @Composable
 private fun LyricsInfoStrip(
-    source: String?,
     translateOn: Boolean,
     onTranslate: (Boolean) -> Unit,
     onRetry: () -> Unit
 ) {
-    val syncState by LyricsSync.state.collectAsStateWithLifecycle()
-    val pinned = syncState.lockedSource.takeIf { syncState.trackId != null }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            source ?: "가사",
-            style = MaterialTheme.typography.labelMedium,
-            color = Velo.PlayerInk.copy(alpha = 0.55f),
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        // No provider name here (v2.15.1): the strip is the words' own controls only.
+        Spacer(Modifier.weight(1f))
         SyncStep(if (translateOn) "번역 ON" else "번역 OFF") { onTranslate(!translateOn) }
-        Spacer(Modifier.width(6.dp))
-        SyncStep(if (pinned != null) "고정됨" else "고정") {
-            if (pinned != null) LyricsSync.unpin() else LyricsSync.pinCurrent()
-        }
         Spacer(Modifier.width(6.dp))
         SyncStep("다시 찾기") { onRetry() }
     }
@@ -2032,8 +1891,8 @@ private fun LyricsPane(
             )
         }
 
-        // One panel for everything about the words: the provider, the sync nudge and the
-        // translation switch. Nothing of it floats over the lyrics.
+        // One panel for everything about the words: the sync nudge and the translation
+        // switch. Nothing of it floats over the lyrics.
         if (syncOpen) {
             Spacer(Modifier.height(8.dp))
             LyricsInfoPanel(
@@ -2047,10 +1906,6 @@ private fun LyricsPane(
                 },
                 autoOffsetMs = autoOffsetMs,
                 userOffsetMs = userOffsetMs,
-                sources = sources,
-                lockedSource = lockedSource,
-                onChooseSource = onChooseSource,
-                onChooseAuto = onChooseAuto,
                 onOffset = onOffset,
                 onReset = onResetOffset,
                 onRetry = onRetry,
@@ -2225,7 +2080,7 @@ internal fun LyricsPaneBody(
                 ) {
                     item {
                         Text(
-                            "시간 정보가 없는 가사입니다 · ${lyrics.source}",
+                            "시간 정보가 없는 가사입니다",
                             style = MaterialTheme.typography.labelSmall,
                             color = Velo.PlayerInk.copy(alpha = 0.45f),
                             modifier = Modifier.padding(bottom = 12.dp)
@@ -2877,117 +2732,15 @@ private fun QueuePane(
 
         Box(Modifier.fillMaxWidth().weight(1f)) {
             val upcoming = com.velomusic.app.player.QueuePlan.visibleUpcoming(state.queue, state.index, 80)
-            val rowHeightPx = with(LocalDensity.current) { 58.dp.toPx() }
-            var dragFrom by remember { mutableIntStateOf(-1) }
-            var dragTo by remember { mutableIntStateOf(-1) }
-            var dragOffset by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-
-            LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp)) {
-                items(upcoming.size, key = { "up-" + upcoming[it].first + "-" + it }) { index ->
-                    val (rowIndex, item) = upcoming[index]
-                    val dragging = rowIndex == dragFrom
-                    SwipeToRemove(key = item.id, onRemove = {
-                        if (item.id == state.current?.id) {
-                            PlaybackManager.setNotice("재생 중인 곡은 대기열에서 뺄 수 없습니다")
-                        } else {
-                            PlaybackManager.removeFromQueue(item.id)
-                            PlaybackManager.setNotice("대기열에서 삭제했습니다")
-                        }
-                    }) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                translationY = if (dragging) dragOffset else 0f
-                                alpha = if (dragging) 0.9f else 1f
-                            }
-                            .background(
-                                if (dragging) Velo.PlayerInk.copy(alpha = 0.07f) else Color.Transparent
-                            )
-                            .pointerInput(rowIndex) {
-                                detectTapGestures(
-                                    onTap = { PlaybackManager.seekTo(rowIndex) },
-                                    onLongPress = { onTrackMore(item) }
-                                )
-                            }
-                            .padding(start = 2.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ArtImage(item.thumbnail, Modifier.size(46.dp), corner = 11.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                item.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Velo.PlayerInk.copy(alpha = if (item.needsMatch) 0.66f else 0.94f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                if (item.needsMatch) "음원 찾는 중" else item.artist,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Velo.PlayerInk.copy(alpha = 0.52f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        // The three lines are the handle: dragging them moves the row, and
-                        // the queue (and the player's own list) is reordered on release.
-                        Box(
-                            Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .pointerInput(rowIndex, state.queue.size) {
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            dragFrom = rowIndex
-                                            dragTo = rowIndex
-                                            dragOffset = 0f
-                                        },
-                                        onDrag = { change, amount ->
-                                            change.consume()
-                                            // The drag stays inside the list that is on
-                                            // screen: the first row above cannot be pulled
-                                            // past the song that is playing, and the last
-                                            // row cannot leave the bottom of the page. The
-                                            // old bounds were the whole queue's, so a finger
-                                            // could drag a row out of the list and drop it
-                                            // beside an item that was not there (v2.0.1).
-                                            val travel = (upcoming.size - 1 - index) * rowHeightPx
-                                            dragOffset = (dragOffset + amount.y)
-                                                .coerceIn(-index * rowHeightPx, travel)
-                                            val shift = (dragOffset / rowHeightPx).roundToInt()
-                                            val first = (state.index + 1).coerceAtMost(state.queue.lastIndex)
-                                            dragTo = (dragFrom + shift)
-                                                .coerceIn(first, state.queue.lastIndex)
-                                        },
-                                        onDragEnd = {
-                                            if (dragFrom >= 0 && dragTo >= 0 && dragTo != dragFrom) {
-                                                PlaybackManager.moveQueueItem(dragFrom, dragTo)
-                                            }
-                                            dragFrom = -1
-                                            dragTo = -1
-                                            dragOffset = 0f
-                                        },
-                                        onDragCancel = {
-                                            dragFrom = -1
-                                            dragTo = -1
-                                            dragOffset = 0f
-                                        }
-                                    )
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                VeloIcons.Menu,
-                                contentDescription = "순서 바꾸기",
-                                tint = Velo.PlayerInk.copy(alpha = 0.5f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    }
-                }
+            QueueReorderList(
+                upcoming = upcoming,
+                currentId = state.current?.id,
+                onTrackMore = onTrackMore,
+                modifier = Modifier.fillMaxSize(),
+                contentTopPadding = 8.dp,
+                contentBottomPadding = 8.dp,
+                artSize = 46.dp
+            ) {
                 if (upcoming.size <= 2) {
                     // Two songs left is the moment the next recommendations are asked for:
                     // the wave says the app is finding them, and the rows arrive under it
@@ -4096,16 +3849,6 @@ private fun PhonePlayer(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                if (view == PhoneView.Lyrics) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        lyrics?.source.orEmpty(),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                        color = Velo.PlayerInk.copy(alpha = 0.4f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
                             }
                         }
                         RoundGlassButton(
@@ -4535,10 +4278,6 @@ private fun LyricsView(
                 onTranslate = onTranslate,
                 autoOffsetMs = autoOffsetMs,
                 userOffsetMs = userOffsetMs,
-                sources = sources,
-                lockedSource = lockedSource,
-                onChooseSource = onChooseSource,
-                onChooseAuto = onChooseAuto,
                 onOffset = onOffset,
                 onReset = onResetOffset,
                 onRetry = onRetry,
@@ -4620,13 +4359,14 @@ private fun LyricsView(
 @Composable
 private fun SwipeToRemove(
     key: String,
+    modifier: Modifier = Modifier,
     onRemove: () -> Unit,
     content: @Composable () -> Unit
 ) {
     val maxPx = with(LocalDensity.current) { 88.dp.toPx() }
     var tx by remember(key) { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
-    Box(Modifier.fillMaxWidth()) {
+    Box(modifier.fillMaxWidth()) {
         // The delete field belongs to the pull, not to the row: it is drawn only while the
         // row is actually pushed aside, so a row at rest is just the row. It used to sit
         // behind every row at all times, and because the row's own card is translucent the
@@ -4687,6 +4427,196 @@ private fun SwipeToRemove(
                     )
                 }
         ) { content() }
+    }
+}
+
+/**
+ * The waiting rows of the queue, which are reordered by their ≡ handle (v2.15.1).
+ *
+ * A drag now moves the row under the finger while the rows it passes slide into their new
+ * places on a soft spring, and the drop makes one move in the player. Before, only the
+ * dragged row moved (on its own layer), every other row snapped into place at the drop,
+ * and each row's key carried its index - so the list rebuilt itself at the very moment the
+ * finger lifted, which is the stutter the listener reported.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun QueueReorderList(
+    upcoming: List<Pair<Int, Track>>,
+    currentId: String?,
+    onTrackMore: (Track) -> Unit,
+    modifier: Modifier = Modifier,
+    contentTopPadding: Dp = 0.dp,
+    contentBottomPadding: Dp = 8.dp,
+    artSize: Dp = 44.dp,
+    footer: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null
+) {
+    val density = LocalDensity.current
+    // A fixed row height (the cover plus 6dp above and below) keeps the drag maths exact.
+    val rowHeight = artSize + 12.dp
+    val rowHeightPx = with(density) { rowHeight.toPx() }
+
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragFromRow by remember { mutableIntStateOf(-1) }
+    var dragStartIndex by remember { mutableIntStateOf(-1) }
+    var dragTravel by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    // The order on screen. While a row is in the air it is the truth; otherwise it follows
+    // the player's own queue.
+    var order by remember { mutableStateOf(upcoming) }
+    LaunchedEffect(upcoming, draggingId) {
+        if (draggingId == null) order = upcoming
+    }
+
+    LazyColumn(
+        modifier,
+        contentPadding = PaddingValues(top = contentTopPadding, bottom = contentBottomPadding)
+    ) {
+        items(order.size, key = { "up-" + order[it].second.id }) { index ->
+            val (rowIndex, item) = order[index]
+            val dragging = item.id == draggingId
+            // The dragged row follows the finger. Its slot in the list already moved with it,
+            // so the layer offset is the finger's travel minus the slots it has passed.
+            val offsetY = if (dragging) {
+                val at = order.indexOfFirst { it.second.id == draggingId }.coerceAtLeast(0)
+                dragTravel - (at - dragStartIndex) * rowHeightPx
+            } else 0f
+            val lift by animateFloatAsState(
+                targetValue = if (dragging) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
+                label = "queueRowLift"
+            )
+            val placement = if (dragging) {
+                Modifier.zIndex(1f)
+            } else {
+                Modifier.animateItem(
+                    fadeInSpec = tween(200),
+                    placementSpec = spring(
+                        dampingRatio = 0.86f,
+                        stiffness = 320f,
+                        visibilityThreshold = IntOffset.VisibilityThreshold
+                    ),
+                    fadeOutSpec = tween(160)
+                )
+            }
+            SwipeToRemove(
+                key = item.id,
+                modifier = placement,
+                onRemove = {
+                    if (item.id == currentId) {
+                        PlaybackManager.setNotice("재생 중인 곡은 대기열에서 뺄 수 없습니다")
+                    } else {
+                        PlaybackManager.removeFromQueue(item.id)
+                        PlaybackManager.setNotice("대기열에서 삭제했습니다")
+                    }
+                }
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(rowHeight)
+                        .graphicsLayer {
+                            translationY = offsetY
+                            val s = 1f + 0.02f * lift
+                            scaleX = s
+                            scaleY = s
+                            alpha = 1f - 0.03f * lift
+                        }
+                        .background(
+                            Velo.PlayerInk.copy(alpha = 0.08f * lift),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .pointerInput(rowIndex, item.id) {
+                            detectTapGestures(
+                                onTap = { PlaybackManager.seekTo(rowIndex) },
+                                onLongPress = { onTrackMore(item) }
+                            )
+                        }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ArtImage(item.thumbnail, Modifier.size(artSize), corner = 11.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            item.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                            color = Velo.PlayerInk.copy(alpha = if (item.needsMatch) 0.66f else 0.94f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            if (item.needsMatch) "음원 찾는 중" else item.artist,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                            color = Velo.PlayerInk.copy(alpha = 0.52f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    // The three lines are the handle: the row follows the finger, the rows
+                    // it passes move into their places, and the drop is one move of the queue.
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .pointerInput(item.id, order.size) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        draggingId = item.id
+                                        dragFromRow = rowIndex
+                                        dragStartIndex = order.indexOfFirst { it.second.id == item.id }
+                                        dragTravel = 0f
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        val id = draggingId ?: return@detectDragGestures
+                                        val cur = order.indexOfFirst { it.second.id == id }
+                                        if (cur < 0 || dragStartIndex < 0) return@detectDragGestures
+                                        val minTravel = -dragStartIndex * rowHeightPx
+                                        val maxTravel = (order.size - 1 - dragStartIndex) * rowHeightPx
+                                        dragTravel = (dragTravel + amount.y).coerceIn(minTravel, maxTravel)
+                                        val want = (dragStartIndex + (dragTravel / rowHeightPx).roundToInt())
+                                            .coerceIn(0, order.lastIndex)
+                                        if (want != cur) {
+                                            order = order.toMutableList().also { list ->
+                                                list.add(want, list.removeAt(cur))
+                                            }
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        val id = draggingId
+                                        if (id != null) {
+                                            val at = order.indexOfFirst { it.second.id == id }
+                                            val moved = order.getOrNull(at)
+                                            if (moved != null && dragFromRow >= 0 && moved.first != dragFromRow) {
+                                                PlaybackManager.moveQueueItem(dragFromRow, moved.first)
+                                            }
+                                        }
+                                        draggingId = null
+                                        dragFromRow = -1
+                                        dragStartIndex = -1
+                                        dragTravel = 0f
+                                    },
+                                    onDragCancel = {
+                                        draggingId = null
+                                        dragFromRow = -1
+                                        dragStartIndex = -1
+                                        dragTravel = 0f
+                                    }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            VeloIcons.Menu,
+                            contentDescription = "순서 바꾸기",
+                            tint = Velo.PlayerInk.copy(alpha = 0.5f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+        footer?.invoke(this)
     }
 }
 
@@ -4781,91 +4711,14 @@ private fun QueueView(
         // The same song listed twice is one row: a pending catalogue row whose song is
         // already in the queue is not what the listener sees (v2.9.0).
         val upcoming = com.velomusic.app.player.QueuePlan.visibleUpcoming(state.queue, state.index, 60)
-        val rowHeightPx = with(LocalDensity.current) { 58.dp.toPx() }
-        var dragFrom by remember { mutableIntStateOf(-1) }
-        var dragTo by remember { mutableIntStateOf(-1) }
-        var dragOffset by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-        LazyColumn(
-            Modifier.weight(1f).padding(top = 6.dp),
-            contentPadding = PaddingValues(bottom = 8.dp)
+        QueueReorderList(
+            upcoming = upcoming,
+            currentId = state.current?.id,
+            onTrackMore = onTrackMore,
+            modifier = Modifier.weight(1f).padding(top = 6.dp),
+            contentBottomPadding = 8.dp,
+            artSize = 44.dp
         ) {
-            items(upcoming.size, key = { "up-" + upcoming[it].first + "-" + it }) { index ->
-                val (rowIndex, item) = upcoming[index]
-                val dragging = rowIndex == dragFrom
-                // Swipe a row to the left to take it out of the queue; the song that is
-                // playing is not in this list, and the manager refuses it even if it were.
-                SwipeToRemove(key = item.id, onRemove = {
-                    if (item.id == state.current?.id) {
-                        PlaybackManager.setNotice("재생 중인 곡은 대기열에서 뺄 수 없습니다")
-                    } else {
-                        PlaybackManager.removeFromQueue(item.id)
-                        PlaybackManager.setNotice("대기열에서 삭제했습니다")
-                    }
-                }) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            translationY = if (dragging) dragOffset else 0f
-                            alpha = if (dragging) 0.9f else 1f
-                        }
-                        .background(if (dragging) Velo.PlayerInk.copy(alpha = 0.07f) else Color.Transparent)
-                        .pointerInput(rowIndex) {
-                            detectTapGestures(
-                                onTap = { PlaybackManager.seekTo(rowIndex) },
-                                onLongPress = { onTrackMore(item) }
-                            )
-                        }
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ArtImage(item.thumbnail, Modifier.size(44.dp), corner = 11.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            item.title,
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                            color = Velo.PlayerInk.copy(alpha = if (item.needsMatch) 0.66f else 0.94f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            if (item.needsMatch) "음원 찾는 중" else item.artist,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
-                            color = Velo.PlayerInk.copy(alpha = 0.52f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .pointerInput(rowIndex, state.queue.size) {
-                                detectDragGestures(
-                                    onDragStart = { dragFrom = rowIndex; dragTo = rowIndex; dragOffset = 0f },
-                                    onDrag = { change, amount ->
-                                        change.consume()
-                                        dragOffset += amount.y
-                                        val shift = (dragOffset / rowHeightPx).roundToInt()
-                                        dragTo = (dragFrom + shift).coerceIn(0, state.queue.lastIndex)
-                                    },
-                                    onDragEnd = {
-                                        if (dragFrom >= 0 && dragTo >= 0 && dragTo != dragFrom) {
-                                            PlaybackManager.moveQueueItem(dragFrom, dragTo)
-                                        }
-                                        dragFrom = -1; dragTo = -1; dragOffset = 0f
-                                    },
-                                    onDragCancel = { dragFrom = -1; dragTo = -1; dragOffset = 0f }
-                                )
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(VeloIcons.Menu, "순서 바꾸기", tint = Velo.PlayerInk.copy(alpha = 0.5f), modifier = Modifier.size(20.dp))
-                    }
-                }
-                }
-            }
             if (upcoming.isEmpty()) {
                 item {
                     Text(
@@ -4877,13 +4730,13 @@ private fun QueueView(
                 }
             }
         }
+        }
 
         // The queue is the queue: the song that is playing now is at its head, and the
         // words are their own page. A lyric line printed under the list (the old foot card)
         // is gone in v2.0.0 - it read as part of the queue, and its tap seeked the song from
         // a place that was meant for scrolling.
     }
-}
 
 /**
  * The song's own page: what it is, who made it, what comes after it and where else it lives.

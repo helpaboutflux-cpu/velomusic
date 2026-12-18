@@ -1714,8 +1714,24 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
 
         // 프로필 관리 is a page of its own over the shell: the roster, the editor, the
-        // picture and the colour, all in one place (v2.15.0).
-        if (profilePageOpen) {
+        // picture and the colour, all in one place (v2.15.0). It slides up from the shell
+        // and settles on the water-flow curve (v2.15.1).
+        androidx.compose.animation.AnimatedVisibility(
+            visible = profilePageOpen,
+            enter = androidx.compose.animation.fadeIn(
+                androidx.compose.animation.core.tween(260)
+            ) + androidx.compose.animation.slideInVertically(
+                animationSpec = androidx.compose.animation.core.tween(
+                    380,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                )
+            ) { it / 10 },
+            exit = androidx.compose.animation.fadeOut(
+                androidx.compose.animation.core.tween(200)
+            ) + androidx.compose.animation.slideOutVertically(
+                animationSpec = androidx.compose.animation.core.tween(240)
+            ) { it / 12 }
+        ) {
             Box(Modifier.fillMaxSize().background(Velo.Bg)) {
                 ProfilePage(
                     onBack = { profilePageOpen = false },
@@ -1732,7 +1748,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // The launch's own question: who is listening? Drawn over everything, under the
         // first-run tour only when both are asking (a fresh install is one profile and no
         // question at all).
-        if (profilePickerOpen) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = profilePickerOpen,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200))
+        ) {
             ProfilePickerOverlay(
                 canDismiss = !profilePickerRequired,
                 onPick = { picked ->

@@ -1,13 +1,17 @@
 package com.velomusic.app.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -16,12 +20,52 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 /** The spring Apple Music uses for sheets: soft, quick, slightly bouncy. */
 val VeloSpring: SpringSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 360f)
 
 /** A snappier spring for press feedback. */
 val VeloPressSpring: SpringSpec<Float> = spring(dampingRatio = 0.55f, stiffness = 900f)
+
+/**
+ * The water-flow settle curve, cubic-bezier(0.2, 0, 0, 1): a soft start and a long
+ * decelerating tail (v2.15.1). The home's own rise uses the same curve; the pages and
+ * feedback added in v2.15 use it too so their entrances share the app's feel.
+ */
+val FlowSettleEase: Easing = Easing { WaterFlow.cubicBezier(0.2f, 0f, 0f, 1f, it) }
+
+/**
+ * A staggered entrance (v2.15.1): the element fades up from [travelDp] below on the
+ * water-flow settle curve, a little later for each [index]. [key] restarts the move when
+ * the content it belongs to changes (another profile, another album).
+ */
+@Composable
+fun Modifier.riseIn(
+    index: Int = 0,
+    key: Any? = Unit,
+    travelDp: Float = 22f,
+    startScale: Float = 1f,
+    delayStepMs: Long = 55L,
+    durationMs: Int = 540
+): Modifier {
+    val anim = remember(key) { Animatable(0f) }
+    LaunchedEffect(key) {
+        anim.snapTo(0f)
+        delay(index.coerceIn(0, 10) * delayStepMs)
+        anim.animateTo(1f, tween(durationMs, easing = FlowSettleEase))
+    }
+    return this.graphicsLayer {
+        val p = anim.value
+        alpha = p
+        translationY = (1f - p) * travelDp.dp.toPx()
+        if (startScale != 1f) {
+            val s = startScale + (1f - startScale) * p
+            scaleX = s
+            scaleY = s
+        }
+    }
+}
 
 /**
  * The press of a glass card: it gives a little, and it comes back with a bounce.

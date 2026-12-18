@@ -32,7 +32,7 @@
             android:textColor="#FFFFFFFF"
             android:textSize="14sp"
             android:textStyle="bold"
-            android:text="Be My Light" />
+            android:text="밤편지" />
 
         <TextView
             android:layout_width="match_parent"
@@ -42,7 +42,7 @@
             android:ellipsize="end"
             android:textColor="#B3FFFFFF"
             android:textSize="11sp"
-            android:text="이세계아이돌" />
+            android:text="아이유" />
 
         <LinearLayout
             android:layout_width="wrap_content"

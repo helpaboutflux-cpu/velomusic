@@ -371,6 +371,17 @@ object TasteCenter {
         FlowCenter.refresh(events)
     }
 
+    /**
+     * A profile switch (v2.15.1): everything this process computed from the listens of the
+     * profile that left is dropped, so not one recommendation, flow or taste value stands
+     * in until the new profile's library has been read.
+     */
+    fun reset() {
+        _profile.value = null
+        RecommendCenter.clear()
+        FlowCenter.clear()
+    }
+
     fun mergeRemote(remote: TasteProfile?) {
         if (remote == null || remote.isEmpty) return
         val local = _profile.value
@@ -536,6 +547,10 @@ object VeloSync {
     private suspend fun syncOnce(lib: LibraryStore): Int {
         val profileId = Profiles.normalize(lib.profileId)
         val remote = LkAuth.fetchState()
+        // A profile switch while the account was answering: this document belongs to the
+        // profile that left. Nothing of it may touch the new profile's library, bans, taste
+        // or the account slot the new profile is signed in to (v2.15.1).
+        if (Profiles.normalize(lib.profileId) != profileId) return 0
         // Only this profile's share of the account is read: a song liked under another
         // profile on the same LK ID is not this profile's like (v2.15.0).
         val mine = SyncProfiles.dataFor(remote, profileId)
@@ -555,6 +570,7 @@ object VeloSync {
         runCatching { SyncProfiles.profilesOf(remote) }.getOrNull()?.let { roster ->
             context?.let { ctx -> runCatching { ProfileStore.get(ctx).mergeRemote(roster) } }
         }
+        if (Profiles.normalize(lib.profileId) != profileId) return 0
         TasteCenter.refresh(merged.playEvents)
         TasteCenter.mergeRemote(remoteTaste)
         // The queue goes along with the library: it is what the web player and any other
@@ -563,10 +579,12 @@ object VeloSync {
         // The account's bans are read before this device's library is published: a ban is
         // a preference of the listener, and both copies end up as one list (v2.5.0).
         context?.let { ctx ->
+            if (Profiles.normalize(lib.profileId) != profileId) return 0
             val blockStore = BlockStore.get(ctx)
             val remoteBlocks = SyncMerge.remoteBlocks(mine)
             blockStore.mergeFrom(remoteBlocks)
         }
+        if (Profiles.normalize(lib.profileId) != profileId) return 0
         val payload = SyncProfiles.toPayload(
             profileRoster(),
             profileId,

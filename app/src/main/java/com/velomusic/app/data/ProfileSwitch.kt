@@ -1,7 +1,9 @@
 package com.velomusic.app.data
 
 import android.content.Context
+import com.velomusic.app.player.LyricsSync
 import com.velomusic.app.player.PlaybackManager
+import com.velomusic.app.player.SessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,9 +50,21 @@ object ProfileSwitch {
             runCatching { library.useProfile(target, wait = true) }
             runCatching { BlockStore.get(app).useProfile(target) }
             runCatching { HomeCache.useProfile(target) }
+            runCatching { DiaryStore.get(app).useProfile(target) }
             HomeSession.forget()
+            // Everything the process was holding in memory for the profile that left - the
+            // taste, the sharper recommendation signals, the session's flow, the statistics
+            // memo and the last session read - is dropped before the new profile's data is
+            // read, so not one value can stand in for a moment (v2.15.1).
+            runCatching { TasteCenter.reset() }
+            runCatching { StatsMemo.reset() }
+            runCatching { LyricsSync.clear() }
+            SessionStore.forgetCache()
             runCatching { LkAuth.useProfile(target) }
             runCatching { VeloSync.onProfileSwitched() }
+            // This profile opens on its own last song and queue (paused), the way a fresh
+            // launch of it would: each profile keeps its own session file (v2.15.1).
+            runCatching { PlaybackManager.restoreSession(app) }
             onReady?.let { done -> withContext(Dispatchers.Main) { runCatching { done() } } }
         }
     }

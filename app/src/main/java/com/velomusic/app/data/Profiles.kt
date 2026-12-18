@@ -56,13 +56,31 @@ data class Profile(
             return Profile(
                 id = Profiles.normalize(id),
                 name = o.optString("name").takeIf { it.isNotBlank() } ?: Profiles.DEFAULT_NAME,
-                color = o.optString("color").takeIf { it.isNotBlank() } ?: Profiles.PALETTE.first(),
+                color = Profiles.canonicalColor(o.optString("color")),
                 avatarDataUrl = o.optString("avatarDataUrl").takeIf { it.isNotBlank() && it != "null" },
                 createdAt = o.optLong("createdAt"),
                 updatedAt = o.optLong("updatedAt")
             )
         }
     }
+}
+
+/**
+ * One of the eight sample colours as a soft light gradient (v2.15.1).
+ *
+ * A profile used to wear a single saturated colour; the listener asked for a soft gradient
+ * instead. [start] and [end] are the two light stops the avatar, the palette and the cards
+ * paint, and [accent] is the one deeper tone the app's own accent and any text on the
+ * gradient read.
+ */
+data class ProfileGradient(
+    val name: String,
+    val start: String,
+    val end: String,
+    val accent: String
+) {
+    /** What a profile stores as its colour: the two stops joined by a dash. */
+    val spec: String get() = "$start-$end"
 }
 
 /** The file names and the colour shelf every profile is filed under. */
@@ -74,24 +92,96 @@ object Profiles {
     const val DEFAULT_NAME = "나"
 
     /**
-     * The eight sample colours, in the order a new profile takes them (v2.15.0).
-     * Velo purple, cobalt, emerald, coral, amber, teal, rose, slate.
+     * The eight sample colours, in the order a new profile takes them (v2.15.0; soft light
+     * gradients from v2.15.1).
      */
-    val PALETTE = listOf(
-        "#7C3AED",
-        "#2563EB",
-        "#059669",
-        "#E11D48",
-        "#D97706",
-        "#0D9488",
-        "#DB2777",
-        "#475569"
+    val GRADIENTS = listOf(
+        ProfileGradient("라벤더", "#D9CDFF", "#F8D8F2", "#8B5CF6"),
+        ProfileGradient("스카이", "#C9E2FF", "#E2F1FF", "#3B82F6"),
+        ProfileGradient("민트", "#C6F2E5", "#E6F9EF", "#0EA886"),
+        ProfileGradient("피치", "#FFD4CB", "#FFE9DA", "#F2684A"),
+        ProfileGradient("앰버", "#FFE6B8", "#FFF4D7", "#D98A06"),
+        ProfileGradient("틸", "#C4EEEC", "#E0F8F3", "#0D9488"),
+        ProfileGradient("로즈", "#FFD3E5", "#FFE8F0", "#DB3F86"),
+        ProfileGradient("슬레이트", "#D8DFE9", "#EDF1F6", "#5B6B82")
     )
 
+    /** The gradient spec strings the palette hands out (`start-end`). */
+    val PALETTE = GRADIENTS.map { it.spec }
+
     /** Short labels for the colour shelf in the editor. */
-    val PALETTE_NAMES = listOf(
-        "벨로 퍼플", "코발트", "에메랄드", "코랄", "앰버", "틸", "로즈", "슬레이트"
+    val PALETTE_NAMES = GRADIENTS.map { it.name }
+
+    /** The v2.15.0 single colours and the gradient each one became (v2.15.1). */
+    private val LEGACY = mapOf(
+        "#7c3aed" to 0,
+        "#2563eb" to 1,
+        "#059669" to 2,
+        "#e11d48" to 3,
+        "#d97706" to 4,
+        "#0d9488" to 5,
+        "#db2777" to 6,
+        "#475569" to 7
     )
+
+    /**
+     * The two stops of a stored colour.
+     *
+     * A palette entry is `start-end`; a single hex (a colour from v2.15.0 or one typed in by
+     * hand) is both stops, so nothing that was stored ever fails to draw.
+     */
+    fun stopsOf(color: String?): Pair<String, String> {
+        val raw = color?.trim().orEmpty()
+        LEGACY[raw.lowercase()]?.let { i ->
+            val g = GRADIENTS[i]
+            return g.start to g.end
+        }
+        val parts = raw.split('-').map { it.trim() }.filter { it.startsWith("#") }
+        if (parts.size >= 2) return parts[0] to parts[1]
+        val single = raw.takeIf { it.startsWith("#") } ?: PALETTE.first().split('-').first()
+        return single to single
+    }
+
+    /** The gradient of a stored colour. */
+    fun gradientOf(color: String?): ProfileGradient {
+        val raw = color?.trim().orEmpty()
+        LEGACY[raw.lowercase()]?.let { return GRADIENTS[it] }
+        val (start, end) = stopsOf(raw)
+        return GRADIENTS.firstOrNull { it.start.equals(start, true) && it.end.equals(end, true) }
+            ?: ProfileGradient("직접 고른 색", start, end, accentForStops(start, end))
+    }
+
+    /** The one deeper tone a profile's accent, text and rings read. */
+    fun accentOf(color: String?): String = gradientOf(color).accent
+
+    /**
+     * A stored colour in the current shelf's spelling: an old single colour becomes the
+     * gradient it mapped to, a palette entry stays as it is.
+     */
+    fun canonicalColor(color: String?): String {
+        val raw = color?.trim().orEmpty()
+        if (raw.isEmpty()) return PALETTE.first()
+        LEGACY[raw.lowercase()]?.let { return GRADIENTS[it].spec }
+        val parts = raw.split('-').map { it.trim() }.filter { it.startsWith("#") }
+        if (parts.size >= 2) {
+            val match = GRADIENTS.firstOrNull {
+                it.start.equals(parts[0], true) && it.end.equals(parts[1], true)
+            }
+            return match?.spec ?: raw
+        }
+        if (raw.startsWith("#")) return raw
+        return PALETTE.first()
+    }
+
+    private fun accentForStops(start: String, end: String): String {
+        // An unknown single colour or pair: the darker of the two stops, so text on the
+        // gradient stays readable.
+        return when {
+            start.startsWith("#") && start.length >= 7 -> start
+            end.startsWith("#") && end.length >= 7 -> end
+            else -> GRADIENTS.first().accent
+        }
+    }
 
     fun normalize(id: String?): String =
         id?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_ID
@@ -105,7 +195,7 @@ object Profiles {
      * and once all eight are taken the shelf starts again.
      */
     fun colorFor(taken: List<String>): String {
-        val used = taken.map { it.lowercase() }.toSet()
+        val used = taken.map { canonicalColor(it).lowercase() }.toSet()
         return PALETTE.firstOrNull { it.lowercase() !in used }
             ?: PALETTE[taken.size % PALETTE.size]
     }
@@ -128,6 +218,18 @@ object Profiles {
     /** The LK session of a profile, in the encrypted preferences store. */
     fun sessionPrefKey(id: String): String =
         if (isDefault(id)) "lk_session" else "lk_session_${normalize(id)}"
+
+    /** The Moment diary of a profile (v2.15.1). The first keeps the file it always had. */
+    fun diaryFileName(id: String): String =
+        if (isDefault(id)) "moment_diary.json" else "moment_diary-${normalize(id)}.json"
+
+    /** The last session (song, queue, playhead) of a profile (v2.15.1). */
+    fun sessionFileName(id: String): String =
+        if (isDefault(id)) "last_session.json" else "last_session-${normalize(id)}.json"
+
+    /** The recent search words of a profile (v2.15.1). */
+    fun searchPrefsName(id: String): String =
+        if (isDefault(id)) "velo_search" else "velo_search_${normalize(id)}"
 
     /** A profile's name as a line for the card: never empty, never longer than a card. */
     fun displayName(profile: Profile?): String =
@@ -255,7 +357,9 @@ class ProfileStore private constructor(context: Context) {
             .put("askAtStart", _askAtStart.value)
             .put("pendingPick", pendingPick)
             .put("profiles", JSONArray().apply { _profiles.value.forEach { put(it.toJson()) } })
-        runCatching { prefs.edit().putString("roster", root.toString()).apply() }
+        // commit, not apply: a profile change is rare and small, and the next launch (or a
+        // store reset right after) must read exactly what was just chosen (v2.15.1).
+        runCatching { prefs.edit().putString("roster", root.toString()).commit() }
     }
 
     /** The profile that is listening now. */
@@ -298,7 +402,7 @@ class ProfileStore private constructor(context: Context) {
     fun update(profile: Profile) = synchronized(lock) {
         val clean = profile.copy(
             name = profile.name.trim().ifEmpty { Profiles.DEFAULT_NAME }.take(24),
-            color = profile.color.takeIf { it.isNotBlank() } ?: Profiles.PALETTE.first(),
+            color = Profiles.canonicalColor(profile.color),
             updatedAt = System.currentTimeMillis()
         )
         _profiles.value = _profiles.value.map { if (it.id == clean.id) clean else it }
@@ -324,6 +428,14 @@ class ProfileStore private constructor(context: Context) {
         runCatching {
             val name = Profiles.homeCacheFileName(target)
             File(app.filesDir, name).delete()
+        }
+        // Everything else a profile kept on this device goes with it (v2.15.1): its diary,
+        // its last queue and its recent searches.
+        runCatching { File(app.filesDir, Profiles.diaryFileName(target)).delete() }
+        runCatching { File(app.filesDir, Profiles.sessionFileName(target)).delete() }
+        runCatching {
+            app.getSharedPreferences(Profiles.searchPrefsName(target), Context.MODE_PRIVATE)
+                .edit().clear().apply()
         }
         runCatching { app.getSharedPreferences(Profiles.blocksPrefsName(target), Context.MODE_PRIVATE).edit().clear().apply() }
         runCatching { SecurePrefs.remove(app, Profiles.sessionPrefKey(target)) }
@@ -395,10 +507,15 @@ class ProfileStore private constructor(context: Context) {
     companion object {
         @Volatile private var instance: ProfileStore? = null
 
-        fun get(context: Context): ProfileStore =
-            instance ?: synchronized(this) {
-                instance ?: ProfileStore(context.applicationContext).also { instance = it }
+        fun get(context: Context): ProfileStore {
+            val app = context.applicationContext
+            instance?.let { if (it.app === app) return it }
+            return synchronized(this) {
+                val existing = instance
+                if (existing != null && existing.app === app) existing
+                else ProfileStore(app).also { instance = it }
             }
+        }
 
         /** Drops the cached store; the tests each read their own file. */
         @Synchronized

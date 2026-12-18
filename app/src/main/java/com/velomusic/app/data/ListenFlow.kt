@@ -195,4 +195,9 @@ object FlowCenter {
     }
 
     fun current(): ListenContext = _context.value
+
+    /** Drops the session's context: a profile switch, so nothing carries over (v2.15.1). */
+    fun clear() {
+        _context.value = ListenContext.EMPTY
+    }
 }

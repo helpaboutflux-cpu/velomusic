@@ -1,5 +1,9 @@
 package com.velomusic.app.ui
 
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1141,6 +1145,7 @@ private fun AccountPlaylistCard(
  * A tap opens the album page; a long press takes it out of the library. The shelf is the
  * profile's own, like every other shelf of this page.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun androidx.compose.foundation.lazy.LazyListScope.albumShelf(
     albums: List<com.velomusic.app.data.SavedAlbum>,
     pad: Float,
@@ -1159,6 +1164,17 @@ private fun androidx.compose.foundation.lazy.LazyListScope.albumShelf(
             items(albums, key = { "alb-" + it.id }) { album ->
                 SavedAlbumCard(
                     album = album,
+                    // A saved album joins the shelf with a fade and pushes its neighbours
+                    // along on a soft spring; a removed one fades out the same way (v2.15.1).
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(240),
+                        placementSpec = spring(
+                            dampingRatio = 0.86f,
+                            stiffness = 320f,
+                            visibilityThreshold = IntOffset.VisibilityThreshold
+                        ),
+                        fadeOutSpec = tween(200)
+                    ),
                     onClick = { onOpen(album) },
                     onRemove = { onRemove(album) }
                 )

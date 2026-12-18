@@ -257,6 +257,10 @@ object LyricsRepository {
     fun invalidate(trackId: String) {
         cache.keys.filter { it.startsWith(trackId) }.forEach { cache.remove(it) }
         sourceStates.remove(trackId)
+        // A lookup that came back empty (a timeout, a key refusal) must not stay empty for
+        // “가사 다시 찾기”: Apple's cache is kept by title and artist, not by track id, so
+        // it is emptied beside this one (v2.15.1).
+        runCatching { AppleLyrics.clear() }
     }
 
     fun cached(trackId: String): Lyrics? = cache.entries.firstOrNull { it.key.startsWith(trackId) }?.value

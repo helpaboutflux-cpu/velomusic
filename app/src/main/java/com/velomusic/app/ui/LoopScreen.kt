@@ -208,7 +208,13 @@ private fun LoopPage(
             track.thumbnail,
             lite
         ) {
-            if (!lite && value == null) value = BackdropArt.get(context, track.thumbnail, BackdropArt.RADIUS_WIDE)
+            // Keyed by the artwork: the state is remembered across the key, so the old
+            // picture has to be replaced explicitly (v2.15.1 - `if (value == null)` kept
+            // the first song's wash for every song after it).
+            if (!lite) {
+                value = BackdropArt.cached(track.thumbnail, BackdropArt.RADIUS_WIDE)
+                    ?: BackdropArt.get(context, track.thumbnail, BackdropArt.RADIUS_WIDE)
+            }
         }
         val baked = wash
         if (lite || baked == null) {

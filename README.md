@@ -4,9 +4,36 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.15.0 (versionCode 55)
+- 버전: 2.15.1 (versionCode 56)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
+
+## 2.15.1 — 다듬기
+
+v2.15.0의 새 기능 다듬기와 재생·가사·프로필 버그 수정.
+- **Apple Music 가사**: 캐시 키(`곡명+아티스트+앨범+길이`)에 맞춰 `s/a/al/d`를 모두 보내고
+  `api.betterlyrics.org`(옛 `lyrics-api.boidu.dev` 폴백)를 사용. 401이어도 다음 후보를 계속 시도.
+  `LyricsRepository.invalidate`가 Apple 캐시도 비움. 가사 UI의 제공처 표시·출처 고정·다른 출처 목록 제거.
+- **배경 블러**: `AlbumBackdrop`의 `produceState`가 아트워크 변경 시에도 이전 값 때문에 새 커버를
+  불러오지 않던 문제 수정. 새 커버를 불러 620ms 크로스페이드. `LoopScreen`도 동일 수정.
+- **백그라운드 1초 끊김**: 곡 전환 시 `pushArtwork`가 재생 중(버퍼링 중)인 항목을
+  `replaceMediaItem`으로 교체해 ExoPlayer가 소스를 다시 준비하던 문제 수정. 재생 중 항목은
+  절대 교체하지 않고, 다음 곡들의 대기 항목에 미리 커버를 넣음(`pushArtworkAhead`/`attachArtwork`).
+  전환 시 대기열 인덱스를 타임라인 인덱스 대신 실제 행으로 보정.
+- **대기열 순서 편집**: 곡 id 안정 key, 드래그 중 실시간 재정렬 + `animateItem` 스프링 배치,
+  드롭 시 한 번 `moveQueueItem` (휴대폰·태블릿 공통 `QueueReorderList`).
+- **프로필 완전 분리**: `moment_diary`·`last_session`·최근 검색어 파일을 프로필별로 분리,
+  전환 시 TasteCenter/RecommendCenter/FlowCenter/StatsMemo/LyricsSync와 메인 화면 캐시 초기화,
+  동기화 응답의 프로필 교차 차단(guard), `LkAuth.inSlot`을 코루틴 스코프 slot override로 변경.
+  전환 후 새 프로필의 마지막 세션을 일시정지 상태로 복원.
+- **모션**: `FlowSettleEase`·`riseIn` 추가, 프로필 선택/관리/편집기·앨범 보기·앨범 저장 피드백·
+  보관함 앨범 선반·홈 추천 제외에 물결 흐름/스프링 모션 적용.
+- **프로필 선택 페이지**: 클린 매거진 스타일 재디자인 + 순차 진입 모션.
+- **샘플 컬러**: 8종 연한 그라데이션 팔레트(`Profiles.GRADIENTS`/`profileBrush`), 기존 단색은
+  같은 계열 그라데이션으로 자동 변환, 테마 액센트는 그라데이션의 깊은 톤.
+- **위젯 예시 노래**: 밤편지(아이유)·Ditto(NewJeans)·사건의 지평선(윤하)로 교체(미리보기 레이아웃·PNG).
+- 테스트: `V2151Test` 추가, 전체 통과.
+- 릴리스 노트 `release-notes-2.15.1.md`.
 
 ## 2.15.0 — 프로필, 앨범 보기, 홈에서 추천 안 함
 

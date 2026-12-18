@@ -124,4 +124,13 @@ object StatsMemo {
         monthKey = null
         monthValue = null
     }
+
+    /**
+     * Drops the remembered statistics: a profile switch (v2.15.1). The last answer belonged
+     * to the profile that left and may be drawn for a frame while the new one computes.
+     */
+    @Synchronized
+    fun reset() {
+        clearForTest()
+    }
 }

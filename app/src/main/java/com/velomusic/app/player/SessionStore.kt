@@ -1,6 +1,8 @@
 package com.velomusic.app.player
 
 import android.content.Context
+import com.velomusic.app.data.ProfileStore
+import com.velomusic.app.data.Profiles
 import com.velomusic.app.data.Track
 import org.json.JSONArray
 import org.json.JSONObject
@@ -78,13 +80,25 @@ object SessionStore {
     /** A session older than this is not the "last played" one any more. */
     const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
 
-    private fun file(context: Context): File = File(context.applicationContext.filesDir, FILE)
+    /**
+     * Whose session the files belong to (v2.15.1): each profile keeps its own last queue,
+     * song and playhead, so switching back to a profile brings that profile's queue back and
+     * never another's. The first profile keeps `last_session.json`.
+     */
+    private fun profileId(context: Context): String =
+        runCatching { ProfileStore.get(context).activeId.value }
+            .getOrDefault(Profiles.DEFAULT_ID)
+            .let { Profiles.normalize(it) }
+
+    private fun file(context: Context, id: String = profileId(context)): File =
+        File(context.applicationContext.filesDir, Profiles.sessionFileName(id))
 
     fun save(context: Context, session: SavedSession) {
         if (session.isEmpty) return
         runCatching {
-            val target = file(context)
-            val tmp = File(target.parentFile, "$FILE.tmp")
+            val id = profileId(context)
+            val target = file(context, id)
+            val tmp = File(target.parentFile, target.name + ".tmp")
             tmp.writeText(session.toJson().toString())
             // A rename is atomic on the same filesystem: a process that dies mid-write leaves
             // the previous record rather than half a file.
@@ -92,6 +106,10 @@ object SessionStore {
                 target.writeText(session.toJson().toString())
                 tmp.delete()
             }
+            // The in-memory read follows the file, so a take right after a save never sees
+            // the old (or missing) answer it cached a moment ago (v2.15.1).
+            preloaded = session
+            preloadedFor = id
         }
     }
 
@@ -112,31 +130,41 @@ object SessionStore {
      * `restoreSession` is called from the shell's own composition, and it read this file on
      * the thread that draws the screen. The read is small but it is a disk read in the middle
      * of the opening: it now happens beside the launch, and the shell only takes the answer.
-     * `loaded` says whether the disk has been read at all yet, so a lookup that arrives first
-     * still reads it (on its own caller's lane) instead of reporting "no session".
+     * The read is kept with the profile it was made for (v2.15.1), so a profile switch in the
+     * same process reads the new profile's file instead of handing over the old one's.
      */
     @Volatile private var preloaded: SavedSession? = null
-    @Volatile private var preloadedOnce: Boolean = false
+    @Volatile private var preloadedFor: String? = null
 
     fun preload(context: Context) {
-        if (preloadedOnce) return
+        val id = profileId(context)
+        if (preloadedFor == id) return
         preloaded = load(context)
-        preloadedOnce = true
+        preloadedFor = id
     }
 
-    /** The session, from the start-up read when it has happened, from the disk otherwise. */
+    /** The session, from the start-up read when it was made for this profile. */
     fun take(context: Context): SavedSession? {
-        if (preloadedOnce) return preloaded
+        val id = profileId(context)
+        if (preloadedFor == id) return preloaded
         val read = load(context)
         preloaded = read
-        preloadedOnce = true
+        preloadedFor = id
         return read
     }
 
     /** What the start-up read found, without touching the disk (tests and diagnostics). */
-    fun preloadedOrNull(): SavedSession? = if (preloadedOnce) preloaded else null
+    fun preloadedOrNull(): SavedSession? = if (preloadedFor != null) preloaded else null
 
     fun clear(context: Context) {
         runCatching { file(context).delete() }
+        preloaded = null
+        preloadedFor = profileId(context)
+    }
+
+    /** Drops the in-memory read only: the next take reads the active profile's file. */
+    fun forgetCache() {
+        preloaded = null
+        preloadedFor = null
     }
 }

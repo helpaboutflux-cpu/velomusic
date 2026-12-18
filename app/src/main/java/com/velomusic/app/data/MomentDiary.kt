@@ -39,14 +39,35 @@ data class DiaryEntry(
  * Every write goes through one lane, the way the library's do, so two fast saves cannot
  * race for the temporary file.
  */
-class DiaryStore private constructor(context: Context) {
+class DiaryStore private constructor(
+    context: Context,
+    initialProfile: String = Profiles.DEFAULT_ID
+) {
 
     private val writes = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    private val file = File(context.filesDir, "moment_diary.json")
     private val lock = Any()
+
+    /**
+     * Whose diary this is (v2.15.1). A note is the listener's own words, so every profile
+     * keeps its own file; the first profile keeps the file the app has always used.
+     */
+    @Volatile private var profileId: String = Profiles.normalize(initialProfile)
+
+    @Volatile private var file = File(context.filesDir, Profiles.diaryFileName(profileId))
 
     private val _state = MutableStateFlow(read())
     val state: StateFlow<Map<String, DiaryEntry>> = _state.asStateFlow()
+
+    /** Switches to another profile's diary: the old one is no longer shown anywhere. */
+    fun useProfile(id: String) {
+        val target = Profiles.normalize(id)
+        synchronized(lock) {
+            if (target == profileId) return
+            profileId = target
+            file = File(file.parentFile, Profiles.diaryFileName(target))
+            _state.value = read()
+        }
+    }
 
     private fun read(): Map<String, DiaryEntry> {
         if (!file.exists()) return emptyMap()
@@ -111,13 +132,18 @@ class DiaryStore private constructor(context: Context) {
     }
 
     private fun mutate(block: (Map<String, DiaryEntry>) -> Map<String, DiaryEntry>) {
-        val next = synchronized(lock) {
-            block(_state.value).also { _state.value = it }
+        val next: Map<String, DiaryEntry>
+        val target: File
+        synchronized(lock) {
+            next = block(_state.value).also { _state.value = it }
+            // The file travels with the snapshot: a write still on its way when the
+            // listener switches profiles must land in the diary it was written for.
+            target = file
         }
-        writes.launch { persist(next) }
+        writes.launch { persist(next, target) }
     }
 
-    private fun persist(snapshot: Map<String, DiaryEntry>) {
+    private fun persist(snapshot: Map<String, DiaryEntry>, target: File) {
         if (snapshot !== _state.value) return
         runCatching {
             val root = JSONObject().apply {
@@ -138,10 +164,10 @@ class DiaryStore private constructor(context: Context) {
                     }
                 )
             }
-            val tmp = File(file.parentFile, file.name + ".tmp")
+            val tmp = File(target.parentFile, target.name + ".tmp")
             tmp.writeText(root.toString())
-            if (!tmp.renameTo(file)) {
-                file.writeText(root.toString())
+            if (!tmp.renameTo(target)) {
+                target.writeText(root.toString())
                 tmp.delete()
             }
         }
@@ -155,7 +181,9 @@ class DiaryStore private constructor(context: Context) {
 
         fun get(context: Context): DiaryStore =
             instance ?: synchronized(this) {
-                instance ?: DiaryStore(context.applicationContext).also { instance = it }
+                val active = runCatching { ProfileStore.get(context).activeId.value }
+                    .getOrDefault(Profiles.DEFAULT_ID)
+                instance ?: DiaryStore(context.applicationContext, active).also { instance = it }
             }
 
         /** Drops the cached store; used by the tests so each one starts from its own file. */

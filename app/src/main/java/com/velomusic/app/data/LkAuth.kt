@@ -3,6 +3,7 @@ package com.velomusic.app.data
 import android.content.Context
 import com.velomusic.app.net.Http
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,7 +50,25 @@ object LkAuth {
      */
     @Volatile private var slot: String = Profiles.DEFAULT_ID
 
-    private fun prefKey(): String = Profiles.sessionPrefKey(slot)
+    /**
+     * The slot a coroutine is working for right now (v2.15.1).
+     *
+     * Signing another profile in from the editor used to swap the active session in and out
+     * for the length of the call, so a background sync that ran at that moment could read (or
+     * write) the editor's profile for the active one - or think the active profile was signed
+     * out. The override travels with the coroutine instead and never touches the active
+     * profile's session.
+     */
+    private val slotOverride = ThreadLocal<String?>()
+
+    private fun slotNow(): String = slotOverride.get() ?: slot
+
+    private fun prefKey(at: String = slotNow()): String = Profiles.sessionPrefKey(at)
+
+    /** The session of whoever is asking: the active profile, or the slot this coroutine is in. */
+    private fun currentSession(): Session? =
+        if (slotOverride.get() == null) _session.value
+        else appContext?.let { ctx -> readStored(ctx, slotNow()) }
 
     /** Switches the account in hand to another profile's (v2.15.0). */
     fun useProfile(id: String) {
@@ -57,31 +76,22 @@ object LkAuth {
         if (target == slot) return
         slot = target
         val ctx = appContext ?: return
-        _session.value = readStored(ctx)
+        _session.value = readStored(ctx, slot)
     }
 
-    private fun readStored(context: Context): Session? {
-        val raw = SecurePrefs.get(context, prefKey()) ?: return null
+    private fun readStored(context: Context, at: String = slotNow()): Session? {
+        val raw = SecurePrefs.get(context, prefKey(at)) ?: return null
         return runCatching { Session.fromJson(JSONObject(raw)) }.getOrNull()
     }
 
     /**
-     * Runs [block] as another profile's account, then puts this profile's account back
-     * (v2.15.0). The profile editor signs a profile in without disturbing the one that is
-     * listening now.
+     * Runs [block] as another profile's account without disturbing the one that is listening
+     * now (v2.15.0; coroutine-scoped in v2.15.1).
      */
     suspend fun <T> inSlot(profileId: String, block: suspend () -> T): T {
-        val previous = slot
         val target = Profiles.normalize(profileId)
-        if (target == previous) return block()
-        slot = target
-        appContext?.let { ctx -> _session.value = readStored(ctx) }
-        try {
-            return block()
-        } finally {
-            slot = previous
-            appContext?.let { ctx -> _session.value = readStored(ctx) }
-        }
+        if (target == slotNow()) return block()
+        return withContext(slotOverride.asContextElement(target)) { block() }
     }
 
     data class Session(
@@ -134,19 +144,24 @@ object LkAuth {
         val active = runCatching { ProfileStore.get(context).activeId.value }
             .getOrDefault(Profiles.DEFAULT_ID)
         slot = Profiles.normalize(active)
-        _session.value = readStored(context)
+        _session.value = readStored(context, slot)
     }
 
-    val isSignedIn: Boolean get() = _session.value != null
-    val email: String get() = _session.value?.email.orEmpty()
-    val name: String get() = _session.value?.name.orEmpty().ifBlank { email.substringBefore('@') }
-    val userId: String get() = _session.value?.userId.orEmpty()
+    val isSignedIn: Boolean get() = currentSession() != null
+    val email: String get() = currentSession()?.email.orEmpty()
+    val name: String get() = currentSession()?.name.orEmpty().ifBlank { email.substringBefore('@') }
+    val userId: String get() = currentSession()?.userId.orEmpty()
 
     private fun store(session: Session?) {
-        _session.value = session
-        val ctx = appContext ?: return
-        if (session == null) SecurePrefs.remove(ctx, prefKey())
-        else SecurePrefs.put(ctx, prefKey(), session.toJson().toString())
+        val at = slotNow()
+        val ctx = appContext
+        if (ctx != null) {
+            if (session == null) SecurePrefs.remove(ctx, prefKey(at))
+            else SecurePrefs.put(ctx, prefKey(at), session.toJson().toString())
+        }
+        // Only the active profile's session is published on the flow; a sign-in inside
+        // another profile's slot writes its own key and leaves the active one alone.
+        if (slotOverride.get() == null) _session.value = session
     }
 
     // ------------------------------------------------------------------
@@ -274,7 +289,7 @@ object LkAuth {
 
     fun signOut() {
         val ctx = appContext
-        val session = _session.value
+        val session = currentSession()
         if (session != null && ctx != null) {
             Thread {
                 // Best effort: the device stops using the session either way.
@@ -318,17 +333,17 @@ object LkAuth {
 
     /** A fresh access token, refreshing it when the stored one is about to expire. */
     suspend fun token(): String? = withContext(Dispatchers.IO) {
-        val current = _session.value ?: return@withContext null
+        val current = currentSession() ?: return@withContext null
         if (current.isFresh()) return@withContext current.accessToken
         if (!refreshing.compareAndSet(false, true)) {
             // Another coroutine is already refreshing: wait for it instead of racing.
             repeat(20) {
                 kotlinx.coroutines.delay(150)
-                val now = _session.value
+                val now = currentSession()
                 if (now != null && now.isFresh()) return@withContext now.accessToken
                 if (now == null) return@withContext null
             }
-            return@withContext _session.value?.accessToken
+            return@withContext currentSession()?.accessToken
         }
         try {
             if (current.refreshToken.isBlank()) {
@@ -410,7 +425,7 @@ object LkAuth {
 
     /** Writes one row by key. Nothing else of this account is touched. */
     suspend fun putRow(key: String, payload: JSONObject): Boolean = withContext(Dispatchers.IO) {
-        val session = _session.value ?: return@withContext false
+        val session = currentSession() ?: return@withContext false
         val token = token() ?: return@withContext false
         runCatching {
             val value = JSONObject(payload.toString())

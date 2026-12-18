@@ -276,4 +276,9 @@ object RecommendCenter {
     }
 
     fun current(): Recommend.Signals? = _signals.value
+
+    /** Drops the computed signals: a profile switch, so nothing carries over (v2.15.1). */
+    fun clear() {
+        _signals.value = null
+    }
 }

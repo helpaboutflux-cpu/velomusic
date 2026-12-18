@@ -255,12 +255,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // The tab shows no recent words for the first milliseconds and fills them in.
     private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
 
-    init {
+    /** The search words file of the profile that is listening (v2.15.1: per profile). */
+    private fun searchPrefs() = context.getSharedPreferences(
+        com.velomusic.app.data.Profiles.searchPrefsName(
+            com.velomusic.app.data.ProfileStore.get(context).activeId.value
+        ),
+        Application.MODE_PRIVATE
+    )
+
+    private fun loadRecentSearches() {
         viewModelScope.launch {
             val words = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.getSharedPreferences("velo_search", Application.MODE_PRIVATE)
-                        .getString("recent", "")
+                    searchPrefs().getString("recent", "")
                         .orEmpty()
                         .split('\n')
                         .filter { it.isNotBlank() }
@@ -271,11 +278,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    init {
+        loadRecentSearches()
+    }
     val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
 
     fun clearRecentSearches() {
-        context.getSharedPreferences("velo_search", Application.MODE_PRIVATE)
-            .edit().remove("recent").apply()
+        searchPrefs().edit().remove("recent").apply()
         _recentSearches.value = emptyList()
     }
 
@@ -284,8 +294,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (q.length < 2) return
         val next = (listOf(q) + _recentSearches.value.filterNot { it.equals(q, true) }).take(10)
         _recentSearches.value = next
-        context.getSharedPreferences("velo_search", Application.MODE_PRIVATE)
-            .edit().putString("recent", next.joinToString("\n")).apply()
+        searchPrefs().edit().putString("recent", next.joinToString("\n")).apply()
     }
 
     private val _mode = MutableStateFlow(SearchMode.MUSIC)
@@ -1010,12 +1019,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         chartJob?.cancel()
         trendJob?.cancel()
         mixJob?.cancel()
+        matchJob?.cancel()
+        feedJob?.cancel()
+        lyricsJob?.cancel()
+        searchJob?.cancel()
+        curationJob?.cancel()
+        curationDeferred = null
+        curationCardsCache = emptyList()
+        curationAt = 0L
+        artistJob?.cancel()
+        photoJob?.cancel()
+        newsJob?.cancel()
+        newsFor = null
+        localJob?.cancel()
+        yearJob?.cancel()
+        localizeJob?.cancel()
+        localizeSearchJob?.cancel()
+        officialJob?.cancel()
         homeLoaded = false
         cacheChecked = false
         cacheJob = null
         chartsLoaded = false
         trendingLoaded = false
         top100Loaded = false
+        ytLibraryLoaded = false
         recsLoadedFor = null
         recSectionCache.clear()
         artistCache.clear()
@@ -1027,6 +1054,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _recommendations.value = UiState.Idle
         _shorts.value = UiState.Idle
         _timeMachine.value = emptyList()
+        _artist.value = UiState.Idle
+        _artistPlaylists.value = emptyMap()
+        _playlistSuggestions.value = emptyMap()
+        _artistNews.value = emptyList()
+        _yearChart.value = YearChartState.Idle
+        _search.value = UiState.Idle
+        _lyrics.value = UiState.Idle
+        _query.value = ""
+        _localAudio.value = LocalAudioState.Idle
+        _recentSearches.value = emptyList()
+        loadRecentSearches()
         bootHome()
     }
 

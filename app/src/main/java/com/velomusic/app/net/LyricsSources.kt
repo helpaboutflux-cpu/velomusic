@@ -2,6 +2,7 @@ package com.velomusic.app.net
 
 import com.velomusic.app.data.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -298,13 +299,27 @@ object LyricsSources {
 }
 
 /**
- * Apple Music's lyrics through the Better Lyrics API (`lyrics-api.boidu.dev`).
+ * Apple Music's lyrics through the Better Lyrics API (`api.betterlyrics.org`).
  *
  * Apple's own catalogue has the best timing there is — syllable-level TTML — and this
  * public service serves it without a key for anything it already has cached. A cache miss
  * is refused with `401 API key required`, which is reported as [AppleAnswer.needsKey] so
- * the source list can say so instead of pretending the song has no lyrics. No key is
- * shipped in the app: a query that is not cached is simply a miss.
+ * a lookup can tell a miss from a refusal. No key is shipped in the app: a query that is
+ * not cached is simply a miss.
+ *
+ * v2.15.1 — why Apple Music never worked before:
+ *
+ *  - the cache key of the service is `song artist album duration` (normalised). The app
+ *    sent only `s` and `a`, so every single request built a different, shorter key that no
+ *    cached entry matched, and without an issued API key every one of them answered 401;
+ *  - the first 401 was returned at once, so the other spelling of the song and the second
+ *    endpoint were never even asked;
+ *  - the service has moved to `api.betterlyrics.org` (the old `lyrics-api.boidu.dev` host
+ *    still answers, so it is kept as the fallback).
+ *
+ * Now all four parts are sent (album and length from the row itself, when it knows them),
+ * a 401 only skips the attempt instead of ending the lookup, and the old host is asked only
+ * after the new one came back empty.
  */
 object AppleLyrics {
 
@@ -314,48 +329,140 @@ object AppleLyrics {
 
     private val cache = ConcurrentHashMap<String, AppleAnswer>()
 
-    private const val BASE = "https://lyrics-api.boidu.dev"
+    /** The new home of the public service first; the old host is the fallback. */
+    private val HOSTS = listOf("https://api.betterlyrics.org", "https://lyrics-api.boidu.dev")
+
+    private data class Answer(val code: Int, val body: String)
+
+    /**
+     * The key shapes of one song are asked at the same time (v2.15.1).
+     *
+     * The service's cache key is `song artist album duration`, and it also holds entries
+     * cached under shorter keys from before that rule. A row here often knows no album or a
+     * length that is a little off, so waiting on the full key before asking the bare one
+     * made Apple the slowest source of the race - the lined lyrics of another database
+     * arrived first even though Apple had word-timed TTML all along. The shapes race each
+     * other and the first words win. The attempts run on one small pool of three daemon
+     * threads shared by the whole object, so a lookup never grows the process's threads.
+     */
+    private val racePool: java.util.concurrent.ExecutorService =
+        java.util.concurrent.Executors.newFixedThreadPool(3) { r ->
+            Thread(r, "velo-apple-lyrics").apply { isDaemon = true }
+        }
 
     suspend fun fetch(track: Track): AppleAnswer = withContext(Dispatchers.IO) {
-        val key = "apple|" + track.title + "|" + track.artist
+        val key = "apple|" + track.title + "|" + track.artist + "|" +
+            track.album.orEmpty() + "|" + track.durationSec
         cache[key]?.let { return@withContext it }
         val answer = runCatching { request(track) }.getOrNull() ?: AppleAnswer(null)
         cache[key] = answer
         answer
     }
 
-    private fun request(track: Track): AppleAnswer {
-        // The cache key of that service is the song name plus the artist, without an album
-        // or a length: asking with more fields moves the request to a key nobody filled.
-        for ((title, artist) in LyricsRepository.candidates(track).take(2)) {
-            if (title.isBlank() || artist.isBlank()) continue
-            for (path in listOf("/getLyrics", "/ttml/getLyrics")) {
-                val url = "$BASE$path?s=" + InnerTube.urlEncode(title) +
-                    "&a=" + InnerTube.urlEncode(artist)
-                val resp = runCatching {
-                    Http.get(url, mapOf("Accept" to "application/json")).use { r ->
-                        r to (if (r.isSuccessful) r.body?.string().orEmpty() else "")
-                    }
-                }.getOrNull() ?: continue
-                val (response, body) = resp
-                if (response.code == 401) return AppleAnswer(null, needsKey = true)
-                if (!response.isSuccessful || body.isBlank()) continue
-                val json = runCatching { JSONObject(body) }.getOrNull() ?: continue
-                val ttml = json.optString("ttml").ifBlank { json.optString("lyrics") }
-                if (ttml.isBlank()) continue
-                val lines = Ttml.parse(ttml)
-                if (lines.isEmpty()) continue
-                return AppleAnswer(
-                    Lyrics(
-                        lines = lines,
-                        source = SOURCE,
-                        synced = true,
-                        confidence = 0.8f
-                    )
-                )
+    private suspend fun request(track: Track): AppleAnswer {
+        val album = track.album?.trim().orEmpty()
+        val seconds = track.durationSec
+        // A YouTube video id links the query to the song for the service's own caches.
+        val videoId = track.id.takeIf { it.length == 11 && it.none { c -> c == ':' } }
+        val pairs = LyricsRepository.candidates(track)
+            .filter { it.first.isNotBlank() && it.second.isNotBlank() }
+            .ifEmpty { listOf(track.title.trim() to track.artist.trim()) }
+            .filter { it.first.isNotBlank() }
+            .distinct()
+            .take(2)
+        val miss = java.util.concurrent.atomic.AtomicBoolean(false)
+        val primary = HOSTS.first()
+        for ((title, artist) in pairs) {
+            raceShapes(primary, title, artist, album, seconds, videoId, miss)?.let { return AppleAnswer(it) }
+        }
+        // The old host, once, with the best candidate in hand.
+        pairs.firstOrNull()?.let { (title, artist) ->
+            raceShapes(HOSTS.last(), title, artist, album, seconds, videoId, miss)?.let { return AppleAnswer(it) }
+        }
+        return AppleAnswer(null, needsKey = miss.get())
+    }
+
+    /**
+     * Asks the key shapes for one title/artist at once: the full key (song, artist, album,
+     * length), the album-less key, and the bare song+artist key. The first words win.
+     */
+    private suspend fun raceShapes(
+        host: String,
+        title: String,
+        artist: String,
+        album: String,
+        seconds: Long,
+        videoId: String?,
+        miss: java.util.concurrent.atomic.AtomicBoolean
+    ): Lyrics? = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        data class Shape(val album: String, val seconds: Long, val videoId: String?)
+        val shapes = LinkedHashSet<Shape>().apply {
+            add(Shape(album, seconds, videoId))
+            if (album.isNotBlank() && seconds > 0) add(Shape("", seconds, videoId))
+            if (album.isNotBlank() || seconds > 0) add(Shape("", 0L, null))
+        }.toList()
+        val lock = Any()
+        var answered = false
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
+        fun settle(result: Lyrics?) {
+            val first = synchronized(lock) {
+                if (answered) false else {
+                    answered = true
+                    true
+                }
+            }
+            if (first) runCatching { cont.resumeWith(Result.success(result)) }
+        }
+        shapes.forEach { shape ->
+            racePool.execute {
+                runCatching {
+                    val ans = attempt(host, "/getLyrics", title, artist, shape.album, shape.seconds, shape.videoId)
+                    if (ans.code == 401) miss.set(true)
+                    lyricsFrom(ans)?.let { settle(it) }
+                }
+                if (done.incrementAndGet() == shapes.size) settle(null)
             }
         }
-        return AppleAnswer(null)
+    }
+
+    private fun attempt(
+        host: String,
+        path: String,
+        title: String,
+        artist: String,
+        album: String,
+        seconds: Long,
+        videoId: String?
+    ): Answer {
+        val url = buildString {
+            append(host).append(path)
+            append("?s=").append(InnerTube.urlEncode(title))
+            append("&a=").append(InnerTube.urlEncode(artist))
+            if (album.isNotBlank()) append("&al=").append(InnerTube.urlEncode(album))
+            if (seconds > 0) append("&d=").append(seconds)
+            if (!videoId.isNullOrBlank()) append("&v=").append(videoId)
+        }
+        return runCatching {
+            Http.get(url, mapOf("Accept" to "application/json")).use { r ->
+                Answer(r.code, r.body?.string().orEmpty())
+            }
+        }.getOrElse { Answer(-1, "") }
+    }
+
+    /** The TTML of `/getLyrics` (`ttml`) or a provider endpoint (`lyrics`), as lines. */
+    private fun lyricsFrom(answer: Answer): Lyrics? {
+        if (answer.code !in 200..299 || answer.body.isBlank()) return null
+        val json = runCatching { JSONObject(answer.body) }.getOrNull() ?: return null
+        val ttml = json.optString("ttml").ifBlank { json.optString("lyrics") }
+        if (ttml.isBlank()) return null
+        val lines = Ttml.parse(ttml)
+        if (lines.isEmpty()) return null
+        return Lyrics(
+            lines = lines,
+            source = SOURCE,
+            synced = true,
+            confidence = 0.8f
+        )
     }
 
     fun clear() = cache.clear()

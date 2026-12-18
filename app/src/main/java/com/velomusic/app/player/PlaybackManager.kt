@@ -182,7 +182,8 @@ object PlaybackManager {
     private val earlyEnds = HashSet<String>()
 
     /** The item whose finished cover was already written into its metadata. */
-    @Volatile private var artworkPushedFor: String? = null
+    // v2.15.1: covers are attached to waiting items by [pushArtwork] / [attachArtwork]; the
+    // playing item is never replaced, so no per-track "already pushed" marker is needed.
     private var bufferingSince = 0L
 
     /**
@@ -595,12 +596,11 @@ object PlaybackManager {
                         store.setListenDuration(nextTrack.durationSec * 1000L)
                     }
                 }
-                // Warm the full-size cover so the notification has it by the time it draws,
-                // and put it into this item the moment it is downloaded: a song starts long
-                // before its cover has travelled, so a metadata built only at the start left
-                // the session with an `https` artwork uri that SystemUI never fetches - the
-                // empty Now Bar and notification of v2.7.0 (v2.8.0).
-                pushArtwork(nextTrack)
+                // Warm the covers of the songs that come next, while they are only waiting:
+                // a waiting item's metadata can be replaced without touching the sound, and
+                // then the next song already carries its cover when it becomes current
+                // (v2.15.1). The playing item itself is never replaced.
+                pushArtworkAhead()
             }
             lastPositionMs = 0L
         } else if (id != null) {
@@ -609,9 +609,6 @@ object PlaybackManager {
             if (dur > 0L && track != null) {
                 appContext?.let { LibraryStore.get(it).setListenDuration(dur) }
             }
-            // A session restored from the service already has its item, and a cover that
-            // arrived while the app was away may never have been written into it.
-            if (track != null) pushArtwork(track)
         }
     }
 
@@ -1179,26 +1176,56 @@ object PlaybackManager {
      * nothing, so the first tap after a cold start is never swallowed (v2.6.0).
      */
     /**
-     * Stops the queue for a profile switch (v2.15.0).
+     * Stops the queue for a profile switch (v2.15.0; hardened in v2.15.1).
      *
      * The song, the queue and the playhead belong to the listener who was using the app: a
      * player carrying them into another profile would count the listen there and show that
-     * profile's bar with music it never chose. The service is told to stop, the rows are
-     * dropped and the saved session is cleared, so the next launch opens that profile on its
-     * own last song instead of this one's.
+     * profile's bar with music it never chose. The leaving profile's session is written to
+     * ITS own session file first (so switching back finds its queue again), then the player
+     * is stopped, the timeline, jobs, lookups and every in-memory row are dropped and the
+     * state is a fresh [PlayerState]. Nothing of the old profile's queue, track map,
+     * retries or radio lookups survives the switch.
      */
     fun stopForProfileSwitch(context: Context) {
+        // The active profile is still the one that is leaving at this moment (the caller
+        // switches it after this call), so this lands in the leaving profile's own file.
+        runCatching { persistSession() }
         refillJob?.cancel()
         refillJob = null
+        radioJob?.cancel()
+        radioJob = null
+        recoveryJob?.cancel()
+        recoveryJob = null
+        gapJob?.cancel()
+        gapJob = null
+        fadeJob?.cancel()
+        fadeJob = null
+        pressCount++
         runCatching { controller?.stop() }
         runCatching { controller?.clearMediaItems() }
         runCatching { exo?.stop() }
         runCatching { exo?.clearMediaItems() }
         lastMediaId = null
         retried.clear()
+        earlyEnds.clear()
+        unstickTried.clear()
+        stallTries.clear()
+        stallSkips.clear()
+        bufferingSkips.clear()
+        radioAsked.clear()
+        tracksById.clear()
         pendingStart = null
+        pendingSeekMs = null
+        savedPositionMs = 0L
+        lastPositionMs = 0L
+        consecutiveFailures = 0
+        emptyRefills = 0
+        endedAt = 0L
+        lastErrorKey = null
+        radioMode = false
+        listMode = false
+        currentSource = ListenSource.Other
         _state.value = PlayerState()
-        runCatching { SessionStore.clear(context) }
     }
 
     fun toggle() {
@@ -1922,46 +1949,82 @@ object PlaybackManager {
         StreamResolver.cached(track.id)?.let { StreamResolver.canPlayVideo(it) } ?: true
 
     /**
-     * Puts the song's finished cover into the item that is playing or waiting.
+     * Puts a waiting song's finished cover into its item - never the playing one.
      *
      * The session's metadata crosses to SystemUI (the notification, the lock screen and
-     * Samsung's Now Bar) as it is set. A cover that arrives after the song started therefore
-     * has to be written back into the item itself, not only kept in memory: the item is
-     * replaced with the same uri, so media3 updates its metadata without touching playback
-     * (v2.8.0).
+     * Samsung's Now Bar) as it is set. A cover that arrives before the song starts is
+     * written into its waiting item: replacing an item that is not current leaves the sound
+     * of the current song alone.
+     *
+     * v2.15.1 - the background "1 second" cut: the playing item must never be replaced.
+     * Replacing the current item makes ExoPlayer prepare its source again. The v2.10.0 guard
+     * only skipped it while `isPlaying` was true, but at an automatic transition in the
+     * background the event arrives while the new item is still BUFFERING (isPlaying is
+     * false for a moment) - so the cover replace went through, and the first second of the
+     * new song cut in and out. The current item is now skipped unconditionally; its cover
+     * was attached earlier, while it was still waiting ([pushArtworkAhead], [prefetchAround]).
      */
     private fun pushArtwork(track: Track) {
-        if (artworkPushedFor == track.id) return
-        ArtworkCache.request(track.thumbnail) { art ->
-            val c = controller ?: return@request
-            if (_state.value.current?.id != track.id) return@request
-            val count = runCatching { c.mediaItemCount }.getOrDefault(0)
-            val at = (0 until count).firstOrNull { runCatching { c.getMediaItemAt(it).mediaId }.getOrNull() == track.id }
-                ?: return@request
-            // An item that is already playing is not replaced. Replacing it makes the player
-            // prepare the source again, and the sound stopped for a moment about a second
-            // into the song - the "1초 나오다 1초 끊기는" report, heard most often when the
-            // next song started in the background (v2.10.0). The artwork the notification
-            // needs was already put in the item when it was built; this pass is for the rows
-            // still waiting.
-            if (at == runCatching { c.currentMediaItemIndex }.getOrDefault(-1) &&
-                runCatching { c.isPlaying }.getOrDefault(false)
-            ) {
-                artworkPushedFor = track.id
-                return@request
-            }
-            val item = runCatching { c.getMediaItemAt(at) }.getOrNull() ?: return@request
-            // An item that is served as two merged halves is re-prepared on a replace; its
-            // picture half already carries the cover, and a picture does not need one.
-            if (StreamResolver.isVideoHost(item.localConfiguration?.uri?.host)) return@request
-            if (item.mediaMetadata.artworkData != null) return@request
-            artworkPushedFor = track.id
-            val meta = runCatching {
-                item.mediaMetadata.buildUpon()
-                    .setArtworkData(art, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                    .build()
-            }.getOrNull() ?: return@request
-            runCatching { c.replaceMediaItem(at, item.buildUpon().setMediaMetadata(meta).build()) }
+        val c = controller ?: return
+        val count = runCatching { c.mediaItemCount }.getOrDefault(0)
+        if (count <= 0) return
+        val current = runCatching { c.currentMediaItemIndex }.getOrDefault(-1)
+        val at = (0 until count).firstOrNull {
+            runCatching { c.getMediaItemAt(it).mediaId }.getOrNull() == track.id
+        } ?: return
+        if (at == current) return
+        val item = runCatching { c.getMediaItemAt(at) }.getOrNull() ?: return
+        // An item that is served as two merged halves is re-prepared on a replace; its
+        // picture half already carries the cover, and a picture does not need one.
+        if (StreamResolver.isVideoHost(item.localConfiguration?.uri?.host)) return
+        if (item.mediaMetadata.artworkData != null) return
+        ArtworkCache.request(track.thumbnail) { art -> attachArtwork(track.id, art) }
+    }
+
+    /** Writes a finished cover into a waiting item of the timeline (never the playing one). */
+    private fun attachArtwork(trackId: String, art: ByteArray) {
+        val c = controller ?: return
+        val count = runCatching { c.mediaItemCount }.getOrDefault(0)
+        if (count <= 0) return
+        val current = runCatching { c.currentMediaItemIndex }.getOrDefault(-1)
+        val at = (0 until count).firstOrNull {
+            runCatching { c.getMediaItemAt(it).mediaId }.getOrNull() == trackId
+        } ?: return
+        if (at == current) return
+        val item = runCatching { c.getMediaItemAt(at) }.getOrNull() ?: return
+        if (StreamResolver.isVideoHost(item.localConfiguration?.uri?.host)) return
+        if (item.mediaMetadata.artworkData != null) return
+        val meta = runCatching {
+            item.mediaMetadata.buildUpon()
+                .setArtworkData(art, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                .build()
+        }.getOrNull() ?: return
+        runCatching { c.replaceMediaItem(at, item.buildUpon().setMediaMetadata(meta).build()) }
+    }
+
+    /**
+     * Puts the cover into the songs waiting behind the one that is playing.
+     *
+     * Called when a song becomes current: the next two songs of the app's queue and the
+     * next two items of the player's own timeline are asked for their finished cover while
+     * they are still waiting. By the time one of them starts it already carries the
+     * artwork the notification and the Now Bar draw, so nothing has to be replaced under
+     * the sound (v2.15.1).
+     */
+    private fun pushArtworkAhead() {
+        val st = _state.value
+        runCatching {
+            QueuePlan.visibleUpcoming(st.queue, st.index, 2).forEach { (_, next) -> pushArtwork(next) }
+        }
+        val c = controller ?: return
+        val current = runCatching { c.currentMediaItemIndex }.getOrDefault(-1)
+        val count = runCatching { c.mediaItemCount }.getOrDefault(0)
+        for (offset in 1..2) {
+            val at = current + offset
+            if (at !in 0 until count) break
+            val item = runCatching { c.getMediaItemAt(at) }.getOrNull() ?: continue
+            val next = item.mediaId?.let { tracksById[it] } ?: continue
+            runCatching { pushArtwork(next) }
         }
     }
 
@@ -1977,7 +2040,13 @@ object PlaybackManager {
         val ctx = appContext ?: return
         val rows = Prefetch.upcoming(list, index, PREFETCH_QUEUE)
         if (rows.isEmpty()) return
-        rows.forEach { ArtworkCache.request(it.thumbnail) }
+        // The cover of a waiting song is written into its item as soon as it is in memory,
+        // so the song starts with its artwork already in place (v2.15.1).
+        rows.forEach { row ->
+            runCatching {
+                ArtworkCache.request(row.thumbnail) { art -> runCatching { attachArtwork(row.id, art) } }
+            }
+        }
         Prefetch.warm(ctx, rows, resolve = resolveTrack)
     }
 
@@ -2604,12 +2673,22 @@ object PlaybackManager {
                         // Loop, where every row of the feed is a picture (v2.10.0).
                         _state.value = _state.value.copy(videoMode = false)
                     }
-                    _state.value = _state.value.copy(current = track, index = player.currentMediaItemIndex)
+                    // The player's timeline index is not the queue's row when the queue holds
+                    // catalogue rows the timeline skipped: the app's index is the row that
+                    // matches the song (v2.15.1).
+                    val queueRow = _state.value.queue.indexOfFirst { it.id == track.id }
+                    _state.value = _state.value.copy(
+                        current = track,
+                        index = if (queueRow >= 0) queueRow else player.currentMediaItemIndex
+                    )
                     PlaybackLog.note(
                         "전환",
                         "${track.title.take(22)} · ${player.currentMediaItemIndex + 1}/${player.mediaItemCount} · " +
                             if (lastTransitionReason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) "자동" else "직접"
                     )
+                    // The songs after this one get their cover while they wait, so the next
+                    // transition never has to touch the playing item (v2.15.1).
+                    pushArtworkAhead()
                 }
                 maybeAutoRadio()
                 maybeRefill()

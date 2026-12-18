@@ -139,6 +139,7 @@ object LyricsSync {
     private fun onTrackChanged(track: Track?, durationMs: Long, queue: List<Track>, index: Int) {
         if (track == null) {
             loadJob?.cancel()
+            prefetchJob?.cancel()
             currentId = null
             _state.value = UiState()
             return
