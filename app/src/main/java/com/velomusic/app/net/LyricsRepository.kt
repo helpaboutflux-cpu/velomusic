@@ -28,6 +28,9 @@ object LyricsRepository {
 
     private const val UA = "VeloMusic/1.1.1 (personal Android app)"
 
+    /** Apple Music's provider key in the source list and on [Lyrics.source]. */
+    private const val APPLE_SOURCE = "Apple Music"
+
     private val cache = ConcurrentHashMap<String, Lyrics?>()
 
     private val noiseWords = listOf(
@@ -153,6 +156,30 @@ object LyricsRepository {
         "YouTube 뮤직" -> "유튜브 뮤직"
         else -> name.orEmpty()
     }
+
+    /**
+     * Apple Music's lyrics (the Better Lyrics TTML answer) are the one source whose name is
+     * not shown anywhere on the lyrics UI (v2.15.3). The v2.15.1 build had removed every
+     * provider label, but the listener meant only this one: when Apple's lines are on screen
+     * the card reads "준비됨" and the provider is left out of the source list, while LRCLIB,
+     * KuGou, Netease, QQ Music, lyrics.ovh and YouTube show their names as before.
+     */
+    fun hidesSource(source: String?): Boolean {
+        val name = source?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        return name.equals(APPLE_SOURCE, ignoreCase = true) ||
+            name.startsWith("$APPLE_SOURCE ", ignoreCase = true) ||
+            name.startsWith("$APPLE_SOURCE(", ignoreCase = true)
+    }
+
+    /** The source name the lyrics header and strip may show; null for Apple Music (or no source). */
+    fun visibleSource(source: String?): String? {
+        val name = source?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return if (hidesSource(name)) null else name
+    }
+
+    /** The provider list for the source panel with Apple Music left out (v2.15.3). */
+    fun visibleSources(offers: List<SourceOffer>): List<SourceOffer> =
+        offers.filterNot { hidesSource(it.name) }
 
     fun stateOf(lyrics: Lyrics?): String = when {
         lyrics == null || lyrics.lines.isEmpty() -> "가사 없음"

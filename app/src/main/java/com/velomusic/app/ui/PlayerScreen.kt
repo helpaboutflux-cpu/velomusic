@@ -1588,6 +1588,7 @@ private fun TabletPlayer(
                     .padding(start = 8.dp, end = 26.dp, top = 14.dp, bottom = 18.dp)
             ) {
                 LyricsInfoStrip(
+                    source = lyrics?.source,
                     translateOn = tabletTranslate,
                     onTranslate = {
                         tabletTranslate = it
@@ -1616,10 +1617,14 @@ private fun TabletPlayer(
 }
 
 /**
- * Everything about the words in one card: a fresh lookup, the sync report, the half-second
- * nudge and the translation switch. It opens from the "i" key so the top of the lyrics
- * screen stays empty of chips. No provider name is shown anywhere on the lyrics UI
- * (v2.15.1): the words are the words, whichever source answered.
+ * Everything about the words in one card: which provider answered, the half-second nudge,
+ * the translation switch and a fresh lookup. It opens from the "i" key so the top of the
+ * lyrics screen stays empty of chips.
+ *
+ * v2.15.3: the provider name is back (v2.15.1 had taken it off every source). Apple Music
+ * is the one exception the listener meant: while its lyrics are on screen the card reads
+ * "준비됨" and the provider is left out of the source list, while every other source shows
+ * its name the way v2.15.0 did.
  */
 @Composable
 private fun LyricsInfoPanel(
@@ -1629,12 +1634,23 @@ private fun LyricsInfoPanel(
     onTranslate: (Boolean) -> Unit,
     autoOffsetMs: Long,
     userOffsetMs: Long,
+    sources: List<LyricsRepository.SourceOffer> = emptyList(),
+    lockedSource: String? = null,
+    onChooseSource: (String) -> Unit = {},
+    onChooseAuto: () -> Unit = {},
     onOffset: (Long) -> Unit,
     onReset: () -> Unit,
     onRetry: () -> Unit,
     /** Closes the panel and returns to the words. */
     onClose: () -> Unit = {}
 ) {
+    // The pin is per song and survives a restart: it is the library's, not this panel's.
+    val syncState by LyricsSync.state.collectAsStateWithLifecycle()
+    val pinned = syncState.lockedSource.takeIf { syncState.trackId != null }
+    // Apple Music's lines never name their provider (v2.15.3); every other source does.
+    val shownSource = LyricsRepository.visibleSource(lyrics?.source)
+    val appleSource = lyrics != null && shownSource == null
+    val listed = LyricsRepository.visibleSources(sources)
     Column(
         Modifier
             .fillMaxWidth()
@@ -1645,7 +1661,7 @@ private fun LyricsInfoPanel(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "가사",
+                    if (appleSource) "가사" else "가사 제공처",
                     style = MaterialTheme.typography.labelSmall,
                     color = Velo.PlayerInk.copy(alpha = 0.5f)
                 )
@@ -1653,7 +1669,8 @@ private fun LyricsInfoPanel(
                     when {
                         loading -> "찾는 중"
                         lyrics == null -> "아직 없음"
-                        else -> "준비됨"
+                        shownSource == null -> "준비됨"
+                        else -> shownSource
                     },
                     style = MaterialTheme.typography.titleMedium,
                     color = Velo.PlayerInk,
@@ -1671,7 +1688,27 @@ private fun LyricsInfoPanel(
                 size = 32.dp,
                 iconSize = 15.dp
             )
-            // The panel closes where it ends: an X on the right of the refresh key.
+            Spacer(Modifier.width(6.dp))
+            // `출처 고정`: keeps the provider on screen for this song, today and after a
+            // restart. Pressed again, the song follows the app's own pick (v2.2.0). The pin
+            // applies at once - there is no second confirmation to press.
+            Text(
+                if (pinned != null) "출처 고정됨" else "출처 고정",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (pinned != null) Velo.PlayerInk else Velo.PlayerInk.copy(alpha = 0.85f),
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (pinned != null) Velo.PlayerInk.copy(alpha = 0.20f)
+                        else Velo.PlayerInk.copy(alpha = 0.07f)
+                    )
+                    .clickable(enabled = lyrics != null || pinned != null) {
+                        if (pinned != null) LyricsSync.unpin() else LyricsSync.pinCurrent()
+                    }
+                    .padding(horizontal = 11.dp, vertical = 8.dp)
+            )
+            // The panel closes where it ends: an X on the right of the pin (v2.4.0).
             Spacer(Modifier.width(6.dp))
             RoundGlassButton(
                 VeloIcons.Close,
@@ -1682,7 +1719,8 @@ private fun LyricsInfoPanel(
                 iconSize = 15.dp
             )
         }
-        // The sync report sits under the header: the song is what a report is about (v2.7.0).
+        // The sync report sits under the pin: the two facts a report needs - the song and
+        // its source - are exactly what this panel shows (v2.7.0).
         val reportSong = PlaybackManager.state.collectAsStateWithLifecycle().value.current
         if (reportSong != null) {
             Spacer(Modifier.height(8.dp))
@@ -1695,6 +1733,74 @@ private fun LyricsInfoPanel(
                     .clickable { com.velomusic.app.AppIntents.requestReport(reportSong, "sync") }
                     .padding(horizontal = 2.dp, vertical = 4.dp)
             )
+        }
+        if (listed.isNotEmpty()) {
+            Spacer(Modifier.height(9.dp))
+            Text(
+                "소스",
+                style = MaterialTheme.typography.labelSmall,
+                color = Velo.PlayerInk.copy(alpha = 0.45f)
+            )
+            Spacer(Modifier.height(2.dp))
+            // "자동" is the app's own pick: a word-timed file first, then a lined one.
+            // Every provider is listed under it with the timing it actually carries, so
+            // the choice is visible instead of hidden behind one name in the header.
+            LyricsSourceRow(
+                // 자동 names the source its own pick came from ("자동 (KuGou)"), so the
+                // listener can see which provider answered without opening each one - but
+                // never Apple Music's name (v2.15.3).
+                name = if (lockedSource == null && shownSource != null)
+                    "자동 (${LyricsRepository.displayName(shownSource)})" else "자동",
+                state = if (lockedSource == null && lyrics != null) "사용 중" else "",
+                selected = lockedSource == null,
+                enabled = true,
+                onClick = onChooseAuto
+            )
+            val primary = listed.filter { it.name in LyricsRepository.primaryProviders }
+            val extra = listed.filter { it.name !in LyricsRepository.primaryProviders }
+            primary.forEach { offer ->
+                LyricsSourceRow(
+                    name = offer.label,
+                    state = offer.state,
+                    selected = lockedSource == offer.name,
+                    enabled = offer.lyrics != null,
+                    onClick = { onChooseSource(offer.name) }
+                )
+            }
+            if (extra.isNotEmpty()) {
+                var extraOpen by remember { mutableStateOf(false) }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { extraOpen = !extraOpen }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "다른 출처",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Velo.PlayerInk.copy(alpha = 0.62f),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (extraOpen) "︿" else "﹀",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Velo.PlayerInk.copy(alpha = 0.55f)
+                    )
+                }
+                if (extraOpen) {
+                    extra.forEach { offer ->
+                        LyricsSourceRow(
+                            name = offer.label,
+                            state = offer.state,
+                            selected = lockedSource == offer.name,
+                            enabled = offer.lyrics != null,
+                            onClick = { onChooseSource(offer.name) }
+                        )
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.PlayerInk.copy(alpha = 0.10f)))
@@ -1737,6 +1843,58 @@ private fun LyricsInfoPanel(
             SyncStep("+0.5s", repeat = true) { onOffset(500) }
             Spacer(Modifier.width(6.dp))
             SyncStep("초기화", filled = true) { onReset() }
+        }
+    }
+}
+
+/**
+ * One row of the source list: the provider, the timing it carries, and a tick on the one
+ * whose words are on screen.
+ */
+@Composable
+private fun LyricsSourceRow(
+    name: String,
+    state: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Velo.PlayerInk.copy(alpha = when {
+                !enabled -> 0.35f
+                selected -> 1f
+                else -> 0.86f
+            }),
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            state,
+            style = MaterialTheme.typography.labelSmall,
+            color = Velo.PlayerInk.copy(
+                alpha = when {
+                    state == "단어별" -> 0.9f
+                    state == "줄별" -> 0.68f
+                    state == "가사 없음" || state == LyricsRepository.NO_KEY_STATE -> 0.35f
+                    else -> 0.55f
+                }
+            )
+        )
+        if (selected) {
+            Spacer(Modifier.width(6.dp))
+            Text("✓", style = MaterialTheme.typography.labelMedium, color = Velo.PlayerInk)
         }
     }
 }
@@ -1786,14 +1944,28 @@ private fun SyncStep(
 /** The tablet's one-line version: provider, translation and retry above the lyrics. */
 @Composable
 private fun LyricsInfoStrip(
+    source: String?,
     translateOn: Boolean,
     onTranslate: (Boolean) -> Unit,
     onRetry: () -> Unit
 ) {
+    val syncState by LyricsSync.state.collectAsStateWithLifecycle()
+    val pinned = syncState.lockedSource.takeIf { syncState.trackId != null }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        // No provider name here (v2.15.1): the strip is the words' own controls only.
-        Spacer(Modifier.weight(1f))
+        // The provider is back (v2.15.3) - Apple Music alone stays unnamed and reads "가사".
+        Text(
+            LyricsRepository.visibleSource(source) ?: "가사",
+            style = MaterialTheme.typography.labelMedium,
+            color = Velo.PlayerInk.copy(alpha = 0.55f),
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         SyncStep(if (translateOn) "번역 ON" else "번역 OFF") { onTranslate(!translateOn) }
+        Spacer(Modifier.width(6.dp))
+        SyncStep(if (pinned != null) "고정됨" else "고정") {
+            if (pinned != null) LyricsSync.unpin() else LyricsSync.pinCurrent()
+        }
         Spacer(Modifier.width(6.dp))
         SyncStep("다시 찾기") { onRetry() }
     }
@@ -1891,8 +2063,8 @@ private fun LyricsPane(
             )
         }
 
-        // One panel for everything about the words: the sync nudge and the translation
-        // switch. Nothing of it floats over the lyrics.
+        // One panel for everything about the words: the provider, the sync nudge and the
+        // translation switch. Nothing of it floats over the lyrics.
         if (syncOpen) {
             Spacer(Modifier.height(8.dp))
             LyricsInfoPanel(
@@ -1906,6 +2078,10 @@ private fun LyricsPane(
                 },
                 autoOffsetMs = autoOffsetMs,
                 userOffsetMs = userOffsetMs,
+                sources = sources,
+                lockedSource = lockedSource,
+                onChooseSource = onChooseSource,
+                onChooseAuto = onChooseAuto,
                 onOffset = onOffset,
                 onReset = onResetOffset,
                 onRetry = onRetry,
@@ -2079,8 +2255,11 @@ internal fun LyricsPaneBody(
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                 ) {
                     item {
+                        // The provider returns here too (v2.15.3) - except Apple Music.
+                        val plainSource = LyricsRepository.visibleSource(lyrics.source)
                         Text(
-                            "시간 정보가 없는 가사입니다",
+                            if (plainSource != null) "시간 정보가 없는 가사입니다 · $plainSource"
+                            else "시간 정보가 없는 가사입니다",
                             style = MaterialTheme.typography.labelSmall,
                             color = Velo.PlayerInk.copy(alpha = 0.45f),
                             modifier = Modifier.padding(bottom = 12.dp)
@@ -4278,6 +4457,10 @@ private fun LyricsView(
                 onTranslate = onTranslate,
                 autoOffsetMs = autoOffsetMs,
                 userOffsetMs = userOffsetMs,
+                sources = sources,
+                lockedSource = lockedSource,
+                onChooseSource = onChooseSource,
+                onChooseAuto = onChooseAuto,
                 onOffset = onOffset,
                 onReset = onResetOffset,
                 onRetry = onRetry,

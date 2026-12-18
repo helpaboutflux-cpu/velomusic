@@ -4,9 +4,20 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.15.2 (versionCode 57)
+- 버전: 2.15.3 (versionCode 58)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
+
+## 2.15.3 — 가사 출처 표시 복원 (Apple Music만 숨김)
+
+`v2.15.1`에서 전체 제거했던 가사 출처 표시를 `v2.15.0`처럼 되돌리고, Apple Music 출처만 숨김.
+- **가사 정보 패널**: `가사 제공처` 헤더에 제공처 이름(LRCLIB, Netease, KuGou, QQ Music, lyrics.ovh,
+  YouTube 자막·뮤직 등)이 다시 표시. Apple Music(betterlyrics 단어별/라인별 가사)일 때만 `가사` / `준비됨`으로 표시.
+- **소스 목록·출처 고정**: `소스` 목록(`자동 (제공처)`, 기본 제공처 4종, `다른 출처` 접기), `출처 고정` 버튼 복원.
+  Apple Music은 목록에서 제외하고, 자동 선택이 Apple Music일 때는 `자동`으로만 표시(`LyricsRepository.hidesSource`·`visibleSource`·`visibleSources`).
+- **태블릿 스트립·싱크 없는 가사 안내**: 제공처 이름과 `고정` 버튼, `시간 정보가 없는 가사입니다 · 제공처` 문구 복원(Apple Music은 이름 없이).
+- 테스트: `V2153Test` 추가, 버전 단언 갱신.
+- 릴리스 노트 `release-notes-2.15.3.md`.
 
 ## 2.15.2 — 모드 및 루틴 바로가기, 검색 오류 수정
 

@@ -89,13 +89,18 @@ class V2151Test {
     }
 
     @Test
-    fun noProviderLabelIsShownOnTheLyricsScreen() {
+    fun providerLabelIsShownAgainExceptAppleMusic() {
+        // v2.15.3: v2.15.1 removed every provider label, but the listener meant only the
+        // Apple Music source. The card keeps its provider header, pin, source list and
+        // plain-lyric suffix, and Apple Music is hidden through LyricsRepository.
         val ui = source("ui/PlayerScreen.kt")
-        assertFalse("no provider header", ui.contains("가사 제공처"))
-        assertFalse("no source pin", ui.contains("출처 고정"))
-        assertFalse("no other-sources list", ui.contains("다른 출처"))
-        assertFalse("no source in the lyric header", ui.contains("lyrics?.source.orEmpty()"))
-        assertFalse("no source suffix on plain lyrics", ui.contains("시간 정보가 없는 가사입니다 · "))
+        assertTrue("provider header is back", ui.contains("가사 제공처"))
+        assertTrue("source pin is back", ui.contains("출처 고정"))
+        assertTrue("other-sources list is back", ui.contains("다른 출처"))
+        assertTrue("header reads the visible source", ui.contains("LyricsRepository.visibleSource(lyrics?.source)"))
+        assertTrue("source list hides Apple Music", ui.contains("LyricsRepository.visibleSources(sources)"))
+        assertTrue("Apple Music reads 준비됨", ui.contains("shownSource == null -> \"준비됨\""))
+        assertTrue("plain lyrics carry the provider again", ui.contains("시간 정보가 없는 가사입니다 · "))
         // The data layer keeps its names for the tests and the repository.
         assertTrue(ui.contains("LyricsInfoPanel("))
     }
@@ -340,7 +345,7 @@ class V2151Test {
     fun thisBuildIs2151() {
         val gradle = listOf("build.gradle.kts", "app/build.gradle.kts")
             .map(::File).firstOrNull { it.isFile }?.readText() ?: error("gradle not found")
-        assertTrue(gradle.contains("versionCode = 57"))
-        assertTrue(gradle.contains("versionName = \"2.15.2\""))
+        assertTrue(gradle.contains("versionCode = 58"))
+        assertTrue(gradle.contains("versionName = \"2.15.3\""))
     }
 }
