@@ -12,6 +12,7 @@
 - **태블릿 가사 스트립**: 왼쪽에 제공처 이름과 `고정` 버튼이 다시 표시되며, Apple Music일 때는 `가사`로 표시됩니다.
 - **싱크 없는 가사 안내**: `시간 정보가 없는 가사입니다 · LRCLIB`처럼 제공처 이름이 다시 붙습니다
   (Apple Music은 이름 없이).
+- **가사 페이지 헤더**: 아티스트 이름 옆에 작게 붙던 제공처 이름도 `v2.15.0`처럼 다시 표시됩니다(Apple Music은 이름 없이).
 - 판정 로직은 `LyricsRepository.hidesSource` / `visibleSource` / `visibleSources`로 분리했습니다.
 
 ## 버전

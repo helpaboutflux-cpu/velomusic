@@ -4028,6 +4028,19 @@ private fun PhonePlayer(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
+                                // The provider beside the artist on the lyrics page (v2.15.0),
+                                // back in v2.15.3 - Apple Music alone stays unnamed.
+                                val headerSource = LyricsRepository.visibleSource(lyrics?.source)
+                                if (view == PhoneView.Lyrics && headerSource != null) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        headerSource,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        color = Velo.PlayerInk.copy(alpha = 0.4f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                         RoundGlassButton(

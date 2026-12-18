@@ -147,6 +147,14 @@ class V2153Test {
         assertTrue("the strip keeps the pin", ui.contains("SyncStep(if (pinned != null) \"고정됨\" else \"고정\")"))
     }
 
+    @Test
+    fun phoneLyricsHeaderShowsTheProviderBesideTheArtist() {
+        val ui = source("ui/PlayerScreen.kt")
+        assertTrue(ui.contains("val headerSource = LyricsRepository.visibleSource(lyrics?.source)"))
+        assertTrue(ui.contains("if (view == PhoneView.Lyrics && headerSource != null)"))
+        assertTrue(ui.contains("Text(\n                                        headerSource,"))
+    }
+
     // ---- version -----------------------------------------------------------
 
     @Test
