@@ -1001,7 +1001,15 @@ object ITunes {
      * channel made the label's own recording look like an unvouched upload and dropped it.
      * Whether the row belongs to this song's artist is [OfficialAudio.contradictedBy]'s question.
      */
-    fun uploaderOf(row: Track): String = row.sourceChannel.orEmpty()
+    fun uploaderOf(row: Track): String {
+        val channel = row.sourceChannel
+        if (!channel.isNullOrBlank()) return channel
+        // A row built by a test or saved without a separate uploader may still carry the
+        // channel's own name in the artist column ("아일릿 - Topic"): that is the uploader the
+        // gate has to see, so the artist's topic suffix is still handed on.
+        val artist = row.artist.trim()
+        return if (OfficialAudio.isTopicChannel(artist)) artist else ""
+    }
 
     /** The best candidate for [song], or null when nothing scores well enough. */
     fun pick(song: Track, candidates: List<Track>): Track? {

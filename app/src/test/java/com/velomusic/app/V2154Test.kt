@@ -183,7 +183,8 @@ class V2154Test {
     fun `a title is matched at its words`() {
         assertEquals(OfficialAudio.TitleRelation.WHOLE, OfficialAudio.titleRelation("home sweet home", "home sweet home"))
         assertEquals(OfficialAudio.TitleRelation.PREFIX, OfficialAudio.titleRelation("눈", "눈 by 기리보이"))
-        assertEquals(OfficialAudio.TitleRelation.CONTAINS, OfficialAudio.titleRelation("하루하루", "하루하루 haru haru"))
+        assertEquals(OfficialAudio.TitleRelation.PREFIX, OfficialAudio.titleRelation("하루하루", "하루하루 haru haru"))
+        assertEquals(OfficialAudio.TitleRelation.CONTAINS, OfficialAudio.titleRelation("하루하루", "bigbang 하루하루"))
         assertEquals(OfficialAudio.TitleRelation.NONE, OfficialAudio.titleRelation("눈", "첫눈이 와 first snow"))
         assertEquals(OfficialAudio.TitleRelation.NONE, OfficialAudio.titleRelation("눈", "눈사람"))
         assertEquals(OfficialAudio.TitleRelation.NONE, OfficialAudio.titleRelation("눈", "눈 2 by 기리보이"))
@@ -248,7 +249,7 @@ class V2154Test {
         val controller = source("cast/CastSupport.kt")
         assertTrue(controller.contains("CastMediaControlIntent"))
         assertTrue(controller.contains("remoteMediaClient"))
-        assertTrue(controller.contains("CastSession.getCurrentCastSession()"))
+        assertTrue(controller.contains("currentCastSession"))
     }
 
     // ------------------------------------------------------------------
@@ -321,7 +322,7 @@ class V2154Test {
         assertTrue(kit.contains("VeloViolet = Color(0xFF7C3AED)"))
         assertTrue(kit.contains("fun VeloSwitch("))
         assertTrue(kit.contains("fun VeloFlowButton("))
-        assertTrue(kit.contains("fun VeloSlidingTabs("))
+        assertTrue(kit.contains("VeloSlidingTabs(") && kit.contains("fun <T> VeloSlidingTabs("))
         assertTrue(kit.contains("fun VeloMotionIcon("))
         // Settings rows use the Velo switch.
         assertTrue(source("ui/SettingsV270.kt").contains("VeloSwitch(on = on, onChange = onChange)"))
