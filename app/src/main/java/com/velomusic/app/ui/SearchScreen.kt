@@ -4,7 +4,10 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -51,6 +54,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -343,10 +348,23 @@ fun SearchScreen(
                             onClick = { filtersOpen = !filtersOpen }
                         )
                     }
-                    ModeChip("음악", mode == SearchMode.MUSIC) { vm.setMode(SearchMode.MUSIC) }
-                    ModeChip("유튜브", mode == SearchMode.YOUTUBE) { vm.setMode(SearchMode.YOUTUBE) }
-                    ModeChip("가사", mode == SearchMode.LYRICS) { vm.setMode(SearchMode.LYRICS) }
-                    ModeChip("플레이리스트", mode == SearchMode.PLAYLISTS) { vm.setMode(SearchMode.PLAYLISTS) }
+                    // Velo sliding tabs (v2.15.4): the violet indicator glides from one
+                    // category to the next (320ms on the Water Flow curve) instead of four
+                    // independent chips repainting.
+                    VeloSlidingTabs(
+                        items = listOf(SearchMode.MUSIC, SearchMode.YOUTUBE, SearchMode.LYRICS, SearchMode.PLAYLISTS),
+                        selected = mode,
+                        onSelect = { vm.setMode(it) },
+                        label = {
+                            when (it) {
+                                SearchMode.MUSIC -> "음악"
+                                SearchMode.YOUTUBE -> "유튜브"
+                                SearchMode.LYRICS -> "가사"
+                                else -> "플레이리스트"
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
@@ -1502,6 +1520,18 @@ private fun MagazineSearchBar(
             runCatching { focusManager.clearFocus(force = true) }
         }
     }
+    // Velo UI morphing search (v2.15.4): on focus the bar swells a little on the Water Flow
+    // curve, its hairline turns violet #7C3AED with a soft violet halo, and the lens answers
+    // the tap with its pop. The focus fraction is read on the draw / layer lambdas only.
+    var focused by remember { mutableStateOf(false) }
+    val pace = LocalFlowSpeed.current
+    val focusFraction = animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = tween(VeloKit.ms(VeloKit.MORPH_MS, pace), easing = VeloKitEase),
+        label = "searchMorph"
+    )
+    val lensTap = rememberTapTrigger()
+    LaunchedEffect(focused) { if (focused) lensTap.tap() }
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -1513,23 +1543,35 @@ private fun MagazineSearchBar(
         modifier = modifier
             .fillMaxWidth()
             .focusRequester(focus)
-            .then(
-                if (onFocusChanged != null) {
-                    androidx.compose.ui.Modifier.onFocusChanged { state -> onFocusChanged(state.isFocused) }
-                } else androidx.compose.ui.Modifier
-            ),
+            .onFocusChanged { state ->
+                focused = state.isFocused
+                onFocusChanged?.invoke(state.isFocused)
+            },
         decorationBox = { innerTextField ->
+            val grow = focusFraction.value
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        val s = 1f + 0.022f * grow
+                        scaleX = s
+                        scaleY = 1f + 0.03f * grow
+                    }
                     .heightIn(min = 54.dp)
                     .clip(shape)
-                    .background(Velo.Surface)
-                    .border(0.8.dp, Velo.Line, shape)
+                    .background(lerp(Velo.Surface, Color.White, grow * 0.6f).let { base ->
+                        if (Velo.isDark) lerp(Velo.Surface, VeloViolet.copy(alpha = 0.16f), grow) else base
+                    })
+                    .border(0.8.dp + 0.6.dp * grow, lerp(Velo.Line, VeloViolet, grow), shape)
                     .padding(start = 18.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(VeloIcons.Search, null, tint = Velo.Text, modifier = Modifier.size(19.dp))
+                VeloMotionIcon(
+                    kind = VeloMotionKind.Search,
+                    tint = lerp(Velo.Text, VeloViolet, grow),
+                    size = 19.dp,
+                    trigger = lensTap.count
+                )
                 Spacer(Modifier.width(11.dp))
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) {

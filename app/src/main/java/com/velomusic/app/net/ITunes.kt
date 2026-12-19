@@ -913,11 +913,14 @@ object ITunes {
         val candTitle = OfficialAudio.titleShape(normalize(candidate.title))
         if (songTitle.isEmpty() || candTitle.isEmpty()) return -100
         var score = 0
-        when {
-            candTitle == songTitle -> score += 60
-            candTitle.startsWith(songTitle) || songTitle.startsWith(candTitle) -> score += 40
-            candTitle.contains(songTitle) -> score += 28
-            else -> {
+        // Compared at whole words (v2.15.4): "눈" is the song in "눈 (Prod. by 기리보이)" and is
+        // not the letters "nun" sitting inside "첫눈이 와 First Snow", which is another song.
+        val relation = OfficialAudio.titleRelation(normalize(song.title), normalize(candidate.title))
+        when (relation) {
+            OfficialAudio.TitleRelation.WHOLE -> score += 60
+            OfficialAudio.TitleRelation.PREFIX -> score += 40
+            OfficialAudio.TitleRelation.CONTAINS -> score += 28
+            OfficialAudio.TitleRelation.NONE -> {
                 // Every meaningful word of the title has to be in the video title.
                 val words = normalize(song.title).split(' ').filter { it.length > 1 }
                     .map { OfficialAudio.titleShape(it) }
@@ -940,6 +943,7 @@ object ITunes {
             val uploader = normalize(candidate.artist)
             when {
                 uploader.contains(artist) || artist.contains(uploader) -> score += 22
+                OfficialAudio.sameArtistCredit(song.artist, candidate.artist) -> score += 22
                 artist.split(' ').any { part -> part.length > 2 && uploader.contains(part) } -> score += 10
                 else -> score -= 8
             }
@@ -950,7 +954,7 @@ object ITunes {
         // instead of the recording. It is now pushed far below every official upload.
         score += OfficialAudio.score(
             candidate.title,
-            candidate.sourceChannel ?: candidate.artist,
+            uploaderOf(candidate),
             song.title,
             song.artist
         )
@@ -987,6 +991,18 @@ object ITunes {
         return score
     }
 
+    /**
+     * The uploader of a candidate, for the official-audio gate.
+     *
+     * A YouTube Music catalogue row carries no uploader at all ([Track.sourceChannel] is null):
+     * its id is a released song and its artist column is the credit the label wrote, which
+     * often spells a name differently from the store (v2.15.4: "강현준(Lil tachi), 김호진(HOTCHKISS)"
+     * for the store's "릴타치 & 호치키스"). Handing that credit to the gate as if it were a
+     * channel made the label's own recording look like an unvouched upload and dropped it.
+     * Whether the row belongs to this song's artist is [OfficialAudio.contradictedBy]'s question.
+     */
+    fun uploaderOf(row: Track): String = row.sourceChannel.orEmpty()
+
     /** The best candidate for [song], or null when nothing scores well enough. */
     fun pick(song: Track, candidates: List<Track>): Track? {
         // The uploader when the source knew it, and nothing at all when the row is a
@@ -994,11 +1010,7 @@ object ITunes {
         // artist is the catalogue's row, and its id is a released song, not an upload of one
         // (v2.14.4). Passing the artist name as if it were a channel made such a row look
         // like the artist's own upload, which is the tier a live clip shares.
-        fun channelOf(row: Track): String {
-            val ch = row.sourceChannel
-            if (!ch.isNullOrBlank()) return ch
-            return if (row.artist.trim().equals(song.artist.trim(), ignoreCase = true)) "" else row.artist
-        }
+        fun channelOf(row: Track): String = uploaderOf(row)
         val scored = candidates
             .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
             // The artist has to be this song's artist. A pop hit named "Monster" is not

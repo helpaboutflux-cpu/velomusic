@@ -3,6 +3,14 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Chromecast (v2.15.4): the Cast SDK's MediaRouter discovers receivers over Wi-Fi
+         (mDNS/multicast), which needs to read the Wi-Fi state. ACCESS_WIFI_STATE is a normal
+         permission and is granted at install. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
     <!-- The device equaliser and bass boost are AudioEffect objects on the output mix. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -34,6 +42,15 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.VeloMusic"
         android:usesCleartextTraffic="false">
+
+        <!-- Google Cast (v2.15.4). Before this release the app had no Cast SDK and no options
+             provider, so Google Play services offered no Chromecast routes to it at all: the
+             speakers sheet could only show a route the system had already chosen. This
+             meta-data names the provider the SDK asks for its receiver id, and is what turns
+             Chromecast discovery and sessions on. -->
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="com.velomusic.app.cast.CastOptionsProvider" />
 
         <activity
             android:name=".MainActivity"

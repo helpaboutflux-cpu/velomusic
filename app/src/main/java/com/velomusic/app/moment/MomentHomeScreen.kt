@@ -524,28 +524,15 @@ private fun MomentSwitch(
     onRange: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(46.dp)
-            .clip(CircleShape)
-            .background(Velo.Surface2)
-            .border(0.8.dp, Velo.Line, CircleShape)
-            .padding(4.dp)
-    ) {
-        SwitchHalf(
-            label = "$yearLabel Moment",
-            active = yearMode,
-            modifier = Modifier.weight(1f),
-            onClick = onYear
-        )
-        SwitchHalf(
-            label = if (yearMode) "기간 선택" else rangeLabel,
-            active = !yearMode,
-            modifier = Modifier.weight(1f),
-            onClick = onRange
-        )
-    }
+    // Velo sliding tabs (v2.15.4): the chosen half's ink glides across on the Water Flow curve.
+    val tabs = listOf(true, false)
+    com.velomusic.app.ui.VeloSlidingTabs(
+        items = tabs,
+        selected = yearMode,
+        onSelect = { if (it) onYear() else onRange() },
+        label = { if (it) "$yearLabel Moment" else if (yearMode) "기간 선택" else rangeLabel },
+        modifier = modifier
+    )
 }
 
 @Composable

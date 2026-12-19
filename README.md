@@ -4,9 +4,23 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.15.3 (versionCode 58)
+- 버전: 2.15.4 (versionCode 59)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
+
+## 2.15.4 — 곡 매칭 수정 · 크롬캐스트 · Velo UI 키트
+
+릴타치 `눈`·빌런의 앨범 `Home Sweet Home` 오매칭을 근본 원인부터 수정하고, 크롬캐스트 연결과
+Velo UI 키트(아이콘·글꼴·모핑 검색·모션 버튼·스위치·슬라이딩 탭)를 넣었습니다.
+- **매칭**: 아티스트 크레딧을 이름 단위로 소리 비교(`creditParts`·`soundsAlike`·`sameArtistCredit`),
+  YouTube Music 카탈로그 행을 업로더로 오인하지 않음(`ITunes.uploaderOf`), 제목 단어 경계 매칭
+  (`titleRelation`, `눈 2` 속편 제외), 다른 문자권 아티스트도 소리가 다르면 다른 아티스트로 판정
+  (`contradicts`: G-DRAGON `HOME SWEET HOME` 배제).
+- **크롬캐스트**: Cast SDK 21.5.0, `CastOptionsProvider`(CC1AD845), 매니페스트 메타데이터·권한,
+  R8 keep 규칙, `CastSheet` 크롬캐스트 목록·연결·전송, 릴레이 Worker `/yt/audio` 사용.
+- **Velo UI**: Pretendard 400/500/600/700 번들, 탭 시 1회 애니메이션 아이콘(`VeloMotionIcon`),
+  모핑 검색바, `VeloFlowButton`, `VeloSwitch`, `VeloSlidingTabs`, 모션 속도 설정 연동.
+- 테스트: `V2154Test` 추가, 버전 단언 갱신. 릴리스 노트 `release-notes-2.15.4.md`.
 
 ## 2.15.3 — 가사 출처 표시 복원 (Apple Music만 숨김)
 

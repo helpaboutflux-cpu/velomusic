@@ -608,19 +608,25 @@ fun IconAction(
     enabled: Boolean = true,
     background: Color? = null
 ) {
+    // Velo UI icon motion (v2.15.4): the glyph moves once on the tap, never on its own.
+    val tap = rememberTapTrigger()
     Box(
         modifier = Modifier
             .size(if (size > 20.dp) 40.dp else 36.dp)
             .clip(CircleShape)
             .then(if (background != null) Modifier.background(background) else Modifier)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled) {
+                tap.tap()
+                onClick()
+            },
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            icon,
-            contentDescription = label,
+        VeloIconGlyph(
+            icon = icon,
             tint = if (enabled) tint else Velo.Muted2,
-            modifier = Modifier.size(size)
+            trigger = tap.count,
+            size = size,
+            contentDescription = label
         )
     }
 }

@@ -166,20 +166,26 @@ fun HeaderCircleButton(
     active: Boolean = false
 ) {
     val shape = CircleShape
+    val tap = rememberTapTrigger()
     Box(
         Modifier
             .size(size)
             .clip(shape)
             .background(if (active) Velo.Text else Velo.Surface)
             .border(0.8.dp, if (active) Velo.Text else Velo.Line, shape)
-            .clickable(onClick = onClick),
+            .clickable {
+                tap.tap()
+                onClick()
+            },
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            icon,
-            contentDescription = label,
+        VeloIconGlyph(
+            icon = icon,
             tint = if (active) Velo.Bg else Velo.Text,
-            modifier = Modifier.size(iconSize)
+            trigger = tap.count,
+            size = iconSize,
+            contentDescription = label,
+            active = active
         )
     }
 }

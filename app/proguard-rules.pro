@@ -139,3 +139,16 @@
 #     so no -keep here. The launcher icons, widget info xmls, FileProvider paths and the
 #     theme are reached from the manifest and are kept by the shrinker.
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# 11. Google Cast SDK (v2.15.4).
+#     The manifest names CastOptionsProvider by class name (OPTIONS_PROVIDER_CLASS_NAME), and
+#     Google Play services instantiates it by reflection, so the class and its no-arg
+#     constructor must survive R8 untouched. The Cast classes the SDK reaches reflectively
+#     (CastOptions, MediaInfo, MediaLoadRequestData...) are kept by the library's own consumer
+#     rules; these two rules pin the app-side entry point the manifest names.
+# ---------------------------------------------------------------------------
+-keep class com.velomusic.app.cast.CastOptionsProvider { *; }
+-keep class * extends com.google.android.gms.cast.framework.OptionsProvider { *; }
+-keep class * extends com.google.android.gms.cast.framework.SessionProvider { *; }
+-dontwarn com.google.android.gms.cast.framework.**

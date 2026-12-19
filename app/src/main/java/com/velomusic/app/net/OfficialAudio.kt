@@ -755,7 +755,11 @@ object OfficialAudio {
      * app has already learned for the other script. A blank side names nobody and agrees
      * with everyone.
      */
-    fun sameArtist(one: String, other: String): Boolean {
+    fun sameArtist(one: String, other: String): Boolean =
+        sameArtistKnown(one, other) || sameArtistCredit(one, other)
+
+    /** The comparisons [sameArtist] has always made: the shapes as they stand, then learned names. */
+    private fun sameArtistKnown(one: String, other: String): Boolean {
         val a = nameShape(one)
         val b = nameShape(other)
         if (a.length < 2 || b.length < 2) return true
@@ -776,6 +780,158 @@ object OfficialAudio {
         }
     }
 
+    // ------------------------------------------------------------------
+    // The same act, spelled with a legal name and a stage name (v2.15.4)
+    // ------------------------------------------------------------------
+
+    /**
+     * The individual names inside an artist credit.
+     *
+     * A store credit is written as the label wrote it - "릴타치 & 호치키스" - while a YouTube
+     * Music catalogue row may carry the legal names with the stage names in brackets:
+     * "강현준(Lil tachi), 김호진(HOTCHKISS)". Splitting the credit on its separators and
+     * opening its brackets gives the names that can be compared one by one.
+     */
+    private val creditSplit = Regex(
+        "\\s*(?:&|,|/|\\+|·|\\band\\b|\\bwith\\b|\\bfeat\\.?|\\bft\\.?)\\s*",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun creditParts(artist: String): List<String> {
+        val cleaned = artist.trim()
+        val out = LinkedHashSet<String>()
+        if (cleaned.isEmpty()) return emptyList()
+        fun add(value: String) {
+            val v = value.trim()
+            if (v.length >= 2) out.add(v)
+        }
+        val pieces = cleaned.split(creditSplit).map { it.trim() }.filter { it.isNotEmpty() }
+        if (pieces.size <= 1) {
+            add(cleaned)
+        } else {
+            pieces.forEach { add(it) }
+        }
+        // "강현준(Lil tachi)" offers both 강현준 and Lil tachi.
+        pieces.forEach { piece ->
+            val open = piece.indexOfAny(charArrayOf('(', '（', '[', '【'))
+            if (open > 0) add(piece.substring(0, open))
+            var index = 0
+            while (index < piece.length) {
+                val o = piece[index]
+                val close = when (o) { '(' -> ')'; '（' -> '）'; '[' -> ']'; '【' -> '】'; else -> null }
+                if (close != null) {
+                    val end = piece.indexOf(close, index + 1)
+                    if (end > index + 1) {
+                        add(piece.substring(index + 1, end))
+                        index = end + 1
+                        continue
+                    }
+                }
+                index++
+            }
+        }
+        return out.toList()
+    }
+
+    /** A name as it sounds, letters only: Hangul read as Latin ("릴타치" → "riltachi"). */
+    private fun soundOf(value: String): String = titleShape(nameShape(value))
+
+    /** Levenshtein distance, for two short names. */
+    private fun distance(a: String, b: String): Int {
+        var previous = IntArray(b.length + 1) { it }
+        var current = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            current[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                current[j] = minOf(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + cost)
+            }
+            val swap = previous; previous = current; current = swap
+        }
+        return previous[b.length]
+    }
+
+    /**
+     * True when two spellings of a name sound like one another.
+     *
+     * "Lil tachi" is how "릴타치" is written in Latin letters, and "릴타치" is how HOTCHKISS is
+     * written in Hangul; read as letters ("riltachi", "liltachi") they differ by one letter,
+     * while "빌런의 앨범" ("bilreono...") and "G-DRAGON" ("gdragon") share nothing. At most two
+     * fifths of the letters may differ.
+     */
+    fun soundsAlike(one: String, other: String): Boolean {
+        val x = soundOf(one)
+        val y = soundOf(other)
+        if (x.length < 2 || y.length < 2) return false
+        if (x == y || x.contains(y) || y.contains(x)) return true
+        val longest = maxOf(x.length, y.length)
+        return distance(x, y) * 10 <= longest * 4
+    }
+
+    /**
+     * True when every name of [one]'s credit matches a name of [other]'s credit by sound.
+     *
+     * This is what lets a store credit "릴타치 & 호치키스" meet the catalogue's
+     * "강현준(Lil tachi), 김호진(HOTCHKISS)": 릴타치 ~ Lil tachi (8 of 8 letters but one) and
+     * 호치키스 ~ HOTCHKISS (six of ten). A name that mixes Hangul and Latin is a credited line,
+     * not a different act.
+     */
+    fun sameArtistCredit(one: String, other: String): Boolean {
+        val mine = creditParts(one)
+        val theirs = creditParts(other)
+        if (mine.isEmpty() || theirs.isEmpty()) return false
+        return mine.all { a -> theirs.any { b -> soundsAlike(a, b) } }
+    }
+
+    // ------------------------------------------------------------------
+    // The title as it is written, not as a fragment of another word (v2.15.4)
+    // ------------------------------------------------------------------
+
+    enum class TitleRelation { NONE, WHOLE, PREFIX, CONTAINS }
+
+    private val sequelToken = Regex("^(\\d+|i{1,3}|iv|v|vi{0,3}|ix|pt\\.?\\d+|part\\.?\\d+)$", RegexOption.IGNORE_CASE)
+
+    /**
+     * How [candTitle] states [songTitle], both already run through
+     * [com.velomusic.app.net.ITunes.normalize].
+     *
+     * The shapes are compared at word boundaries: "눈" is a word of "눈 (Prod. by 기리보이)" and
+     * starts it, so that is the song; but the letters "nun" also sit inside "cheosnuni" ("첫눈이
+     * 와 First Snow"), which is another song's title, so a fragment inside a word is not a
+     * match. A title followed by a number ("눈 2") is a sequel with its own name.
+     */
+    fun titleRelation(songTitle: String, candTitle: String): TitleRelation {
+        val songShape = titleShape(songTitle)
+        val candShape = titleShape(candTitle)
+        if (songShape.isEmpty() || candShape.isEmpty()) return TitleRelation.NONE
+        if (songShape == candShape) return TitleRelation.WHOLE
+        val tokens = candTitle.split(' ').map { it.trim() }.filter { it.isNotEmpty() }
+            .map { titleShape(it) }.filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return TitleRelation.NONE
+        // A prefix of whole words: "눈 (Prod. by 기리보이)" = 눈 + the producer credit.
+        var acc = StringBuilder()
+        for (i in tokens.indices) {
+            acc.append(tokens[i])
+            if (acc.toString() == songShape) {
+                if (i == tokens.size - 1) return TitleRelation.WHOLE
+                // "눈 2", "눈 Pt.2": the sequel's own name, not this song with a credit.
+                if (sequelToken.matches(tokens[i + 1])) return TitleRelation.NONE
+                return TitleRelation.PREFIX
+            }
+            if (acc.length > songShape.length) break
+        }
+        // Any run of whole words inside a longer title: "하루하루 Haru Haru" is 하루하루 still.
+        for (start in tokens.indices) {
+            acc = StringBuilder()
+            for (end in start until tokens.size) {
+                acc.append(tokens[end])
+                if (acc.toString() == songShape) return TitleRelation.CONTAINS
+                if (acc.length > songShape.length) break
+            }
+        }
+        return TitleRelation.NONE
+    }
+
     /**
      * True when an upload clearly belongs to a different artist than the song's.
      *
@@ -784,10 +940,12 @@ object OfficialAudio {
      * instead of eldon's "Monster": the title was exact, so the ranking was happy and only
      * the artist was wrong (the listener's report, v2.10.0).
      *
-     * Only two names in the same script can contradict each other: "아야츠노 유니" and
-     * "Ayatsuno Yuni" are two spellings of one person, and the app cannot tell a translation
-     * from a stranger without them, so the other script is never a contradiction. A length
-     * that is minutes apart is a second witness, when both are known.
+     * Another script is a translation only when the two names sound like one person:
+     * "아야츠노 유니" and "Ayatsuno Yuni" do ([sameArtist]), and that is answered before this
+     * point. A name that sounds nothing like the song's - "빌런의 앨범" against "G-DRAGON",
+     * whose hugely popular "HOME SWEET HOME" shares the exact title - is another artist, and
+     * its upload cannot be this song (v2.15.4). A length that is minutes apart is a second
+     * witness, when both are known.
      */
     fun contradicts(
         songArtist: String,
@@ -804,14 +962,14 @@ object OfficialAudio {
             return false
         }
         if (sameArtist(songArtist, candidateArtist)) return false
-        // Different scripts are a translation, not a stranger.
-        if (onlyLatin(songArtist) != onlyLatin(candidateArtist)) return false
         // "Various Artists" is a shelf, not somebody: it contradicts nobody.
         if (nameShape(songArtist) == "variousartists" || nameShape(candidateArtist) == "variousartists") {
             return false
         }
+        // Another script that is not a known or a similar-sounding name for this artist.
+        if (onlyLatin(songArtist) != onlyLatin(candidateArtist)) return true
         val differs = !farApart(songDurationSec, candidateDurationSec) || songDurationSec <= 0L
-        // Two different Latin names that share no word: another artist.
+        // Two different names in the same script that share no word: another artist.
         return differs && !sharesWord(songArtist, candidateArtist)
     }
 

@@ -24,6 +24,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,9 +39,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.velomusic.app.cast.CastController
 import com.velomusic.app.data.MediaDevice
 import com.velomusic.app.data.MediaRoutes
 import com.velomusic.app.ui.theme.Velo
+import kotlinx.coroutines.delay
 
 /**
  * The speakers sheet: Bluetooth, the headset, a cast route, and the volume they play at
@@ -58,6 +62,41 @@ fun CastSheet(onDismiss: () -> Unit) {
     var notice by remember { mutableStateOf<String?>(null) }
     var volume by remember { mutableIntStateOf(MediaRoutes.volume(context)) }
     val maxVolume = remember { MediaRoutes.maxVolume(context).coerceAtLeast(1) }
+
+    // ---- Chromecast (v2.15.4) --------------------------------------------------------
+    // The Cast SDK's own routes: until this release the app had no Cast SDK, so this list was
+    // always empty. While the sheet is open the route list is kept live by a router callback;
+    // the session state is read a couple of times a second only while the sheet is visible.
+    val castAvailable = remember { CastController.available(context) }
+    var castRoutes by remember { mutableStateOf(CastController.routes(context)) }
+    var castName by remember { mutableStateOf(CastController.sessionName()) }
+    var castPlaying by remember { mutableStateOf(CastController.isPlaying()) }
+    var castNotice by remember { mutableStateOf<String?>(null) }
+    var sentFor by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        val undo = CastController.watch(context) {
+            castRoutes = CastController.routes(context)
+            castName = CastController.sessionName()
+        }
+        onDispose { undo() }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val name = CastController.sessionName()
+            val connected = CastController.isConnected()
+            castName = if (connected) name else null
+            castPlaying = CastController.isPlaying()
+            castRoutes = CastController.routes(context)
+            if (connected && sentFor != name) {
+                // A session has just come up: hand it the song the phone is on.
+                if (CastController.sendCurrent()) {
+                    sentFor = name
+                    castNotice = "${name ?: "크롬캐스트"}로 재생을 보냈습니다"
+                }
+            }
+            delay(800)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -85,6 +124,114 @@ fun CastSheet(onDismiss: () -> Unit) {
                 color = Velo.Muted2
             )
             Spacer(Modifier.height(14.dp))
+
+            // ---- Chromecast devices (Velo Cast SDK pipeline) ----
+            Text(
+                "크롬캐스트",
+                style = MaterialTheme.typography.titleMedium,
+                color = Velo.Text,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
+            if (!castAvailable) {
+                Text(
+                    "이 기기에서 Google Cast를 쓸 수 없습니다(Play 서비스 확인 필요).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Velo.Muted2,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            } else if (castRoutes.isEmpty()) {
+                Text(
+                    "같은 Wi-Fi에 있는 Chromecast를 찾는 중입니다…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Velo.Muted2,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            }
+            castRoutes.forEach { route ->
+                val name = route.name?.toString()?.takeIf { it.isNotBlank() } ?: "Chromecast"
+                val selected = route.isSelected
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (selected) Velo.wash(0.07f) else Velo.Surface)
+                        .clickable {
+                            if (selected) {
+                                CastController.disconnect(context)
+                                sentFor = null
+                                castNotice = "캐스트 연결을 끊었습니다"
+                            } else if (CastController.connect(context, route)) {
+                                castNotice = "$name 에 연결하는 중…"
+                            } else {
+                                castNotice = "$name 에 연결하지 못했습니다"
+                            }
+                            castRoutes = CastController.routes(context)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Velo.wash(0.08f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(VeloIcons.Video, null, tint = if (selected) Velo.Accent else Velo.Text, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(name, style = MaterialTheme.typography.titleMedium, color = Velo.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            when {
+                                selected && castPlaying -> "캐스트 · 재생 중"
+                                selected -> "연결됨"
+                                else -> "탭해서 연결"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) Velo.Teal else Velo.Muted2,
+                            maxLines = 1
+                        )
+                    }
+                    Text(
+                        if (selected) "연결 해제" else "연결",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Velo.Text,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Velo.Surface2)
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+            }
+            castNotice?.let { text ->
+                Text(text, style = MaterialTheme.typography.labelMedium, color = Velo.Teal, modifier = Modifier.padding(top = 4.dp))
+            }
+            if (castName != null) {
+                Spacer(Modifier.height(6.dp))
+                VeloFlowButton(
+                    text = "지금 곡을 캐스트로 보내기",
+                    onClick = {
+                        castNotice = if (CastController.sendCurrent()) "${castName}로 보냈습니다" else "지금 보낼 수 있는 곡이 없습니다"
+                    },
+                    primary = true,
+                    arrow = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "이 기기의 소리",
+                style = MaterialTheme.typography.titleMedium,
+                color = Velo.Text,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
             devices.forEach { device ->
                 DeviceRow(device) {
                     notice = MediaRoutes.select(context, device)

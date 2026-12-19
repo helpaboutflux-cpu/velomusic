@@ -471,11 +471,7 @@ object OfficialSources {
     fun pick(song: Track, candidates: List<Track>): Track? {
         // A row with no uploader that carries the song's own artist is a catalogue row, not an
         // upload of it: see the same rule in [ITunes.pick] (v2.14.4).
-        fun channelOf(row: Track): String {
-            val ch = row.sourceChannel
-            if (!ch.isNullOrBlank()) return ch
-            return if (row.artist.trim().equals(song.artist.trim(), ignoreCase = true)) "" else row.artist
-        }
+        fun channelOf(row: Track): String = ITunes.uploaderOf(row)
         val scored = candidates
             .asSequence()
             .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
@@ -530,7 +526,7 @@ object OfficialSources {
                 .filter {
                     OfficialAudio.isOfficialMusic(
                         it.title,
-                        it.sourceChannel ?: it.artist,
+                        channelOf(it),
                         song.artist,
                         song.title
                     )

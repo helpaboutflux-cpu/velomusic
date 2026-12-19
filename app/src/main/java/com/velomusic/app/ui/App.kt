@@ -1920,6 +1920,9 @@ private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
                 .background(Velo.wash(0.12f))
         )
 
+        // Velo UI tap motion (v2.15.4): a tab's glyph answers the tap with one move. The
+        // counters live only for the bar; an idle tab schedules nothing.
+        val taps = remember { tabs.associateWith { TapTrigger() } }
         Row(Modifier.fillMaxSize()) {
             tabs.forEach { t ->
                 val selected = t == current
@@ -1928,14 +1931,19 @@ private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(CircleShape)
-                        .clickable { onSelect(t) },
+                        .clickable {
+                            taps[t]?.tap()
+                            onSelect(t)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        t.icon,
-                        contentDescription = t.label,
+                    VeloIconGlyph(
+                        icon = t.icon,
                         tint = if (selected) Velo.Text else Velo.Muted2,
-                        modifier = Modifier.size(if (selected) 23.dp else 22.dp)
+                        trigger = taps[t]?.count ?: 0,
+                        modifier = Modifier.size(if (selected) 23.dp else 22.dp),
+                        contentDescription = t.label,
+                        active = selected
                     )
                 }
             }
@@ -2749,6 +2757,7 @@ private fun RailItem(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(12.dp)
+    val tap = rememberTapTrigger()
     Row(
         Modifier
             .fillMaxWidth()
@@ -2756,15 +2765,20 @@ private fun RailItem(
             .padding(vertical = 2.dp)
             .clip(shape)
             .background(if (selected) Velo.Text else Color.Transparent)
-            .clickable(onClick = onClick)
+            .clickable {
+                tap.tap()
+                onClick()
+            }
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            icon,
-            contentDescription = label,
+        VeloIconGlyph(
+            icon = icon,
             tint = if (selected) Velo.Bg else Velo.Muted,
-            modifier = Modifier.size(19.dp)
+            trigger = tap.count,
+            modifier = Modifier.size(19.dp),
+            contentDescription = label,
+            active = selected
         )
         Spacer(Modifier.width(14.dp))
         Text(

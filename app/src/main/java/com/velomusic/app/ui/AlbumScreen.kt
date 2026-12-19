@@ -198,9 +198,14 @@ fun AlbumScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val playable = tracks.isNotEmpty()
-                AlbumKey("전체 재생", filled = true, enabled = playable) {
-                    if (playable) onPlay(tracks, 0, title)
-                }
+                // Velo motion button (v2.15.4): the one violet primary action of the page.
+                VeloFlowButton(
+                    text = "전체 재생",
+                    onClick = { if (playable) onPlay(tracks, 0, title) },
+                    primary = true,
+                    enabled = playable,
+                    arrow = true
+                )
                 AlbumKey("셔플", filled = false, enabled = playable) {
                     if (playable) onPlay(tracks.shuffled(), 0, title)
                 }

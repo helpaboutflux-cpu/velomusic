@@ -1,5 +1,6 @@
 package com.velomusic.app.ui.theme
 
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -11,9 +12,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.velomusic.app.R
 import com.velomusic.app.ui.MagazineColors
 import com.velomusic.app.ui.LocalPlayerPalette
 import com.velomusic.app.ui.PlayerPalette
@@ -196,11 +199,29 @@ private val lightColors = lightColorScheme(
     onError = Color(0xFFFFFFFF)
 )
 
+/**
+ * Velo UI typography (v2.15.4): Pretendard in the four weights the kit names - 400 Regular,
+ * 500 Medium, 600 SemiBold, 700 Bold - as the app's one family.
+ *
+ * The four faces are the Velo UI kit's own Pretendard files, cut down to the Korean syllables
+ * of KS X 1001 plus Latin, digits and punctuation (about half a megabyte each) so the whole
+ * family costs less than two megabytes in the APK. A syllable outside the cut falls back to
+ * the phone's Korean font.
+ *
+ * Velo Flow hierarchy: body copy sets 500, while cards, tabs and buttons set 600 or 700.
+ */
+val VeloFont: FontFamily = FontFamily(
+    Font(R.font.pretendard_regular, FontWeight.Normal),
+    Font(R.font.pretendard_medium, FontWeight.Medium),
+    Font(R.font.pretendard_semibold, FontWeight.SemiBold),
+    Font(R.font.pretendard_bold, FontWeight.Bold)
+)
+
 private val base = Typography()
 
 /** Numbers in the player use tabular figures so the clock never shifts as it counts. */
 val VeloNumberStyle = TextStyle(
-    fontFamily = FontFamily.SansSerif,
+    fontFamily = VeloFont,
     fontWeight = FontWeight.Medium,
     fontSize = 11.5.sp,
     letterSpacing = 0.4.sp,
@@ -208,82 +229,83 @@ val VeloNumberStyle = TextStyle(
 )
 
 val VeloTypography = Typography(
-    displayLarge = base.displayLarge.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold),
+    displayLarge = base.displayLarge.copy(fontFamily = VeloFont, fontWeight = FontWeight.Bold),
     displayMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = VeloFont,
         fontWeight = FontWeight.Bold,
         fontSize = 40.sp,
         lineHeight = 46.sp,
         letterSpacing = (-1.4).sp
     ),
     displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = VeloFont,
         fontWeight = FontWeight.Bold,
         fontSize = 34.sp,
         lineHeight = 40.sp,
         letterSpacing = (-1.1).sp
     ),
     headlineLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = VeloFont,
         fontWeight = FontWeight.Bold,
         fontSize = 34.sp,
         lineHeight = 40.sp,
         letterSpacing = (-1.2).sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = VeloFont,
         fontWeight = FontWeight.Bold,
         fontSize = 26.sp,
         lineHeight = 32.sp,
         letterSpacing = (-0.7).sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = VeloFont,
         fontWeight = FontWeight.Bold,
         fontSize = 21.sp,
         lineHeight = 27.sp,
         letterSpacing = (-0.4).sp
     ),
     titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = VeloFont,
         fontWeight = FontWeight.Bold,
         fontSize = 19.sp,
         lineHeight = 25.sp,
         letterSpacing = (-0.3).sp
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = VeloFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
         lineHeight = 21.sp,
         letterSpacing = (-0.1).sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
+        fontFamily = VeloFont,
+        fontWeight = FontWeight.Medium,
         fontSize = 15.sp,
         lineHeight = 22.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
+        fontFamily = VeloFont,
+        fontWeight = FontWeight.Medium,
         fontSize = 13.5.sp,
         lineHeight = 19.sp
     ),
+    bodySmall = base.bodySmall.copy(fontFamily = VeloFont, fontWeight = FontWeight.Medium),
     labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = VeloFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         letterSpacing = 0.1.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = VeloFont,
         fontWeight = FontWeight.Medium,
         fontSize = 11.5.sp,
         letterSpacing = 0.2.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = VeloFont,
         fontWeight = FontWeight.Medium,
         fontSize = 10.5.sp,
         letterSpacing = 0.2.sp
@@ -296,7 +318,10 @@ fun VeloTheme(dark: Boolean, content: @Composable () -> Unit) {
     // The player reads its own copy of these colours, so it can be dark while the app is
     // light (설정 > 개인화 > 플레이어만 다크모드).
     CompositionLocalProvider(
-        LocalPlayerPalette provides if (dark) PlayerPalette.dark else PlayerPalette.light
+        LocalPlayerPalette provides if (dark) PlayerPalette.dark else PlayerPalette.light,
+        // Every Text that names no family of its own - a bare fontSize or a span style - is
+        // drawn in Pretendard, because TextStyle.merge keeps what the local style provides.
+        LocalTextStyle provides VeloTypography.bodyMedium
     ) {
         MaterialTheme(
             colorScheme = if (dark) darkColors else lightColors,

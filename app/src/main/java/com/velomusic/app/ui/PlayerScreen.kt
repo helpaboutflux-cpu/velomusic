@@ -1252,15 +1252,26 @@ private fun RoundGlassButton(
     size: Dp = 40.dp,
     iconSize: Dp = 19.dp
 ) {
+    // Velo UI tap motion (v2.15.4): the heart bounces and fills on the tap, other glyphs pop.
+    val tap = rememberTapTrigger()
     Box(
         Modifier
             .size(size)
             .clip(CircleShape)
             .background(fill)
-            .clickable(onClick = onClick),
+            .clickable {
+                tap.tap()
+                onClick()
+            },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(iconSize))
+        VeloIconGlyph(
+            icon = icon,
+            tint = tint,
+            trigger = tap.count,
+            size = iconSize,
+            contentDescription = label
+        )
     }
 }
 
@@ -1360,6 +1371,9 @@ private fun TransportKey(
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val ring = memoryRing()
+    // Velo UI play/pause morph (v2.15.4): the triangle folds into the pause bars and back on
+    // the tap itself - one move, paced by the listener's animation speed.
+    val glyphTap = rememberTapTrigger()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.86f else 1f,
         animationSpec = spring(dampingRatio = 0.42f, stiffness = 900f),
@@ -1400,24 +1414,37 @@ private fun TransportKey(
                     indication = null
                 ) {
                     if (pulse > 0f) ring.launchPulse()
+                    glyphTap.tap()
                     onTap()
                 },
             contentAlignment = Alignment.Center
         ) {
-            androidx.compose.animation.AnimatedContent(
-                targetState = icon,
-                transitionSpec = {
-                    (fadeIn(tween(160)) + scaleIn(initialScale = 0.82f, animationSpec = tween(160)))
-                        .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.9f, animationSpec = tween(120)))
-                },
-                label = "keyIcon"
-            ) { glyph ->
-                Icon(
-                    glyph,
-                    contentDescription = label,
-                    tint = if (chip) Velo.PlayerInk else Color(0xFF121018),
-                    modifier = Modifier.size(iconSize)
+            val keyTint = if (chip) Velo.PlayerInk else Color(0xFF121018)
+            if (icon === VeloIcons.Play || icon === VeloIcons.Pause) {
+                VeloMotionIcon(
+                    kind = VeloMotionKind.PlayPause,
+                    tint = keyTint,
+                    size = iconSize,
+                    trigger = glyphTap.count,
+                    active = icon === VeloIcons.Pause,
+                    contentDescription = label
                 )
+            } else {
+                androidx.compose.animation.AnimatedContent(
+                    targetState = icon,
+                    transitionSpec = {
+                        (fadeIn(tween(160)) + scaleIn(initialScale = 0.82f, animationSpec = tween(160)))
+                            .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.9f, animationSpec = tween(120)))
+                    },
+                    label = "keyIcon"
+                ) { glyph ->
+                    Icon(
+                        glyph,
+                        contentDescription = label,
+                        tint = keyTint,
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
             }
         }
     }
