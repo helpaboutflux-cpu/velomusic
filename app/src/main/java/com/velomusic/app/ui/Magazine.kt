@@ -163,7 +163,12 @@ fun HeaderCircleButton(
     onClick: () -> Unit,
     size: Dp = 44.dp,
     iconSize: Dp = 20.dp,
-    active: Boolean = false
+    active: Boolean = false,
+    /**
+     * Draw the app's own vector as it always was instead of the Velo UI kit's animated
+     * glyph. The 나 tab's gear asked for its original eight-tooth gear back (v2.15.5).
+     */
+    classicGlyph: Boolean = false
 ) {
     val shape = CircleShape
     val tap = rememberTapTrigger()
@@ -174,19 +179,28 @@ fun HeaderCircleButton(
             .background(if (active) Velo.Text else Velo.Surface)
             .border(0.8.dp, if (active) Velo.Text else Velo.Line, shape)
             .clickable {
-                tap.tap()
+                if (!classicGlyph) tap.tap()
                 onClick()
             },
         contentAlignment = Alignment.Center
     ) {
-        VeloIconGlyph(
-            icon = icon,
-            tint = if (active) Velo.Bg else Velo.Text,
-            trigger = tap.count,
-            size = iconSize,
-            contentDescription = label,
-            active = active
-        )
+        if (classicGlyph) {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (active) Velo.Bg else Velo.Text,
+                modifier = Modifier.size(iconSize)
+            )
+        } else {
+            VeloIconGlyph(
+                icon = icon,
+                tint = if (active) Velo.Bg else Velo.Text,
+                trigger = tap.count,
+                size = iconSize,
+                contentDescription = label,
+                active = active
+            )
+        }
     }
 }
 
@@ -605,12 +619,9 @@ fun CardSongRow(
                 .fillMaxWidth()
                 .then(
                     if (onLongClick != null) {
-                        Modifier.pointerInput(track.id, selecting) {
-                            detectTapGestures(
-                                onTap = { onClick() },
-                                onLongPress = { onLongClick() }
-                            )
-                        }
+                        // The platform's own tap/long-press rules: a scrolling finger
+                        // never opens a row (v2.15.5).
+                        Modifier.tapOrLongPress(onClick = onClick, onLongClick = onLongClick)
                     } else {
                         Modifier.pressScale(onClick = onClick, scale = 0.99f)
                     }

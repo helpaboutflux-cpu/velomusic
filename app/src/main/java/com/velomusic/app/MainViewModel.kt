@@ -1122,6 +1122,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadHome(true)
     }
 
+    /**
+     * The chart's service, next in line (v2.15.5): a tap on the chart's source label walks
+     * 멜론 → Apple Music → 빌보드 → 멜론 without opening the settings.
+     */
+    fun cycleChartSource() {
+        val entries = SettingsStore.ChartSource.entries
+        val current = settings.chartSource.value
+        val next = entries[(entries.indexOf(current) + 1) % entries.size]
+        setChartSource(next)
+    }
+
     fun setChartSource(source: SettingsStore.ChartSource) {
         if (settings.chartSource.value == source) return
         settings.setChartSource(source)
@@ -1351,7 +1362,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 // listener meant. Its `SONGS` rows are released songs, so they
                                 // are merged in even when the store answered, and the store's
                                 // own order still leads.
-                                val catalogueRows = catalogue.await()
+                                var catalogueRows = catalogue.await()
+                                // One lost request is not an outage (v2.15.5): the YouTube
+                                // Music search is asked once more before anything falls back
+                                // to the uploaders' videos of the general YouTube search.
+                                if (catalogueRows.isEmpty()) {
+                                    catalogueRows = runCatchingCancellable {
+                                        withTimeout(10_000) { InnerTube.musicSearch(q) }
+                                    }.getOrDefault(emptyList())
+                                }
                                 if (fromStore.isNotEmpty()) {
                                     val exact = fillExact(q, fromStore, taste.await())
                                     SearchPayload(
@@ -1362,37 +1381,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                         ),
                                         artists = artists
                                     )
-                                } else if (catalogueRows.isNotEmpty()) {
-                                    if (store.isFailure) {
-                                        _searchNotice.value =
-                                            "\uc74c\uc6d0 DB\uac00 \uc751\ub2f5\ud558\uc9c0 \uc54a\uc544 \uc720\ud29c\ube0c\uc5d0\uc11c \ucc3e\uc558\uc2b5\ub2c8\ub2e4"
-                                    }
-                                    SearchPayload(music = catalogueRows, artists = artists)
                                 } else {
-                                    val fromYouTube = youtubeMusicSearch(q)
-                                    when {
-                                        fromYouTube.isNotEmpty() -> {
-                                            if (store.isFailure) {
-                                                _searchNotice.value =
-                                                    "\uc74c\uc6d0 DB\uac00 \uc751\ub2f5\ud558\uc9c0 \uc54a\uc544 \uc720\ud29c\ube0c\uc5d0\uc11c \ucc3e\uc558\uc2b5\ub2c8\ub2e4"
+                                    // The official catalogues next, before general YouTube:
+                                    // the store again on a short hard budget, then Deezer,
+                                    // whose rows are released songs too. Only when all of
+                                    // them are empty does the search drop to YouTube's own
+                                    // video results (v2.15.5).
+                                    var official = catalogueRows
+                                    if (official.isEmpty() && store.isFailure) {
+                                        official = runCatchingCancellable {
+                                            withTimeout(8_000) { ITunes.searchQuick(q, 30, 7_000L) }
+                                        }.getOrDefault(emptyList()).orEmpty()
+                                    }
+                                    if (official.isEmpty()) {
+                                        official = runCatchingCancellable {
+                                            withTimeout(7_000) {
+                                                com.velomusic.app.net.Deezer.search(q, 25)
                                             }
-                                            SearchPayload(music = fromYouTube, artists = artists)
+                                        }.getOrDefault(emptyList())
+                                    }
+                                    if (official.isNotEmpty()) {
+                                        SearchPayload(music = official, artists = artists)
+                                    } else {
+                                        val fromYouTube = youtubeMusicSearch(q)
+                                        when {
+                                            fromYouTube.isNotEmpty() -> {
+                                                _searchNotice.value =
+                                                    "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
+                                                SearchPayload(music = fromYouTube, artists = artists)
+                                            }
+                                            // Neither source answered with a song: only now is the
+                                            // search itself a failure, and the store's own error is
+                                            // the one worth showing.
+                                            store.isFailure -> throw store.exceptionOrNull()
+                                                ?: IllegalStateException("검색에 실패했습니다")
+                                            else -> SearchPayload(music = emptyList(), artists = artists)
                                         }
-                                        // Neither source answered with a song: only now is the
-                                        // search itself a failure, and the store's own error is
-                                        // the one worth showing.
-                                        store.isFailure -> throw store.exceptionOrNull()
-                                            ?: IllegalStateException("검색에 실패했습니다")
-                                        else -> SearchPayload(music = emptyList(), artists = artists)
                                     }
                                 }
                             }
                             MusicSearch.YOUTUBE_AUDIO ->
                                 SearchPayload(music = youtubeMusicSearch(q), artists = artists)
                             MusicSearch.YOUTUBE_MUSIC -> {
-                                val fromMusic = runCatchingCancellable {
+                                var fromMusic = runCatchingCancellable {
                                     withTimeout(14_000) { InnerTube.musicSearch(q) }
                                 }.getOrNull().orEmpty()
+                                // A retry, then the other official catalogues, before the
+                                // general YouTube search (v2.15.5).
+                                if (fromMusic.isEmpty()) {
+                                    fromMusic = runCatchingCancellable {
+                                        withTimeout(10_000) { InnerTube.musicSearch(q) }
+                                    }.getOrDefault(emptyList())
+                                }
+                                if (fromMusic.isEmpty()) {
+                                    fromMusic = runCatchingCancellable {
+                                        withTimeout(7_000) { com.velomusic.app.net.Deezer.search(q, 25) }
+                                    }.getOrDefault(emptyList())
+                                }
                                 if (fromMusic.isNotEmpty()) {
                                     SearchPayload(music = fromMusic, artists = artists)
                                 } else {
@@ -1625,7 +1670,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // playlists, history) are rewritten with it before the song starts. Any row now,
         // not only a catalogue id one: a YouTube search answer carries the upload's English
         // title too.
-        val korean = runCatching { ITunes.koreanFor(track) }.getOrNull()
+        val korean = runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { ITunes.koreanForQuick(track) } }.getOrNull()
         val current = if (korean != null) {
             runCatching {
                 library.retitle(track.id, korean.title, korean.artist, korean.album, korean.thumbnail)
@@ -2091,6 +2136,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The artist whose page is being loaded now: a slower answer for an old one is dropped. */
+    @Volatile private var artistLoadingKey: String = ""
+
     fun loadArtist(name: String, force: Boolean = false) {
         val key = name.trim()
         if (key.isEmpty()) return
@@ -2100,43 +2148,112 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
         }
-        if (artistJob?.isActive == true && !force) return
+        // A new artist tapped while another page was still loading owns the page now: the
+        // old lookup is cancelled instead of blocking the new one (v2.15.5). Before, a load
+        // already in flight made every other artist's request return at once.
+        artistJob?.cancel()
+        artistLoadingKey = key
         artistJob = viewModelScope.launch {
             _artist.value = UiState.Loading
-            // What this device already holds for the artist, first and without a network:
-            // a page opened for someone in the library is never a name with an empty list,
-            // even when the catalogue is slow or answers nothing for this spelling.
+            // What this device already holds for the artist, first and without a network.
             val local = runCatching {
                 com.velomusic.app.data.ArtistCatalog.fromLibrary(library.state.value, key)
             }.getOrDefault(emptyList())
             if (local.isNotEmpty()) {
                 _artist.value = UiState.Ready(ArtistPage(name = key, songs = local))
             }
-            val songs = async {
+            val aliases = com.velomusic.app.net.ArtistNames.aliasesOf(key)
+            fun merge(catalogue: List<Track>, youtube: List<Track> = emptyList()): List<Track> {
+                val merged = com.velomusic.app.data.ArtistCatalog.merge(
+                    library = local,
+                    catalogue = catalogue,
+                    youtube = youtube,
+                    artist = key,
+                    limit = 60,
+                    alsoKnownAs = aliases
+                )
+                return com.velomusic.app.data.ArtistCatalog.officialOnly(merged)
+            }
+
+            // 1. YouTube Music's own artist page first (v2.15.5): its popular songs, albums,
+            //    videos, related artists and playlists arrive in one quick answer. iTunes is
+            //    slow on some networks and used to hold the whole page - the songs and the
+            //    play button included - for many seconds.
+            val ytm = runCatching {
+                withTimeoutOrNull(8_000) {
+                    val channelId = InnerTube.artistChannelId(key) ?: return@withTimeoutOrNull null
+                    InnerTube.musicArtist(channelId)
+                }
+            }.getOrNull()
+            if (artistLoadingKey != key) return@launch
+            var catalogue: List<Track> = emptyList()
+            var albums: List<com.velomusic.app.data.BrowseCard> = ytm?.albums.orEmpty()
+            var videos: List<Track> = ytm?.videos.orEmpty()
+            var related: List<com.velomusic.app.data.ArtistCatalog.ArtistRef> =
+                ytm?.related.orEmpty().map { ref ->
+                    com.velomusic.app.data.ArtistCatalog.ArtistRef(ref.name, ref.image, "함께 듣는 아티스트")
+                }
+            var playlists: List<com.velomusic.app.data.PlaylistCard> = ytm?.playlists.orEmpty()
+            var avatar: String? = ytm?.avatar
+            var banner: String? = null
+            var channelUrl: String? = null
+            var subscribers = -1L
+            fun publish(songs: List<Track>, latestSource: List<Track>) {
+                val page = ArtistPage(
+                    name = key,
+                    avatar = avatar ?: songs.firstOrNull()?.thumbnail,
+                    banner = banner,
+                    channelUrl = channelUrl,
+                    subscribers = subscribers,
+                    songs = songs,
+                    albums = albums,
+                    videos = videos,
+                    latest = com.velomusic.app.data.ArtistCatalog.latest(latestSource + songs, limit = 6),
+                    related = related,
+                    playlists = playlists
+                )
+                artistCache[key] = page
+                _artist.value = UiState.Ready(page)
+            }
+            if (ytm != null) {
+                catalogue = ytm.songs
+                val songs = merge(catalogue)
+                if (songs.isNotEmpty()) publish(songs, ytm.songs)
+            }
+            // 2. "모든 노래": the artist's popular-songs playlist is the whole discography the
+            //    service knows, in one more request (24kGoldn: 93 songs).
+            val allId = ytm?.allSongsId
+            if (allId != null) {
+                val all = runCatching {
+                    withTimeoutOrNull(10_000) { InnerTube.musicBrowse(allId).tracks }
+                }.getOrNull().orEmpty()
+                if (artistLoadingKey != key) return@launch
+                if (all.isNotEmpty()) {
+                    catalogue = (ytm!!.songs + all).distinctBy { it.id }
+                    val songs = merge(catalogue)
+                    if (songs.isNotEmpty()) publish(songs, catalogue)
+                }
+            }
+            // 3. The store and the official channel fill what YouTube Music did not: album
+            //    dates, the channel's portrait and subscriber count, videos. Bounded, and a
+            //    late answer only improves the page that is already on screen.
+            val songsJob = async {
                 runCatching { withTimeout(14_000) { ITunes.artistSongs(key, 30) } }.getOrDefault(emptyList())
             }
-            // The newest releases are asked for on their own: a search orders by relevance,
-            // so a just-released single could sit below the limit and never reach the page
-            // (the bug that left 최신 음악 off the artist page while the same song was in a
-            // search answer, v2.1.0).
-            val newest = async {
+            val newestJob = async {
                 runCatching { withTimeout(12_000) { ITunes.artistNewest(key, 8) } }.getOrDefault(emptyList())
             }
-            val albums = async {
+            val albumsJob = async {
+                if (albums.isNotEmpty()) return@async albums
                 runCatching { withTimeout(14_000) { ITunes.artistAlbums(key, 12) } }.getOrDefault(emptyList())
             }
-            val videos = async {
+            val videosJob = async {
+                if (videos.isNotEmpty()) return@async videos
                 runCatching {
-                    withTimeout(10_000) {
-                        YouTubeSource.search(key, YouTubeSource.Filter.ALL).videos.take(12)
-                    }
+                    withTimeout(10_000) { YouTubeSource.search(key, YouTubeSource.Filter.ALL).videos.take(12) }
                 }.getOrDefault(emptyList())
             }
-            // The official channel is the artist's real face: its avatar is the profile
-            // picture YouTube uses everywhere, and it is a far better portrait than the
-            // first album cover. A name that matches (or contains) the artist wins; the
-            // biggest subscriber count breaks a tie.
-            val channel = async {
+            val channelJob = async {
                 runCatching {
                     withTimeout(7_000) {
                         val channels = YouTubeSource.search(key, YouTubeSource.Filter.CHANNELS).channels
@@ -2148,47 +2265,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }.getOrNull()
             }
-            val channelHit = channel.await()
-            val youtube = videos.await()
-            // The video search is a second catalogue for a song list: an artist whose
-            // tracks the store does not carry still has uploads to play.
-            // Every spelling the catalogue and the channel taught this session: 아일릿 and
-            // ILLIT are one artist for the merge, not two pages.
+            val channelHit = channelJob.await()
+            val storeSongs = songsJob.await()
+            val newest = newestJob.await()
+            val storeAlbums = albumsJob.await()
+            val storeVideos = videosJob.await()
+            if (artistLoadingKey != key) return@launch
             channelHit?.name?.let { name ->
                 if (com.velomusic.app.net.ArtistNames.normalize(name) != com.velomusic.app.net.ArtistNames.normalize(key)) {
                     com.velomusic.app.net.ArtistNames.learn(key, listOf(name))
                 }
             }
-            val merged = com.velomusic.app.data.ArtistCatalog.merge(
-                library = local,
-                catalogue = songs.await() + newest.await(),
-                youtube = youtube,
-                artist = key,
-                limit = 60,
-                alsoKnownAs = com.velomusic.app.net.ArtistNames.aliasesOf(key)
-            )
-            // A stage cut saved in the library is not part of a discography: the page
-            // lists the recordings only (v2.1.0).
-            val discography = com.velomusic.app.data.ArtistCatalog.officialOnly(merged)
-            // The page's own portrait is the home row's portrait from now on.
             runCatching { com.velomusic.app.data.ArtistPhotos.attach(context) }
             com.velomusic.app.data.ArtistPhotos.put(key, channelHit?.thumbnail)
-            val page = ArtistPage(
-                name = key,
-                avatar = channelHit?.thumbnail ?: discography.firstOrNull()?.thumbnail,
-                banner = channelHit?.thumbnail,
-                channelUrl = channelHit?.url,
-                subscribers = channelHit?.subscribers ?: -1L,
-                songs = discography,
-                albums = albums.await(),
-                videos = youtube,
-                latest = com.velomusic.app.data.ArtistCatalog.latest(
-                    newest.await() + discography,
-                    limit = 6
-                )
-            )
-            artistCache[key] = page
-            _artist.value = UiState.Ready(page)
+            avatar = avatar ?: channelHit?.thumbnail
+            banner = channelHit?.thumbnail
+            channelUrl = channelHit?.url
+            subscribers = channelHit?.subscribers ?: -1L
+            if (storeAlbums.isNotEmpty()) albums = storeAlbums
+            if (storeVideos.isNotEmpty() && videos.isEmpty()) videos = storeVideos
+            val mergedCatalogue = (catalogue + storeSongs + newest).distinctBy { it.id }
+            val discography = merge(mergedCatalogue, storeVideos)
+            if (discography.isNotEmpty() || albums.isNotEmpty() || videos.isNotEmpty()) {
+                publish(discography, newest + storeSongs + catalogue)
+            }
         }
     }
 

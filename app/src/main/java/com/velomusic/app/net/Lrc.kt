@@ -104,27 +104,89 @@ object Krc {
             // joining the tokens with spaces would have broken the word in the line that
             // is not playing. The tokens only carry the timing of each piece.
             val lineText = body.replace(wordMark, "").replace(Regex("[ \\t]+"), " ").trim()
+            val koText = LyricCredits.ko(lineText)
             when {
                 words.size >= 2 -> out.add(
-                    LyricLine(
-                        startMs = start,
-                        endMs = start + duration,
-                        text = lineText.ifBlank { words.joinToString(" ") { it.text } },
-                        words = words
-                    )
+                    if (koText != lineText) {
+                        // A credit line's Chinese label was translated; its syllable tokens
+                        // still carry the Chinese label, so the line is shown as a plain one.
+                        LyricLine(startMs = start, endMs = start + duration, text = koText)
+                    } else {
+                        LyricLine(
+                            startMs = start,
+                            endMs = start + duration,
+                            text = lineText.ifBlank { words.joinToString(" ") { it.text } },
+                            words = words
+                        )
+                    }
                 )
                 body.isNotBlank() && !words.any { it.text.isNotBlank() } -> {
-                    val clean = body.replace(wordTag, " ").trim()
+                    val clean = LyricCredits.ko(body.replace(wordTag, " ").trim())
                     // A Chinese translation line wears a different brace pair; it is kept
                     // as the line's text only when no Korean/English line came with it.
                     if (clean.isNotEmpty()) out.add(LyricLine(start, start + duration, clean))
                 }
-                words.size == 1 -> out.add(LyricLine(start, start + duration, words[0].text, words))
+                words.size == 1 -> {
+                    val single = LyricCredits.ko(words[0].text)
+                    if (single != words[0].text) out.add(LyricLine(start, start + duration, single))
+                    else out.add(LyricLine(start, start + duration, words[0].text, words))
+                }
             }
         }
         if (out.isEmpty()) return Lrc.parse(text)
         val extra = if (plain.isNotBlank()) Lrc.parse(plain.toString()) else emptyList()
         return (out + extra).distinctBy { it.startMs }.sortedBy { it.startMs }
+    }
+}
+
+/**
+ * The credit labels of the Chinese lyric files (v2.15.5).
+ *
+ * Kugou, QQ Music and NetEase write a song's credits as `词 : 이름`, `曲 : 이름`,
+ * `编曲 : 이름`: the labels are Chinese whatever language the song is in, so a K-pop
+ * track's credits page read `词 : 정중식 / 曲 : 정중식 / 编曲 : 우주비`. The label before the
+ * colon at the start of a line is translated to the Korean word the listener expects; the
+ * names after it and every other line - Chinese or Japanese lyrics included - are left
+ * exactly as they are. A line is only rewritten when every label on its left is known.
+ */
+object LyricCredits {
+
+    private val map: Map<String, String> = mapOf(
+        "词" to "작사", "詞" to "작사", "作词" to "작사", "作詞" to "작사", "填词" to "작사", "填詞" to "작사",
+        "作词人" to "작사", "作詞人" to "작사",
+        "曲" to "작곡", "作曲" to "작곡", "作曲人" to "작곡",
+        "词曲" to "작사·작곡", "詞曲" to "작사·작곡",
+        "编曲" to "편곡", "編曲" to "편곡", "编曲人" to "편곡", "編曲人" to "편곡",
+        "制作" to "프로듀싱", "製作" to "프로듀싱", "制作人" to "프로듀싱", "製作人" to "프로듀싱",
+        "监制" to "프로듀싱", "監製" to "프로듀싱", "出品" to "프로듀싱",
+        "混音" to "믹싱", "混音师" to "믹싱", "混音師" to "믹싱", "混音工程师" to "믹싱",
+        "母带" to "마스터링", "母帶" to "마스터링", "母带处理" to "마스터링", "母帶處理" to "마스터링",
+        "母带工程师" to "마스터링", "母帶工程師" to "마스터링",
+        "吉他" to "기타", "贝斯" to "베이스", "貝斯" to "베이스", "鼓" to "드럼", "架子鼓" to "드럼",
+        "和声" to "코러스", "和聲" to "코러스", "和音" to "코러스", "伴唱" to "코러스",
+        "录音" to "녹음", "錄音" to "녹음", "录音师" to "녹음", "錄音師" to "녹음", "录音室" to "녹음",
+        "人声" to "보컬", "人聲" to "보컬", "主唱" to "보컬",
+        "弦乐" to "스트링", "弦樂" to "스트링", "钢琴" to "피아노", "鋼琴" to "피아노",
+        "键盘" to "키보드", "鍵盤" to "키보드", "合成器" to "신디사이저"
+    )
+
+    /** A line that begins `label : text`, where the label is a few Han characters or separators. */
+    private val lead = Regex("^\\s*([\u4e00-\u9fff\u3400-\u4dbf\u00b7/&、,，\\s]{1,16}?)\\s*[:：]\\s*(.*)$")
+
+    private val split = Regex("\\s*[/&、,，]\\s*")
+
+    /** The line with its leading credit labels in Korean, or the line itself when it is not one. */
+    fun ko(line: String): String {
+        val m = lead.matchEntire(line) ?: return line
+        val labels = m.groupValues[1].trim()
+        val rest = m.groupValues[2]
+        if (labels.isEmpty()) return line
+        val parts = labels.split(split).filter { it.isNotBlank() }
+        if (parts.isEmpty()) return line
+        val mapped = parts.map { map[it.trim()] ?: return line }
+        // "词 / 曲" keeps its slash; a lone label stands as it is. The colon becomes a Korean one.
+        val out = mapped.distinct().joinToString(" / ")
+        return if (rest.isBlank()) "$out:" else "$out: $rest"
     }
 }
 
@@ -156,7 +218,7 @@ object Lrc {
             if (matches.isEmpty()) continue
             var lastEnd = 0
             for (m in matches) lastEnd = m.range.last + 1
-            val body = line.substring(lastEnd).trim()
+            val body = LyricCredits.ko(line.substring(lastEnd).trim())
             if (body.isEmpty()) continue
             // `[00:12.34][01:23.45]same words` repeats one line at several times.
             for (m in matches) {

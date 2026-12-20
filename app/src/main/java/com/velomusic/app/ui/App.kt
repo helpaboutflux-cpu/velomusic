@@ -836,9 +836,21 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // A music row the app has no official upload for yet is resolved before it plays:
         // a saved stage cut, a row from an older build, or a catalogue row. A YouTube video
         // tapped in the YouTube tab is that video and is left alone (v2.0.2).
+        // A row that already carries its own playable recording (the YouTube Music
+        // catalogue rows of a search result or a playlist) starts the moment it is tapped
+        // (v2.15.5): waiting for the store's official-upload search before playing left the
+        // player on the tapped song with no sound for seconds. Only a catalogue row with no
+        // recording yet, or a video that is not the song's own audio, is settled first.
+        val alreadyPlayable = !selected.isLocal && selected.id.length == 11 && !selected.needsMatch &&
+            com.velomusic.app.player.QueuePlan.isPlayable(selected)
+        val ytmCatalogue = selected.kind == com.velomusic.app.data.TrackKind.MUSIC &&
+            selected.sourceChannel.isNullOrBlank() &&
+            selected.videoType != "MUSIC_VIDEO_TYPE_OMV"
         val needsOfficial = !selected.isLocal &&
             (selected.needsMatch ||
-                (selected.kind == com.velomusic.app.data.TrackKind.MUSIC && !com.velomusic.app.data.OfficialSources.isOfficial(selected)))
+                (selected.kind == com.velomusic.app.data.TrackKind.MUSIC &&
+                    !com.velomusic.app.data.OfficialSources.isOfficial(selected) &&
+                    !(alreadyPlayable && ytmCatalogue)))
         if (needsOfficial) {
             // A catalogue song: show it at once, then find its YouTube stream.
             PlaybackManager.showPending(queue, queueStart, title, video = false, source = source)

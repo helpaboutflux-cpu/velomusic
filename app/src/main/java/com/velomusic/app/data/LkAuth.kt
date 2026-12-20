@@ -331,39 +331,92 @@ object LkAuth {
     // REST
     // ------------------------------------------------------------------
 
-    /** A fresh access token, refreshing it when the stored one is about to expire. */
+    /** How a refresh attempt ended. */
+    private sealed class Refresh {
+        data class Renewed(val session: Session) : Refresh()
+        /** The server refused the refresh token itself: the account really is signed out. */
+        object Rejected : Refresh()
+        /** A network error, timeout, 5xx or rate limit: nothing is known about the account. */
+        object Unavailable : Refresh()
+    }
+
+    /**
+     * A fresh access token, refreshing it when the stored one is about to expire.
+     *
+     * The refresh is judged carefully (v2.15.5): only a refresh token the server refused
+     * ends the session. A failed request - an update's first launch before the network is
+     * ready, a timeout, a 5xx, a rate limit - keeps the stored session exactly as it was, so
+     * the next attempt renews it. Deleting the session on any failure is what signed the
+     * listener out every time the app was updated (the old access token had expired, the
+     * first refresh attempt failed for a moment, and the account was gone for good).
+     */
     suspend fun token(): String? = withContext(Dispatchers.IO) {
         val current = currentSession() ?: return@withContext null
         if (current.isFresh()) return@withContext current.accessToken
         if (!refreshing.compareAndSet(false, true)) {
-            // Another coroutine is already refreshing: wait for it instead of racing.
-            repeat(20) {
+            // Another coroutine is already refreshing: wait for it instead of racing. The
+            // wait is longer than one request may take; a stale token is never handed out.
+            repeat(100) {
                 kotlinx.coroutines.delay(150)
                 val now = currentSession()
-                if (now != null && now.isFresh()) return@withContext now.accessToken
                 if (now == null) return@withContext null
+                if (now.isFresh()) return@withContext now.accessToken
             }
-            return@withContext currentSession()?.accessToken
+            return@withContext null
         }
         try {
-            if (current.refreshToken.isBlank()) {
+            // Read again: the session may have been renewed or signed out while waiting.
+            val active = currentSession() ?: return@withContext null
+            if (active.isFresh()) return@withContext active.accessToken
+            if (active.refreshToken.isBlank()) {
                 store(null)
                 return@withContext null
             }
-            val body = JSONObject().put("refresh_token", current.refreshToken)
-            val json = runCatching {
-                post("$PROJECT_URL/auth/v1/token?grant_type=refresh_token", body)
-            }.getOrNull()
-            val refreshed = readSession(json)
-            if (refreshed == null) {
-                store(null)
-                null
-            } else {
-                store(refreshed)
-                refreshed.accessToken
+            val body = JSONObject().put("refresh_token", active.refreshToken)
+            when (val result = runCatching { refreshSession(body) }.getOrDefault(Refresh.Unavailable)) {
+                is Refresh.Renewed -> {
+                    store(result.session)
+                    result.session.accessToken
+                }
+                Refresh.Rejected -> {
+                    store(null)
+                    null
+                }
+                Refresh.Unavailable -> null
             }
         } finally {
             refreshing.set(false)
+        }
+    }
+
+    /**
+     * One refresh grant. Success renews the session (keeping the old refresh token when the
+     * server did not rotate it); an explicit refusal is a rejection; everything else - an IO
+     * error, a timeout, 429, 5xx - is only "not now".
+     */
+    private fun refreshSession(body: JSONObject): Refresh {
+        val resp = try {
+            Http.postJson(
+                "$PROJECT_URL/auth/v1/token?grant_type=refresh_token",
+                body.toString(),
+                mapOf("apikey" to ANON_KEY, "Content-Type" to "application/json")
+            )
+        } catch (t: Throwable) {
+            return Refresh.Unavailable
+        }
+        resp.use {
+            val text = it.body?.string().orEmpty()
+            if (it.isSuccessful) {
+                val json = runCatching { JSONObject(text) }.getOrNull()
+                val renewed = readSession(json) ?: return Refresh.Unavailable
+                val fixed = if (renewed.refreshToken.isBlank()) {
+                    renewed.copy(refreshToken = body.optString("refresh_token"))
+                } else renewed
+                return Refresh.Renewed(fixed)
+            }
+            if (it.code == 429 || it.code >= 500) return Refresh.Unavailable
+            if (it.code == 400 || it.code == 401 || it.code == 403) return Refresh.Rejected
+            return Refresh.Unavailable
         }
     }
 

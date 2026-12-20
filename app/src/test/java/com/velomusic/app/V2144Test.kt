@@ -217,7 +217,7 @@ class V2144Test {
         // again with it.
         assertTrue(source("MainViewModel.kt").contains("OfficialSources.forgetAll()"))
         // The key moves with each release that changes the rule (v7 from 2.14.7).
-        assertTrue(source("data/OfficialSources.kt").contains("migrated_v7"))
+        assertTrue(source("data/OfficialSources.kt").contains("migrated_v8"))
     }
 
     // ------------------------------------------------------------------

@@ -720,7 +720,8 @@ class SettingsStore private constructor(context: Context) {
      */
     enum class ChartSource(val label: String, val detail: String) {
         Melon("멜론", "멜론 실시간 TOP 100"),
-        AppleMusic("Apple Music", "Apple Music 인기 곡");
+        AppleMusic("Apple Music", "Apple Music 인기 곡"),
+        Billboard("빌보드", "빌보드 HOT 100 1~100위");
 
         companion object {
             fun of(name: String?): ChartSource = entries.firstOrNull { it.name == name } ?: Melon

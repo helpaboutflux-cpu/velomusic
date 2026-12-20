@@ -72,6 +72,10 @@ object Velo {
     var PlayerInk by mutableStateOf(Color(MagazineColors.LIGHT_INK)); private set
     var PlayerChip by mutableStateOf(Color(0xF2FFFFFF)); private set
     var PlayerChipStrong by mutableStateOf(Color(MagazineColors.LIGHT_CARD_INSET)); private set
+    /** The player's translucent round control keys (v2.15.5). */
+    var PlayerControl by mutableStateOf(Color(0x1F0D0D12)); private set
+    /** The lyrics settings sheet's frosted panel (v2.15.5). */
+    var PlayerPanel by mutableStateOf(Color(0x85FFFFFF)); private set
 
     /** Text and icons that sit on artwork stay white in both themes. */
     val OnArt = Color(0xFFFFFFFF)
@@ -130,6 +134,8 @@ object Velo {
             PlayerInk = Color(0xFFFFFFFF)
             PlayerChip = Color(0x1FFFFFFF)
             PlayerChipStrong = Color(0x2EFFFFFF)
+            PlayerControl = Color(0x1FFFFFFF)
+            PlayerPanel = Color(0x26FFFFFF)
         } else {
             Bg = Color(MagazineColors.LIGHT_BG)
             BgSoft = Color(MagazineColors.LIGHT_BG_DEEP)
@@ -153,6 +159,8 @@ object Velo {
             PlayerInk = Color(MagazineColors.LIGHT_INK)
             PlayerChip = Color(0xF2FFFFFF)
             PlayerChipStrong = Color(MagazineColors.LIGHT_CARD_INSET)
+            PlayerControl = Color(0x1F0D0D12)
+            PlayerPanel = Color(0x85FFFFFF)
         }
         // The profile's colour is laid over the accent last, and only the accent: the rest
         // of the canvas keeps the calm the magazine design is built on (v2.15.0).

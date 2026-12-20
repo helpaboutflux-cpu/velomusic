@@ -33,6 +33,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import com.velomusic.app.net.YouTubeSource
@@ -62,6 +63,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -105,6 +107,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -137,6 +140,7 @@ import com.velomusic.app.player.LyricsSync
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.player.PlayerState
 import com.velomusic.app.player.QueuePlan
+import com.velomusic.app.player.QueuePolicy
 import com.velomusic.app.player.StreamResolver
 import com.velomusic.app.ui.theme.VeloNumberStyle
 import kotlin.math.roundToInt
@@ -529,7 +533,7 @@ fun PlayerOverlay(
                     },
                     onRetry = { LyricsSync.reload() },
                     onOffset = { delta ->
-                        track?.let { LibraryStore.get(context).setLyricOffset(it.id, userOffset + delta) }
+                        track?.let { LibraryStore.get(context).nudgeLyricOffset(it.id, delta) }
                     },
                     onResetOffset = {
                         track?.let { LibraryStore.get(context).setLyricOffset(it.id, 0L) }
@@ -628,7 +632,7 @@ fun PlayerOverlay(
                     onChooseAuto = { LyricsSync.chooseAuto() },
                     onTranslateChanged = { },
                     onOffset = { delta ->
-                        track?.let { LibraryStore.get(context).setLyricOffset(it.id, userOffset + delta) }
+                        track?.let { LibraryStore.get(context).nudgeLyricOffset(it.id, delta) }
                     },
                     onResetOffset = {
                         track?.let { LibraryStore.get(context).setLyricOffset(it.id, 0L) }
@@ -748,7 +752,7 @@ private fun PlayerPillTutorial(art: String?, onDone: () -> Unit) {
         Box(
             Modifier
                 .matchParentSize()
-                .background(Velo.PlayerChip.copy(alpha = 0.76f))
+                .background(Velo.PlayerPanel)
         )
         Column(
             Modifier
@@ -1206,7 +1210,7 @@ private fun PlayerTitleRow(
             icon = VeloIcons.More,
             label = "더보기",
             onClick = onOpenMore,
-            fill = Velo.PlayerChip
+            fill = Velo.PlayerControl
         )
     }
 }
@@ -1223,7 +1227,8 @@ private fun LikeButton(favorite: Boolean, onClick: () -> Unit) {
                 scaleY = scale.value
             }
             .clip(CircleShape)
-            .background(if (favorite) Velo.PlayerInk.copy(alpha = 0.12f) else Velo.PlayerChip)
+            .background(Velo.PlayerControl)
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.14f), CircleShape)
             .clickable {
                 onClick()
                 scope.launch {
@@ -1247,7 +1252,7 @@ private fun RoundGlassButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onClick: () -> Unit,
-    fill: Color = Velo.PlayerChip,
+    fill: Color = Velo.PlayerControl,
     tint: Color = Velo.PlayerInk,
     size: Dp = 40.dp,
     iconSize: Dp = 19.dp
@@ -1259,6 +1264,7 @@ private fun RoundGlassButton(
             .size(size)
             .clip(CircleShape)
             .background(fill)
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.14f), CircleShape)
             .clickable {
                 tap.tap()
                 onClick()
@@ -1401,14 +1407,15 @@ private fun TransportKey(
                         alpha = (1f - t) * 0.5f * pulse
                     }
                     .clip(CircleShape)
-                    .border(1.4.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                    .border(1.4.dp, Velo.PlayerInk.copy(alpha = if (Velo.isDark) 0.7f else 0.3f), CircleShape)
             )
         }
         Box(
             Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .background(if (chip) Velo.PlayerChip else Color.White)
+                .background(Velo.PlayerControl)
+                .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.14f), CircleShape)
                 .clickable(
                     interactionSource = interaction,
                     indication = null
@@ -1419,7 +1426,7 @@ private fun TransportKey(
                 },
             contentAlignment = Alignment.Center
         ) {
-            val keyTint = if (chip) Velo.PlayerInk else Color(0xFF121018)
+            val keyTint = Velo.PlayerInk
             if (icon === VeloIcons.Play || icon === VeloIcons.Pause) {
                 VeloMotionIcon(
                     kind = VeloMotionKind.PlayPause,
@@ -1678,11 +1685,20 @@ private fun LyricsInfoPanel(
     val shownSource = LyricsRepository.visibleSource(lyrics?.source)
     val appleSource = lyrics != null && shownSource == null
     val listed = LyricsRepository.visibleSources(sources)
+    val panelShape = RoundedCornerShape(18.dp)
+    val panelScroll = rememberScrollState()
+    // The provider list grows when "다른 출처" opens; the sheet scrolls inside itself so
+    // the sync and translation rows below are never cut off the screen (v2.15.5).
+    val panelMax = (LocalConfiguration.current.screenHeightDp.dp * 0.48f)
+        .coerceIn(220.dp, 430.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Velo.PlayerChip)
+            .heightIn(max = panelMax)
+            .clip(panelShape)
+            .background(Velo.PlayerPanel)
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), panelShape)
+            .verticalScroll(panelScroll)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1942,14 +1958,18 @@ private fun SyncStep(
 ) {
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    // The newest handler: a held key fires many times, and the parent's lambda is rebuilt
+    // with each new offset. A remembered old lambda would keep writing the same value
+    // (v2.15.5).
+    val currentOnClick by rememberUpdatedState(onClick)
     LaunchedEffect(pressed, repeat) {
         if (!pressed || !repeat) return@LaunchedEffect
-        // The first press already counted (the click below); a held key repeats after the
-        // system's own long-press wait, and then quickly enough to cross a line in a second.
-        delay(380)
+        // The first press already counted (the click below); holding repeats after 300ms
+        // and then every 100ms until the finger lifts.
+        delay(300)
         while (true) {
-            onClick()
-            delay(150)
+            currentOnClick()
+            delay(100)
         }
     }
     Text(
@@ -2084,7 +2104,7 @@ private fun LyricsPane(
                 icon = VeloIcons.Info,
                 label = "가사 정보",
                 onClick = onSyncOpen,
-                fill = if (syncOpen) Velo.PlayerInk.copy(alpha = 0.18f) else Velo.PlayerChip,
+                fill = if (syncOpen) Velo.PlayerInk.copy(alpha = 0.22f) else Velo.PlayerControl,
                 size = 38.dp,
                 iconSize = 18.dp
             )
@@ -2254,7 +2274,7 @@ internal fun LyricsPaneBody(
                         Modifier
                             .height(48.dp)
                             .clip(CircleShape)
-                            .background(Velo.PlayerChip)
+                            .background(Velo.PlayerControl)
                             .clickable(onClick = onRetry)
                             .padding(horizontal = 20.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -2360,7 +2380,8 @@ object LyricsSpec {
     /** Centre-to-centre distance between two lines, as chosen on the design prototype. */
     const val LINE_GAP_DP = 54f
     const val FONT_SP = 27f
-    const val LINE_HEIGHT_SP = 38f
+    /** The line box: 1.22× the 27sp words, so two-line lyrics sit close and even (v2.15.5). */
+    const val LINE_HEIGHT_SP = 33f
     const val TRANSLATION_GAP_DP = 6f
     /**
      * The active line's emphasis. Drawn as a layer scale of the line laid out at its normal
@@ -2428,7 +2449,7 @@ private fun LyricText(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = (if (active) 9f else 8f).times(gapScale).dp)
+            .padding(vertical = (if (active) 5f else 4.5f).times(gapScale).dp)
     ) {
         Column(
             Modifier
@@ -2450,22 +2471,23 @@ private fun LyricText(
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontSize = (LyricsSpec.FONT_SP * textScale).sp,
                     lineHeight = (LyricsSpec.LINE_HEIGHT_SP * textScale).sp,
-                    letterSpacing = (-0.7).sp,
+                    letterSpacing = (-0.85).sp,
                     shadow = if (active && Velo.isDark) {
                         Shadow(color = ink.copy(alpha = 0.22f), blurRadius = 18f)
                     } else null
                 ),
                 color = ink.copy(alpha = if (active) 1f else alpha),
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Start
             )
             if (!translation.isNullOrBlank()) {
-                Spacer(Modifier.height((LyricsSpec.TRANSLATION_GAP_DP * gapScale).dp))
+                Spacer(Modifier.height((LyricsSpec.TRANSLATION_GAP_DP * 0.6f * gapScale).dp))
                 Text(
                     translation,
                     style = MaterialTheme.typography.bodyLarge.copy(
                         fontSize = (15 * textScale).sp,
-                        lineHeight = (21 * textScale).sp
+                        lineHeight = (18 * textScale).sp,
+                        letterSpacing = (-0.35).sp
                     ),
                     color = ink.copy(alpha = if (active) 0.86f else (alpha * 0.7f).coerceAtLeast(0.2f)),
                     fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
@@ -2789,7 +2811,8 @@ private fun SyncPanel(
         Modifier
             .fillMaxWidth()
             .clip(VeloShapes.Inline)
-            .background(Velo.PlayerChip)
+            .background(Velo.PlayerPanel)
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), VeloShapes.Inline)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2810,10 +2833,10 @@ private fun SyncPanel(
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SyncChip("-0.5") { onOffset(-500) }
-            SyncChip("-0.1") { onOffset(-100) }
-            SyncChip("+0.1") { onOffset(100) }
-            SyncChip("+0.5") { onOffset(500) }
+            SyncChip("-0.5", repeat = true) { onOffset(-500) }
+            SyncChip("-0.1", repeat = true) { onOffset(-100) }
+            SyncChip("+0.1", repeat = true) { onOffset(100) }
+            SyncChip("+0.5", repeat = true) { onOffset(500) }
             Spacer(Modifier.weight(1f))
             SyncChip("초기화") { onReset() }
         }
@@ -2827,7 +2850,18 @@ private fun SyncPanel(
 }
 
 @Composable
-private fun SyncChip(text: String, onClick: () -> Unit) {
+private fun SyncChip(text: String, repeat: Boolean = false, onClick: () -> Unit) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val currentOnClick by rememberUpdatedState(onClick)
+    LaunchedEffect(pressed, repeat) {
+        if (!pressed || !repeat) return@LaunchedEffect
+        delay(300)
+        while (true) {
+            currentOnClick()
+            delay(100)
+        }
+    }
     Text(
         text,
         style = MaterialTheme.typography.labelMedium,
@@ -2835,7 +2869,11 @@ private fun SyncChip(text: String, onClick: () -> Unit) {
         modifier = Modifier
             .clip(CircleShape)
             .background(Velo.PlayerInk.copy(alpha = 0.08f))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
             .padding(horizontal = 12.dp, vertical = 7.dp)
     )
 }
@@ -2856,7 +2894,8 @@ private fun LyricWarningToast(
         Row(
             Modifier
                 .clip(CircleShape)
-                .background(Velo.PlayerChip)
+                .background(Velo.PlayerPanel)
+                .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), CircleShape)
                 .clickable(onClick = onDismiss)
                 .padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -3005,7 +3044,8 @@ private fun QueueTool(
         Modifier
             .size(40.dp)
             .clip(CircleShape)
-            .background(if (active) Velo.PlayerInk.copy(alpha = 0.18f) else Velo.PlayerChip)
+            .background(if (active) Velo.PlayerInk.copy(alpha = 0.20f) else Velo.PlayerControl)
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.14f), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -3716,7 +3756,7 @@ private fun FlyingKeys(
                     scaleY = scaleX
                 }
                 .clip(CircleShape)
-                .background(Velo.PlayerChip.copy(alpha = chip)),
+                .background(Velo.PlayerControl.copy(alpha = chip)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -3875,9 +3915,20 @@ private fun PhonePlayer(
     // that opened the page, instead of cutting it off.
     val pageOpen = view != PhoneView.Player
     var pagesAlive by remember { mutableStateOf(pageOpen) }
+    // The page the last settle started from (v2.15.5). Entering any page from the player -
+    // whichever page the edited order holds beside it and whichever side the swipe came
+    // from - starts the cover's lift from the player's own square, so the cover rises into
+    // the header exactly as it does for the lyrics page.
+    var previousView by remember { mutableStateOf(view) }
     LaunchedEffect(view, flowSpeed) {
+        val from = previousView
+        previousView = view
         if (pageOpen) {
             pagesAlive = true
+            if (from == PhoneView.Player && header.value > 0.001f) {
+                // A close that was cut short left the cover half-way: start the lift over.
+                header.snapTo(0f)
+            }
             header.animateTo(1f, PageMotion.openSpec(flowSpeed))
         } else {
             header.animateTo(0f, PageMotion.closeSpec(flowSpeed))
@@ -3975,14 +4026,14 @@ private fun PhonePlayer(
                         icon = VeloIcons.More,
                         label = "노래 정보",
                         onClick = { callbacks.onView(PlayerMode.Info) },
-                        fill = Velo.PlayerChip
+                        fill = Velo.PlayerControl
                     )
                     Spacer(Modifier.width(8.dp))
                     RoundGlassButton(
                         icon = VeloIcons.ChevronDown,
                         label = "닫기",
                         onClick = callbacks.onClose,
-                        fill = Velo.PlayerChip
+                        fill = Velo.PlayerControl
                     )
                 }
             }
@@ -4325,7 +4376,7 @@ private fun PlayerHintPill(
             .fillMaxWidth()
             .height(48.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(Velo.PlayerChip.copy(alpha = 0.45f))
+            .background(Velo.PlayerControl)
             .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -4563,7 +4614,7 @@ private fun LyricsView(
                 VeloIcons.Info,
                 "가사 정보",
                 onSyncOpen,
-                fill = if (syncOpen) Velo.PlayerInk.copy(alpha = 0.18f) else Velo.PlayerChip,
+                fill = if (syncOpen) Velo.PlayerInk.copy(alpha = 0.22f) else Velo.PlayerControl,
                 size = 34.dp,
                 iconSize = 16.dp
             )
@@ -4680,11 +4731,11 @@ private fun QueueReorderList(
     val rowHeightPx = with(density) { rowHeight.toPx() }
 
     var draggingId by remember { mutableStateOf<String?>(null) }
-    var dragFromRow by remember { mutableIntStateOf(-1) }
-    var dragStartIndex by remember { mutableIntStateOf(-1) }
-    var dragTravel by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    // The order on screen. While a row is in the air it is the truth; otherwise it follows
-    // the player's own queue.
+    var dragStartSlot by remember { mutableIntStateOf(-1) }
+    var dragTargetSlot by remember { mutableIntStateOf(-1) }
+    var dragTravel by remember { mutableFloatStateOf(0f) }
+    // The order on screen. It keeps the list's slots while a row is in the air and only
+    // takes the new permutation when the finger lets go (v2.15.5).
     var order by remember { mutableStateOf(upcoming) }
     LaunchedEffect(upcoming, draggingId) {
         if (draggingId == null) order = upcoming
@@ -4697,21 +4748,16 @@ private fun QueueReorderList(
         items(order.size, key = { "up-" + order[it].second.id }) { index ->
             val (rowIndex, item) = order[index]
             val dragging = item.id == draggingId
-            // The dragged row follows the finger. Its slot in the list already moved with it,
-            // so the layer offset is the finger's travel minus the slots it has passed.
-            val offsetY = if (dragging) {
-                val at = order.indexOfFirst { it.second.id == draggingId }.coerceAtLeast(0)
-                dragTravel - (at - dragStartIndex) * rowHeightPx
-            } else 0f
             val lift by animateFloatAsState(
                 targetValue = if (dragging) 1f else 0f,
                 animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
                 label = "queueRowLift"
             )
-            val placement = if (dragging) {
-                Modifier.zIndex(1f)
-            } else {
-                Modifier.animateItem(
+            // The dragged row stays in its own LazyColumn slot for the whole gesture and
+            // follows the finger on its own layer. Moving it to another slot mid-drag used
+            // to tear down the pointer input that was reading the gesture, leaving the row
+            // frozen half over the row above and the queue never changed (v2.15.5).
+            val placement = Modifier.animateItem(
                     fadeInSpec = tween(200),
                     placementSpec = spring(
                         dampingRatio = 0.86f,
@@ -4720,7 +4766,7 @@ private fun QueueReorderList(
                     ),
                     fadeOutSpec = tween(160)
                 )
-            }
+                .then(if (dragging) Modifier.zIndex(1f) else Modifier)
             SwipeToRemove(
                 key = item.id,
                 modifier = placement,
@@ -4738,7 +4784,7 @@ private fun QueueReorderList(
                         .fillMaxWidth()
                         .height(rowHeight)
                         .graphicsLayer {
-                            translationY = offsetY
+                            translationY = if (dragging) dragTravel else 0f
                             val s = 1f + 0.02f * lift
                             scaleX = s
                             scaleY = s
@@ -4748,12 +4794,13 @@ private fun QueueReorderList(
                             Velo.PlayerInk.copy(alpha = 0.08f * lift),
                             RoundedCornerShape(12.dp)
                         )
-                        .pointerInput(rowIndex, item.id) {
-                            detectTapGestures(
-                                onTap = { PlaybackManager.seekTo(rowIndex) },
-                                onLongPress = { onTrackMore(item) }
-                            )
-                        }
+                        // The list's own scroll (and the row's pull to delete) never turns
+                        // into a tap: only a finger that stayed inside the touch slop
+                        // seeks the song or opens its sheet (v2.15.5).
+                        .tapOrLongPress(
+                            onClick = { PlaybackManager.seekTo(rowIndex) },
+                            onLongClick = { onTrackMore(item) }
+                        )
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -4775,8 +4822,9 @@ private fun QueueReorderList(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    // The three lines are the handle: the row follows the finger, the rows
-                    // it passes move into their places, and the drop is one move of the queue.
+                    // The three lines are the handle: the row follows the finger, and the
+                    // drop is one move of the queue, after which the rows glide into their
+                    // places with the placement animation.
                     Box(
                         Modifier
                             .size(40.dp)
@@ -4784,45 +4832,46 @@ private fun QueueReorderList(
                             .pointerInput(item.id, order.size) {
                                 detectDragGestures(
                                     onDragStart = {
-                                        draggingId = item.id
-                                        dragFromRow = rowIndex
-                                        dragStartIndex = order.indexOfFirst { it.second.id == item.id }
-                                        dragTravel = 0f
+                                        val at = order.indexOfFirst { it.second.id == item.id }
+                                        if (at in order.indices) {
+                                            draggingId = item.id
+                                            dragStartSlot = at
+                                            dragTargetSlot = at
+                                            dragTravel = 0f
+                                        }
                                     },
                                     onDrag = { change, amount ->
                                         change.consume()
-                                        val id = draggingId ?: return@detectDragGestures
-                                        val cur = order.indexOfFirst { it.second.id == id }
-                                        if (cur < 0 || dragStartIndex < 0) return@detectDragGestures
-                                        val minTravel = -dragStartIndex * rowHeightPx
-                                        val maxTravel = (order.size - 1 - dragStartIndex) * rowHeightPx
-                                        dragTravel = (dragTravel + amount.y).coerceIn(minTravel, maxTravel)
-                                        val want = (dragStartIndex + (dragTravel / rowHeightPx).roundToInt())
-                                            .coerceIn(0, order.lastIndex)
-                                        if (want != cur) {
-                                            order = order.toMutableList().also { list ->
-                                                list.add(want, list.removeAt(cur))
-                                            }
-                                        }
+                                        val start = dragStartSlot
+                                        if (draggingId == null || start !in order.indices) return@detectDragGestures
+                                        val minTravel = -start * rowHeightPx
+                                        val maxTravel = (order.size - 1 - start) * rowHeightPx
+                                        val next = (dragTravel + amount.y).coerceIn(minTravel, maxTravel)
+                                        dragTravel = next
+                                        val want = QueuePolicy.targetSlot(start, next, rowHeightPx, order.size)
+                                        if (want != dragTargetSlot) dragTargetSlot = want
                                     },
                                     onDragEnd = {
-                                        val id = draggingId
-                                        if (id != null) {
-                                            val at = order.indexOfFirst { it.second.id == id }
-                                            val moved = order.getOrNull(at)
-                                            if (moved != null && dragFromRow >= 0 && moved.first != dragFromRow) {
-                                                PlaybackManager.moveQueueItem(dragFromRow, moved.first)
+                                        val start = dragStartSlot
+                                        val target = dragTargetSlot
+                                        if (draggingId != null && start in order.indices && target in order.indices && target != start) {
+                                            val fromRow = order[start].first
+                                            val toRow = order[target].first
+                                            if (fromRow != toRow) {
+                                                // The new screen order first, then one move in the player.
+                                                order = QueuePolicy.reordered(order, start, target)
+                                                PlaybackManager.moveQueueItem(fromRow, toRow)
                                             }
                                         }
                                         draggingId = null
-                                        dragFromRow = -1
-                                        dragStartIndex = -1
+                                        dragStartSlot = -1
+                                        dragTargetSlot = -1
                                         dragTravel = 0f
                                     },
                                     onDragCancel = {
                                         draggingId = null
-                                        dragFromRow = -1
-                                        dragStartIndex = -1
+                                        dragStartSlot = -1
+                                        dragTargetSlot = -1
                                         dragTravel = 0f
                                     }
                                 )

@@ -248,24 +248,31 @@ object OfficialSources {
     // v6: 2.14.4, because a performance could be remembered as the recording - the search
     // gate now prefers what can be vouched for over an artist-channel upload, and the map is
     // emptied once so every saved song is settled again with that rule.
-    // v7: 2.14.7, because an upload of the wrong language could be remembered as a Korean
-    // song's recording: the Japanese 하루하루 is listed under the Korean spelling and a
-    // Korean album, so nothing said it was the other language, and the map handed it to
-    // every row of the song. A name is now compared across scripts and the album counts, so
-    // the saved answers are emptied and settled once more.
-    private const val KEY_MIGRATED = "migrated_v7"
+    // v8: 2.15.5, because a remembered answer stored the song's own artist rather than the
+    // upload's own credit - so a wrong upload saved before the artist check was fixed (the
+    // 빌런의 앨범 Home Sweet Home one) passed every check and kept playing. Entries now carry
+    // the candidate's own credit and the old ones (which have none) are ignored outright.
+    private const val KEY_MIGRATED = "migrated_v8"
 
-    /** Set once the v7 map has been emptied, so a long pass can continue over launches. */
-    private const val KEY_FORGOTTEN = "forgotten_v7"
+    /** Set once the v8 map has been emptied, so a long pass can continue over launches. */
+    private const val KEY_FORGOTTEN = "forgotten_v8"
 
-    /** One official upload: only the fields a playable row needs. */
+    /**
+     * One official upload: only the fields a playable row needs.
+     *
+     * [artist] is the upload's own credit (or channel), not the song's display artist
+     * (v2.15.5): a wrong answer saved under the song's artist could not be recognised as
+     * someone else's recording. [credited] marks an entry written with that rule; entries
+     * saved by older builds have none and are dropped on read.
+     */
     data class Entry(
         val videoId: String,
         val title: String,
         val artist: String,
         val album: String?,
         val thumbnail: String?,
-        val durationSec: Long
+        val durationSec: Long,
+        val credited: Boolean = true
     ) {
         fun toTrack(display: Track): Track = display.copy(
             id = videoId,
@@ -285,12 +292,16 @@ object OfficialSources {
             if (album != null) put("album", album)
             if (thumbnail != null) put("thumbnail", thumbnail)
             put("duration", durationSec)
+            put("credited", credited)
         }
 
         companion object {
             fun fromJson(o: JSONObject): Entry? {
                 val id = o.optString("id")
                 if (id.isBlank()) return null
+                // An answer saved before v2.15.5 kept the song's own artist as the upload's
+                // credit, so it cannot be trusted to be this song's recording any more.
+                if (!o.optBoolean("credited", false)) return null
                 return Entry(
                     videoId = id,
                     title = o.optString("title"),
@@ -408,7 +419,8 @@ object OfficialSources {
         val e = entry ?: Entry(
             videoId = track.id,
             title = track.uploadTitle ?: track.title,
-            artist = track.artist,
+            // The upload's own credit when the row carries one (v2.15.5).
+            artist = track.uploadArtist ?: track.artist,
             album = track.album,
             thumbnail = track.thumbnail,
             durationSec = track.durationSec
@@ -446,10 +458,11 @@ object OfficialSources {
         if (OfficialAudio.isInstrumental(track.title, channel)) return false
         if (OfficialAudio.isRework(track.title, channel)) return false
         if (OfficialAudio.isNonMusic(track.title)) return false
+        // A music video is not the official audio (v2.15.5): only the label's audio counts.
+        if (OfficialAudio.isMusicVideo(track.title)) return false
         val t = track.title.lowercase()
         return t.contains("official audio") || t.contains("audio only") ||
-            t.contains("official music") || t.contains("official video") ||
-            t.contains("music video") || t.contains("official mv")
+            t.contains("official music") || t.contains("topic")
     }
 
     private fun persist() {
@@ -509,7 +522,10 @@ object OfficialSources {
                     OfficialAudio.sourceTier(row.title, channelOf(row), song.artist)
                 }.thenByDescending {
                     OfficialAudio.isOfficialAudio(it.first.title, channelOf(it.first), song.title)
-                }.thenByDescending { it.second }
+                }
+                    // A music video never outranks the audio at the same tier (v2.15.5).
+                    .thenBy { (row, _) -> if (OfficialAudio.isMusicVideo(row.title, song.title)) 1 else 0 }
+                    .thenByDescending { it.second }
             )
             .toList()
         val best = scored.firstOrNull()
@@ -546,7 +562,8 @@ object OfficialSources {
             kind = TrackKind.MUSIC,
             match = null,
             alias = null,
-            uploadTitle = chosen.title.takeIf { it.isNotBlank() }
+            uploadTitle = chosen.title.takeIf { it.isNotBlank() },
+            uploadArtist = chosen.artist.takeIf { it.isNotBlank() }
         )
     }
 
@@ -589,7 +606,7 @@ object OfficialSources {
         remember(found, Entry(
             videoId = selected.id,
             title = found.uploadTitle ?: found.title,
-            artist = selected.artist,
+            artist = found.uploadArtist ?: selected.artist,
             album = selected.album,
             thumbnail = selected.thumbnail,
             durationSec = selected.durationSec

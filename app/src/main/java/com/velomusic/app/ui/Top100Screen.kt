@@ -179,11 +179,16 @@ fun Top100Screen(
                         }
                         Spacer(Modifier.weight(1f))
                         if (chartSource.isNotBlank()) {
+                            // A tap walks the chart's service (멜론 → Apple Music → 빌보드,
+                            // v2.15.5): the Billboard HOT 100 is one tap from here.
                             Text(
                                 chartSource,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = ink.copy(alpha = 0.5f),
-                                modifier = Modifier.padding(end = 10.dp)
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { vm.cycleChartSource() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }

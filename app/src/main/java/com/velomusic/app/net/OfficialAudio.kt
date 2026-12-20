@@ -82,6 +82,20 @@ object OfficialAudio {
     /**
      * Words of the official audio upload: the same song, without the stage around it.
      */
+    /**
+     * Words that mark an upload as the song's music video rather than its audio (v2.15.5).
+     *
+     * The listener heard a music video where the official recording belonged ("공식음원이
+     * 아니라 뮤직비디오 음원이 나와"): a label's "Official Video" on VEVO carries the same
+     * title and artist as the audio and used to sit a bonus above a YouTube Music row that
+     * had none. A music video is still the song, so it stays a valid last resort, but it
+     * never ranks ahead of the audio.
+     */
+    private val musicVideoWords = listOf(
+        "m/v", "mv", "official video", "official mv", "official m/v",
+        "music video", "official music video", "뮤직비디오"
+    )
+
     private val audioWords = listOf(
         "official audio", "audio only", "official music", "audio", "topic",
         "1thek", "official", "lyric"
@@ -157,6 +171,7 @@ object OfficialAudio {
         words.addAll(instrumentalWords)
         words.addAll(reworkWords)
         words.addAll(localizedWords)
+        words.addAll(musicVideoWords)
         words.add("mr")
         val out = HashMap<String, Regex>(words.size * 2)
         for (word in words) {
@@ -279,12 +294,25 @@ object OfficialAudio {
         if (isTopicChannel(channel)) return 0
         if (isOfficialAudio(title, channel, "")) return 0
         val c = channel.lowercase().replace(" ", "")
-        if (c.contains("vevo")) return 0
-        if (officialChannels.any { c.contains(it.replace(" ", "")) }) return 0
+        // A VEVO or distributor upload that is not the audio is the song's video: tier 1
+        // (v2.15.5). The audio-titled upload already returned 0 above.
+        if (c.contains("vevo")) return 1
+        if (officialChannels.any { c.contains(it.replace(" ", "")) }) return 1
         val t = title.lowercase()
         if (officialTitleWords.any { hasWord(t, it) }) return 1
         if (channelIsArtist(channel, artist)) return 1
         return 2
+    }
+
+    /**
+     * True when the upload's title names it as the song's music video ("M/V", "MV",
+     * "Official Video", "Music Video", "뮤직비디오", …). A marker that is part of the
+     * song's own title does not count.
+     */
+    fun isMusicVideo(title: String, songTitle: String = ""): Boolean {
+        val t = title.lowercase()
+        val own = songTitle.lowercase()
+        return musicVideoWords.any { countWord(t, it) > countWord(own, it) }
     }
 
     /**

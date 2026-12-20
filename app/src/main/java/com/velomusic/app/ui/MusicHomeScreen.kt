@@ -1384,12 +1384,7 @@ private fun QuickSongTile(
             .magazineCard(radius = MagazineSpec.TILE_RADIUS_DP.dp)
             .then(
                 if (onLongClick != null) {
-                    Modifier.pointerInput(track.id, selecting) {
-                        detectTapGestures(
-                            onTap = { onClick() },
-                            onLongPress = { onLongClick() }
-                        )
-                    }
+                    Modifier.tapOrLongPress(onClick = onClick, onLongClick = onLongClick)
                 } else Modifier.clickable(onClick = onClick)
             )
             .graphicsLayer { alpha = if (selecting && !selected) 0.55f else 1f }

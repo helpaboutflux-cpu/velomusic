@@ -116,7 +116,7 @@ fun MeScreen(
         // them as well as the black button at the foot.
         item {
             MagazineTitle(title = "나") {
-                HeaderCircleButton(VeloIcons.Settings, "설정", onOpenSettings)
+                HeaderCircleButton(VeloIcons.Settings, "설정", onOpenSettings, classicGlyph = true)
             }
         }
 

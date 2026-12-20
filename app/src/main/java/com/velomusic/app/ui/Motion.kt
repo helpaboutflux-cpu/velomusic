@@ -139,6 +139,25 @@ fun Modifier.glassPress(
 }
 
 /**
+ * A tap surface that never mistakes a scroll for a tap (v2.15.5).
+ *
+ * The rows that used a bare `detectTapGestures` inside the scrolling lists started
+ * playing a song or opened a page when the finger was only scrolling past: the gesture
+ * belongs to the list, and a tap is only a tap when the finger stayed inside the touch
+ * slop. [combinedClickable] gives exactly that - the platform's own slop and consumption
+ * rules - and adds the long-press only when one was asked for.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun Modifier.tapOrLongPress(
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
+): Modifier = if (onLongClick != null) {
+    this.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+} else {
+    this.clickable(onClick = onClick)
+}
+
+/**
  * Adds a 0.97 press-down scale to any surface that is tapped. The scale lives in the
  * graphics layer, so it never changes layout.
  */

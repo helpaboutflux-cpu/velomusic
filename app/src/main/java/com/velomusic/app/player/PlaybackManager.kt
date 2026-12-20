@@ -145,6 +145,16 @@ object PlaybackManager {
 
     @Volatile private var pendingStart: PendingStart? = null
 
+    /**
+     * A play that was asked for and has not started sounding yet (v2.15.5).
+     *
+     * `setMediaItems` + `prepare` + `play` is asynchronous: the song is ready a moment
+     * later, and anything that touches playWhenReady in between (a status read, a controller
+     * re-bind) could leave a tapped song sitting paused until the listener pressed play
+     * again. While this is set, the player is put back on play whenever it is ready.
+     */
+    @Volatile private var pendingAutoPlay = false
+
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
@@ -444,6 +454,7 @@ object PlaybackManager {
         listenJob = null
         sessionJob?.cancel()
         sessionJob = null
+        pendingAutoPlay = false
         player = null
         exo = null
         _servicePlayer.value = null
@@ -522,6 +533,17 @@ object PlaybackManager {
         appContext?.let { ensureController(it) }
     }
 
+    /** Keeps a just-requested play playing: if the ready player is not on play, put it on play. */
+    private fun ensureAutoPlay(p: Player) {
+        if (!pendingAutoPlay) return
+        if (p.isPlaying) {
+            pendingAutoPlay = false
+            return
+        }
+        if (p.playbackState == Player.STATE_ENDED || p.playbackState == Player.STATE_IDLE) return
+        if (!p.playWhenReady) runCatching { p.play() }
+    }
+
     private fun refresh(p: Player) {
         // The home-screen widgets read the player, so every change redraws them (the
         // updater collapses a burst of changes into one pass).
@@ -547,7 +569,9 @@ object PlaybackManager {
         // A press on the play key is answered before the player reports it; that report
         // arrives a moment later and still carries the old answer (v2.13.0).
         val pressed = android.os.SystemClock.elapsedRealtime() - pressAt < 600L
-        val playingNow = if (pressed && pressPlaying != p.isPlaying) pressPlaying else p.isPlaying
+        val playingNow = if (pressed && pressPlaying != p.isPlaying) pressPlaying
+        else p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
+        if (p.isPlaying) pendingAutoPlay = false
         // The playhead is read for the session and the other device, not for the screen
         // (the player and the bar animate it themselves), so the state carries it to the
         // nearest second: a fresher number here redrew the whole app several times a second.
@@ -803,6 +827,11 @@ object PlaybackManager {
         // what made a tap on a search result look like it played nothing at all (v2.8.0).
         gapJob?.cancel()
         pressCount++
+        // The tap is a fresh request: an answered press from a moment ago must not colour
+        // this song's state, and the song plays as soon as it is ready (v2.15.5).
+        pressAt = 0L
+        pressPlaying = false
+        pendingAutoPlay = !startPaused
         releaseFade()
         ensureController(context)
         plan.queue.forEach { tracksById[it.id] = it }
@@ -815,7 +844,9 @@ object PlaybackManager {
             queueTitle = title,
             videoMode = video,
             buffering = true,
-            playing = false,
+            // The play key shows what was asked for (it will play as soon as it is ready),
+            // not a paused song that needs a second tap (v2.15.5).
+            playing = !startPaused,
             durationMs = (track.durationSec * 1000L).coerceAtLeast(0L),
             error = null,
             notice = null
@@ -1200,6 +1231,7 @@ object PlaybackManager {
         gapJob = null
         fadeJob?.cancel()
         fadeJob = null
+        pendingAutoPlay = false
         pressCount++
         runCatching { controller?.stop() }
         runCatching { controller?.clearMediaItems() }
@@ -1230,6 +1262,7 @@ object PlaybackManager {
 
     fun toggle() {
         pressCount++
+        pendingAutoPlay = false
         gapJob?.cancel()
         val c = controller
         // Nothing in the player itself: on a cold process the song on the bar lives in the
@@ -2579,6 +2612,10 @@ object PlaybackManager {
         override fun onPlaybackStateChanged(playbackState: Int) {
             // Counters that must not carry across songs: a stream that worked again is not a
             // failure any more.
+            if (pendingAutoPlay && playbackState == Player.STATE_READY) {
+                val p = player
+                if (p != null && !p.playWhenReady) runCatching { p.play() }
+            }
             if (playbackState == Player.STATE_READY) {
                 consecutiveFailures = 0
                 emptyRefills = 0
@@ -2649,6 +2686,7 @@ object PlaybackManager {
             // command or a released player would otherwise surface as a crash at the moment
             // a song starts.
             runCatching { refresh(player) }
+            ensureAutoPlay(player)
             if (player.playbackState == Player.STATE_READY) {
                 // A fresh, working stream: allow one retry again for this item later.
                 player.currentMediaItem?.mediaId?.let { retried.remove(it) }

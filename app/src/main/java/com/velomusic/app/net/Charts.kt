@@ -57,7 +57,11 @@ object Charts {
             val answer = if (primary.isNotEmpty()) {
                 Answer(primary, source, false)
             } else {
-                val other = if (source == ChartSource.Melon) ChartSource.AppleMusic else ChartSource.Melon
+                val other = when (source) {
+                    ChartSource.Melon -> ChartSource.AppleMusic
+                    ChartSource.AppleMusic -> ChartSource.Melon
+                    ChartSource.Billboard -> ChartSource.AppleMusic
+                }
                 val second = runCatching {
                     kotlinx.coroutines.withTimeout(8_000) { fetch(other, limit) }
                 }.getOrDefault(emptyList())
@@ -110,7 +114,152 @@ object Charts {
     private suspend fun fetch(source: ChartSource, limit: Int): List<Track> = when (source) {
         ChartSource.Melon -> melon(limit)
         ChartSource.AppleMusic -> ITunes.topSongs(limit)
+        ChartSource.Billboard -> billboard(limit)
     }
+
+    // ------------------------------------------------------------------
+    // Billboard HOT 100 (v2.15.5)
+    // ------------------------------------------------------------------
+
+    /** The week's Billboard HOT 100 as a public JSON feed (date + 100 ranked rows). */
+    private const val BILLBOARD_FEED =
+        "https://raw.githubusercontent.com/mhollingshead/billboard-hot-100/main/recent.json"
+
+    /** The chart page itself, the fallback when the feed cannot be read. */
+    private const val BILLBOARD_URL = "https://www.billboard.com/charts/hot-100/"
+
+    /**
+     * Billboard's HOT 100, ranks 1 to 100, from the weekly public JSON feed.
+     *
+     * Each row is the chart's own rank with the song and the artist; the artwork and the
+     * running time are looked up in the store afterwards, on a short budget, because the
+     * feed carries neither and a chart must never wait on a hundred lookups. The row's own
+     * "song artist" phrase stays as its match key, so a tap resolves a playable stream the
+     * same way Melon's chart rows do. The chart page is the fallback when the feed is down.
+     */
+    suspend fun billboard(limit: Int = 100): List<Track> {
+        val feed = runCatching {
+            kotlinx.coroutines.withTimeout(10_000) {
+                Http.get(
+                    BILLBOARD_FEED,
+                    mapOf("Accept" to "application/json, text/plain, */*")
+                ).use { resp -> if (!resp.isSuccessful) "" else resp.body?.string().orEmpty() }
+            }
+        }.getOrDefault("")
+        var rows = parseBillboardFeed(feed, limit)
+        if (rows.isEmpty()) {
+            val page = runCatching {
+                kotlinx.coroutines.withTimeout(12_000) {
+                    Http.get(
+                        BILLBOARD_URL,
+                        mapOf(
+                            "Accept" to "text/html,application/xhtml+xml",
+                            "Accept-Language" to "en-US,en;q=0.9"
+                        ),
+                        DESKTOP_AGENT
+                    ).use { resp -> if (!resp.isSuccessful) "" else resp.body?.string().orEmpty() }
+                }
+            }.getOrDefault("")
+            rows = parseBillboardHtml(page, limit)
+        }
+        if (rows.isEmpty()) return emptyList()
+        return enrichBillboard(rows, 3_000L)
+    }
+
+    /** Pure: the weekly feed's JSON in, the ranked rows out. */
+    fun parseBillboardFeed(json: String, limit: Int = 100): List<Track> {
+        val root = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("data") ?: return emptyList()
+        val out = ArrayList<Track>(limit)
+        for (i in 0 until arr.length()) {
+            if (out.size >= limit) break
+            val o = arr.optJSONObject(i) ?: continue
+            val track = billboardRow(
+                rank = o.optInt("this_week", out.size + 1),
+                title = o.optString("song"),
+                artist = o.optString("artist")
+            ) ?: continue
+            out.add(track)
+        }
+        return out
+    }
+
+    /** Pure: the chart page's HTML in, the ranked rows out (fallback when the feed is down). */
+    fun parseBillboardHtml(html: String, limit: Int = 100): List<Track> {
+        if (html.isBlank() || !html.contains("a-chart-result-item-container")) return emptyList()
+        val out = ArrayList<Track>(limit)
+        val blocks = html.split("a-chart-result-item-container")
+        for (i in 1 until blocks.size) {
+            if (out.size >= limit) break
+            val block = blocks[i]
+            val titleHtml = Regex("""id="title-of-a-story"[^>]*>\s*([\s\S]*?)\s*</h3>""")
+                .find(block)?.groupValues?.getOrNull(1) ?: continue
+            val title = stripTags(titleHtml)
+            if (title.isBlank() || title.equals("Gains in Weekly Performance", true)) continue
+            val artistHtml = Regex("""<span class="[^"]*c-label[^"]*"[^>]*>\s*([\s\S]*?)\s*</span>""")
+                .find(block)?.groupValues?.getOrNull(1).orEmpty()
+            val artist = stripTags(artistHtml)
+            if (artist.isBlank() || artist.all { it.isDigit() }) continue
+            billboardRow(out.size + 1, title, artist)?.let { out.add(it) }
+        }
+        return out
+    }
+
+    private fun billboardRow(rank: Int, title: String, artist: String): Track? {
+        val t = com.velomusic.app.data.HtmlText.decode(title).trim()
+        val a = com.velomusic.app.data.HtmlText.decode(artist).trim()
+        if (t.isBlank()) return null
+        return Track(
+            id = "billboard:$rank",
+            title = t,
+            artist = a.ifBlank { "Various Artists" },
+            durationSec = 0L,
+            kind = TrackKind.MUSIC,
+            match = listOf(t, a).filter { it.isNotBlank() }.joinToString(" ")
+        )
+    }
+
+    private fun stripTags(raw: String): String =
+        com.velomusic.app.data.HtmlText.decode(
+            raw.replace(Regex("<[^>]+>"), " ")
+        ).replace(Regex("\\s+"), " ").trim()
+
+    /**
+     * Fills artwork and running time from the store on a hard time budget.
+     *
+     * The feed has neither, and a chart is drawn as soon as it is read: the lookups run on
+     * a small pool and whatever has not answered when the budget ends is simply left blank
+     * (the row still plays through its own match phrase). Nothing here can hold the chart
+     * open longer than [budgetMs].
+     */
+    private suspend fun enrichBillboard(rows: List<Track>, budgetMs: Long): List<Track> =
+        withContext(Dispatchers.IO) {
+            if (rows.isEmpty()) return@withContext rows
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(4) { r ->
+                Thread(r, "velo-billboard-art").apply { isDaemon = true }
+            }
+            try {
+                val tasks = rows.map { row ->
+                    java.util.concurrent.Callable {
+                        runCatching { ITunes.quickLookup(row.title, row.artist) }.getOrNull()
+                    }
+                }
+                val futures = pool.invokeAll(tasks, budgetMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                rows.mapIndexed { i, row ->
+                    val hit = runCatching {
+                        val f = futures[i]
+                        if (f.isCancelled) null else f.get()
+                    }.getOrNull() ?: return@mapIndexed row
+                    row.copy(
+                        album = hit.album ?: row.album,
+                        thumbnail = hit.thumbnail ?: row.thumbnail,
+                        durationSec = if (hit.durationSec > 0) hit.durationSec else row.durationSec
+                    )
+                }
+            } finally {
+                pool.shutdownNow()
+            }
+        }
 
     /**
      * Melon's TOP 100. The page is one table; each song is a `tr` whose first cell carries

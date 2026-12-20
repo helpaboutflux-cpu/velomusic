@@ -75,10 +75,28 @@ object ArtistCatalog {
          * listener asked to stop (v2.9.0).
          */
         subscribed: Set<String> = emptySet(),
+        /**
+         * YouTube Music's own neighbours of this artist ("팬이 좋아할 만한 다른 아티스트",
+         * v2.15.5). They lead the shelf; the listener's own history only fills what is left.
+         */
+        related: List<ArtistRef> = emptyList(),
         limit: Int = 8
     ): List<ArtistRef> {
         val mine = artist.trim()
         if (mine.isBlank()) return emptyList()
+        val lead = ArrayList<ArtistRef>()
+        val taken = HashSet<String>()
+        related.forEach { ref ->
+            val clean = ref.name.trim()
+            if (clean.isBlank()) return@forEach
+            if (names(clean) == names(mine)) return@forEach
+            if (clean.lowercase() in notAnArtist) return@forEach
+            if (com.velomusic.app.net.OfficialAudio.isStageChannel(clean)) return@forEach
+            if (clean.lowercase().endsWith(" - topic")) return@forEach
+            if (taken.add(names(clean))) {
+                lead.add(ref.copy(reason = "함께 듣는 아티스트"))
+            }
+        }
         val score = LinkedHashMap<String, Int>()
         val image = HashMap<String, String?>()
         val followed = subscribed.mapTo(HashSet()) { names(it) }
@@ -118,9 +136,9 @@ object ArtistCatalog {
             ) return@forEach
             if (!ArtistNames.matches(mine, row.artist)) add(row.artist, 2, row.thumbnail)
         }
-        return score.entries
+        val rest = score.entries
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-            .take(limit)
+            .filter { names(it.key) !in taken }
             .map { entry ->
                 ArtistRef(
                     name = entry.key,
@@ -128,6 +146,7 @@ object ArtistCatalog {
                     reason = if (entry.value >= 3) "함께 듣는 아티스트" else "이 아티스트와 함께"
                 )
             }
+        return (lead + rest).take(limit)
     }
 
     private fun names(text: String): String =

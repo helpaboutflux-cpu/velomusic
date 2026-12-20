@@ -149,10 +149,17 @@ fun ArtistScreen(
             library = library,
             others = page?.videos.orEmpty(),
             subscribed = subscribed,
+            // YouTube Music's own related artists lead the shelf (v2.15.5).
+            related = page?.related.orEmpty(),
             limit = 8
         )
     }
     val publicWith = publicPlaylists[artistName].orEmpty()
+    // The artist's public YouTube Music playlists come first (page.playlists, v2.15.5);
+    // other people's public playlists found by search fill in behind them.
+    val artistPublic = remember(page, publicWith) {
+        (page?.playlists.orEmpty() + publicWith).distinctBy { it.url }
+    }
     LaunchedEffect(artistName, songs.firstOrNull()?.id) {
         vm.loadArtistPlaylists(artistName, songs.firstOrNull())
     }
@@ -462,29 +469,28 @@ fun ArtistScreen(
                             .padding(horizontal = 14.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(15.dp))
                             .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.14f else 0.52f))
-                            .pointerInput(track.id, selection.active) {
-                                detectTapGestures(
-                                    onTap = {
-                                        if (selection.active) {
-                                            selection.toggle(track)
-                                        } else {
-                                            // The tapped row's own place in the discography,
-                                            // never a lookup that could answer -1 when the
-                                            // page changed under the finger.
-                                            val start = popular.indexOfFirst { it.id == track.id }
-                                                .coerceIn(0, (popular.size - 1).coerceAtLeast(0))
-                                            runCatching {
-                                                if (track.id == player.current?.id && !player.playing) PlaybackManager.toggle()
-                                                else onPlay(popular, start)
-                                            }.onFailure { PlaybackManager.setNotice("재생을 시작하지 못했습니다") }
-                                        }
-                                    },
-                                    onLongPress = {
-                                        if (!selection.active) selection.begin(track)
-                                        else selection.toggle(track)
+                            // A scroll past the row is not a tap on it (v2.15.5).
+                            .tapOrLongPress(
+                                onClick = {
+                                    if (selection.active) {
+                                        selection.toggle(track)
+                                    } else {
+                                        // The tapped row's own place in the discography,
+                                        // never a lookup that could answer -1 when the
+                                        // page changed under the finger.
+                                        val start = popular.indexOfFirst { it.id == track.id }
+                                            .coerceIn(0, (popular.size - 1).coerceAtLeast(0))
+                                        runCatching {
+                                            if (track.id == player.current?.id && !player.playing) PlaybackManager.toggle()
+                                            else onPlay(popular, start)
+                                        }.onFailure { PlaybackManager.setNotice("재생을 시작하지 못했습니다") }
                                     }
-                                )
-                            }
+                                },
+                                onLongClick = {
+                                    if (!selection.active) selection.begin(track)
+                                    else selection.toggle(track)
+                                }
+                            )
                             .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -546,11 +552,27 @@ fun ArtistScreen(
             // The listener's own playlists and the public ones other people made: one
             // section, because both answer the same question - where else does this song
             // live (v2.9.0).
-            if (playlistsWith.isNotEmpty() || publicWith.isNotEmpty()) {
+            if (artistPublic.isNotEmpty() || playlistsWith.isNotEmpty()) {
                 item {
                     SectionBar("이 노래가 들어간 플레이리스트")
                 }
-                if (playlistsWith.isNotEmpty()) {
+                if (artistPublic.isNotEmpty()) {
+                    item { ShelfCaption("다른 사람이 만든 재생목록", "유튜브 공개 재생목록") }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = ScreenPad),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(artistPublic, key = { "pub-" + it.url }) { card ->
+                                PublicPlaylistCard(card) {
+                                    onOpenYouTubePlaylist(card.url, card.title, card.thumbnail)
+                                }
+                            }
+                        }
+                    }
+                } else if (playlistsWith.isNotEmpty()) {
+                    // No public playlist for this artist: the listener's own lists that
+                    // hold their songs still answer the section (v2.15.5 fallback).
                     item { ShelfCaption("내 보관함") }
                     item {
                         LazyRow(
@@ -559,21 +581,6 @@ fun ArtistScreen(
                         ) {
                             items(playlistsWith, key = { "pw-" + it.id }) { playlist ->
                                 PlaylistWithCard(playlist) { onOpenPlaylist(playlist.id) }
-                            }
-                        }
-                    }
-                }
-                if (publicWith.isNotEmpty()) {
-                    item { ShelfCaption("다른 사람이 만든 재생목록", "유튜브 공개 재생목록") }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = ScreenPad),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            items(publicWith.distinctBy { it.url }, key = { "pub-" + it.url }) { card ->
-                                PublicPlaylistCard(card) {
-                                    onOpenYouTubePlaylist(card.url, card.title, card.thumbnail)
-                                }
                             }
                         }
                     }
@@ -925,10 +932,15 @@ private fun PublicPlaylistCard(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            if (card.streamCount > 0) "재생목록 · ${card.streamCount}곡" else "유튜브 재생목록",
+            when {
+                card.streamCount > 0 -> "재생목록 · ${card.streamCount}곡"
+                !card.uploader.isNullOrBlank() -> "재생목록 · ${card.uploader}"
+                else -> "유튜브 재생목록"
+            },
             style = MaterialTheme.typography.labelSmall,
             color = Velo.Muted2,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

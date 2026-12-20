@@ -1,10 +1,12 @@
 package com.velomusic.app.net
 
+import com.velomusic.app.data.ArtistMusic
 import com.velomusic.app.data.BrowseCard
 import com.velomusic.app.data.ChannelCard
 import com.velomusic.app.data.Collection
 import com.velomusic.app.data.MusicSection
 import com.velomusic.app.data.PlaylistCard
+import com.velomusic.app.data.RelatedArtist
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
 import com.velomusic.app.util.runCatchingCancellable
@@ -648,9 +650,16 @@ object InnerTube {
         val json = musicPost("search", body)
         val items = ArrayList<JSONObject>()
         collect(json.optJSONObject("contents"), "musicResponsiveListItemRenderer", items)
-        items.mapNotNull { musicItemToTrack(it) }
+        val rows = items.mapNotNull { musicItemToTrack(it) }
             .filter { !OfficialAudio.isStage(it.title, it.artist, query) }
+        // The audio tracks first (v2.15.5): a SONGS answer can hold a music video (`OMV`)
+        // beside the official audio (`ATV`), and the video is only a fallback when the
+        // service holds no audio track for the song at all.
+        val audio = rows.filter { it.videoType != MUSIC_VIDEO_OMV }
+        if (audio.isNotEmpty()) audio else rows
     }
+
+    private const val MUSIC_VIDEO_OMV = "MUSIC_VIDEO_TYPE_OMV"
 
     /**
      * The official recording of a song for [query], as a list of candidates.
@@ -781,6 +790,166 @@ object InnerTube {
         collect(json.optJSONObject("contents"), "musicResponsiveListItemRenderer", items)
         val tracks = items.mapNotNull { musicItemToTrack(it) }
         Collection(browseId, title.ifEmpty { "재생목록" }, subtitle, image, tracks)
+    }
+
+    // ------------------------------------------------------------------
+    // YouTube Music: an artist's own page (v2.15.5)
+    // ------------------------------------------------------------------
+
+    /**
+     * The channel id (UC…) of the artist [name] from a YouTube Music artist search.
+     *
+     * This is the one quick answer that makes the artist page's songs, albums, related
+     * artists and playlists reachable: everything else on the page is that channel's
+     * browse answer. Null when the search answers no artist.
+     */
+    suspend fun artistChannelId(name: String): String? = withContext(Dispatchers.IO) {
+        runCatchingCancellable {
+            val body = JSONObject()
+                .put("query", name.trim())
+                .put("context", context(remixClient))
+                .put("params", ARTISTS)
+            val json = musicPost("search", body)
+            val items = ArrayList<JSONObject>()
+            collect(json.optJSONObject("contents"), "musicResponsiveListItemRenderer", items)
+            for (item in items) {
+                val eps = ArrayList<JSONObject>()
+                collect(item, "browseEndpoint", eps)
+                val hit = eps.firstOrNull { e ->
+                    e.optJSONObject("browseEndpointContextSupportedConfigs")
+                        ?.optJSONObject("browseEndpointContextMusicConfig")
+                        ?.optString("pageType") == "MUSIC_PAGE_TYPE_ARTIST"
+                }?.optString("browseId").orEmpty()
+                if (hit.startsWith("UC")) return@runCatchingCancellable hit
+            }
+            null
+        }.getOrNull()
+    }
+
+    /**
+     * YouTube Music's artist page: the popular songs, albums, videos, related artists and
+     * public playlists of the channel. One browse call answers all of them.
+     */
+    suspend fun musicArtist(channelId: String): ArtistMusic? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+                .put("browseId", channelId)
+                .put("context", context(remixClient))
+            parseArtist(musicPost("browse", body))
+        }.getOrNull()
+    }
+
+    /** Pure: the artist browse answer in, the page's parts out. */
+    fun parseArtist(json: JSONObject): ArtistMusic {
+        val header = findFirst(json, "musicImmersiveHeaderRenderer")
+            ?: findFirst(json, "musicResponsiveHeaderRenderer")
+            ?: findFirst(json, "musicDetailHeaderRenderer")
+        val name = header?.optJSONObject("title")?.let { t ->
+            textOf(t.optJSONArray("runs")) ?: t.optString("simpleText")
+        }.orEmpty()
+        val avatar = header?.optJSONObject("thumbnail")?.let { t ->
+            largestThumb(t.optJSONObject("musicThumbnailRenderer")?.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
+                ?: largestThumb(t.optJSONObject("croppedSquareThumbnailRenderer")?.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
+        }
+        val subs = header?.optJSONObject("subscriptionButton")?.optJSONObject("subscribeButtonRenderer")
+            ?.optJSONObject("subscriberCountText")?.let { tx -> textOf(tx.optJSONArray("runs")) ?: tx.optString("simpleText") }
+
+        val songs = ArrayList<Track>()
+        var allSongsId: String? = null
+        findFirst(json, "musicShelfRenderer")?.let { shelf ->
+            val contents = shelf.optJSONArray("contents")
+            if (contents != null) {
+                for (i in 0 until contents.length()) {
+                    contents.optJSONObject(i)?.optJSONObject("musicResponsiveListItemRenderer")
+                        ?.let { musicItemToTrack(it) }?.let { songs.add(it) }
+                }
+            }
+            shelf.optJSONObject("bottomEndpoint")?.optJSONObject("browseEndpoint")
+                ?.optString("browseId")?.takeIf { it.startsWith("VL") }?.let { allSongsId = it }
+        }
+
+        val albums = ArrayList<BrowseCard>()
+        val videos = ArrayList<Track>()
+        val related = ArrayList<RelatedArtist>()
+        val playlists = ArrayList<PlaylistCard>()
+        val carousels = ArrayList<JSONObject>()
+        collect(json.optJSONObject("contents"), "musicCarouselShelfRenderer", carousels)
+        for (carousel in carousels) {
+            val title = textOf(
+                carousel.optJSONObject("header")?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
+                    ?.optJSONObject("title")?.optJSONArray("runs")
+            ).orEmpty()
+            val contents = carousel.optJSONArray("contents")
+                ?: carousel.optJSONObject("contents")?.optJSONArray("contents")
+                ?: continue
+            when {
+                title.contains("아티스트") -> {
+                    for (i in 0 until contents.length()) {
+                        val item = contents.optJSONObject(i)?.optJSONObject("musicTwoRowItemRenderer") ?: continue
+                        val ep = item.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint") ?: continue
+                        val id = ep.optString("browseId")
+                        if (!id.startsWith("UC")) continue
+                        val n = textOf(item.optJSONObject("title")?.optJSONArray("runs")) ?: continue
+                        val img = largestThumb(
+                            item.optJSONObject("thumbnailRenderer")?.optJSONObject("musicThumbnailRenderer")
+                                ?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                        )
+                        related.add(RelatedArtist(n, id, img))
+                    }
+                }
+                title.contains("재생목록") -> {
+                    for (i in 0 until contents.length()) {
+                        val item = contents.optJSONObject(i)?.optJSONObject("musicTwoRowItemRenderer") ?: continue
+                        val ep = item.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint") ?: continue
+                        val type = ep.optJSONObject("browseEndpointContextSupportedConfigs")
+                            ?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType").orEmpty()
+                        val id = ep.optString("browseId")
+                        if (!id.startsWith("VL") || (type.isNotEmpty() && !type.contains("PLAYLIST") && !type.contains("ALBUM"))) continue
+                        if (type.contains("ALBUM")) continue
+                        val t = textOf(item.optJSONObject("title")?.optJSONArray("runs")) ?: continue
+                        val sub = textOf(item.optJSONObject("subtitle")?.optJSONArray("runs")).orEmpty()
+                        val parts = sub.split("•").map { it.trim() }.filter { it.isNotEmpty() }
+                        val uploader = parts.getOrNull(1)?.takeIf { it != "재생목록" }
+                        val img = largestThumb(
+                            item.optJSONObject("thumbnailRenderer")?.optJSONObject("musicThumbnailRenderer")
+                                ?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                        )
+                        val listId = id.removePrefix("VL")
+                        playlists.add(
+                            PlaylistCard(
+                                title = t,
+                                url = "https://music.youtube.com/playlist?list=$listId",
+                                thumbnail = img,
+                                uploader = uploader
+                            )
+                        )
+                    }
+                }
+                title.contains("동영상") || title.contains("라이브") || title.contains("공연") -> {
+                    for (i in 0 until contents.length()) {
+                        val item = contents.optJSONObject(i)?.optJSONObject("musicTwoRowItemRenderer") ?: continue
+                        twoRowTrack(item)?.let { videos.add(it) }
+                    }
+                }
+                title.contains("앨범") || title.contains("싱글") || title.contains("EP") -> {
+                    for (i in 0 until contents.length()) {
+                        val item = contents.optJSONObject(i)?.optJSONObject("musicTwoRowItemRenderer") ?: continue
+                        twoRowCard(item)?.let { albums.add(it) }
+                    }
+                }
+            }
+        }
+        return ArtistMusic(
+            name = name,
+            avatar = avatar,
+            subscribersText = subs,
+            songs = songs,
+            allSongsId = allSongsId,
+            albums = albums,
+            videos = videos,
+            related = related,
+            playlists = playlists.distinctBy { it.url }
+        )
     }
 
     /** The lyrics page of YouTube Music (plain text, no timestamps). */
@@ -976,10 +1145,18 @@ object InnerTube {
                     artist = artistRuns.joinToString(", ")
                 }
                 if (columns.length() > 2) {
-                    album = textOf(
-                        columns.optJSONObject(2)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
-                            ?.optJSONObject("text")?.optJSONArray("runs")
-                    )?.takeIf { it.isNotBlank() }
+                    // An artist page's song shelf puts the play count in the third column and
+                    // the album in the fourth ("11억회 재생" is not an album, v2.15.5).
+                    for (c in 2 until columns.length()) {
+                        val tx = textOf(
+                            columns.optJSONObject(c)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                                ?.optJSONObject("text")?.optJSONArray("runs")
+                        ) ?: continue
+                        if (tx.contains("재생") || tx.contains("조회") || tx.contains("views", true)) continue
+                        if (parseDuration(tx) > 0) continue
+                        album = tx.takeIf { it.isNotBlank() }
+                        break
+                    }
                 }
             }
         }
@@ -1010,6 +1187,14 @@ object InnerTube {
             item.optJSONObject("thumbnail")?.optJSONObject("musicThumbnailRenderer")
                 ?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
         )
+        // The row's own music-video type: ATV is the official audio track, OMV the video.
+        val watchEndpoints = ArrayList<JSONObject>()
+        collect(item, "watchEndpoint", watchEndpoints)
+        val videoType = watchEndpoints.firstNotNullOfOrNull { ep ->
+            ep.optJSONObject("watchEndpointMusicSupportedConfigs")
+                ?.optJSONObject("watchEndpointMusicConfig")
+                ?.optString("musicVideoType")?.takeIf { it.isNotBlank() }
+        }
 
         return Track(
             id = videoId,
@@ -1018,7 +1203,8 @@ object InnerTube {
             album = album,
             thumbnail = thumb,
             durationSec = duration,
-            kind = TrackKind.MUSIC
+            kind = TrackKind.MUSIC,
+            videoType = videoType
         )
     }
 

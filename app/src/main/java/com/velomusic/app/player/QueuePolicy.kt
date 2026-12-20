@@ -42,6 +42,25 @@ object QueuePolicy {
     }
 
     /** The list with one row moved, used by the queue's drag handle. */
+    /**
+     * The row slot a drag lands on: the start slot moved by however many rows the finger
+     * has travelled, held inside the list (v2.15.5).
+     */
+    fun targetSlot(startSlot: Int, travelPx: Float, rowHeightPx: Float, size: Int): Int {
+        if (size <= 1 || rowHeightPx <= 0f) return startSlot.coerceIn(0, (size - 1).coerceAtLeast(0))
+        val steps = kotlin.math.round(travelPx / rowHeightPx).toInt()
+        return (startSlot + steps).coerceIn(0, size - 1)
+    }
+
+    /** The same list with the row at [from] moved to [to]; any element type (v2.15.5). */
+    fun <T> reordered(list: List<T>, from: Int, to: Int): List<T> {
+        if (from == to || from !in list.indices || to !in list.indices) return list
+        return list.toMutableList().apply {
+            val item = removeAt(from)
+            add(to, item)
+        }
+    }
+
     fun moved(list: List<com.velomusic.app.data.Track>, from: Int, to: Int): List<com.velomusic.app.data.Track> {
         if (from == to || from !in list.indices || to !in list.indices) return list
         return list.toMutableList().apply {

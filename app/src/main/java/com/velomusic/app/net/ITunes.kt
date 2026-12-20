@@ -139,6 +139,33 @@ object ITunes {
      * an empty answer - a round trip that also costs the page time. Until a Korean answer
      * has ever had music, the US store is asked first and KR only as a fallback.
      */
+    /**
+     * [search] on a hard time budget (v2.15.5).
+     *
+     * The store's request is blocking, so a coroutine timeout cannot interrupt a slow or
+     * hung connection: the search sat for the whole 20-second call timeout while the screen
+     * waited. This runs the lookup on a daemon thread and hands back what has answered when
+     * the budget ends (null = nothing in time), so the search can move to the next catalogue
+     * at once.
+     */
+    suspend fun searchQuick(term: String, limit: Int = 25, timeoutMs: Long = 7_000L): List<Track>? =
+        withContext(Dispatchers.IO) {
+            val q = term.trim()
+            if (q.isEmpty()) return@withContext emptyList()
+            val future = quickPool.submit(java.util.concurrent.Callable {
+                kotlinx.coroutines.runBlocking { search(q, limit) }
+            })
+            runCatching { future.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                .getOrNull()
+                .also { if (it == null) future.cancel(true) }
+        }
+
+    private val quickPool: java.util.concurrent.ExecutorService by lazy {
+        java.util.concurrent.Executors.newCachedThreadPool { r ->
+            Thread(r, "velo-itunes-search").apply { isDaemon = true }
+        }
+    }
+
     fun artistStorefronts(krWorks: Boolean?): List<String> =
         if (krWorks == true) listOf("KR", "US") else listOf("US", "KR")
 
@@ -560,6 +587,60 @@ object ITunes {
                     songs = list.take(10)
                 )
             }
+    }
+
+    /**
+     * [koreanFor] on a hard time budget (v2.15.5).
+     *
+     * Tapping a song must start it at once: the store's Korean-title check is a nicety, and
+     * a slow store answer used to hold the whole play request open for many seconds, so the
+     * player sat on the tapped song doing nothing. The lookup runs on its own daemon thread
+     * and whatever has not answered in [timeoutMs] is simply left out.
+     */
+    fun koreanForQuick(track: Track, timeoutMs: Long = 1_200L): Track? {
+        if (track.title.isBlank() || hangul.containsMatchIn(track.title)) return null
+        val pool = koreanPool
+        val future = pool.submit(java.util.concurrent.Callable {
+            kotlinx.coroutines.runBlocking {
+                runCatching { koreanFor(track) }.getOrNull()
+            }
+        })
+        return runCatching { future.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            .getOrNull()
+            .also { if (it == null) future.cancel(true) }
+    }
+
+    private val koreanPool: java.util.concurrent.ExecutorService by lazy {
+        java.util.concurrent.Executors.newCachedThreadPool { r ->
+            Thread(r, "velo-itunes-korean").apply { isDaemon = true }
+        }
+    }
+
+    /**
+     * One blocking store lookup for a chart row's artwork and running time (v2.15.5).
+     *
+     * Billboard's feed carries neither, so the chart asks the store by the song and the
+     * artist, keeps the row whose artist is really the same act, and hands back just the
+     * missing fields. It runs on a short-budget pool from the chart, so it is plain and
+     * synchronous.
+     */
+    fun quickLookup(title: String, artist: String): Track? {
+        val t = title.trim()
+        val a = artist.trim()
+        if (t.isEmpty()) return null
+        val term = listOf(t, a).filter { it.isNotBlank() }.joinToString(" ")
+        val url = searchUrl(term, limit = 5, country = "US")
+        val rows = runCatching {
+            Http.get(url).use { resp -> if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty()) }
+        }.getOrDefault(emptyList())
+        if (rows.isEmpty()) return null
+        val mine = normalize(a)
+        val hit = rows.firstOrNull { row ->
+            val theirs = normalize(row.artist)
+            mine.isNotEmpty() && theirs.isNotEmpty() &&
+                (theirs == mine || theirs.contains(mine) || mine.contains(theirs))
+        } ?: rows.firstOrNull { row -> normalize(row.title) == normalize(t) }
+        return hit
     }
 
     /** The artist's popular songs, from the catalogue's artist index. */
@@ -1061,7 +1142,10 @@ object ITunes {
                     OfficialAudio.sourceTier(row.title, channelOf(row), song.artist)
                 }.thenByDescending {
                     OfficialAudio.isOfficialAudio(it.first.title, channelOf(it.first), song.title)
-                }.thenByDescending { it.second }
+                }
+                    // A music video never outranks the audio at the same tier (v2.15.5).
+                    .thenBy { (row, _) -> if (OfficialAudio.isMusicVideo(row.title, song.title)) 1 else 0 }
+                    .thenByDescending { it.second }
             )
         val best = scored.firstOrNull() ?: return null
         val chosen = best.first
@@ -1077,8 +1161,10 @@ object ITunes {
             match = null,
             // The uploader's own words are kept beside the name the app shows, so a
             // remembered upload that turns out to be a performance can be recognised as one
-            // (v2.14.4).
-            uploadTitle = chosen.title.takeIf { it.isNotBlank() }
+            // (v2.14.4), and the candidate's own credit is kept for the remembered answer
+            // to be judged by (v2.15.5).
+            uploadTitle = chosen.title.takeIf { it.isNotBlank() },
+            uploadArtist = chosen.artist.takeIf { it.isNotBlank() }
         )
     }
 

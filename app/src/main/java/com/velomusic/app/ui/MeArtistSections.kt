@@ -2,6 +2,7 @@ package com.velomusic.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -165,14 +166,10 @@ fun FrequentArtistSection(
                     .padding(horizontal = ScreenPad, vertical = 2.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Velo.Surface.copy(alpha = 0.72f))
-                    .pointerInput(artist.name) {
-                        detectTapGestures(
-                            onTap = {
-                                if (pending == artist.name) pending = null else onOpen(artist.name)
-                            },
-                            onLongPress = { pending = artist.name }
-                        )
-                    }
+                    .tapOrLongPress(
+                        onClick = { if (pending == artist.name) pending = null else onOpen(artist.name) },
+                        onLongClick = { pending = artist.name }
+                    )
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -208,12 +205,10 @@ fun FrequentArtistSection(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(Velo.Danger)
-                            .pointerInput(artist.name) {
-                                detectTapGestures(onTap = {
-                                    onRemoveHistory(artist.name)
-                                    pending = null
-                                    toast = "${artist.name}의 청취 기록을 지웠습니다"
-                                })
+                            .clickable {
+                                onRemoveHistory(artist.name)
+                                pending = null
+                                toast = "${artist.name}의 청취 기록을 지웠습니다"
                             }
                             .padding(horizontal = 12.dp, vertical = 7.dp)
                     )
@@ -226,9 +221,7 @@ fun FrequentArtistSection(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(Velo.Surface2)
-                            .pointerInput(artist.name) {
-                                detectTapGestures(onTap = { pending = null })
-                            }
+                            .clickable { pending = null }
                             .padding(horizontal = 11.dp, vertical = 7.dp)
                     )
                 } else {

@@ -38,7 +38,15 @@ class PlayerPalette(
     val Shadow: Color,
     val PlayerInk: Color,
     val PlayerChip: Color,
-    val PlayerChipStrong: Color
+    val PlayerChipStrong: Color,
+    /**
+     * The round control keys of the player (heart, more, collapse, previous/play/next and
+     * the queue tools): the same translucent ink tone the liked heart has always worn, so
+     * the keys sit on the blurred artwork as glass instead of white discs (v2.15.5).
+     */
+    val PlayerControl: Color,
+    /** The lyrics settings/info sheet: a translucent frosted panel over the blurred field. */
+    val PlayerPanel: Color
 ) {
     /** Text and icons that sit on artwork stay white in both themes. */
     val OnArt: Color = Color(0xFFFFFFFF)
@@ -69,7 +77,10 @@ class PlayerPalette(
             Shadow = Color(MagazineColors.LIGHT_SHADOW),
             PlayerInk = Color(MagazineColors.LIGHT_INK),
             PlayerChip = Color(0xF2FFFFFF),
-            PlayerChipStrong = Color(MagazineColors.LIGHT_CARD_INSET)
+            PlayerChipStrong = Color(MagazineColors.LIGHT_CARD_INSET),
+            // 12% of LIGHT_INK over the blurred artwork - the liked heart's own tone.
+            PlayerControl = Color(0x1F0D0D12),
+            PlayerPanel = Color(0x85FFFFFF)
         )
 
         val dark = PlayerPalette(
@@ -95,7 +106,9 @@ class PlayerPalette(
             Shadow = Color(MagazineColors.DARK_SHADOW),
             PlayerInk = Color(0xFFFFFFFF),
             PlayerChip = Color(0x1FFFFFFF),
-            PlayerChipStrong = Color(0x2EFFFFFF)
+            PlayerChipStrong = Color(0x2EFFFFFF),
+            PlayerControl = Color(0x1FFFFFFF),
+            PlayerPanel = Color(0x26FFFFFF)
         )
     }
 }

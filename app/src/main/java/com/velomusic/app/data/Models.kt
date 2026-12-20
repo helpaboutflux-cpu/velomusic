@@ -70,7 +70,22 @@ data class Track(
      * could never be recognised as the wrong one again. The evidence stays here: the title the
      * uploader wrote, which is what tells a performance from the audio.
      */
-    val uploadTitle: String? = null
+    val uploadTitle: String? = null,
+    /**
+     * The upload's own artist credit (or channel) when this row was resolved to a video and
+     * then renamed to the song's artist (v2.15.5).
+     *
+     * The song's row says the artist the listener asked for; a wrong remembered upload kept
+     * that same artist and so could never be told apart from the right one. The credit the
+     * candidate really carried stays here and is what a remembered answer is judged by.
+     */
+    val uploadArtist: String? = null,
+    /**
+     * YouTube Music's own classification of the row: `MUSIC_VIDEO_TYPE_ATV` is the official
+     * audio track, `MUSIC_VIDEO_TYPE_OMV` its music video (v2.15.5). Null when the source
+     * does not say.
+     */
+    val videoType: String? = null
 ) {
     val isLocal: Boolean get() = !localPath.isNullOrEmpty()
 
@@ -123,6 +138,8 @@ data class Track(
         if (views > 0L) put("views", views)
         if (uploadedAt > 0L) put("up", uploadedAt)
         if (uploadTitle != null) put("upt", uploadTitle)
+        if (uploadArtist != null) put("upa", uploadArtist)
+        if (videoType != null) put("vtype", videoType)
     }
 
     companion object {
@@ -155,7 +172,9 @@ data class Track(
             releasedAt = o.optLong("rel", 0L),
             views = o.optLong("views", 0L),
             uploadedAt = o.optLong("up", 0L),
-            uploadTitle = HtmlText.decode(o.optString("upt")).takeIf { it.isNotEmpty() }
+            uploadTitle = HtmlText.decode(o.optString("upt")).takeIf { it.isNotEmpty() },
+            uploadArtist = HtmlText.decode(o.optString("upa")).takeIf { it.isNotEmpty() },
+            videoType = o.optString("vtype").takeIf { it.isNotEmpty() }
         )
     }
 }
@@ -325,10 +344,33 @@ data class ArtistPage(
      * list is what came out most recently, which is the first thing the artist page now
      * shows (v2.1.0).
      */
-    val latest: List<Track> = emptyList()
+    val latest: List<Track> = emptyList(),
+    /**
+     * The artists YouTube Music lists beside this one ("팬이 좋아할 만한 다른 아티스트",
+     * v2.15.5): the service's own neighbours, ahead of anything guessed from this device.
+     */
+    val related: List<ArtistCatalog.ArtistRef> = emptyList(),
+    /** YouTube Music's public playlists for the artist (v2.15.5). */
+    val playlists: List<PlaylistCard> = emptyList()
 ) {
     val isEmpty: Boolean get() = songs.isEmpty() && albums.isEmpty() && videos.isEmpty()
 }
+
+/** YouTube Music's own page for an artist, as the browse answer reads it (v2.15.5). */
+data class ArtistMusic(
+    val name: String = "",
+    val avatar: String? = null,
+    val subscribersText: String? = null,
+    val songs: List<Track> = emptyList(),
+    /** `VLOLAK5uy_…`: the playlist behind "모든 노래", opened for the full list. */
+    val allSongsId: String? = null,
+    val albums: List<BrowseCard> = emptyList(),
+    val videos: List<Track> = emptyList(),
+    val related: List<RelatedArtist> = emptyList(),
+    val playlists: List<PlaylistCard> = emptyList()
+)
+
+data class RelatedArtist(val name: String, val channelId: String, val image: String?)
 
 data class SearchResults(
     val videos: List<Track> = emptyList(),

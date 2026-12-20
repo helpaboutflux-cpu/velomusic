@@ -4,9 +4,28 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.15.4 (versionCode 59)
+- 버전: 2.15.5 (versionCode 60)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
+
+## 2.15.5 — 플레이어 글래스 버튼 · 가사 가독성 · 아티스트·빌보드·재생 안정화
+
+플레이어 컨트롤을 하트와 같은 반투명 글래스 톤으로 통일하고, 가사 타이포·중국어 크레딧·싱크 길게
+누르기·대기열 드래그를 다듬은 뒤, 아티스트 페이지(YouTube Music 우선)·빌보드 HOT 100·즉시 재생·공식
+음원 우선·LK 세션 유지·검색 폴백을 넣었습니다.
+- **플레이어 UI**: `PlayerControl`(라이트 12% 잉크 / 다크 12% 화이트), `PlayerPanel` 글래스, 0.8dp
+  헤어라인 테두리. 재생 키까지 모두 통일. 탭 모션 유지.
+- **가사**: Pretendard Bold, 자간 -0.85sp·줄간격 33sp, 번역 줄 -0.35sp·18sp. `LyricCredits.ko`로
+  Kugou/QQ/NetEase 크레딧 라벨 한글화. 싱크 칩 길게 누르기 반복(300ms/100ms), `nudgeLyricOffset`.
+- **대기열**: 드래그 중 `translationY` 이동 + 드롭 시 `QueuePolicy.targetSlot/reordered`·`moveQueueItem`.
+- **스크롤 오탭**: `tapOrLongPress`(combinedClickable/clickable)로 교체.
+- **아티스트**: `InnerTube.artistChannelId/musicArtist`로 YTM 인기곡·앨범·영상·관련 아티스트·공개
+  플레이리스트 우선 로드, `VLOLAK5uy` 모든 노래, 관련 아티스트 우선, 공개 재생목록 복원.
+- **매칭**: 기억 엔트리에 후보 크레딧 저장(`uploadArtist`/`credited`, `migrated_v8`), 뮤직비디오 감점·
+  후순위(`isMusicVideo`·`sourceTier`·`ATV` 우선).
+- **안정화**: LK refresh 일시 오류에 세션 유지, 즉시 재생(`pendingAutoPlay`, `koreanForQuick`),
+  검색 재시도 + Deezer 폴백, 빌보드 HOT 100(`ChartSource.Billboard`), 나 탭 톱니바퀴 복원.
+- 테스트: `V2155Test` 추가, 버전 단언 갱신. 릴리스 노트 `release-notes-2.15.5.md`.
 
 ## 2.15.4 — 곡 매칭 수정 · 크롬캐스트 · Velo UI 키트
 

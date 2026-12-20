@@ -1233,6 +1233,21 @@ class LibraryStore private constructor(
         }
     }
 
+    /**
+     * Moves the song's lyric offset by [delta] from whatever it is at the instant of the
+     * call. A press-and-hold key fires many times while the finger is down; adding to the
+     * snapshot value rather than a value captured at composition keeps every step (v2.15.5).
+     */
+    fun nudgeLyricOffset(trackId: String, delta: Long) {
+        mutate { st ->
+            val now = st.lyricOffsets[trackId] ?: 0L
+            val ms = (now + delta).coerceIn(-15_000L, 15_000L)
+            val next = st.lyricOffsets.toMutableMap()
+            if (ms == 0L) next.remove(trackId) else next[trackId] = ms
+            st.copy(lyricOffsets = next)
+        }
+    }
+
     /** The provider the listener pinned for this song, or null when it follows the app. */
     fun lyricSource(trackId: String): String? = _state.value.lyricSources[trackId]
 
