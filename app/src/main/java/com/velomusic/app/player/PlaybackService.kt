@@ -192,10 +192,16 @@ class PlaybackService : MediaSessionService() {
         exo.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 refreshFavoriteButton()
+                broadcastVeloMapsState()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 refreshFavoriteButton()
+                broadcastVeloMapsState()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                broadcastVeloMapsState()
             }
         })
 
@@ -208,6 +214,24 @@ class PlaybackService : MediaSessionService() {
 
     /** The song the session is on, from the app's own state (it carries the artist etc.). */
     private fun currentTrack(): Track? = PlaybackManager.state.value.current
+
+    /**
+     * Velo Maps navigation's mini music bar (v2.15.6): tells only the Velo Maps package what
+     * is playing (title · artist · playing). Sent to that package only, never broadcast-wide.
+     */
+    private fun broadcastVeloMapsState() {
+        runCatching {
+            val track = currentTrack()
+            val playing = runCatching { session?.player?.isPlaying == true }.getOrDefault(false)
+            val i = Intent("com.velomusic.app.PLAYBACK_STATE").apply {
+                setPackage("com.lkgroup.velomaps")
+                putExtra("title", track?.title ?: "")
+                putExtra("artist", track?.artist ?: "")
+                putExtra("playing", playing)
+            }
+            sendBroadcast(i)
+        }
+    }
 
     private fun isFavorite(): Boolean {
         val track = currentTrack() ?: return false

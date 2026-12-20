@@ -25,7 +25,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * v2.15.5: the player's glass controls, the lyrics' own type, the artist page that opens
+ * v2.15.6: the player's glass controls, the lyrics' own type, the artist page that opens
  * with its songs, the Billboard chart, the Chinese credit labels, the official audio in
  * front of a music video, the tap that starts a song at once, and the scroll that is no
  * longer a tap.
@@ -435,13 +435,13 @@ class V2155Test {
         assertTrue(auth.contains("if (it.code == 400 || it.code == 401 || it.code == 403) return Refresh.Rejected"))
     }
 
-    // ---- 13. the release is v2.15.5 (60) ---------------------------------------------
+    // ---- 13. the release is v2.15.6 (60) ---------------------------------------------
 
     @Test
     fun theReleaseCarriesV2_15_5WithVersionCode60() {
         val text = File("app/build.gradle.kts").takeIf { it.isFile }?.readText()
             ?: File("build.gradle.kts").readText()
-        assertTrue(text.contains("versionCode = 60"))
-        assertTrue(text.contains("versionName = \"2.15.5\""))
+        assertTrue(text.contains("versionCode = 61"))
+        assertTrue(text.contains("versionName = \"2.15.6\""))
     }
 }

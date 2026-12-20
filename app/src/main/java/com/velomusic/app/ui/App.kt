@@ -482,6 +482,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
+    // `velomusic://play` from Velo Maps navigation (v2.15.6): bring up the last song and play it.
+    val playRequest by AppIntents.openPlay.collectAsStateWithLifecycle()
+    LaunchedEffect(playRequest) {
+        if (playRequest > 0) {
+            AppIntents.consumeOpenPlay(playRequest)
+            runCatching { PlaybackManager.playOrResume(context) }
+        }
+    }
+
     // `앨범 보기` on the player (v2.15.0): the player folds away and the song's album opens
     // under it, the same way the report and the Moment link land.
     val albumRequest by AppIntents.album.collectAsStateWithLifecycle()

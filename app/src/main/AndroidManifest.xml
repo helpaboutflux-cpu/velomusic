@@ -93,6 +93,15 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="velomusic" android:host="moment" />
             </intent-filter>
+            <!-- `velomusic://play` / `velomusic://open` from Velo Maps navigation (v2.15.6):
+                 play resumes the song that was left; open just brings the app to the front. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="velomusic" android:host="play" />
+                <data android:scheme="velomusic" android:host="open" />
+            </intent-filter>
             <!-- A YouTube Music link, so the system's "사용할 애플리케이션" sheet lists
                  VeloMusic beside YouTube Music and Mochy, and a shared song, playlist or
                  channel opens here (v2.9.0). Android matched the host case-sensitively

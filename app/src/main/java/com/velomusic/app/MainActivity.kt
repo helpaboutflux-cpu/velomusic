@@ -51,6 +51,12 @@ object AppIntents {
     val openMoment = MutableStateFlow(0)
 
     /**
+     * A `velomusic://play` link from Velo Maps navigation (v2.15.6): resume the last song
+     * and make sure it plays. A counter, so the same link twice in a row still lands.
+     */
+    val openPlay = MutableStateFlow(0)
+
+    /**
      * A report about a broken song or out-of-step lyrics, asked for from a screen that does
      * not own the sheet (the lyrics panel, v2.7.0). A counter so the same song can be
      * reported twice in a row.
@@ -191,6 +197,10 @@ object AppIntents {
         if (openMoment.value == seen) openMoment.value = 0
     }
 
+    fun consumeOpenPlay(seen: Int = openPlay.value) {
+        if (openPlay.value == seen) openPlay.value = 0
+    }
+
     fun consumeStart(seen: Start? = start.value) {
         if (start.value == seen) start.value = null
     }
@@ -312,6 +322,11 @@ class MainActivity : ComponentActivity() {
         // home on whichever device has the app (v2.6.0).
         if (data != null && "velomusic".equals(data.scheme, true) && "moment".equals(data.host, true)) {
             AppIntents.openMoment.value = AppIntents.openMoment.value + 1
+        }
+        // `velomusic://play` / `velomusic://open` from Velo Maps navigation (v2.15.6):
+        // play resumes the last song; open just brings the app to the front.
+        if (data != null && "velomusic".equals(data.scheme, true) && "play".equals(data.host, true)) {
+            AppIntents.openPlay.value = AppIntents.openPlay.value + 1
         }
         // A YouTube address of any spelling (v2.9.0, widened in v2.9.2): music.youtube.com,
         // youtube.com/watch?v=…, youtu.be/…, a playlist, a shorts link. The shape the link

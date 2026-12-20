@@ -1363,6 +1363,23 @@ object PlaybackManager {
         toggle()
     }
 
+    /**
+     * Velo Maps navigation's `velomusic://play` (v2.15.6): start playing without toggling a song
+     * that is already playing. A cold process reads the saved session back first.
+     */
+    fun playOrResume(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        restoreSession(ctx)
+        val c = controller
+        val live = runCatching { c?.mediaItemCount ?: 0 }.getOrDefault(0)
+        if (c == null || live == 0) {
+            if (resumeFromState(ctx)) return
+        }
+        val playing = runCatching { c?.isPlaying == true }.getOrDefault(false) || _state.value.playing
+        if (!playing) toggle()
+    }
+
     /** How many songs the player itself holds right now, 0 while it holds none. */
     private fun liveItems(): Int =
         runCatching { controller?.mediaItemCount ?: 0 }.getOrDefault(0)
