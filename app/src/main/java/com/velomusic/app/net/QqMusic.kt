@@ -46,7 +46,7 @@ object QqMusic {
     private fun fetch(track: Track): Lyrics? {
         for ((title, artist) in LyricsRepository.candidates(track).take(3)) {
             if (title.isBlank()) continue
-            val hit = searchHit(title, artist, track.durationSec) ?: continue
+            val hit = searchHit(title, artist, track.durationSec, track.artist) ?: continue
             val lrc = lyricText(hit.mid) ?: continue
             val lines = Lrc.parse(lrc)
             if (lines.size >= 3) {
@@ -62,7 +62,12 @@ object QqMusic {
         return null
     }
 
-    private fun searchHit(title: String, artist: String, durationSec: Long): Hit? {
+    private fun searchHit(
+        title: String,
+        artist: String,
+        durationSec: Long,
+        wantArtist: String = artist
+    ): Hit? {
         val query = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
         val url = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&n=8&p=1&w=" +
             InnerTube.urlEncode(query)
@@ -75,6 +80,15 @@ object QqMusic {
                 val got = LyricsAlign.normalize(hit.title)
                 got == want || (got.startsWith(want) && got.length <= want.length + 8) ||
                     (want.startsWith(got) && want.length <= got.length + 8)
+            }
+            // v2.15.7: another artist's song of the same title is not this song's lyrics.
+            .filter { hit ->
+                LyricsRepository.lyricsMatches(
+                    wantArtist.ifBlank { artist },
+                    durationSec,
+                    hit.artist,
+                    hit.durationMs / 1000
+                )
             }
             .minByOrNull { hit ->
                 if (durationSec > 0 && hit.durationMs > 0) abs(hit.durationMs / 1000 - durationSec) else 0L

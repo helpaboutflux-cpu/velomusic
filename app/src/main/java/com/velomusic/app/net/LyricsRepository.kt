@@ -509,9 +509,13 @@ object LyricsRepository {
         //    the duration before giving up on the exact endpoint.
         candidates.forEachIndexed { index, (title, artist) ->
             if (title.isBlank()) return@forEachIndexed
-            runCatching { exact(title, artist, wantSec) }.getOrNull()?.let { return it }
+            // v2.15.7: the song's own artist is the witness even when the query pair carries
+            // none (a title-only last resort); a blank witness let another artist's file of
+            // the same title through on a length that happened to match.
+            val by = artist.ifBlank { track.artist }
+            runCatching { exact(title, by, wantSec) }.getOrNull()?.let { return it }
             if (index < 2 && wantSec > 0) {
-                runCatching { exact(title, artist, 0L) }.getOrNull()?.let { return it }
+                runCatching { exact(title, by, 0L) }.getOrNull()?.let { return it }
             }
         }
 
@@ -519,6 +523,7 @@ object LyricsRepository {
         //    still lands on the right song.
         for ((title, artist) in candidates) {
             if (title.isBlank()) continue
+            val by = artist.ifBlank { track.artist }
             runCatching {
                 val url = buildString {
                     append("https://lrclib.net/api/search?track_name=")
@@ -529,7 +534,7 @@ object LyricsRepository {
                     }
                 }
                 val arr = getJson(url) as? JSONArray ?: return@runCatching null
-                pickBest(arr, wantSec, title, artist)
+                pickBest(arr, wantSec, title, by)
             }.getOrNull()?.let { return it }
         }
 
@@ -561,6 +566,10 @@ object LyricsRepository {
         }
         val body = getJson(url) as? JSONObject ?: return null
         val duration = body.optDouble("duration", 0.0)
+        // v2.15.7: the words belong to the artist who sings them. A same-title hit by somebody
+        // else (G-DRAGON's HOME SWEET HOME for 빌런의 앨범's Home Sweet Home) is not this
+        // song's lyrics, however close its length is.
+        if (!lyricsMatches(artist, wantSec, body.optString("artistName"), duration.toLong())) return null
         val inside = wantSec <= 0 || duration <= 0 || abs(duration - wantSec) <= MAX_DRIFT_SEC
         return lyricsFromLrclib(body, wantSec, keepTiming = inside)
     }
@@ -616,6 +625,8 @@ object LyricsRepository {
 
             val title = o.optString("trackName").ifBlank { o.optString("name") }
             val artist = o.optString("artistName")
+            // v2.15.7: another artist's file of the same title is never this song's lyrics.
+            if (!lyricsMatches(wantArtist, wantSec, artist, duration.toLong())) continue
             val bonus = titleMatchScore(wantTitle, title, wantArtist, artist)
             // Out of the window, a shorter distance is still the better guess.
             val score = 60.0 - minOf(diff, 55.0) + bonus
@@ -627,6 +638,35 @@ object LyricsRepository {
         val chosen = best ?: return null
         return lyricsFromLrclib(chosen, wantSec, keepTiming = mode == Mode.SyncedInWindow || mode == Mode.PlainInWindow)
     }
+
+    /**
+     * Whether a lyrics provider's record can be the words of this track (v2.15.7).
+     *
+     * Two witnesses: who sings it and how long it is. A record whose artist is clearly
+     * somebody else is refused even when its title and length agree - the lyric files of a
+     * hugely popular song that shares a title (G-DRAGON's HOME SWEET HOME, 카더가든's Home
+     * Sweet Home, 艾志恒Asen's Home Sweet Home) were being shown for 빌런의 앨범's Home
+     * Sweet Home. When either side names no artist at all nothing can be verified, so the
+     * record has to name nobody either and agree closely in length; a known singer whose
+     * song is not this track's is never taken on a title alone.
+     */
+    fun lyricsMatches(wantArtist: String, wantSec: Long, gotArtist: String, gotSec: Long): Boolean {
+        val mine = wantArtist.trim()
+        val theirs = gotArtist.trim()
+        if (mine.isBlank()) {
+            if (theirs.isNotBlank()) return false
+            return lenientLength(wantSec, gotSec)
+        }
+        if (theirs.isBlank()) return lenientLength(wantSec, gotSec)
+        return !OfficialAudio.contradicts(mine, theirs, wantSec, gotSec)
+    }
+
+    /** When one side names no artist, the length is the only witness left. */
+    private fun lenientLength(wantSec: Long, gotSec: Long): Boolean =
+        wantSec <= 0 || gotSec <= 0 || abs(wantSec - gotSec) <= UNKNOWN_ARTIST_DRIFT_SEC
+
+    /** How far a lyrics record without an artist name may be from the song's own length. */
+    const val UNKNOWN_ARTIST_DRIFT_SEC = 15L
 
     /**
      * "내꺼 하는 법 (How to be mine) (Aiobahn Remix)" matches the wanted "내꺼 하는 법"; a
@@ -756,7 +796,12 @@ object LyricsRepository {
                 for (name in names.take(2)) {
                     val query = listOf(name, track.artist).filter { it.isNotBlank() }.joinToString(" ")
                     val hit = InnerTube.musicSearch(query, InnerTube.SONGS)
-                        .firstOrNull { it.id != track.id && it.id.length == 11 }
+                        .firstOrNull { it.id != track.id && it.id.length == 11 &&
+                            // v2.15.7: the first search row can be another artist's song of the
+                            // same title; its lyrics page is not this song's.
+                            !OfficialAudio.contradicts(track.artist, it.artist, track.durationSec, it.durationSec) &&
+                            lyricsMatches(track.artist, track.durationSec, it.artist, it.durationSec)
+                        }
                         ?: continue
                     found = InnerTube.musicLyrics(hit.id)
                     if (found != null) break

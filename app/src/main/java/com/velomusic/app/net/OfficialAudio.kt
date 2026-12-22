@@ -247,7 +247,7 @@ object OfficialAudio {
     private val topicTail = Regex("\\s+-\\s*topic$")
     private val topicTailAny = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
     private val officialTail = Regex("\\s+(official|music|vevo)$")
-    private val nameClean = Regex("[^0-9a-z가-힣]")
+    private val nameClean = Regex("[^0-9a-z가-힣\\u3040-\\u30FF\\u4E00-\\u9FFF]")
     private val nameRemarks = Regex("\\([^)]*\\)|\\[[^]]*]|【[^】]*】")
     private val wordTokens = Regex("[0-9a-z가-힣]{2,}")
 
@@ -292,16 +292,39 @@ object OfficialAudio {
     fun sourceTier(title: String, channel: String, artist: String = ""): Int {
         if (channel.isBlank()) return 0
         if (isTopicChannel(channel)) return 0
-        if (isOfficialAudio(title, channel, "")) return 0
+        // v2.15.7: the words "official audio" on the title are the artist's or the label's
+        // claim to make. Anybody else's channel putting them on a same-title song (G-DRAGON's
+        // "HOME SWEET HOME (Official Audio)" for 빌런의 앨범's "Home Sweet Home") used to take
+        // tier 0 and beat the song's own upload on the tier alone, whatever its score.
+        if (ownedAudio(title, channel, artist)) return 0
         val c = channel.lowercase().replace(" ", "")
         // A VEVO or distributor upload that is not the audio is the song's video: tier 1
         // (v2.15.5). The audio-titled upload already returned 0 above.
         if (c.contains("vevo")) return 1
-        if (officialChannels.any { c.contains(it.replace(" ", "")) }) return 1
+        if (isLabelChannel(channel)) return 1
         val t = title.lowercase()
         if (officialTitleWords.any { hasWord(t, it) }) return 1
         if (channelIsArtist(channel, artist)) return 1
         return 2
+    }
+
+    /** True when the uploader is one of the labels and distributors that release songs. */
+    fun isLabelChannel(channel: String): Boolean {
+        val c = channel.lowercase().replace(" ", "")
+        if (c.isEmpty()) return false
+        return officialChannels.any { c.contains(it.replace(" ", "")) }
+    }
+
+    /**
+     * True when this upload is the recording itself *and* its uploader may claim so: the
+     * song's own channel, an artist's `- Topic` channel, a label/distributor, or a YouTube
+     * Music catalogue row (no channel). A same-title upload by another artist's channel
+     * does not become the official audio because its title says so (v2.15.7).
+     */
+    fun ownedAudio(title: String, channel: String, artist: String = ""): Boolean {
+        if (channel.isBlank() || isTopicChannel(channel)) return true
+        if (!channelIsArtist(channel, artist) && !isLabelChannel(channel)) return false
+        return isOfficialAudio(title, channel, "")
     }
 
     /**
@@ -758,7 +781,13 @@ object OfficialAudio {
         if (isTopicChannel(channel)) return topic
         // A YouTube Music row has no channel of its own: its artist line is the artist.
         if (track.sourceChannel.isNullOrBlank()) return track.artist.trim()
-        return ""
+        // v2.15.7: the channel's own name is who uploaded this. It used to answer "" for
+        // every channel that is not a Topic one, which silently switched the artist gate off
+        // for every general-YouTube row: G-DRAGON's own channel "OfficialGDRAGON" uploading
+        // "HOME SWEET HOME (Official Audio)" was never asked whose song it is, and only a
+        // 60-second length difference could stop it. A distributor's channel (1theK, Stone
+        // Music…) names no singer and is exempted by [contradictedBy] instead.
+        return channel.trim()
     }
 
     /** Letters and digits only, lowercase - the shape two spellings of a name share. */
@@ -792,6 +821,14 @@ object OfficialAudio {
         val b = nameShape(other)
         if (a.length < 2 || b.length < 2) return true
         if (a == b || a.contains(b) || b.contains(a)) return true
+        // The known Korean spelling of one side is the other side (v2.15.7): the table and the
+        // pairs the store taught map "BTS" to "방탄소년단", and that was read as "learned
+        // nothing" because the answer was the other name itself - so a song's Korean artist
+        // and the Latin channel of the same act contradicted each other.
+        val koreanOfOne = runCatching { ITunes.koreanArtist(one) }.getOrNull()
+        val koreanOfOther = runCatching { ITunes.koreanArtist(other) }.getOrNull()
+        if (koreanOfOne != null && nameShape(koreanOfOne) == b) return true
+        if (koreanOfOther != null && nameShape(koreanOfOther) == a) return true
         // The other script, as the store already taught it.
         val options = listOfNotNull(
             runCatching { ITunes.koreanArtist(one) }.getOrNull(),
@@ -989,6 +1026,11 @@ object OfficialAudio {
         if (nameShape(songArtist) in unknownNames || nameShape(candidateArtist) in unknownNames) {
             return false
         }
+        // v2.15.7: a length minutes apart is another take, whether the two names agree or
+        // not. The same artist's own 520-second film of a 200-second song is not the song
+        // (Loop), and a non-Latin name in the same script whose length disagrees is not
+        // either ("빌런의 앨범" 178s against "艾志恒Asen" 265s).
+        if (farApart(songDurationSec, candidateDurationSec)) return true
         if (sameArtist(songArtist, candidateArtist)) return false
         // "Various Artists" is a shelf, not somebody: it contradicts nobody.
         if (nameShape(songArtist) == "variousartists" || nameShape(candidateArtist) == "variousartists") {
@@ -996,13 +1038,23 @@ object OfficialAudio {
         }
         // Another script that is not a known or a similar-sounding name for this artist.
         if (onlyLatin(songArtist) != onlyLatin(candidateArtist)) return true
-        val differs = !farApart(songDurationSec, candidateDurationSec) || songDurationSec <= 0L
         // Two different names in the same script that share no word: another artist.
-        return differs && !sharesWord(songArtist, candidateArtist)
+        return !sharesWord(songArtist, candidateArtist)
     }
 
-    /** Another artist's upload of the same title, for a row of [song]. */
+    /**
+     * Another artist's upload of the same title, for a row of [song].
+     *
+     * The uploader of a general-YouTube row is its channel ([uploaderArtist]); a channel
+     * that is a label or a distributor (1theK, Stone Music, SMTOWN…) does not say who
+     * sings, so only a length minutes apart can contradict it. Every other channel is the
+     * uploader's own name and is compared with the song's artist (v2.15.7).
+     */
     fun contradictedBy(song: Track, candidate: Track): Boolean {
+        val channel = candidate.sourceChannel.orEmpty().trim()
+        if (channel.isNotEmpty() && !isTopicChannel(channel) && isLabelChannel(channel)) {
+            return farApart(song.durationSec, candidate.durationSec)
+        }
         val who = uploaderArtist(candidate)
         if (who.isBlank()) {
             return farApart(song.durationSec, candidate.durationSec)

@@ -283,8 +283,8 @@ class V2147Test {
     fun `the release is still shrunk and resource shrunk`() {
         val gradle = sequenceOf(File("build.gradle.kts"), File("app/build.gradle.kts"))
             .firstOrNull { it.isFile }?.readText() ?: error("build.gradle.kts not found")
-        assertTrue(gradle.contains("versionCode = 61"))
-        assertTrue(gradle.contains("versionName = \"2.15.6\""))
+        assertTrue(gradle.contains("versionCode = 62"))
+        assertTrue(gradle.contains("versionName = \"2.15.7\""))
         assertTrue(gradle.contains("isMinifyEnabled = true"))
         assertTrue(gradle.contains("isShrinkResources = true"))
         assertTrue(gradle.contains("proguard-rules.pro"))
@@ -299,8 +299,8 @@ class V2147Test {
             File("src/main/java/com/velomusic/app/data/OfficialSources.kt"),
             File("app/src/main/java/com/velomusic/app/data/OfficialSources.kt")
         ).firstOrNull { it.isFile }?.readText() ?: error("source not found")
-        assertTrue(source.contains("migrated_v8"))
-        assertTrue(source.contains("forgotten_v8"))
+        assertTrue(source.contains("migrated_v9"))
+        assertTrue(source.contains("forgotten_v9"))
         assertTrue(source.contains("fun isForgotten()"))
         val viewModel = sequenceOf(
             File("src/main/java/com/velomusic/app/MainViewModel.kt"),

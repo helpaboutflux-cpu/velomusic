@@ -41,7 +41,7 @@ object Netease {
     private fun fetch(track: Track): Lyrics? {
         val candidates = LyricsRepository.candidates(track).take(3)
         for ((title, artist) in candidates) {
-            val hit = searchHit(title, artist, track.durationSec) ?: continue
+            val hit = searchHit(title, artist, track.durationSec, track.artist) ?: continue
             val body = lyricBody(hit.id) ?: continue
             val yrc = body.optJSONObject("yrc")?.optString("lyric").orEmpty()
             if (candidates.isNotEmpty()) {
@@ -76,7 +76,12 @@ object Netease {
         return null
     }
 
-    private fun searchHit(title: String, artist: String, durationSec: Long): Hit? {
+    private fun searchHit(
+        title: String,
+        artist: String,
+        durationSec: Long,
+        wantArtist: String = artist
+    ): Hit? {
         val query = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
         if (query.isBlank()) return null
         val url = "https://music.163.com/api/search/get?s=" + InnerTube.urlEncode(query) +
@@ -91,6 +96,16 @@ object Netease {
             .filter { hit ->
                 val got = LyricsAlign.normalize(hit.title)
                 got == want || got.startsWith(want) && got.length <= want.length + 6
+            }
+            // v2.15.7: the singer has to agree - a same-title hit by another artist (G-DRAGON's
+            // HOME SWEET HOME for 빌런의 앨범's Home Sweet Home) is not this song's lyrics.
+            .filter { hit ->
+                LyricsRepository.lyricsMatches(
+                    wantArtist.ifBlank { artist },
+                    durationSec,
+                    hit.artist,
+                    hit.durationMs / 1000
+                )
             }
             .minByOrNull { hit ->
                 val drift = if (durationSec > 0 && hit.durationMs > 0) {

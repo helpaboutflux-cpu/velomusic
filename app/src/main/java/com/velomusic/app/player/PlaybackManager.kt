@@ -1838,15 +1838,26 @@ object PlaybackManager {
         val pos = st.queue.indexOfFirst { it.id == oldId }
         if (pos < 0) return
         val wasPlayable = QueuePlan.isPlayable(st.queue[pos])
+        val wasCurrent = st.current?.id == oldId
         val nextQueue = st.queue.toMutableList().also { it[pos] = track }
-        val nextCurrent = if (st.current?.id == oldId) track else st.current
+        val nextCurrent = if (wasCurrent) track else st.current
         _state.value = st.copy(queue = nextQueue, current = nextCurrent)
         if (oldId == track.id) return
+        // v2.15.7: the row that is playing is never rebuilt (a rebuilt item is re-prepared
+        // and its sound cuts). The row waiting right behind it is left alone as well while
+        // it is the one about to play; it plays as it is and the match is stored for the
+        // next time.
+        if (wasCurrent) return
+        val liveId = runCatching { player?.currentMediaItem?.mediaId ?: controller?.currentMediaItem?.mediaId }
+            .getOrNull()
+        val liveIndex = runCatching { controller?.currentMediaItemIndex }.getOrDefault(-1)
         withController { c ->
             guarded("다음 곡을 준비하지 못했습니다") {
                 if (wasPlayable) {
                     for (i in 0 until c.mediaItemCount) {
-                        if (c.getMediaItemAt(i).mediaId == oldId && i != c.currentMediaItemIndex) {
+                        if (c.getMediaItemAt(i).mediaId == oldId &&
+                            i != c.currentMediaItemIndex && oldId != liveId && i != liveIndex
+                        ) {
                             c.replaceMediaItem(i, buildItem(track, video = st.videoMode && !track.isLocal))
                         }
                     }
@@ -2041,6 +2052,15 @@ object PlaybackManager {
             runCatching { c.getMediaItemAt(it).mediaId }.getOrNull() == trackId
         } ?: return
         if (at == current) return
+        // v2.15.7: never rebuild the item that is about to start. Replacing a media item
+        // makes ExoPlayer prepare it again, and done on the eve of a transition that
+        // re-prepare was heard as the first second of the next song cutting out - the same
+        // cut v2.15.1 closed for the playing item. Artwork that arrives this late is left
+        // out; the item already carries its artwork url for the notification to load.
+        val live = player ?: c
+        val position = runCatching { live.currentPosition }.getOrDefault(0L)
+        val duration = runCatching { live.duration }.getOrDefault(C.TIME_UNSET)
+        if (at == current + 1 && TrackGap.nearEnd(position, duration)) return
         val item = runCatching { c.getMediaItemAt(at) }.getOrNull() ?: return
         if (StreamResolver.isVideoHost(item.localConfiguration?.uri?.host)) return
         if (item.mediaMetadata.artworkData != null) return
@@ -2097,7 +2117,7 @@ object PlaybackManager {
                 ArtworkCache.request(row.thumbnail) { art -> runCatching { attachArtwork(row.id, art) } }
             }
         }
-        Prefetch.warm(ctx, rows, resolve = resolveTrack)
+        Prefetch.warmQueue(ctx, rows, resolve = resolveTrack)
     }
 
     /** How many rows behind the playing song are warmed in the background. */
@@ -2744,6 +2764,14 @@ object PlaybackManager {
                     // The songs after this one get their cover while they wait, so the next
                     // transition never has to touch the playing item (v2.15.1).
                     pushArtworkAhead()
+                    // v2.15.7: and their streams are kept warm again from this song on. A list
+                    // started from the library warms once at the tap and nothing warmed it
+                    // after that; a warm that was cut short (a shelf warm-up in the same
+                    // moment, a failed lookup) was never picked up again, so the song after
+                    // this one opened cold and its first second went to resolving and
+                    // buffering.
+                    val settled = _state.value
+                    prefetchAround(settled.queue, settled.index)
                 }
                 maybeAutoRadio()
                 maybeRefill()
@@ -2811,7 +2839,17 @@ object TrackGap {
     /** How far into the next song a gap may still be put in front of it. */
     const val HOLD_WINDOW_MS = 400L
 
+    /** How close to the end of a song its next item is "about to start" (v2.15.7). */
+    const val EVE_MS = 4_000L
+
     fun mayHold(positionMs: Long): Boolean = positionMs in 0..HOLD_WINDOW_MS
+
+    /** Whether the song is within its last seconds, so the next item is about to sound. */
+    fun nearEnd(positionMs: Long, durationMs: Long, eveMs: Long = EVE_MS): Boolean {
+        if (durationMs <= 0L || durationMs == C.TIME_UNSET) return false
+        if (positionMs <= 0L) return false
+        return (durationMs - positionMs) <= eveMs
+    }
 }
 
 /**

@@ -84,7 +84,7 @@ object LyricsSources {
                         if (extraTries >= 1) break
                         extraTries++
                     }
-                    val lyricHit = kugouLyricCandidates(query, song, want, track.durationSec) ?: continue
+                    val lyricHit = kugouLyricCandidates(query, song, want, track.durationSec, artist.ifBlank { track.artist }) ?: continue
                     // The word-timed file first: the same song with syllable timing is what
                     // the lyrics page can sweep, the plain LRC is only the fallback.
                     val krc = kugouDownloadRaw(lyricHit, "krc")?.let { Krc.decode(it) }
@@ -164,8 +164,20 @@ object LyricsSources {
         return out
     }
 
-    /** Picks the lyric file whose title and length match the song that is playing. */
-    fun pickCandidate(text: String, wantTitle: String, wantSec: Long): KugouHit? {
+    /**
+     * Picks the lyric file whose title and length match the song that is playing.
+     *
+     * v2.15.7: the singer has to agree too. The search answers the popular song of that
+     * title first in the other artist's country (G-DRAGON's HOME SWEET HOME for 빌런의 앨범's
+     * Home Sweet Home), and its length is within the old 40-second window, so its credits
+     * and words were shown on the other song.
+     */
+    fun pickCandidate(
+        text: String,
+        wantTitle: String,
+        wantSec: Long,
+        wantArtist: String = ""
+    ): KugouHit? {
         val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
         val arr: JSONArray = root.optJSONArray("candidates") ?: return null
         var best: KugouHit? = null
@@ -188,6 +200,10 @@ object LyricsSources {
             val duration = o.optLong("duration")
             val drift = if (wantSec > 0 && duration > 0) abs(duration / 1000 - wantSec) else 0L
             if (wantSec > 0 && duration > 0 && drift > 40) continue
+            val singer = o.optString("singer")
+            if (wantArtist.isNotBlank() &&
+                !LyricsRepository.lyricsMatches(wantArtist, wantSec, singer, duration / 1000)
+            ) continue
             val official = o.optInt("krctype", 0) in 1..2
             val score = match + (if (official) 4.0 else 0.0) - drift / 20.0
             if (score > bestScore) {
@@ -196,7 +212,7 @@ object LyricsSources {
                     id = id,
                     accessKey = key,
                     title = title,
-                    artist = o.optString("singer"),
+                    artist = singer,
                     durationMs = duration,
                     official = official
                 )
@@ -209,7 +225,8 @@ object LyricsSources {
         query: String,
         song: KugouSong,
         wantTitle: String,
-        wantSec: Long
+        wantSec: Long,
+        wantArtist: String
     ): KugouHit? {
         return try {
             val url = "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi" +
@@ -219,7 +236,7 @@ object LyricsSources {
             val text = Http.get(url, mapOf("Accept" to "application/json"), userAgent = UA).use { resp ->
                 if (!resp.isSuccessful) "" else resp.body?.string().orEmpty()
             }
-            pickCandidate(text, wantTitle, wantSec)
+            pickCandidate(text, wantTitle, wantSec, wantArtist)
         } catch (t: Throwable) {
             null
         }

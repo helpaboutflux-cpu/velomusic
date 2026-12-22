@@ -80,13 +80,37 @@ object Prefetch {
         context: Context,
         rows: List<Track>,
         resolve: (suspend (Track) -> Track?)? = null
+    ) = warmOn(CHANNEL_SHELF, context, rows, resolve)
+
+    /**
+     * Warms the songs behind the one that is playing (v2.15.7).
+     *
+     * The playing queue has its own generation from the shelves (home's first rows, the
+     * launch's first play). With one generation for everything, a shelf warm that fired a
+     * moment after the tap - the home's delayed warm-up, or the launch's - replaced the
+     * queue's warm-up, and from that point nothing kept the next songs warm. A list played
+     * from the library (no radio answer, no refill re-warm) then went into its next song
+     * cold: the stream url had to be resolved and the first buffer fetched at the moment the
+     * new song started, which is heard as the first second of the song cutting out.
+     */
+    fun warmQueue(
+        context: Context,
+        rows: List<Track>,
+        resolve: (suspend (Track) -> Track?)? = null
+    ) = warmOn(CHANNEL_QUEUE, context, rows, resolve)
+
+    private fun warmOn(
+        channel: Int,
+        context: Context,
+        rows: List<Track>,
+        resolve: (suspend (Track) -> Track?)?
     ) {
         if (rows.isEmpty()) return
         val ctx = context.applicationContext
-        val token = nextToken()
-        start("velo-prefetch") {
+        val token = nextToken(channel)
+        start(if (channel == CHANNEL_QUEUE) "velo-prefetch-queue" else "velo-prefetch") {
             rows.forEachIndexed { at, row ->
-                if (!current(token)) return@start
+                if (!current(channel, token)) return@start
                 var playable = row
                 if (row.needsMatch && resolve != null) {
                     playable = runCatching { runBlocking { resolve(row) } }.getOrNull() ?: row
@@ -116,16 +140,29 @@ object Prefetch {
         }
     }
 
-    // ---- quiet thread with one live generation ----------------------------------------
+    // ---- quiet thread with one live generation per channel ---------------------------
 
-    @Volatile private var generation: Int = 0
+    /** The channel of the song that is playing and the queue behind it. */
+    internal const val CHANNEL_QUEUE = 0
 
-    private fun nextToken(): Int {
-        generation += 1
-        return generation
+    /** The channel of shelves (home's first rows, the launch's first play). */
+    internal const val CHANNEL_SHELF = 1
+
+    @Volatile private var queueGeneration: Int = 0
+    @Volatile private var shelfGeneration: Int = 0
+
+    @Synchronized
+    internal fun nextToken(channel: Int): Int {
+        if (channel == CHANNEL_QUEUE) {
+            queueGeneration += 1
+            return queueGeneration
+        }
+        shelfGeneration += 1
+        return shelfGeneration
     }
 
-    private fun current(token: Int): Boolean = generation == token
+    internal fun current(channel: Int, token: Int): Boolean =
+        if (channel == CHANNEL_QUEUE) queueGeneration == token else shelfGeneration == token
 
     private fun start(name: String, block: () -> Unit) {
         runCatching {

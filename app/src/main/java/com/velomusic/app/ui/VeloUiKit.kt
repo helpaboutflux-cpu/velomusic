@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.velomusic.app.data.FlowPace
 import com.velomusic.app.ui.theme.Velo
 
@@ -675,6 +676,12 @@ fun VeloFlowButton(
 /**
  * A segmented row whose indicator slides from the old segment to the new one (320ms on the
  * Water Flow curve) instead of jumping: the Velo UI sliding tab.
+ *
+ * v2.15.7: the indicator is drawn first and the labels on a higher zIndex above it, and
+ * the selected label is always white on the violet pill. In dark mode the pill and the
+ * selected label were both [VeloVioletDeep], so the chosen tab read as an empty violet box;
+ * in light mode the pill was a white card with violet text. The pill is the brand violet in
+ * both themes now, so a selected label is legible over it wherever the tabs sit.
  */
 @Composable
 fun <T> VeloSlidingTabs(
@@ -700,16 +707,18 @@ fun <T> VeloSlidingTabs(
             .padding(4.dp)
     ) {
         val itemWidth = maxWidth / items.size
+        // Drawn under the labels: zIndex 0 for the sliding pill, 1 for the text row.
         Box(
             Modifier
+                .zIndex(0f)
                 .offset(x = itemWidth * anim.value)
                 .width(itemWidth)
                 .height(30.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (Velo.isDark) VeloVioletDeep else Velo.Surface)
-                .border(0.8.dp, VeloVioletLine, RoundedCornerShape(10.dp))
+                .background(if (Velo.isDark) VeloVioletDeep else VeloViolet)
+                .border(0.8.dp, if (Velo.isDark) VeloVioletLine else VeloViolet, RoundedCornerShape(10.dp))
         )
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().zIndex(1f)) {
             items.forEach { item ->
                 val active = item == selected
                 Box(
@@ -726,7 +735,7 @@ fun <T> VeloSlidingTabs(
                             fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                             fontSize = 12.5.sp
                         ),
-                        color = if (active) VeloVioletDeep else Velo.Muted,
+                        color = if (active) Color.White else Velo.Muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center

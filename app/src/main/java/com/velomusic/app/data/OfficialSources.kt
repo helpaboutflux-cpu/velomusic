@@ -252,10 +252,14 @@ object OfficialSources {
     // upload's own credit - so a wrong upload saved before the artist check was fixed (the
     // 빌런의 앨범 Home Sweet Home one) passed every check and kept playing. Entries now carry
     // the candidate's own credit and the old ones (which have none) are ignored outright.
-    private const val KEY_MIGRATED = "migrated_v8"
+    // v9: 2.15.7, because the artist gate was off for every channel upload (a channel that
+    // is not a Topic channel answered "" as its artist) and the words "Official Audio" gave
+    // tier 0 to another artist's video. The remembered answers are dropped once so every song
+    // is settled again with the gate on.
+    private const val KEY_MIGRATED = "migrated_v9"
 
-    /** Set once the v8 map has been emptied, so a long pass can continue over launches. */
-    private const val KEY_FORGOTTEN = "forgotten_v8"
+    /** Set once the v9 map has been emptied, so a long pass can continue over launches. */
+    private const val KEY_FORGOTTEN = "forgotten_v9"
 
     /**
      * One official upload: only the fields a playable row needs.
@@ -282,7 +286,10 @@ object OfficialSources {
             durationSec = if (durationSec > 0) durationSec else display.durationSec,
             kind = TrackKind.MUSIC,
             match = null,
-            uploadTitle = title.takeIf { it.isNotBlank() } ?: display.uploadTitle
+            uploadTitle = title.takeIf { it.isNotBlank() } ?: display.uploadTitle,
+            // v2.15.7: the upload's own credit stays on the row, so a later remember() of
+            // this row keeps judging it by the uploader and not by the song's artist.
+            uploadArtist = artist.takeIf { it.isNotBlank() } ?: display.uploadArtist
         )
 
         fun toJson(): JSONObject = JSONObject().apply {
@@ -521,7 +528,8 @@ object OfficialSources {
                 compareBy<Pair<Track, Int>> { (row, _) ->
                     OfficialAudio.sourceTier(row.title, channelOf(row), song.artist)
                 }.thenByDescending {
-                    OfficialAudio.isOfficialAudio(it.first.title, channelOf(it.first), song.title)
+                    // v2.15.7: only an uploader that may claim the recording earns the audio tie-break.
+                    OfficialAudio.ownedAudio(it.first.title, channelOf(it.first), song.artist)
                 }
                     // A music video never outranks the audio at the same tier (v2.15.5).
                     .thenBy { (row, _) -> if (OfficialAudio.isMusicVideo(row.title, song.title)) 1 else 0 }

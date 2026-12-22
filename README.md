@@ -4,9 +4,26 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.15.6 (versionCode 61)
+- 버전: 2.15.7 (versionCode 62)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
+
+## 2.15.7 — 빌런의 앨범 Home Sweet Home 오매칭 근본 수정 · 탐색 탭 가독성
+
+빌런의 앨범 `Home Sweet Home`(2:58)에 지드래곤 `HOME SWEET HOME`(3:31) 음원·가사가 붙던 문제를
+채널 업로더 검증·음원 tier·가사 매칭 세 곳에서 고치고, 탐색 슬라이딩 탭의 선택 글자가 보이지 않던
+색/그리기 순서를 바로잡았습니다.
+- **음원 매칭**: `OfficialAudio.uploaderArtist`가 Topic이 아닌 채널에도 채널명을 돌려주도록 수정(이전에는
+  `""`라 일반 YouTube 검색 폴백 행의 아티스트 검증이 통째로 꺼져 있었음). `isLabelChannel`로 유통사
+  채널은 제외, `sourceTier`/`ownedAudio`는 가수·Topic·레이블·카탈로그 업로드에만 tier 0 부여,
+  `contradicts`는 길이 60초 이상 차이도 다른 곡으로 판정. `migrated_v9` 마이그레이션.
+- **가사**: `LyricsRepository.lyricsMatches`로 LRCLIB·Kugou·Netease·QQ·YouTube 뮤직 폴백 모두 가수·길이
+  검증. 동명이곡(지드래곤/카더가든/Masta Ace/槇原敬之/艾志恒Asen) 가사 차단.
+- **VeloSlidingTabs**: 라이트 `VeloViolet`·다크 `VeloVioletDeep` 알약 위 선택 글자 `Color.White`,
+  알약 `zIndex(0f)`·글자 행 `zIndex(1f)`.
+- **보관함 다음 곡 앞 1초 끊김**: `Prefetch` 대기열/선반 채널 분리(`warmQueue`), 곡 전환마다
+  `prefetchAround` 재워밍, `attachArtwork`·`replaceTrack`이 전환 직전/재생 중 항목을 재준비하지 않도록 보호.
+- 테스트: `V2157Test` 추가, 버전 단언 갱신. 릴리스 노트 `release-notes-2.15.7.md`.
 
 ## 2.15.5 — 플레이어 글래스 버튼 · 가사 가독성 · 아티스트·빌보드·재생 안정화
 

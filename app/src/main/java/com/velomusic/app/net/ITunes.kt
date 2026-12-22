@@ -1141,7 +1141,9 @@ object ITunes {
                 compareBy<Pair<Track, Int>> { (row, _) ->
                     OfficialAudio.sourceTier(row.title, channelOf(row), song.artist)
                 }.thenByDescending {
-                    OfficialAudio.isOfficialAudio(it.first.title, channelOf(it.first), song.title)
+                    // v2.15.7: only an uploader that may claim the recording (the artist's own
+                    // channel, a Topic channel, a label) earns the audio word tie-break.
+                    OfficialAudio.ownedAudio(it.first.title, channelOf(it.first), song.artist)
                 }
                     // A music video never outranks the audio at the same tier (v2.15.5).
                     .thenBy { (row, _) -> if (OfficialAudio.isMusicVideo(row.title, song.title)) 1 else 0 }
