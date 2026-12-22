@@ -162,18 +162,24 @@ fun CanvasVideoLoop(
         }
     }
 
-    LaunchedEffect(player, playing) {
+    // v2.15.8: bound to the screen. A muted looping clip used to keep decoding its video in
+    // a backgrounded app (screen off, phone in a pocket) because only the song's play state
+    // was read - the activity's own stop was never checked.
+    val screenActive = rememberScreenActive()
+    LaunchedEffect(player, playing, screenActive) {
         val p = player ?: return@LaunchedEffect
         p.volume = 0f
-        p.playWhenReady = playing
-        if (playing && p.playbackState == Player.STATE_IDLE) p.prepare()
+        val shouldPlay = playing && screenActive
+        p.playWhenReady = shouldPlay
+        if (shouldPlay && p.playbackState == Player.STATE_IDLE) p.prepare()
     }
     LaunchedEffect(player) {
         val p = player ?: return@LaunchedEffect
-        while (true) {
-            val state = p.playbackState
-            if (state == Player.STATE_READY) shown = 1f
-            kotlinx.coroutines.delay(400)
+        // Poll only until the first frame is ready; once shown this loop ends instead of
+        // waking the main thread every 400ms for the life of the player.
+        while (shown < 1f) {
+            if (p.playbackState == Player.STATE_READY) shown = 1f
+            else kotlinx.coroutines.delay(400)
         }
     }
 

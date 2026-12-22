@@ -10,7 +10,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.widget.RemoteViews
+import com.velomusic.app.AppForeground
 import com.velomusic.app.MainActivity
 import com.velomusic.app.R
 import com.velomusic.app.data.DailyMix
@@ -21,6 +23,7 @@ import com.velomusic.app.net.Http
 import com.velomusic.app.player.LyricsSync
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.ui.activeLineText
+import com.velomusic.app.util.PowerPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -80,6 +83,11 @@ object VeloWidgets {
     fun request(context: Context) {
         val ctx = context.applicationContext
         if (scheduled) return
+        // v2.15.8: nothing is scheduled when no widget is on the home screen, or while the app
+        // is in the background with the screen off (the launcher is not drawing them). This
+        // is the call the player makes on every state change, so this gate is what keeps a
+        // paused or closed app from rebuilding five RemoteViews for nobody.
+        if (!shouldRedrawNow(ctx)) return
         scheduled = true
         main.postDelayed({
             scheduled = false
@@ -87,8 +95,23 @@ object VeloWidgets {
         }, 700L)
     }
 
+    /** How many of this app's widgets are placed on a home screen right now. */
+    fun widgetCount(context: Context): Int {
+        val manager = runCatching { AppWidgetManager.getInstance(context.applicationContext) }.getOrNull() ?: return 0
+        return WidgetKind.entries.sumOf { kind -> idsOf(context.applicationContext, manager, kind).size }
+    }
+
+    private fun isInteractive(context: Context): Boolean = runCatching {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        pm.isInteractive
+    }.getOrDefault(true)
+
+    private fun shouldRedrawNow(context: Context): Boolean =
+        PowerPolicy.widgetRedrawNeeded(widgetCount(context), AppForeground.visible, isInteractive(context))
+
     fun updateAll(context: Context) {
         val ctx = context.applicationContext
+        if (!shouldRedrawNow(ctx)) return
         scope.launch {
             runCatching {
                 val library = LibraryStore.get(ctx).state.value
@@ -100,12 +123,20 @@ object VeloWidgets {
     /** Draws every widget that is on the home screen from the state it is given. */
     suspend fun redraw(ctx: Context, library: com.velomusic.app.data.LibraryState) {
         val manager = AppWidgetManager.getInstance(ctx)
+        // Collect the placed ids first: with none, the state is not even read.
+        val placed = WidgetKind.entries.mapNotNull { kind ->
+            val ids = idsOf(ctx, manager, kind).takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            kind to ids
+        }
+        if (placed.isEmpty()) return
+        if (!PowerPolicy.widgetRedrawNeeded(
+                placed.sumOf { it.second.size }, AppForeground.visible, isInteractive(ctx)
+            )
+        ) return
         val player = PlaybackManager.state.value
         val lyrics = LyricsSync.state.value
         val now = System.currentTimeMillis()
-        for (kind in WidgetKind.entries) {
-            val ids = idsOf(ctx, manager, kind)
-            if (ids.isEmpty()) continue
+        for ((kind, ids) in placed) {
             val views = build(ctx, kind, player, library, lyrics, now)
             ids.forEach { id -> runCatching { manager.updateAppWidget(id, views) } }
         }

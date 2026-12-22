@@ -626,8 +626,13 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     // While the app is on screen the other device's card is polled quickly;
                     // in the background the account is left alone.
                     runCatching { com.velomusic.app.data.RemoteControl.setForeground(true) }
-                androidx.lifecycle.Lifecycle.Event.ON_STOP ->
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
                     runCatching { com.velomusic.app.data.RemoteControl.setForeground(false) }
+                    // v2.15.8: the app is no longer on the glass. Anything that only ran for a
+                    // visible screen (the session writer, the other-device poll) stops now
+                    // unless a song is still playing in the background.
+                    runCatching { PlaybackManager.onBackground() }
+                }
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
                     UpdateCenter.recheckPermission(context)
                     // The picture's quality follows the connection the phone is on now.

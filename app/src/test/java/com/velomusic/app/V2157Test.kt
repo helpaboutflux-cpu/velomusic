@@ -357,14 +357,14 @@ class V2157Test {
         assertTrue(around.isEmpty() || around.contains("Prefetch.warmQueue"))
     }
 
-    // ---- 6. the release is v2.15.7 (62) ---------------------------------------------------
+    // ---- 6. the release is v2.15.8 (63) ---------------------------------------------------
 
     @Test
-    fun thisBuildIs2157() {
+    fun thisBuildIs2158() {
         val text = File("app/build.gradle.kts").takeIf { it.isFile }?.readText()
             ?: File("build.gradle.kts").readText()
-        assertTrue(text.contains("versionCode = 62"))
-        assertTrue(text.contains("versionName = \"2.15.7\""))
-        assertTrue(File("release-notes-2.15.7.md").isFile || File("app/release-notes-2.15.7.md").isFile || File("../release-notes-2.15.7.md").isFile)
+        assertTrue(text.contains("versionCode = 63"))
+        assertTrue(text.contains("versionName = \"2.15.8\""))
+        assertTrue(File("release-notes-2.15.8.md").isFile || File("app/release-notes-2.15.8.md").isFile || File("../release-notes-2.15.8.md").isFile)
     }
 }

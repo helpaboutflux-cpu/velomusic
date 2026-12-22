@@ -338,13 +338,18 @@ private fun LabToggle(on: Boolean, enabled: Boolean = true, onToggle: (Boolean) 
  */
 @Composable
 private fun SpatialHeadVisual(active: Boolean, available: Boolean, modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "spatialHead")
-    val turn by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(if (active) 9_000 else 26_000, easing = LinearEasing), RepeatMode.Restart),
-        label = "spatialTurn"
-    )
+    // v2.15.8: the endless spin runs only while the switch is on. Off, the drawing holds at 28°
+    // and no animation wakes the screen for it.
+    val turn = if (active) {
+        val transition = rememberInfiniteTransition(label = "spatialHead")
+        val t by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(9_000, easing = LinearEasing), RepeatMode.Restart),
+            label = "spatialTurn"
+        )
+        t
+    } else 0f
     val line = if (available) Velo.Muted.copy(alpha = 0.6f) else Velo.Muted2.copy(alpha = 0.35f)
     val glow = if (active) Velo.Accent else Velo.Muted2
 
@@ -408,13 +413,16 @@ private fun SpatialHeadVisual(active: Boolean, available: Boolean, modifier: Mod
  */
 @Composable
 private fun SurroundOrbitVisual(active: Boolean, modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "orbit")
-    val spin by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(if (active) 16_000 else 40_000, easing = LinearEasing), RepeatMode.Restart),
-        label = "orbitSpin"
-    )
+    val spin = if (active) {
+        val transition = rememberInfiniteTransition(label = "orbit")
+        val s by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(16_000, easing = LinearEasing), RepeatMode.Restart),
+            label = "orbitSpin"
+        )
+        s
+    } else 0f
     val dim = Velo.Muted2.copy(alpha = 0.55f)
 
     Canvas(modifier) {

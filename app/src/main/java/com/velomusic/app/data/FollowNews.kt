@@ -7,11 +7,10 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.velomusic.app.R
 import com.velomusic.app.net.ITunes
+import com.velomusic.app.util.PowerPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
@@ -30,22 +29,21 @@ import kotlinx.coroutines.withTimeout
 object FollowNews {
 
     private const val CHANNEL = "follow_news"
-    private const val CHECK_EVERY_MS = 6L * 60 * 60 * 1000
+    private const val CHECK_EVERY_MS = PowerPolicy.FOLLOW_NEWS_INTERVAL_MS
     private const val LAST_CHECK = "follow_news_last"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var loop: Job? = null
     @Volatile private var running = false
 
+    /**
+     * v2.15.8: no more endless loop.
+     *
+     * The loop used to sit in the process for ever and keep the app's CPU wakeable even
+     * after the app was closed; the foreground entry already asks [checkNow] (rate-limited
+     * to once every six hours by the stored time), so the loop had nothing to add.
+     */
     fun start(context: Context) {
-        if (loop != null) return
-        ensureChannel(context)
-        loop = scope.launch {
-            while (true) {
-                runCatching { check(context.applicationContext) }
-                delay(CHECK_EVERY_MS)
-            }
-        }
+        runCatching { ensureChannel(context.applicationContext) }
     }
 
     /** A check on demand (the app came to the foreground, or a release screen was opened). */

@@ -24,6 +24,7 @@ import com.velomusic.app.data.ListenSource
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
+import com.velomusic.app.util.PowerPolicy
 import com.velomusic.app.net.ITunes
 import com.velomusic.app.net.InnerTube
 import com.velomusic.app.net.Radio
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -273,8 +275,10 @@ object PlaybackManager {
         // The 실험실 surround effect follows the same session, and the panel's picture of
         // what this phone can do is read once the player exists.
         runCatching { (exo as? ExoPlayer)?.let { com.velomusic.app.audio.SpatialLab.attach(context.applicationContext, it.audioSessionId) } }
-        startWatchdog()
-        startListenTicker()
+        // v2.15.8: the watchdog, the listen ticker and the session writer start only for the
+        // state the player is actually in (paused = none of them), and follow every play /
+        // pause / buffering change through [serviceListener] -> [syncLoops].
+        syncLoops()
         val c = controller
         if (c != null) {
             // A controller already exists; keep the state in sync.
@@ -284,60 +288,134 @@ object PlaybackManager {
         }
     }
 
+    private var watchdog: Job? = null
+    private var listenJob: Job? = null
+    /** Heard milliseconds not yet written to the library, flushed on pause as well as on tick. */
+    private var listenPending: Long = 0L
+    private var listenLastAt: Long = 0L
+
+    /** The last snapshot written by the four-second loop, so an unchanged session is not rewritten. */
+    @Volatile private var lastSessionKey: String? = null
+
     /**
-     * A player can sit in BUFFERING forever when a stream url dies before the first byte
-     * arrives: no error is reported, the notification shows a spinner at 0:00 and the app
-     * looks like it is playing. This nudges the item once with a fresh url and, if that
-     * does not help, says what happened instead of spinning.
+     * v2.15.8: puts every background loop in agreement with the player's real state.
+     *
+     * Called from attach, every play/pause/buffer event of the service player, and when the
+     * app goes to or comes from the background. A paused or idle player runs no watchdog,
+     * no listen ticker and (in the background) no session writer.
      */
-    private fun startWatchdog() {
-        if (watchdog != null) return
-        watchdog = scope.launch {
-            while (true) {
-                delay(2000)
-                // A watchdog that throws would close the app from a background coroutine;
-                // it reads a player that may be released at any moment.
-                runCatching { checkBuffering() }
+    private fun syncLoops() {
+        val p = player
+        if (p == null) {
+            watchdog?.cancel(); watchdog = null
+            stopListenTicker(p)
+            sessionJob?.cancel(); sessionJob = null
+            return
+        }
+        // --- watchdog ---
+        val watch = runCatching {
+            PowerPolicy.watchdogNeeded(p.playWhenReady, p.playbackState)
+        }.getOrDefault(false)
+        if (!watch) {
+            watchdog?.cancel()
+            watchdog = null
+        } else if (watchdog?.isActive != true) {
+            watchdog = scope.launch {
+                while (isActive) {
+                    delay(2000)
+                    // A watchdog that throws would close the app from a background coroutine;
+                    // it reads a player that may be released at any moment.
+                    runCatching { checkBuffering() }
+                }
             }
+        }
+        // --- listen ticker ---
+        val playing = runCatching { p.isPlaying }.getOrDefault(false)
+        if (PowerPolicy.listenTickerNeeded(playing)) {
+            if (listenJob?.isActive != true) {
+                listenLastAt = android.os.SystemClock.elapsedRealtime()
+                listenJob = scope.launch {
+                    while (isActive) {
+                        delay(2000)
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val delta = (now - listenLastAt).coerceAtMost(5000L)
+                        listenLastAt = now
+                        val c = controller ?: player
+                        val hearing = c != null && c.isPlaying && c.playbackState == Player.STATE_READY
+                        if (hearing) {
+                            listenPending += delta
+                            runCatching { c?.currentPosition?.let { lastPositionMs = it } }
+                        }
+                        // Flushed every thirty seconds while playing (v2.14.5) and at once
+                        // when the sound stops, so nothing heard is lost on a pause.
+                        if (listenPending > 0L && (listenPending >= LISTEN_FLUSH_MS || !hearing)) {
+                            flushListen()
+                        }
+                    }
+                }
+            }
+        } else {
+            stopListenTicker(p)
+        }
+        // --- session writer ---
+        maybeStartSessionTicker()
+        // v2.15.8: a play/pause in the background also reconciles Velo Connect's poll, even
+        // when no UI controller is attached to see the event.
+        runCatching { com.velomusic.app.data.RemoteControl.onPlaybackChanged() }
+    }
+
+    /** Writes the heard milliseconds gathered so far; nothing is written when none. */
+    private fun flushListen() {
+        val heard = listenPending
+        listenPending = 0L
+        if (heard <= 0L) return
+        val ctx = appContext ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching { LibraryStore.get(ctx).addListened(heard) }
         }
     }
 
-    private var watchdog: Job? = null
-    private var listenJob: Job? = null
+    /** Stops the listen ticker and keeps the last playhead, flushing what was heard. */
+    private fun stopListenTicker(p: Player?) {
+        listenJob?.cancel()
+        listenJob = null
+        if (p != null) runCatching { controller?.currentPosition?.let { lastPositionMs = it } }
+        flushListen()
+    }
+
+    private fun isPlayingNow(): Boolean {
+        val p = player
+        val byPlayer = runCatching {
+            p != null && (p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING))
+        }.getOrDefault(false)
+        return byPlayer || _state.value.playing
+    }
 
     /**
-     * Counts the milliseconds that are actually heard. The open listen is written by
-     * LibraryStore, so the statistics and the recap come from real playback and never from
-     * a random generator.
+     * v2.15.8: the four-second session writer runs only while a screen is on the glass or a
+     * song is playing in the background, and writes only when the snapshot really moved.
+     *
+     * It used to start on every launch (`restoreSession`) and rewrite the whole queue file
+     * every four seconds for ever - even with the app closed to the background and nothing
+     * playing.
      */
-    private fun startListenTicker() {
-        if (listenJob != null) return
-        listenJob = scope.launch {
-            var last = android.os.SystemClock.elapsedRealtime()
-            var pending = 0L
-            while (true) {
-                delay(2000)
-                val now = android.os.SystemClock.elapsedRealtime()
-                val delta = (now - last).coerceAtMost(5000L)
-                last = now
-                val c = controller
-                val playing = c != null && c.isPlaying && c.playbackState == Player.STATE_READY
-                if (playing) {
-                    pending += delta
-                    runCatching { c?.currentPosition?.let { lastPositionMs = it } }
-                }
-                // The library file is rewritten on every save, so the count is flushed
-                // every thirty seconds (and as soon as playback pauses). It used to be
-                // ten: that was a whole JSON rewrite of the history - up to two thousand
-                // listens - six times a minute, and every one of them woke every screen
-                // that reads the library. Thirty seconds is three times less heat, GC and
-                // work for a number nobody reads to the second (v2.14.5).
-                if (pending > 0L && (pending >= LISTEN_FLUSH_MS || !playing)) {
-                    val heard = pending
-                    pending = 0L
-                    kotlinx.coroutines.withContext(Dispatchers.IO) {
-                        runCatching { appContext?.let { LibraryStore.get(it).addListened(heard) } }
-                    }
+    private fun maybeStartSessionTicker() {
+        val needed = PowerPolicy.sessionTickerNeeded(AppForeground.visible, isPlayingNow())
+        if (!needed) {
+            sessionJob?.cancel()
+            sessionJob = null
+            return
+        }
+        if (sessionJob?.isActive == true) return
+        sessionJob = scope.launch {
+            while (isActive) {
+                delay(if (AppForeground.visible) 4_000L else 15_000L)
+                // The whole queue is serialised and written here. On the main thread it was
+                // a stutter every four seconds - a frame drop the listener felt as the app
+                // being slow (v2.13.0) - so the write now happens on the IO lane, one at a
+                // time, in the order the ticks were made.
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching { persistSessionIfChanged() }
                 }
             }
         }
@@ -452,6 +530,7 @@ object PlaybackManager {
         watchdog = null
         listenJob?.cancel()
         listenJob = null
+        flushListen()
         sessionJob?.cancel()
         sessionJob = null
         pendingAutoPlay = false
@@ -1436,27 +1515,16 @@ object PlaybackManager {
     private var sessionJob: Job? = null
 
     /**
-     * Starts writing the session to disk, once per process.
+     * Starts (or stops) the session writer for the app's current state (v2.15.8).
      *
-     * Every four seconds is enough for a playhead and cheap enough to run while a song
-     * plays; the write is atomic, so a process killed mid-save keeps the previous record.
+     * Whether the loop runs is [maybeStartSessionTicker]'s decision: on screen, or while a
+     * song is playing in the background. It is no longer an always-on four-second rewrite of
+     * the whole queue file for the life of the process.
      */
     fun startSession(context: Context) {
         appContext = context.applicationContext
-        val ctx = appContext ?: return
-        if (sessionJob != null) return
-        sessionJob = scope.launch {
-            while (true) {
-                delay(4_000)
-                // The whole queue is serialised and written here. On the main thread it was
-                // a stutter every four seconds - a frame drop the listener felt as the app
-                // being slow (v2.13.0) - so the write now happens on the IO lane, one at a
-                // time, in the order the ticks were made.
-                kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    runCatching { persistSession() }
-                }
-            }
-        }
+        if (appContext == null) return
+        maybeStartSessionTicker()
     }
 
     /** Writes what is playing, the queue and the playhead, for the next launch. */
@@ -1480,6 +1548,41 @@ object PlaybackManager {
                 savedAt = System.currentTimeMillis()
             )
         )
+        lastSessionKey = sessionKey(st, position)
+    }
+
+    /** The fields a rewrite would change; the timestamp alone never justifies a write. */
+    private fun sessionKey(st: PlayerState, positionMs: Long): String =
+        (st.current?.id ?: "") + "|" + st.index + "|" + st.playing + "|" +
+            (positionMs / 1000L) + "|" + st.queue.size + "|" + st.queueTitle
+
+    /** The loop's own write: only when the song, row, play state or second changed. */
+    fun persistSessionIfChanged() {
+        val st = _state.value
+        val current = st.current ?: return
+        val position = runCatching { controller?.currentPosition ?: st.positionMs }
+            .getOrDefault(st.positionMs)
+            .coerceAtLeast(0L)
+        if (sessionKey(st, position) == lastSessionKey) return
+        persistSessionFromSnapshot(st, current, position)
+    }
+
+    private fun persistSessionFromSnapshot(st: PlayerState, current: Track, position: Long) {
+        val ctx = appContext ?: return
+        val queue = st.queue.ifEmpty { listOf(current) }
+        val index = st.index.coerceIn(0, queue.lastIndex)
+        SessionStore.save(
+            ctx,
+            SavedSession(
+                queue = queue,
+                index = index,
+                positionMs = position,
+                playing = st.playing,
+                queueTitle = st.queueTitle,
+                savedAt = System.currentTimeMillis()
+            )
+        )
+        lastSessionKey = sessionKey(st, position)
     }
 
     /**
@@ -2164,10 +2267,24 @@ object PlaybackManager {
      */
     fun onForeground(context: Context) {
         refreshNow()
+        // The loops that were off while the app was away come back for the foreground (v2.15.8).
+        syncLoops()
+        startSession(context)
         val pending = pendingStart ?: return
         pendingStart = null
         PlaybackLog.note("재개", StartGate.deferredLine(pending.rows.getOrNull(pending.index)?.title.orEmpty(), "앱 복귀"))
         play(context, pending.rows, pending.index, pending.title, pending.videoItemIndex, pending.radio, pending.source, musicVideo = pending.musicVideo)
+    }
+
+    /**
+     * v2.15.8: the app went to the background. Anything that only mattered while a screen was
+     * visible stops now; a song that keeps playing in the background keeps its own loops.
+     */
+    fun onBackground() {
+        // No refreshNow() here: it could bind the service from a background transition. The
+        // loops simply re-read the player they already hold.
+        syncLoops()
+        maybeStartSessionTicker()
     }
 
     /** Whether a play is waiting for a screen (a test reads it). */
@@ -2667,6 +2784,14 @@ object PlaybackManager {
             // With no controller attached nobody else would carry the music past the end of
             // the queue (v2.9.2).
             if (playbackState == Player.STATE_ENDED) maybeHandleEnded()
+            // v2.15.8: the watchdog follows the real state - started while buffering or
+            // stalled, cancelled the moment the stream is READY or the song paused.
+            syncLoops()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            // Only while sound is coming out: the listen ticker starts and stops here.
+            syncLoops()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -2687,6 +2812,8 @@ object PlaybackManager {
                 Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE ->
                     PlaybackLog.note("조작", "외부(알림·이어폰·다른 기기)에서 " + if (playWhenReady) "재생" else "일시정지")
             }
+            // v2.15.8: a pause cancels the watchdog at once (a play while buffering starts it).
+            syncLoops()
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {

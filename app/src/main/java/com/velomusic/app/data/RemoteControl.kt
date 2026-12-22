@@ -2,11 +2,13 @@ package com.velomusic.app.data
 
 import android.content.Context
 import com.velomusic.app.player.PlaybackManager
+import com.velomusic.app.util.PowerPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -245,7 +247,9 @@ object RemoteControl {
     val state: StateFlow<RemoteView> = _state.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
     private var loop: Job? = null
+    private var generation: Int = 0
     private var context: Context? = null
     private var lastPublish = 0L
     private var lastCommandId: String? = null
@@ -264,16 +268,56 @@ object RemoteControl {
         return fresh
     }
 
+    /**
+     * v2.15.8: starts the poller only when there is something to poll for.
+     *
+     * Until now this launched an endless loop for the whole life of the process even
+     * with Velo Connect switched off, waking every 3.5 seconds on screen and every 20
+     * seconds in the background for ever. The loop is now reconciled with
+     * [PowerPolicy.remotePollNeeded]: switch on, account signed in, and either a screen in
+     * front or a song actually playing in the background.
+     */
     fun start(context: Context) {
         this.context = context.applicationContext
-        if (loop != null) return
         _state.value = _state.value.copy(
-            enabled = SettingsStore.get(context).remoteControlEnabled
+            enabled = runCatching { SettingsStore.get(context).remoteControlEnabled }.getOrDefault(false)
         )
-        loop = scope.launch {
-            while (true) {
-                delay(if (foreground) POLL_FOREGROUND_MS else POLL_BACKGROUND_MS)
-                runCatching { tick() }
+        reconcile()
+    }
+
+    private fun pollingNeeded(): Boolean {
+        val ctx = context ?: return false
+        val enabled = runCatching { SettingsStore.get(ctx).remoteControlEnabled }.getOrDefault(false)
+        val signedIn = runCatching { LkAuth.isSignedIn }.getOrDefault(false)
+        val playing = runCatching { PlaybackManager.state.value.playing }.getOrDefault(false)
+        return PowerPolicy.remotePollNeeded(enabled, signedIn, foreground, playing)
+    }
+
+    /** Starts, keeps or cancels the poll loop so it matches the current state. */
+    fun reconcile() {
+        synchronized(lock) {
+            if (!pollingNeeded()) {
+                generation++
+                loop?.cancel()
+                loop = null
+                quickJob?.cancel()
+                quickJob = null
+                return
+            }
+            if (loop?.isActive == true) return
+            val gen = ++generation
+            loop = scope.launch {
+                try {
+                    while (isActive) {
+                        runCatching { tick() }
+                        if (!pollingNeeded()) break
+                        delay(if (foreground) POLL_FOREGROUND_MS else POLL_BACKGROUND_MS)
+                    }
+                } finally {
+                    synchronized(lock) {
+                        if (generation == gen) loop = null
+                    }
+                }
             }
         }
     }
@@ -284,6 +328,7 @@ object RemoteControl {
      */
     fun setForeground(on: Boolean) {
         foreground = on
+        reconcile()
         if (on) quickPass()
     }
 
@@ -292,7 +337,7 @@ object RemoteControl {
      * heartbeat, so the card's own state catches up before the listener looks away.
      */
     fun quickPass() {
-        if (loop == null || !foreground) return
+        if (!foreground || !pollingNeeded()) return
         // A press is followed by four quick looks at the other device, but two presses in a
         // row must not multiply them: one burst every few seconds is enough.
         val now = System.currentTimeMillis()
@@ -308,13 +353,20 @@ object RemoteControl {
     }
 
     fun stop() {
-        loop?.cancel()
-        loop = null
+        synchronized(lock) {
+            generation++
+            loop?.cancel()
+            loop = null
+            quickJob?.cancel()
+            quickJob = null
+        }
     }
 
     fun setEnabled(context: Context, on: Boolean) {
         SettingsStore.get(context).remoteControlEnabled = on
         _state.value = _state.value.copy(enabled = on, peer = if (on) _state.value.peer else null)
+        reconcile()
+        if (on) quickPass()
     }
 
     /**
@@ -330,6 +382,17 @@ object RemoteControl {
         // state many times a second, and one request per report would be a request storm on
         // the account for a change the other device reads within one pass anyway.
         lastPublish = 0L
+        // v2.15.8: a play starts the background poll (so the other device can reach the
+        // song) and a pause in the background stops it again - without waiting for a timer.
+        onPlaybackChanged()
+    }
+
+    /** Re-checks whether the poll loop should be running, without forcing a publish. */
+    fun onPlaybackChanged() {
+        val needed = pollingNeeded()
+        if (needed && loop?.isActive == true) return
+        if (!needed && loop == null) return
+        reconcile()
     }
 
     /** One key for the other device: toggle, play, pause, next, previous. */
@@ -428,6 +491,7 @@ object RemoteControl {
 
     fun refresh(context: Context) {
         this.context = context.applicationContext
+        reconcile()
         scope.launch { runCatching { tick() } }
     }
 

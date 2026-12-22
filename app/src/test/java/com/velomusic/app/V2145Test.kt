@@ -180,8 +180,9 @@ class V2145Test {
     fun theListenCountIsFlushedEveryThirtySecondsInsteadOfEveryTen() {
         val player = source("player/PlaybackManager.kt")
         assertTrue(player.contains("private const val LISTEN_FLUSH_MS = 30_000L"))
-        assertTrue(player.contains("pending >= LISTEN_FLUSH_MS || !playing"))
-        assertFalse(player.contains("pending >= 10_000L"))
+        // v2.15.8 renamed the pending amount to listenPending (the ticker now stops on pause).
+        assertTrue(player.contains("listenPending >= LISTEN_FLUSH_MS || !hearing"))
+        assertFalse(player.contains("listenPending >= 10_000L"))
     }
 
     // ---- the pages behind the front one -----------------------------------
@@ -227,8 +228,8 @@ class V2145Test {
     fun theReleaseCarriesItsOwnBaselineProfile() {
         val gradle = sequenceOf(File("build.gradle.kts"), File("app/build.gradle.kts"))
             .firstOrNull { it.isFile }?.readText() ?: error("build.gradle.kts not found")
-        assertTrue(gradle.contains("versionCode = 62"))
-        assertTrue(gradle.contains("versionName = \"2.15.7\""))
+        assertTrue(gradle.contains("versionCode = 63"))
+        assertTrue(gradle.contains("versionName = \"2.15.8\""))
         // v2.14.6 is the first build with R8 on (V2146Test holds the keep-rule invariants);
         // the profile still has to ride along in the release.
         assertTrue(gradle.contains("isMinifyEnabled = true"))

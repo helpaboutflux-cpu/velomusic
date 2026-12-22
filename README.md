@@ -4,9 +4,25 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.15.7 (versionCode 62)
+- 버전: 2.15.8 (versionCode 63)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
+
+## 2.15.8 — 배터리 절전 근본 패치
+
+배터리 8분 화면 표시에 12.2% 소모·"앱을 꺼도 많이 닳아" 제보에 따라, 일을 하지 않는데도 계속 깨어 있던
+루프와 애니메이션을 재생·화면·설정 조건에 맞춰 멈추고 다시 켜도록 변경했습니다(기능·디자인·백그라운드 재생 유지).
+- **PlaybackManager**: 워치독은 `playWhenReady && (BUFFERING || IDLE)`일 때만, 청취 티커는 `isPlaying`일 때만,
+  4초 세션 저장은 화면이 앞에 있거나 재생 중일 때만(내용이 바뀔 때만 기록). `onBackground()` 추가.
+- **PlaybackService**: media3 WakeLock/Wi-Fi Lock은 `playWhenReady && BUFFERING/READY`에만 유지됨을 확인.
+  `onTaskRemoved`에서 실제 재생/버퍼링 중일 때만 서비스를 유지하고 일시정지 상태 스와이프 시 `pause()`·`stop()`·`stopSelf()`.
+- **RemoteControl(Velo Connect)**: 스위치 켜짐·로그인·(전면 || 재생 중)일 때만 폴링(`PowerPolicy.remotePollNeeded`, `reconcile()`).
+- **FollowNews**: 상시 루프 제거, 전면 진입 시 6시간 간격 확인만.
+- **UpdateWatcher**: 주기 15분 → 6시간, `setRequiresBatteryNotLow(true)`, `ExistingPeriodicWorkPolicy.UPDATE`.
+- **VeloWidgets**: 위젯이 없거나 앱이 백그라운드·화면 꺼짐이면 갱신 생략(`widgetCount`, `ACTION_SCREEN_ON`에서 복귀).
+- **UI/GPU**: 플레이어 배경 캔버스·MochySeekBar 글로우·CanvasVideo·Position.kt 타이머·실험실 시각화·홈 배너·CastSheet 폴을
+  재생/화면 활성일 때만 동작하도록 게이트.
+- 테스트: `V2158Test` 추가, 버전 단언 갱신. 릴리스 노트 `release-notes-2.15.8.md`.
 
 ## 2.15.7 — 빌런의 앨범 Home Sweet Home 오매칭 근본 수정 · 탐색 탭 가독성
 

@@ -185,7 +185,10 @@ fun MusicHomeScreen(
     // listener is in another tab or under an open page, so the one thing a page behind must
     // not do is keep moving: the banner's 30-second turn and everything it drags with it are
     // held while it is away, and it picks its place up again when it comes back.
-    val active = LocalTabActive.current
+    // v2.15.8: a page that is not on a screen in front is not "active" either - the banner's
+    // 30-second timer and the library subscription stop with the screen.
+    val screenActive = rememberScreenActive()
+    val active = LocalTabActive.current && screenActive
     val homeState by vm.home.collectAsStateWithLifecycle()
     // The library is read only while this page is in front (v2.14.5): a home kept behind
     // another tab used to redraw its shelves on every listen count the player wrote.

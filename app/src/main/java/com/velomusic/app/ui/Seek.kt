@@ -223,16 +223,22 @@ fun MochySeekBar(
         animationSpec = tween(if (dragging) 120 else 240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = "mochySeekHeight"
     )
-    // The breath is read in the draw lambda, never in composition; while the song is
-    // paused the lambda returns 0 and the canvas is not redrawn.
-    val transition = rememberInfiniteTransition(label = "mochySeekGlow")
-    val phase = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(MochySeek.PULSE_MS, easing = LinearEasing), RepeatMode.Restart),
-        label = "mochySeekPhase"
-    )
-    val pulse: () -> Float = { if (playing && !dragging) phase.value else 0f }
+    // v2.15.8: the glow transition is only composed while the song is actually playing.
+    // It used to tick at the display's rate for as long as the bar was on screen - paused,
+    // in a hidden page, or in the background - even though its value was never read then.
+    val pulse: () -> Float = if (playing && !dragging) {
+        val transition = rememberInfiniteTransition(label = "mochySeekGlow")
+        val phase = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(MochySeek.PULSE_MS, easing = LinearEasing), RepeatMode.Restart),
+            label = "mochySeekPhase"
+        )
+        val read: () -> Float = { phase.value }
+        read
+    } else {
+        { 0f }
+    }
 
     Box(
         modifier = modifier

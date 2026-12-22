@@ -826,28 +826,37 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
     val settings = remember { SettingsStore.get(context) }
     val moving by settings.canvasMotion.collectAsStateWithLifecycle()
 
-    val transition = rememberInfiniteTransition(label = "canvas")
-    val drift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Restart),
-        label = "canvasDrift"
-    )
-    val breathe by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            tween(9_000, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse
-        ),
-        label = "canvasBreathe"
-    )
-    val slow by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(38_000, easing = LinearEasing), RepeatMode.Restart),
-        label = "canvasSlow"
-    )
+    // v2.15.8: the field only drifts while the song is playing AND this screen is in front.
+    // The three infinite transitions used to tick at the display's rate whenever the player
+    // was open - paused, or in the background - keeping the GPU awake for a still picture.
+    // The phases are accumulated from frame time, so a pause holds the picture where it was
+    // instead of snapping it back when the song resumes.
+    val screenActive = rememberScreenActive()
+    val animate = playing && moving && screenActive
+    val drift = remember { androidx.compose.runtime.mutableFloatStateOf(0.42f) }
+    val breathe = remember { androidx.compose.runtime.mutableFloatStateOf(0.5f) }
+    val slow = remember { androidx.compose.runtime.mutableFloatStateOf(0.30f) }
+    LaunchedEffect(animate) {
+        if (!animate) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        var direction = 1f
+        while (true) {
+            withFrameNanos { now ->
+                val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                last = now
+                drift.floatValue = (drift.floatValue + dt / 24f) % 1f
+                breathe.floatValue += direction * dt / 9f
+                if (breathe.floatValue >= 1f) {
+                    breathe.floatValue = 1f
+                    direction = -1f
+                } else if (breathe.floatValue <= 0f) {
+                    breathe.floatValue = 0f
+                    direction = 1f
+                }
+                slow.floatValue = (slow.floatValue + dt / 38f) % 1f
+            }
+        }
+    }
     // The blurred layers below are two full screens of 64dp/48dp blur, and the GPU re-blurs
     // a layer every time that layer changes - so a drift animated at the display's rate was
     // a full-screen blur per frame, for the whole time the player was open. That is the
@@ -856,13 +865,13 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
     // invisible on a blurred picture and takes the blur from 120 times a second to two
     // (v2.14.4). The motion itself is unchanged - only the number of pictures it is drawn in.
     val driftStep by remember {
-        androidx.compose.runtime.derivedStateOf { (drift * 40f).roundToInt() / 40f }
+        androidx.compose.runtime.derivedStateOf { (drift.floatValue * 40f).roundToInt() / 40f }
     }
     val breatheStep by remember {
-        androidx.compose.runtime.derivedStateOf { (breathe * 32f).roundToInt() / 32f }
+        androidx.compose.runtime.derivedStateOf { (breathe.floatValue * 32f).roundToInt() / 32f }
     }
     val slowStep by remember {
-        androidx.compose.runtime.derivedStateOf { (slow * 24f).roundToInt() / 24f }
+        androidx.compose.runtime.derivedStateOf { (slow.floatValue * 24f).roundToInt() / 24f }
     }
 
     Box(Modifier.fillMaxSize().background(base)) {

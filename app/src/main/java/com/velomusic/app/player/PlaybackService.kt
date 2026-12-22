@@ -116,6 +116,12 @@ class PlaybackService : MediaSessionService() {
                 true
             )
             .setHandleAudioBecomingNoisy(true)
+            // WAKE_MODE_NETWORK is kept for background streaming quality: media3 holds the
+            // CPU wake lock and the Wi-Fi lock only while playWhenReady is true AND the player
+            // is BUFFERING or READY (ExoPlayerImpl.updateWakeAndWifiLock), and releases both
+            // the moment a song is paused or the player goes idle/ended. What kept the phone
+            // awake after pause (v2.15.8) was not this lock but the app's own always-on loops -
+            // now gated by PowerPolicy and cancelled when the task is swiped away below.
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
@@ -316,12 +322,20 @@ class PlaybackService : MediaSessionService() {
         // next launch opens on the same song and the same place in it (v2.4.0).
         runCatching { PlaybackManager.persistSession() }
         val p = player
-        val playing = p != null && p.playWhenReady && p.mediaItemCount > 0
-        // A song that is playing is not stopped because its screen left the recent list
-        // (v2.9.3): keeping the service alive is what keeps the music out of the background
-        // start rule above.
-        PlaybackLog.note("서비스", if (playing) "최근 앱에서 제거 · 재생 중이라 유지" else "최근 앱에서 제거 · 정지 상태라 종료")
-        if (!playing) stopSelf()
+        // v2.15.8: only a song that is really sounding (or opening its stream) keeps the
+        // service and its wake lock alive after the task leaves the recents list. A player
+        // merely left playWhenReady while stalled/ended used to count as "playing" and keep
+        // the whole process (and its loops) awake in the background.
+        val active = p != null && p.mediaItemCount > 0 && p.playWhenReady &&
+            (p.isPlaying || p.playbackState == Player.STATE_BUFFERING)
+        PlaybackLog.note("서비스", if (active) "최근 앱에서 제거 · 재생 중이라 유지" else "최근 앱에서 제거 · 정지 상태라 종료")
+        if (!active) {
+            // Stop first: an idle/ended player holds no media session and releasing the wake
+            // paths here is what makes sure nothing is left behind.
+            runCatching { p?.pause() }
+            runCatching { p?.stop() }
+            stopSelf()
+        }
     }
 
     override fun onLowMemory() {

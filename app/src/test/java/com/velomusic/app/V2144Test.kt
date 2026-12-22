@@ -323,10 +323,11 @@ class V2144Test {
         assertFalse(player.contains(".blur(48.dp)"))
         assertTrue(player.contains("BackdropArt.get(context, art)"))
         // The drift itself is untouched: the field still moves on the same 24, 9 and 38
-        // second clocks, in the same steps.
-        assertTrue(player.contains("(drift * 40f).roundToInt() / 40f"))
-        assertTrue(player.contains("(breathe * 32f).roundToInt() / 32f"))
-        assertTrue(player.contains("(slow * 24f).roundToInt() / 24f"))
+        // second clocks, in the same steps (v2.15.8 reads the same steps from float states
+        // accumulated only while playing on a screen in front).
+        assertTrue(player.contains("(drift.floatValue * 40f).roundToInt() / 40f"))
+        assertTrue(player.contains("(breathe.floatValue * 32f).roundToInt() / 32f"))
+        assertTrue(player.contains("(slow.floatValue * 24f).roundToInt() / 24f"))
         assertFalse(player.contains("if (moving) slow else 0f"))
     }
 }

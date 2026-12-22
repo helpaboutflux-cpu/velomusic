@@ -123,7 +123,9 @@ fun VeloConnectCard(
                             .background(Velo.Bg.copy(alpha = 0.82f))
                             .padding(3.dp)
                     ) {
-                        PlayingBars(color = Velo.Accent, animate = true)
+                        // v2.15.8: the equaliser only moves while the card is on a visible tab
+                        // of a screen in front (it used to animate behind other tabs too).
+                        PlayingBars(color = Velo.Accent, animate = LocalTabActive.current && rememberScreenActive())
                     }
                 }
             }

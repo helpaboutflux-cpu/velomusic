@@ -80,7 +80,10 @@ fun CastSheet(onDismiss: () -> Unit) {
         }
         onDispose { undo() }
     }
-    LaunchedEffect(Unit) {
+    val screenActive = rememberScreenActive()
+    LaunchedEffect(screenActive) {
+        // v2.15.8: the 800ms poll only runs while the sheet is on a screen in front.
+        if (!screenActive) return@LaunchedEffect
         while (true) {
             val name = CastController.sessionName()
             val connected = CastController.isConnected()

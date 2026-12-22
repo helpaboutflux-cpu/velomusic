@@ -31,8 +31,12 @@ import kotlin.math.abs
 fun rememberPlaybackPosition(playing: Boolean, key: Any?, smooth: Boolean = true): Long {
     var position by remember(key) { mutableLongStateOf(PlaybackManager.currentPosition()) }
     val playingNow = rememberUpdatedState(playing)
+    // v2.15.8: the paused half-second timer wakes the main thread; it has no business
+    // running while the screen is in the background / off.
+    val screenActive = rememberScreenActive()
 
-    LaunchedEffect(key, playing, smooth) {
+    LaunchedEffect(key, playing, smooth, screenActive) {
+        if (!screenActive) return@LaunchedEffect
         var anchorPos = PlaybackManager.currentPosition()
         var anchorAt = SystemClock.elapsedRealtime()
         var lastSample = anchorAt
@@ -143,8 +147,10 @@ internal fun secondStep(ms: Long): Long = (ms / 1000L) * 1000L
 fun rememberPlayhead(playing: Boolean, key: Any?, smooth: Boolean = true): Playhead {
     val playhead = remember(key) { Playhead() }
     val playingNow = rememberUpdatedState(playing)
+    val screenActive = rememberScreenActive()
 
-    LaunchedEffect(key, playing, smooth) {
+    LaunchedEffect(key, playing, smooth, screenActive) {
+        if (!screenActive) return@LaunchedEffect
         var anchorPos = PlaybackManager.currentPosition()
         var anchorAt = SystemClock.elapsedRealtime()
         var lastSample = anchorAt

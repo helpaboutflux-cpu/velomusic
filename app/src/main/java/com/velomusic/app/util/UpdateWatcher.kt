@@ -20,9 +20,10 @@ import java.util.concurrent.TimeUnit
  * while the phone was in a pocket was found the next time the app was opened, which is why
  * the listener went looking for the feature. Now:
  *
- *  - a WorkManager periodic job asks GitHub's latest release every 15 minutes (the shortest
- *    interval the platform allows) whenever there is a network, and posts a notification as
- *    soon as it names a build newer than this one;
+ *  - a WorkManager periodic job asks GitHub's latest release every 6 hours (v2.15.8: it was
+ *    the platform minimum of 15 minutes, which woke the radio 96 times a day for a release
+ *    that usually does not exist yet), only on a connected network and only when the battery
+ *    is not low, and posts a notification as soon as it names a build newer than this one;
  *  - the app asks at once on launch and on coming back to the foreground (a little
  *    rate-limited), so a release found while the app was in use is not waiting on the timer;
  *  - the version that was announced is written down, so one release alerts once.
@@ -34,21 +35,28 @@ object UpdateWatcher {
     /** A foreground check is not repeated more often than this. */
     private const val FOREGROUND_GAP_MS = 10L * 60 * 1000
 
-    /** Registers the 15-minute job. Called once from the application's own start. */
+    /** Registers the 6-hour job. Called once from the application's own start. */
     fun schedule(context: Context) {
         runCatching {
-            val request = PeriodicWorkRequestBuilder<UpdateWorker>(15, TimeUnit.MINUTES)
+            val request = PeriodicWorkRequestBuilder<UpdateWorker>(
+                PowerPolicy.UPDATE_INTERVAL_HOURS,
+                TimeUnit.HOURS
+            )
                 .setConstraints(
                     Constraints.Builder()
                         .setRequiredNetworkType(NetworkType.CONNECTED)
+                        // A low battery never pays for an update check; it waits for the next run.
+                        .setRequiresBatteryNotLow(true)
                         .build()
                 )
-                // The first run is a few minutes after the app was started, not immediately:
+                // The first run is a while after the app was started, not immediately:
                 // the launch check already happens on screen.
-                .setInitialDelay(5, TimeUnit.MINUTES)
+                .setInitialDelay(PowerPolicy.UPDATE_INITIAL_DELAY_MINUTES, TimeUnit.MINUTES)
                 .build()
+            // UPDATE replaces the 15-minute job left by an older build (KEEP would have kept
+            // that old schedule for ever, because the work name did not change).
             WorkManager.getInstance(context.applicationContext)
-                .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+                .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
         }
     }
 
