@@ -182,7 +182,7 @@ fun Top100Screen(
                             .size(coverSize)
                             .shadow(
                                 elevation = 16.dp,
-                                shape = RoundedCornerShape(22.dp),
+                                shape = SpotCorners.Card,
                                 clip = false,
                                 ambientColor = Color.Black.copy(alpha = 0.16f),
                                 spotColor = Color.Black.copy(alpha = 0.22f)
@@ -384,7 +384,7 @@ fun Top100Screen(
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = ScreenPad)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(SpotCorners.Card)
                             .background(
                                 if (isSelected) Velo.Accent.copy(alpha = if (Velo.isDark) 0.22f else 0.10f)
                                 else Color.Transparent
@@ -518,6 +518,7 @@ private fun ChartSaveSheet(
     onDismiss: () -> Unit
 ) {
     androidx.compose.material3.ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Velo.Surface,
@@ -551,7 +552,7 @@ private fun ChartSheetRow(title: String, note: String, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface2)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),

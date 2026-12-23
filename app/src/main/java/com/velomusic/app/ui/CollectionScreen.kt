@@ -473,7 +473,7 @@ fun CollectionScreen(
                                 color = if (confirmClear) Velo.Danger else ink.copy(alpha = 0.62f),
                                 maxLines = 1,
                                 modifier = Modifier
-                                    .clip(CircleShape)
+                                    .clip(SpotCorners.Thumb)
                                     .clickable {
                                         if (confirmClear) {
                                             vm.library.clearHistory()
@@ -504,7 +504,7 @@ fun CollectionScreen(
                     Box(
                         Modifier
                             .size(coverSize)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(SpotCorners.Card)
                     ) {
                         if (local != null) {
                             PlaylistCover(
@@ -681,9 +681,9 @@ fun CollectionScreen(
                         Spacer(Modifier.height(14.dp))
                         Row(
                             Modifier
-                                .clip(CircleShape)
+                                .clip(SpotCorners.Thumb)
                                 .background(if (savedMix != null) Velo.Teal.copy(alpha = 0.16f) else Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.86f))
-                                .border(0.8.dp, if (savedMix != null) Velo.Teal.copy(alpha = 0.5f) else Velo.Line, CircleShape)
+                                .border(0.8.dp, if (savedMix != null) Velo.Teal.copy(alpha = 0.5f) else Velo.Line, SpotCorners.Thumb)
                                 .clickable(enabled = savedMix != null || allTracks.isNotEmpty()) {
                                     if (savedMix != null) {
                                         onOpenPlaylist(savedMix.id)
@@ -716,9 +716,9 @@ fun CollectionScreen(
                         Spacer(Modifier.height(14.dp))
                         Row(
                             Modifier
-                                .clip(CircleShape)
+                                .clip(SpotCorners.Thumb)
                                 .background(if (alreadySaved) Velo.Teal.copy(alpha = 0.16f) else Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.86f))
-                                .border(0.8.dp, if (alreadySaved) Velo.Teal.copy(alpha = 0.5f) else Velo.Line, CircleShape)
+                                .border(0.8.dp, if (alreadySaved) Velo.Teal.copy(alpha = 0.5f) else Velo.Line, SpotCorners.Thumb)
                                 .clickable(enabled = !alreadySaved && allTracks.isNotEmpty()) {
                                     val name = title.ifBlank { "재생목록" }
                                     val first = allTracks.firstOrNull() ?: return@clickable
@@ -803,7 +803,7 @@ fun CollectionScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(SpotCorners.Card)
                                 .background(
                                     if (isSelected) Spot.green.copy(alpha = 0.18f)
                                     else Color.Transparent
@@ -1050,6 +1050,7 @@ fun CollectionScreen(
     if (moveOpen && local != null) {
         val others = library.playlists.filter { it.id != local.id }
         ModalBottomSheet(
+            shape = SpotCorners.Sheet,
             onDismissRequest = { moveOpen = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = Color.Transparent,
@@ -1091,7 +1092,7 @@ fun CollectionScreen(
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(SpotCorners.Card)
                                         .clickable {
                                             val chosen = allTracks.filter { it.id in selected }
                                             vm.library.addTracksToPlaylist(target.id, chosen)
@@ -1145,6 +1146,7 @@ private fun PlaylistMenuSheet(
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Velo.Surface,
@@ -1175,7 +1177,7 @@ private fun MenuRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface2)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 13.dp),
@@ -1222,6 +1224,7 @@ private fun PlaylistInfoSheet(
     }
     val totalSec = playlist.tracks.sumOf { it.durationSec }
     ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Velo.Surface,
@@ -1308,6 +1311,7 @@ private fun PlaylistEditDialog(
         if (uri != null) onPickFromGallery(uri)
     }
     ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Velo.Surface,
@@ -1362,9 +1366,9 @@ private fun PlaylistEditDialog(
                         Box(
                             Modifier
                                 .size(58.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(SpotCorners.Card)
                                 .then(
-                                    if (cover == url) Modifier.border(2.dp, Velo.Accent, RoundedCornerShape(12.dp))
+                                    if (cover == url) Modifier.border(2.dp, Velo.Accent, SpotCorners.Card)
                                     else Modifier
                                 )
                                 .clickable { cover = url }
@@ -1387,7 +1391,7 @@ private fun PlaylistEditDialog(
                 keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onSave(name, cover) }),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.Surface2)
                     .padding(14.dp)
             )
@@ -1396,7 +1400,7 @@ private fun PlaylistEditDialog(
                 Box(
                     Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(SpotCorners.Card)
                         .background(if (name.isBlank()) Velo.Surface3 else Velo.Text)
                         .clickable(enabled = name.isNotBlank()) { onSave(name.trim(), cover) }
                         .padding(vertical = 13.dp),
@@ -1411,7 +1415,7 @@ private fun PlaylistEditDialog(
                 Box(
                     Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(SpotCorners.Card)
                         .background(Velo.Surface2)
                         .clickable(onClick = onDismiss)
                         .padding(vertical = 13.dp),
@@ -1426,7 +1430,7 @@ private fun PlaylistEditDialog(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(SpotCorners.Card)
                     .background(if (confirmDelete) Velo.Danger.copy(alpha = 0.12f) else Velo.Surface2)
                     .clickable {
                         if (confirmDelete) onDelete() else confirmDelete = true
@@ -1456,7 +1460,7 @@ private fun PlaylistEditDialog(
                         style = MaterialTheme.typography.labelLarge,
                         color = Velo.Text,
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(SpotCorners.Thumb)
                             .clickable { confirmDelete = false }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
@@ -1474,7 +1478,7 @@ private fun CoverChoice(label: String, selected: Boolean = false, onClick: () ->
         color = if (selected) Velo.Bg else Velo.Text,
         maxLines = 1,
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(if (selected) Velo.Text else Velo.Surface2)
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 7.dp)
@@ -1520,16 +1524,16 @@ private fun SuggestedRow(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.66f else 0.72f))
-            .border(0.8.dp, Velo.Line.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+            .border(0.8.dp, Velo.Line.copy(alpha = 0.6f), SpotCorners.Card)
             .padding(start = 8.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(SpotCorners.Card)
                 .pressScale(onClick = onPlay, scale = 0.99f)
                 .padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically

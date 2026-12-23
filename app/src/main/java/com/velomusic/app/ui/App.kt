@@ -1027,13 +1027,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             // right and back out to the right - but the tab under it no longer fades away
             // and gets rebuilt on the way back (v2.14.2): the home is still there, so the
             // page arrives over the real page and leaves the real page behind it.
+            // v1.1.1: every page change is the light move — a 200ms fade with a 22dp rise
+            // from below, and a short fade-out. No morph, no spring.
+            val detailRisePx = rememberSpotRisePx()
             AnimatedContent(
                 modifier = Modifier.fillMaxSize(),
                 targetState = detail,
                 transitionSpec = {
-                    // v1.1.0: one short fade for every page change (Spotify-style, light motion).
-                    // No slides, no container morph, no springs.
-                    fadeIn(tween(Spot.FADE_MS)).togetherWith(fadeOut(tween(Spot.FADE_FAST_MS)))
+                    spotEnter(detailRisePx).togetherWith(spotExit())
                 },
                 label = "detail"
             ) { route ->
@@ -1406,13 +1407,16 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
 
         // 프로필 관리 is a page of its own over the shell: the roster, the editor, the
-        // picture and the colour, all in one place (v2.15.0). It slides up from the shell
-        // and settles on the water-flow curve (v2.15.1).
+        // picture and the colour, all in one place (v2.15.0). v1.1.1: it fades in while
+        // rising 22dp from below (200ms, FastOutSlowIn) and fades out on the way back.
+        val overlayRisePx = rememberSpotRisePx()
         androidx.compose.animation.AnimatedVisibility(
             visible = profilePageOpen,
             enter = androidx.compose.animation.fadeIn(
-                androidx.compose.animation.core.tween(Spot.FADE_MS)
-            ),
+                androidx.compose.animation.core.tween(SpotMotion.IN_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + androidx.compose.animation.slideInVertically(
+                androidx.compose.animation.core.tween(SpotMotion.IN_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) { overlayRisePx },
             exit = androidx.compose.animation.fadeOut(
                 androidx.compose.animation.core.tween(Spot.FADE_FAST_MS)
             )
@@ -1435,8 +1439,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // question at all).
         androidx.compose.animation.AnimatedVisibility(
             visible = profilePickerOpen,
-            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)),
-            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200))
+            enter = androidx.compose.animation.fadeIn(
+                androidx.compose.animation.core.tween(SpotMotion.IN_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + androidx.compose.animation.slideInVertically(
+                androidx.compose.animation.core.tween(SpotMotion.IN_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) { overlayRisePx },
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(Spot.FADE_FAST_MS))
         ) {
             ProfilePickerOverlay(
                 canDismiss = !profilePickerRequired,
@@ -1606,6 +1614,7 @@ private fun TrackActionsSheet(
     }
 
     ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         // The sheet is its own window, so the Haze state of the screen behind it cannot
@@ -1655,7 +1664,7 @@ private fun TrackActionsSheet(
                         Row(
                             Modifier
                                 .padding(top = 4.dp)
-                                .clip(CircleShape)
+                                .clip(SpotCorners.Thumb)
                                 .background(Velo.Surface2)
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1805,7 +1814,7 @@ private fun TrackActionsSheet(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(SpotCorners.Card)
                             .background(Velo.Surface2)
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
@@ -1899,7 +1908,7 @@ private fun TrackActionsSheet(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(SpotCorners.Card)
                                 .clickable {
                                     if (!contains) vm.library.addToPlaylist(playlist.id, track)
                                     onDismiss()
@@ -1939,7 +1948,7 @@ private fun TrackActionsSheet(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(SpotCorners.Card)
                         .background(Velo.Surface2)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1970,7 +1979,7 @@ private fun TrackActionsSheet(
                         style = MaterialTheme.typography.labelLarge,
                         color = if (newName.isBlank()) Velo.Muted2 else Velo.Accent,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(SpotCorners.Card)
                             .clickable(enabled = newName.isNotBlank()) {
                                 vm.library.createPlaylist(newName, track)
                                 newName = ""
@@ -2071,7 +2080,7 @@ private fun SheetToggle(
 ) {
     Row(
         modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .background(if (active) Velo.Accent.copy(alpha = 0.16f) else Velo.Surface2)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2093,13 +2102,13 @@ private fun SheetAction(icon: ImageVector, label: String, tint: Color, onClick: 
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .clickable(onClick = onClick)
             .padding(vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(Velo.Surface2),
+            Modifier.size(36.dp).clip(SpotCorners.Card).background(Velo.Surface2),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
@@ -2115,6 +2124,7 @@ private fun SheetAction(icon: ImageVector, label: String, tint: Color, onClick: 
 private fun CreatePlaylistSheet(onCreate: (String) -> Unit, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
     ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Velo.Surface,
@@ -2133,7 +2143,7 @@ private fun CreatePlaylistSheet(onCreate: (String) -> Unit, onDismiss: () -> Uni
                 keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onCreate(name) }),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.Surface2)
                     .padding(14.dp)
             )
@@ -2145,7 +2155,7 @@ private fun CreatePlaylistSheet(onCreate: (String) -> Unit, onDismiss: () -> Uni
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(SpotCorners.Card)
                     .background(if (name.isBlank()) Velo.Surface3 else Velo.Text)
                     .clickable(enabled = name.isNotBlank()) { onCreate(name) }
                     .padding(vertical = 14.dp),
@@ -2213,9 +2223,9 @@ private fun TabletRail(
             Box(
                 Modifier
                     .size(30.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.Bg)
-                    .border(0.8.dp, Velo.Line, RoundedCornerShape(9.dp))
+                    .border(0.8.dp, Velo.Line, SpotCorners.Card)
             ) {
                 VeloMark(Modifier.fillMaxSize().padding(5.dp), corner = 0.30f)
             }
@@ -2316,7 +2326,7 @@ private fun RailItem(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = SpotCorners.Card
     val tap = rememberTapTrigger()
     Row(
         Modifier
@@ -2365,7 +2375,7 @@ private fun RailShelf(
         Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .clip(SpotCorners.Card)
             .background(if (selected) Velo.Surface2 else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
@@ -2676,8 +2686,27 @@ private fun TabHostFrame(
  */
 @Composable
 private fun TabPage(show: Boolean, content: @Composable () -> Unit) {
+    // v1.1.1: every tab switch is the light move - a 200ms fade while rising 22dp from
+    // below (FastOutSlowIn). The page stays composed; only its graphics layer runs.
+    val rise = remember { androidx.compose.animation.core.Animatable(if (show) 0f else 1f) }
+    val risePx = rememberSpotRisePx()
+    LaunchedEffect(show) {
+        if (show) {
+            rise.snapTo(0f)
+            rise.animateTo(1f, tween(SpotMotion.IN_MS, easing = FastOutSlowInEasing))
+        }
+    }
     androidx.compose.ui.layout.Layout(
-        content = content,
+        content = {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = rise.value
+                        translationY = (1f - rise.value) * risePx
+                    }
+            ) { content() }
+        },
         modifier = Modifier.fillMaxSize()
     ) { measurables, constraints ->
         if (!show) {

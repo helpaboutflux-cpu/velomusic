@@ -61,9 +61,9 @@ fun SelectionBar(
         modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(SpotCorners.Panel)
             .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.9f else 0.96f))
-            .border(0.8.dp, Velo.Line, RoundedCornerShape(18.dp))
+            .border(0.8.dp, Velo.Line, SpotCorners.Panel)
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -103,7 +103,7 @@ fun SelectionChip(
 ) {
     Row(
         Modifier
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(Velo.Surface2)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -134,7 +134,7 @@ private fun SelectionKeyView(key: SelectionKey, modifier: Modifier) {
     }
     Column(
         modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .clickable(enabled = key.enabled, onClick = key.onClick)
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally

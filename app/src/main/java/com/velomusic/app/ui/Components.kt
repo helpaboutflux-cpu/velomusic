@@ -109,7 +109,7 @@ fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90): ImageRequest {
 fun ArtImage(
     url: String?,
     modifier: Modifier = Modifier,
-    corner: Dp = 12.dp,
+    corner: Dp = SpotCorners.THUMB_DP.dp,
     iconSize: Dp = 26.dp
 ) {
     val sources = remember(url) { Thumbs.ladder(url) }
@@ -117,7 +117,7 @@ fun ArtImage(
     val model = sources.getOrNull(attempt)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(corner))
+            .clip(SpotCorners.of(corner))
             .background(Brush.linearGradient(listOf(Velo.Surface2, Velo.Surface3))),
         contentAlignment = Alignment.Center
     ) {
@@ -146,7 +146,7 @@ fun ArtImage(
 fun ArtStack(
     thumbs: List<String?>,
     size: Dp = 58.dp,
-    corner: Dp = 12.dp,
+    corner: Dp = SpotCorners.THUMB_DP.dp,
     modifier: Modifier = Modifier
 ) {
     Box(modifier.size(size * 1.75f, size)) {
@@ -272,12 +272,12 @@ fun SectionHeader(
 @Composable
 fun NowPlayingOverlay(
     playing: Boolean,
-    corner: Dp = 11.dp,
+    corner: Dp = SpotCorners.THUMB_DP.dp,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(corner))
+            .clip(SpotCorners.of(corner))
             .background(Color.Black.copy(alpha = 0.42f)),
         contentAlignment = Alignment.Center
     ) {
@@ -479,7 +479,7 @@ fun VideoCard(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(13.dp))
+                        .clip(SpotCorners.Card)
                         .background(Color.Black.copy(alpha = if (selected) 0.34f else 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -509,7 +509,7 @@ fun VideoCard(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(5.dp)
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(SpotCorners.Card)
                         .background(Color(0xCC000000))
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
@@ -562,7 +562,7 @@ fun VideoRowOld(track: Track, onClick: () -> Unit, onMore: (() -> Unit)? = null)
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(SpotCorners.Card)
                         .background(Color(0xCC000000))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
@@ -691,7 +691,7 @@ fun PlayCircleButton(
 fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .then(
                 if (selected) Modifier.background(Velo.Text)
                 else Modifier.background(Velo.wash(0.07f))
@@ -737,7 +737,7 @@ fun AudioBadge(text: String, modifier: Modifier = Modifier) {
         style = MaterialTheme.typography.labelSmall,
         color = Velo.Text.copy(alpha = 0.82f),
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.wash(0.10f))
             .padding(horizontal = 7.dp, vertical = 3.dp)
     )
@@ -751,8 +751,8 @@ fun CodecBadge(text: String, modifier: Modifier = Modifier) {
         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
         color = Color.White.copy(alpha = 0.86f),
         modifier = modifier
-            .clip(RoundedCornerShape(5.dp))
-            .border(0.8.dp, Color.White.copy(alpha = 0.34f), RoundedCornerShape(5.dp))
+            .clip(SpotCorners.Card)
+            .border(0.8.dp, Color.White.copy(alpha = 0.34f), SpotCorners.Card)
             .padding(horizontal = 6.dp, vertical = 2.dp)
     )
 }
@@ -996,7 +996,7 @@ fun PlayingBars(color: Color = Velo.Accent, animate: Boolean = true) {
                 Modifier
                     .width(3.dp)
                     .height((15 * h).dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(SpotCorners.Thumb)
                     .background(color)
             )
         }
@@ -1044,7 +1044,7 @@ fun ErrorBox(message: String, onRetry: (() -> Unit)? = null, modifier: Modifier 
             Spacer(Modifier.height(12.dp))
             Row(
                 Modifier
-                    .clip(CircleShape)
+                    .clip(SpotCorners.Thumb)
                     .background(Velo.wash(0.07f))
                     .clickable(onClick = onRetry)
                     .padding(horizontal = 16.dp, vertical = 9.dp),
@@ -1106,7 +1106,7 @@ fun SearchPill(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 50.dp)
-                    .clip(CircleShape)
+                    .clip(SpotCorners.Card)
                     .background(Velo.wash(0.07f))
                     .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically

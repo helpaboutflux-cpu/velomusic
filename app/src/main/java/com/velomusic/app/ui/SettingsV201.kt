@@ -171,12 +171,12 @@ private fun ChartSourceRow(
                 Column(
                     Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(SpotCorners.Card)
                         .background(if (selected) Velo.Surface2 else Velo.Surface)
                         .border(
                             width = if (selected) 1.6.dp else 0.8.dp,
                             color = if (selected) Velo.Text else Velo.Line,
-                            shape = RoundedCornerShape(14.dp)
+                            shape = SpotCorners.Card
                         )
                         .clickable(enabled = !selected) { onChoose(option) }
                         .padding(horizontal = 10.dp, vertical = 11.dp)

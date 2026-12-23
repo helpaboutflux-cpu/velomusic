@@ -1,19 +1,31 @@
 package com.velomusic.app.ui
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.velomusic.app.ui.theme.Velo
@@ -102,6 +114,88 @@ fun SpotIconKey(
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(iconSize))
+    }
+}
+
+/**
+ * VeloMusic Lite v1.1.1 — one low-corner scale for the whole app ("곡률을 좀 각지게 한 저
+ * 곡률에 통일").
+ *
+ * Every tile, card, button, input, chip and cover draws 4–6dp: [Thumb] for chips and
+ * thumbnails, [Card] for tiles, cards, inputs and covers. Only the largest containers (a
+ * sheet's top corners, a dialog, a panel) reach 8dp through [Panel] / [Sheet]. The
+ * controls that were always round (the play/pause disc, round icon keys) keep [CircleShape]
+ * and do not use this scale.
+ */
+object SpotCorners {
+    /** Chips, thumbnails, small keys: 4dp. */
+    const val THUMB_DP = 4f
+
+    /** Tiles, cards, buttons, inputs, covers: 6dp. */
+    const val CARD_DP = 6f
+
+    /** The largest containers (sheet tops, dialogs, panels): 8dp — the ceiling. */
+    const val PANEL_DP = 8f
+
+    val Thumb: RoundedCornerShape = RoundedCornerShape(THUMB_DP.dp)
+    val Card: RoundedCornerShape = RoundedCornerShape(CARD_DP.dp)
+    val Panel: RoundedCornerShape = RoundedCornerShape(PANEL_DP.dp)
+
+    /** The top corners of a modal sheet: 8dp, square at the bottom. */
+    val Sheet: RoundedCornerShape = RoundedCornerShape(topStart = PANEL_DP.dp, topEnd = PANEL_DP.dp)
+
+    /** A radius a caller hands in is folded onto the low-corner scale (0dp stays square). */
+    fun of(radius: Dp): RoundedCornerShape = RoundedCornerShape(radius.coerceIn(0.dp, CARD_DP.dp))
+}
+
+/**
+ * VeloMusic Lite v1.1.1 — the light motion the listener asked to keep: a short fade plus a
+ * small rise from below (16–28dp, 180–240ms, decelerating). No spring, no morph, no endless
+ * pulse; every move runs on a graphics layer only.
+ */
+object SpotMotion {
+    /** How far an arriving page, tab or card rises: 22dp. */
+    const val RISE_DP = 22f
+
+    /** Enter duration: 200ms (inside 180–240ms). */
+    const val IN_MS = 200
+
+    /** Exit duration: 150ms fade-out. */
+    const val OUT_MS = 150
+}
+
+/** The rise of [SpotMotion.RISE_DP] in pixels, captured for AnimatedContent's transitionSpec. */
+@Composable
+fun rememberSpotRisePx(): Int = with(LocalDensity.current) { SpotMotion.RISE_DP.dp.roundToPx() }
+
+/** Fade in while rising [initialRisePx] pixels from below (FastOutSlowIn, 200ms). */
+fun spotEnter(initialRisePx: Int): EnterTransition =
+    fadeIn(tween(SpotMotion.IN_MS, easing = FastOutSlowInEasing)) +
+        slideInVertically(tween(SpotMotion.IN_MS, easing = FastOutSlowInEasing)) { initialRisePx }
+
+/** The matching leave: a short fade-out only. */
+fun spotExit(): ExitTransition = fadeOut(tween(Spot.FADE_FAST_MS))
+
+/**
+ * The one entrance of v1.1.1: fade in while rising [travelDp] from below over [durationMs]
+ * on FastOutSlowIn. Runs once per [key]; reads its progress inside the graphics layer, so a
+ * frame never recomposes the content.
+ */
+@Composable
+fun Modifier.spotRise(
+    key: Any? = Unit,
+    travelDp: Float = SpotMotion.RISE_DP,
+    durationMs: Int = SpotMotion.IN_MS
+): Modifier {
+    val rise = remember(key) { Animatable(0f) }
+    LaunchedEffect(key) {
+        rise.snapTo(0f)
+        rise.animateTo(1f, tween(durationMs, easing = FastOutSlowInEasing))
+    }
+    return this.graphicsLayer {
+        val p = rise.value
+        alpha = p
+        translationY = (1f - p) * travelDp.dp.toPx()
     }
 }
 

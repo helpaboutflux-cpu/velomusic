@@ -113,7 +113,7 @@ private fun BlockRow(title: String, subtitle: String, icon: androidx.compose.ui.
         Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface2)
             .padding(horizontal = 11.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -257,12 +257,12 @@ fun FlowSpeedSection(modifier: Modifier = Modifier) {
                 val selected = kotlin.math.abs(option.value - speed) < 0.001f
                 Column(
                     Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(SpotCorners.Card)
                         .background(if (selected) Velo.Text else Velo.Surface2)
                         .border(
                             width = 0.8.dp,
                             color = if (selected) Velo.Text else Velo.Line,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = SpotCorners.Card
                         )
                         .clickable { settings.setFlowSpeed(option.value) }
                         .padding(horizontal = 13.dp, vertical = 8.dp),
@@ -362,12 +362,12 @@ fun IntroSpeedSection(modifier: Modifier = Modifier) {
                 val selected = kotlin.math.abs(value - speed) < 0.001f
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(SpotCorners.Card)
                         .background(if (selected) Velo.Text else Velo.Surface2)
                         .border(
                             width = 0.8.dp,
                             color = if (selected) Velo.Text else Velo.Line,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = SpotCorners.Card
                         )
                         .clickable { settings.setIntroSpeed(value) }
                         .padding(horizontal = 13.dp, vertical = 8.dp)
@@ -445,9 +445,9 @@ private fun FlowPreviewStage(speed: Float) {
             Modifier
                 .fillMaxWidth()
                 .height(150.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(SpotCorners.Card)
                 .background(Velo.Surface2)
-                .border(0.8.dp, Velo.Line, RoundedCornerShape(16.dp))
+                .border(0.8.dp, Velo.Line, SpotCorners.Card)
                 .padding(10.dp)
         ) {
             val widthPx = with(density) { maxWidth.toPx() }
@@ -464,9 +464,9 @@ private fun FlowPreviewStage(speed: Float) {
                 Modifier
                     .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
                     .size(with(density) { rect.width.toDp() }, with(density) { rect.height.toDp() })
-                    .clip(RoundedCornerShape(radius.dp))
+                    .clip(SpotCorners.of(radius.dp))
                     .background(Velo.Surface)
-                    .border(0.8.dp, Velo.Line, RoundedCornerShape(radius.dp))
+                    .border(0.8.dp, Velo.Line, SpotCorners.of(radius.dp))
             ) {
                 // The cover: the bar's small tile travelling into the page's square.
                 val coverT = WaterFlow.coverProgress(t)
@@ -479,7 +479,7 @@ private fun FlowPreviewStage(speed: Float) {
                     Modifier
                         .offset { IntOffset(coverLeft.roundToInt(), coverTop.roundToInt()) }
                         .size(with(density) { coverSize.toDp() })
-                        .clip(RoundedCornerShape(WaterFlow.coverRadiusDp(t).dp))
+                        .clip(SpotCorners.of(WaterFlow.coverRadiusDp(t).dp))
                         .background(Velo.Text.copy(alpha = 0.9f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -498,7 +498,7 @@ private fun FlowPreviewStage(speed: Float) {
                         Modifier
                             .width(with(density) { (rect.width * 0.42f).toDp() })
                             .height(7.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(SpotCorners.Thumb)
                             .background(Velo.Text.copy(alpha = 0.85f))
                     )
                     Spacer(Modifier.height(5.dp))
@@ -506,7 +506,7 @@ private fun FlowPreviewStage(speed: Float) {
                         Modifier
                             .width(with(density) { (rect.width * 0.28f).toDp() })
                             .height(5.dp)
-                            .clip(RoundedCornerShape(3.dp))
+                            .clip(SpotCorners.Thumb)
                             .background(Velo.Muted2.copy(alpha = 0.6f))
                     )
                 }
@@ -521,7 +521,7 @@ private fun FlowPreviewStage(speed: Float) {
                         Modifier
                             .width(with(density) { (rect.width * 0.46f).toDp() })
                             .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
+                            .clip(SpotCorners.Thumb)
                             .background(Velo.Text.copy(alpha = 0.8f))
                     )
                     Spacer(Modifier.height(7.dp))

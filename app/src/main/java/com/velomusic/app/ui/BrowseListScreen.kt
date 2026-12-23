@@ -135,9 +135,9 @@ fun BrowseListScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = if (on) Velo.Bg else Velo.Muted,
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(SpotCorners.Thumb)
                             .background(if (on) Velo.Text else Velo.Surface)
-                            .border(0.8.dp, if (on) Velo.Text else Velo.Line, CircleShape)
+                            .border(0.8.dp, if (on) Velo.Text else Velo.Line, SpotCorners.Thumb)
                             .clickable { category = if (on) null else word }
                             .padding(horizontal = 12.dp, vertical = 7.dp)
                     )

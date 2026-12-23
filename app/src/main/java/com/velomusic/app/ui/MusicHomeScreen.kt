@@ -1,5 +1,6 @@
 package com.velomusic.app.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -277,14 +278,23 @@ fun MusicHomeScreen(
     }
     val order = orderedSections(sectionsRaw)
     val mountedSections = HomeStage.sectionsOn(bodyFrames, order.size)
-    // The one motion of the home: a short 180ms fade-in as the page mounts.
+    // The one motion of the home (v1.1.1): a 200ms fade while rising 22dp from below as
+    // the page mounts (FastOutSlowIn, graphics layer only).
     val appear by animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
-        animationSpec = tween(Spot.FADE_MS),
+        animationSpec = tween(SpotMotion.IN_MS, easing = FastOutSlowInEasing),
         label = "homeAppear"
     )
 
-    Box(Modifier.fillMaxSize().background(Spot.bg).graphicsLayer { alpha = appear }) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Spot.bg)
+            .graphicsLayer {
+                alpha = appear
+                translationY = (1f - appear) * SpotMotion.RISE_DP.dp.toPx()
+            }
+    ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val width = maxWidth.value
             val pad = MagazineSpec.pad(width)
@@ -335,7 +345,7 @@ fun MusicHomeScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (on) Spot.onGreen else Spot.text,
                                 modifier = Modifier
-                                    .clip(CircleShape)
+                                    .clip(SpotCorners.Thumb)
                                     .background(if (on) Spot.green else Spot.sub)
                                     .clickable { filter = label }
                                     .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -640,7 +650,7 @@ fun MusicHomeScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .height(46.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(SpotCorners.Card)
                                 .background(Spot.card)
                                 .clickable { editing = true }
                                 .padding(horizontal = 16.dp),
@@ -782,7 +792,8 @@ private fun QuickAccessTile(tile: QuickTile, modifier: Modifier = Modifier) {
     Row(
         modifier
             .height(56.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .spotRise(key = "tile-" + tile.title)
+            .clip(SpotCorners.Card)
             .background(Spot.sub)
             .clickable(onClick = tile.onClick),
         verticalAlignment = Alignment.CenterVertically
@@ -820,6 +831,7 @@ private fun SpotSectionBar(
     Row(
         Modifier
             .fillMaxWidth()
+            .spotRise(key = "bar-" + title)
             .padding(start = ScreenPad, end = 10.dp)
             .padding(top = 20.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -839,7 +851,7 @@ private fun SpotSectionBar(
                 style = MaterialTheme.typography.labelLarge,
                 color = Spot.muted,
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .clip(SpotCorners.Thumb)
                     .clickable(onClick = onAction)
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             )
@@ -856,6 +868,7 @@ private fun HeroSquareCard(
     Column(
         Modifier
             .width(size)
+            .spotRise(key = "hero-" + slide.id)
             .pressScale(onClick = onClick)
     ) {
         ArtImage(slide.thumbnail, Modifier.size(size), corner = 4.dp, iconSize = 34.dp)
@@ -892,6 +905,7 @@ private fun TrackSquareCard(
     Column(
         Modifier
             .width(size)
+            .spotRise(key = "track-" + track.id)
             .pressScale(onClick = onClick, onLongClick = onLongClick)
     ) {
         Box {
@@ -930,6 +944,7 @@ private fun CardSquareCard(
     Column(
         Modifier
             .width(size)
+            .spotRise(key = "card-" + title)
             .pressScale(onClick = onClick)
     ) {
         ArtImage(thumbnail, Modifier.size(size), corner = 4.dp, iconSize = 28.dp)
@@ -966,6 +981,7 @@ private fun ChartSquareCard(
     Column(
         Modifier
             .width(size)
+            .spotRise(key = "chart-" + track.id)
             .pressScale(onClick = onClick)
     ) {
         Box {
@@ -1084,7 +1100,7 @@ private fun artistRows(
 private fun ArtistRoundCard(row: ArtistRow, windowWidth: Float, onClick: () -> Unit) {
     val size = if (windowWidth >= 600f) 104.dp else 88.dp
     Column(
-        Modifier.width(size + 8.dp).pressScale(onClick = onClick),
+        Modifier.width(size + 8.dp).spotRise(key = "artist-" + row.name).pressScale(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         ArtImage(row.image, Modifier.size(size), corner = size / 2, iconSize = 26.dp)
@@ -1171,13 +1187,13 @@ private fun SpotLoadingShelf(size: Dp, pad: Float) {
                     Modifier
                         .width(size)
                         .height(size)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(SpotCorners.Thumb)
                         .background(Spot.card)
                 )
                 Spacer(Modifier.height(9.dp))
                 Box(
                     Modifier.width(size * 0.66f).height(11.dp)
-                        .clip(RoundedCornerShape(4.dp)).background(Spot.card)
+                        .clip(SpotCorners.Thumb).background(Spot.card)
                 )
             }
         }
@@ -1255,6 +1271,7 @@ private fun HomeBlockSheet(
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Spot.card,
@@ -1296,7 +1313,7 @@ private fun BlockSheetRow(title: String, detail: String, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(SpotCorners.Card)
             .clickable(onClick = onClick)
             .padding(vertical = 11.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1327,6 +1344,7 @@ private fun HomeLayoutSheet(
         mutableStateOf(HOME_SECTION_SPECS.map { it.id }.filter { it !in shownIds }.toSet())
     }
     ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Spot.card,
@@ -1349,7 +1367,7 @@ private fun HomeLayoutSheet(
                         .fillMaxWidth()
                         .padding(vertical = 3.dp)
                         .zIndex(if (false) 1f else 0f)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(SpotCorners.Card)
                         .background(Spot.sub)
                         .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1365,7 +1383,7 @@ private fun HomeLayoutSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = if (id in hidden) Spot.muted else Spot.green,
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(SpotCorners.Thumb)
                             .clickable {
                                 hidden = if (id in hidden) hidden - id else hidden + id
                             }
@@ -1381,7 +1399,7 @@ private fun HomeLayoutSheet(
                     color = Spot.onGreen,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Thumb)
                         .background(Spot.green)
                         .clickable { onSave(order.filter { it !in hidden }.joinToString(",")) }
                         .padding(vertical = 13.dp),
@@ -1393,7 +1411,7 @@ private fun HomeLayoutSheet(
                     color = Spot.text,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Thumb)
                         .background(Spot.sub)
                         .clickable { onSave("") }
                         .padding(vertical = 13.dp),
@@ -1409,7 +1427,7 @@ private fun ChartUnavailable(onRetry: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(SpotCorners.Card)
             .background(Spot.card)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1420,7 +1438,7 @@ private fun ChartUnavailable(onRetry: () -> Unit) {
         }
         Row(
             Modifier
-                .clip(CircleShape)
+                .clip(SpotCorners.Thumb)
                 .background(Spot.green)
                 .clickable(onClick = onRetry)
                 .padding(horizontal = 14.dp, vertical = 9.dp),

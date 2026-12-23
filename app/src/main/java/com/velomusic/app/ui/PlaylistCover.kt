@@ -58,7 +58,7 @@ fun playlistCoverTileCount(tracks: List<Track>): Int {
 fun PlaylistCover(
     playlist: Playlist,
     modifier: Modifier = Modifier,
-    corner: Dp = 12.dp,
+    corner: Dp = SpotCorners.THUMB_DP.dp,
     iconSize: Dp = 18.dp
 ) {
     val cover = playlist.cover
@@ -79,13 +79,13 @@ fun PlaylistCover(
 fun PlaylistCollage(
     thumbs: List<String?>,
     modifier: Modifier = Modifier,
-    corner: Dp = 12.dp,
+    corner: Dp = SpotCorners.THUMB_DP.dp,
     iconSize: Dp = 18.dp
 ) {
     val filled = thumbs.filterNotNull()
     Box(
         modifier
-            .clip(RoundedCornerShape(corner))
+            .clip(SpotCorners.of(corner))
             .background(Brush.linearGradient(listOf(Velo.Surface2, Velo.Surface3)))
     ) {
         when {

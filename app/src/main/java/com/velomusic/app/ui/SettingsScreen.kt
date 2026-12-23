@@ -601,9 +601,9 @@ private fun SettingsHeader(onBack: () -> Unit) {
 private fun SettingsCategoryChip(label: String, count: Int, active: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(if (active) Velo.Text else Velo.Surface)
-            .border(0.8.dp, if (active) Velo.Text else Velo.Line, CircleShape)
+            .border(0.8.dp, if (active) Velo.Text else Velo.Line, SpotCorners.Thumb)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically

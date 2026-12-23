@@ -160,7 +160,7 @@ fun PlaylistsScreen(
                     Row(
                         Modifier
                             .height(40.dp)
-                            .clip(CircleShape)
+                            .clip(SpotCorners.Thumb)
                             .background(Velo.Text)
                             .clickable(onClick = onCreatePlaylist)
                             .padding(horizontal = 14.dp),
@@ -196,7 +196,7 @@ fun PlaylistsScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = Velo.Text,
                             modifier = Modifier
-                                .clip(CircleShape)
+                                .clip(SpotCorners.Thumb)
                                 .background(Velo.Surface2)
                                 .clickable {
                                     playlists.filter { it.id in selected }
@@ -212,7 +212,7 @@ fun PlaylistsScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = Velo.Danger,
                             modifier = Modifier
-                                .clip(CircleShape)
+                                .clip(SpotCorners.Thumb)
                                 .background(Velo.Surface2)
                                 .clickable {
                                     if (confirmDelete) {

@@ -713,7 +713,7 @@ private fun MoodSmallCard(
         modifier
             .height(84.dp)
             .pressScale(onClick = onClick, scale = 0.98f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface2)
     ) {
         ArtImage(art, Modifier.fillMaxSize(), corner = 14.dp, iconSize = 20.dp)
@@ -743,9 +743,9 @@ private fun GenreCard(label: String, modifier: Modifier = Modifier, onClick: () 
     Box(
         modifier
             .height(40.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface)
-            .border(0.8.dp, Velo.Line, RoundedCornerShape(11.dp))
+            .border(0.8.dp, Velo.Line, SpotCorners.Card)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -905,9 +905,9 @@ private fun TermChip(
     Box(
         modifier
             .height(38.dp)
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(if (filled) Velo.Surface else Velo.Surface2)
-            .border(0.8.dp, Velo.Line, CircleShape)
+            .border(0.8.dp, Velo.Line, SpotCorners.Thumb)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
@@ -1142,9 +1142,9 @@ private fun SearchFilterKey(open: Boolean, active: Boolean, onClick: () -> Unit)
 private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {    Box(
         Modifier
             .height(32.dp)
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(if (selected) Velo.Text else Velo.Surface)
-            .border(0.8.dp, if (selected) Velo.Text else Velo.Line, CircleShape)
+            .border(0.8.dp, if (selected) Velo.Text else Velo.Line, SpotCorners.Thumb)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
@@ -1168,9 +1168,9 @@ private fun ExactResultCard(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface)
-            .border(0.8.dp, Velo.Line, RoundedCornerShape(18.dp))
+            .border(0.8.dp, Velo.Line, SpotCorners.Card)
             .clickable(onClick = onPlay)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1217,7 +1217,7 @@ private fun CorrectionRow(word: String, onSearch: (String) -> Unit, pad: Float) 
         Modifier
             .fillMaxWidth()
             .padding(horizontal = pad.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface2)
             .clickable { onSearch(word) }
             .padding(horizontal = 14.dp, vertical = 11.dp),
@@ -1249,7 +1249,7 @@ private fun PlaylistResultRow(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = pad.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(SpotCorners.Card)
             .clickable(onClick = onClick)
             .padding(6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1285,7 +1285,7 @@ private fun LyricHitRow(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = pad.dp, vertical = 3.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(SpotCorners.Card)
             .clickable { playMusic(listOf(hit.track), 0) }
             .padding(horizontal = 10.dp, vertical = 9.dp)
     ) {
@@ -1351,7 +1351,7 @@ private fun MagazineSearchBar(
     /** Whether the field holds the keys, so the tab can show what can be typed. */
     onFocusChanged: ((Boolean) -> Unit)? = null
 ) {
-    val shape = CircleShape
+    val shape = SpotCorners.Card
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
@@ -1471,9 +1471,9 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .height(34.dp)
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(if (selected) Velo.Text else Velo.Surface)
-            .border(0.8.dp, if (selected) Velo.Text else Velo.Line, CircleShape)
+            .border(0.8.dp, if (selected) Velo.Text else Velo.Line, SpotCorners.Thumb)
             .clickable(onClick = onClick)
             .padding(horizontal = 15.dp),
         contentAlignment = Alignment.Center
@@ -1499,7 +1499,7 @@ private fun MoodImageCard(
         modifier
             .height(112.dp)
             .pressScale(onClick = onClick, scale = 0.98f)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface2)
     ) {
         ArtImage(art, Modifier.fillMaxSize(), corner = 18.dp, iconSize = 26.dp)

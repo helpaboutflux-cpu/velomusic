@@ -110,7 +110,7 @@ fun PlayerPageOrderSection(modifier: Modifier = Modifier) {
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 3.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.wash(0.04f))
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -221,7 +221,7 @@ fun ReportHistorySection(modifier: Modifier = Modifier) {
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 3.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.wash(0.04f))
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -309,7 +309,7 @@ fun RestoreHistorySection(modifier: Modifier = Modifier) {
                     Modifier
                         .fillMaxWidth()
                         .padding(vertical = 3.dp)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .clip(SpotCorners.Card)
                         .background(Velo.wash(0.04f))
                         .padding(horizontal = 11.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -440,7 +440,7 @@ fun OnboardingReplayRow(onReplay: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier
             .fillMaxWidth()
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .clip(SpotCorners.Card)
             .clickable(onClick = onReplay)
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

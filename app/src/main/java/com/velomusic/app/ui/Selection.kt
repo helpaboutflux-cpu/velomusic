@@ -99,9 +99,9 @@ fun SelectionBar(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(SpotCorners.Panel)
                     .background(Velo.Surface)
-                    .border(0.8.dp, Velo.Line, RoundedCornerShape(22.dp))
+                    .border(0.8.dp, Velo.Line, SpotCorners.Panel)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -177,10 +177,10 @@ fun BlurToast(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(SpotCorners.Panel)
                 .background(Velo.Glass)
                 .blur(0.2.dp)
-                .border(0.8.dp, Velo.Line, RoundedCornerShape(18.dp))
+                .border(0.8.dp, Velo.Line, SpotCorners.Panel)
                 .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -207,6 +207,7 @@ fun PlaylistPickerSheet(
     onDismiss: () -> Unit
 ) {
     androidx.compose.material3.ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Velo.Surface,
@@ -229,7 +230,7 @@ fun PlaylistPickerSheet(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.Surface2)
                     .clickable(onClick = onCreate)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
@@ -246,7 +247,7 @@ fun PlaylistPickerSheet(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(SpotCorners.Card)
                             .clickable { onPick(playlist) }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically

@@ -36,18 +36,18 @@ var NavStackInset by mutableStateOf(196.dp)
 
 object VeloShapes {
     /** Album / mood cards. */
-    val Card = RoundedCornerShape(16.dp)
+    val Card = SpotCorners.Card
 
     /** Artwork inside a list row, playlist covers, thumbnails. */
-    val Thumb = RoundedCornerShape(12.dp)
+    val Thumb = SpotCorners.Thumb
 
     /** Floating bars: mini player, sheets. */
-    val Bar = RoundedCornerShape(24.dp)
+    val Bar = SpotCorners.Panel
 
     /** Small inline surfaces: notice, next-up bar, inputs. */
-    val Inline = RoundedCornerShape(14.dp)
+    val Inline = SpotCorners.Card
 
-    val Pill = CircleShape
+    val Pill = SpotCorners.Thumb
 }
 
 /** Lite keeps the signature; no blur scale is used any more. */

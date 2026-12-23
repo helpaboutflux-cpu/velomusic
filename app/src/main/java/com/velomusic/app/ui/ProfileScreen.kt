@@ -194,7 +194,7 @@ private fun ProfilePill(
         color = fg,
         maxLines = 1,
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .background(bg)
             .pressScale(onClick = onClick, enabled = enabled, scale = 0.94f)
             .padding(horizontal = 15.dp, vertical = 10.dp)
@@ -220,9 +220,9 @@ private fun ProfileField(
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface2)
-            .border(1.2.dp, edge, RoundedCornerShape(12.dp))
+            .border(1.2.dp, edge, SpotCorners.Card)
             .padding(horizontal = 13.dp, vertical = 12.dp)
     ) {
         if (value.isEmpty()) {
@@ -467,7 +467,7 @@ fun ProfilePickerOverlay(
                             scaleY = s
                         }
                         .pressScale(onClick = { onPick(profile) }, scale = 0.975f)
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(SpotCorners.Card)
                         .background(Velo.Surface)
                         .then(
                             if (profileActive) Modifier.background(profileBrush(profile.color, 0.5f))
@@ -543,7 +543,7 @@ fun ProfilePickerOverlay(
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(SpotCorners.Card)
                             .background(Velo.Text)
                             .pressScale(onClick = onDismiss, scale = 0.97f)
                             .padding(vertical = 16.dp)
@@ -557,7 +557,7 @@ fun ProfilePickerOverlay(
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(SpotCorners.Card)
                         .pressScale(onClick = onManage, scale = 0.97f)
                         .padding(vertical = 13.dp)
                 )
@@ -683,7 +683,7 @@ fun ProfilePage(
                             .fillMaxWidth()
                             .riseIn(index = index, key = "profiles")
                             .pressScale(onClick = { editing = profile }, scale = 0.98f)
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(SpotCorners.Card)
                             .background(Velo.Surface)
                             .then(
                                 if (profileActive) Modifier.background(profileBrush(profile.color, 0.42f))
@@ -763,7 +763,7 @@ fun ProfilePage(
                         .padding(horizontal = ScreenPad)
                         .fillMaxWidth()
                         .riseIn(index = roster.size, key = "profiles")
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(SpotCorners.Card)
                         .background(Velo.Surface)
                         .pressScale(
                             onClick = {

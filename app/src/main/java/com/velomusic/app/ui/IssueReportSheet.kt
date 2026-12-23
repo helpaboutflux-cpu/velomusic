@@ -69,6 +69,7 @@ fun IssueReportSheet(
     }
 
     ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Velo.Surface,
@@ -97,7 +98,7 @@ fun IssueReportSheet(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.wash(0.05f))
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -134,7 +135,7 @@ fun IssueReportSheet(
                 Modifier
                     .fillMaxWidth()
                     .height(96.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.Surface2)
                     .padding(12.dp)
             ) {
@@ -160,7 +161,7 @@ fun IssueReportSheet(
                     Modifier
                         .fillMaxWidth()
                         .height(50.dp)
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Card)
                         .background(Velo.Text)
                         .clickable {
                             saved = IssueReports.add(
@@ -191,7 +192,7 @@ fun IssueReportSheet(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(SpotCorners.Card)
                         .background(Velo.Surface2)
                         .padding(11.dp)
                 ) {
@@ -210,7 +211,7 @@ fun IssueReportSheet(
                         style = MaterialTheme.typography.labelLarge,
                         color = Velo.Bg,
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(SpotCorners.Thumb)
                             .background(Velo.Text)
                             .clickable {
                                 IssueReports.copy(context, report)
@@ -223,7 +224,7 @@ fun IssueReportSheet(
                         style = MaterialTheme.typography.labelLarge,
                         color = Velo.Text,
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(SpotCorners.Thumb)
                             .background(Velo.Surface2)
                             .clickable(onClick = onDismiss)
                             .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -242,7 +243,7 @@ private fun ReportKindChip(label: String, active: Boolean, onClick: () -> Unit) 
         color = if (active) Velo.Bg else Velo.Text,
         maxLines = 1,
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(if (active) Velo.Text else Velo.Surface2)
             .clickable(onClick = onClick)
             .padding(horizontal = 15.dp, vertical = 9.dp)

@@ -214,7 +214,7 @@ fun MoodScreen(
                             Modifier
                                 .weight(1f)
                                 .height(52.dp)
-                                .clip(CircleShape)
+                                .clip(SpotCorners.Thumb)
                                 .background(ink)
                                 .clickable(enabled = songs.isNotEmpty()) {
                                     if (playingHere) PlaybackManager.toggle() else onPlay(songs, 0)
@@ -338,7 +338,7 @@ fun MoodScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(SpotCorners.Card)
                                 .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.66f else 0.72f))
                                 .clickable { onOpenPlaylist(card) }
                                 .padding(start = 8.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),

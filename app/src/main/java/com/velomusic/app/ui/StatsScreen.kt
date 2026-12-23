@@ -368,7 +368,7 @@ private fun TotalCard(stats: ListeningStats, rollKey: Any? = null) {
         Modifier
             .fillMaxWidth()
             .padding(horizontal = ScreenPad)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(SpotCorners.Card)
             .background(Brush.linearGradient(listOf(Velo.wash(0.10f), Velo.wash(0.035f))))
             .padding(18.dp)
     ) {
@@ -419,7 +419,7 @@ private fun RollingMiniStat(
 private fun MiniStat(value: String, label: String, modifier: Modifier = Modifier) {
     Column(
         modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.wash(0.05f))
             .padding(vertical = 9.dp, horizontal = 10.dp)
     ) {
@@ -435,7 +435,7 @@ private fun MonthCard(month: MonthDigest) {
         Modifier
             .fillMaxWidth()
             .padding(horizontal = ScreenPad)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface)
             .padding(16.dp)
     ) {
@@ -500,7 +500,7 @@ private fun MonthHighlight(label: String, title: String, artist: String, when_: 
         Modifier
             .fillMaxWidth()
             .padding(horizontal = ScreenPad)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -571,7 +571,7 @@ private fun DayChart(stats: ListeningStats) {
                 Modifier
                     .weight(1f)
                     .height(height)
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(SpotCorners.Thumb)
                     .background(
                         if (day.ms > 0) Velo.Accent.copy(alpha = 0.35f + 0.6f * (day.ms.toFloat() / max))
                         else Velo.wash(0.06f)
@@ -601,7 +601,7 @@ private fun WeekdayChart(stats: ListeningStats) {
                     Modifier
                         .fillMaxWidth()
                         .height((14 + 72 * (ms.toFloat() / max)).dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(SpotCorners.Card)
                         .background(if (top) Velo.Accent else Velo.wash(0.10f))
                 )
                 Spacer(Modifier.height(6.dp))
@@ -629,7 +629,7 @@ private fun HourChart(stats: ListeningStats) {
                 Modifier
                     .weight(1f)
                     .height((6 + 64 * (ms.toFloat() / max)).dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(SpotCorners.Thumb)
                     .background(if (top) Velo.Teal else Velo.wash(if (ms > 0) 0.12f else 0.05f))
             )
         }
@@ -659,7 +659,7 @@ private fun TimeOfDayChart(stats: ListeningStats) {
             Column(
                 Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(SpotCorners.Card)
                     .background(if (index == stats.topTimeOfDay) Velo.Accent.copy(alpha = 0.16f) else Velo.wash(0.05f))
                     .padding(vertical = 12.dp, horizontal = 10.dp)
             ) {
@@ -812,9 +812,9 @@ private fun DayChip(label: String, selected: Boolean, dim: Boolean = false, onCl
     Box(
         Modifier
             .height(38.dp)
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(if (selected) Velo.Text else Velo.Surface)
-            .border(0.8.dp, if (selected) Velo.Text else Velo.Line, CircleShape)
+            .border(0.8.dp, if (selected) Velo.Text else Velo.Line, SpotCorners.Thumb)
             .clickable(onClick = onClick)
             .padding(horizontal = 15.dp),
         contentAlignment = Alignment.Center
@@ -864,6 +864,7 @@ private fun MonthCalendarSheet(
     val monthName = "${year}년 ${month + 1}월"
 
     androidx.compose.material3.ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Velo.Surface,

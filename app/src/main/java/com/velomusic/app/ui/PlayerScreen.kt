@@ -233,26 +233,21 @@ fun PlayerOverlay(
     // that used to recompose the whole player every frame of the move, which is what made
     // a slow 0.50x collapse drop frames and occasionally leave half-drawn layers behind.
     var alive by remember { mutableStateOf(open) }
+    // v1.1.1: the player opens and closes with the light move - a 200ms fade while rising
+    // 22dp from below (FastOutSlowIn), and a 150ms fade down on the way out. The card
+    // snaps to the full screen; only this layer's alpha and offset animate.
+    val appear = remember { Animatable(if (open) 0f else 1f) }
     LaunchedEffect(open, flowSpeed) {
-        // The player's move is a spring, not a clock: dampingRatio 0.96 and stiffness 80 at
-        // 1.00x - a move with almost no bounce whose tail keeps softening for nearly a second,
-        // which is what gives the page its weight. The pace scales the squared stiffness, so
-        // every setting is that same quiet spring, only sooner or later.
-        val playerSpring = spring<Float>(
-            dampingRatio = WaterFlow.PLAYER_DAMPING,
-            stiffness = WaterFlow.playerStiffness(flowSpeed),
-            // The spring used to stop at Compose's default 0.01 - one per cent of the way
-            // from the bar - and the snap that followed moved the flying cover the last few
-            // pixels in a single frame, right where the listener was looking. At a tenth of
-            // a thousandth the cover really arrives at the mini player's own rectangle
-            // before the overlay is put away (v2.7.0).
-            visibilityThreshold = WaterFlow.PLAYER_VISIBILITY_THRESHOLD
-        )
         if (open) {
             alive = true
             // VeloMusic Lite: the player appears at once - no water-flow flight.
             animated.snapTo(1f)
+            appear.snapTo(0f)
+            appear.animateTo(1f, tween(SpotMotion.IN_MS, easing = FastOutSlowInEasing))
         } else {
+            if (alive) {
+                appear.animateTo(0f, tween(Spot.FADE_FAST_MS, easing = FastOutSlowInEasing))
+            }
             animated.snapTo(0f)
             // The card is exactly the bar again: a drag or an interrupted close must not
             // leave the player half-grown over the home with the bar hidden (v2.4.0).
@@ -315,6 +310,12 @@ fun PlayerOverlay(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
+            // v1.1.1: the whole player fades and rises 22dp from below on open, and fades
+            // down on close (a graphics layer only; the home stays visible underneath).
+            .graphicsLayer {
+                alpha = appear.value
+                translationY = (1f - appear.value) * SpotMotion.RISE_DP.dp.toPx()
+            }
             // The player is a layer of its own: a tap on empty space must never fall
             // through to the list underneath and start another song.
             .clickable(
@@ -634,7 +635,7 @@ private fun PlayerPillTutorial(art: String?, onDone: () -> Unit) {
             delay(320)
         }
     }
-    val shape = RoundedCornerShape(20.dp)
+    val shape = SpotCorners.Panel
     Box(
         Modifier
             .clip(shape)
@@ -683,7 +684,7 @@ private fun PlayerPillTutorial(art: String?, onDone: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .height(34.dp)
-                .clip(CircleShape)
+                .clip(SpotCorners.Thumb)
                 .background(Velo.PlayerInk.copy(alpha = 0.07f))
         ) {
             // The thumb: a finger-sized dot that slides the width of the pill and back.
@@ -840,7 +841,7 @@ private fun PlayerCoverArt(
     opacity: Float = 1f,
     playing: Boolean = true
 ) {
-    val shape = RoundedCornerShape(MagazineSpec.COVER_RADIUS_DP.dp)
+    val shape = SpotCorners.of(MagazineSpec.COVER_RADIUS_DP.dp)
     // A paused song settles: the square shrinks a little and comes back to its size the
     // moment the music does (v2.0.1). The same number the phone's flying cover uses.
     val settle by animateFloatAsState(
@@ -950,7 +951,7 @@ private fun PlayerTitleRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(SpotCorners.Card)
                     .clickable(enabled = artist.isNotBlank()) { onOpenArtist(artist) }
             )
         }
@@ -1440,7 +1441,7 @@ private fun LyricsInfoPanel(
     val shownSource = LyricsRepository.visibleSource(lyrics?.source)
     val appleSource = lyrics != null && shownSource == null
     val listed = LyricsRepository.visibleSources(sources)
-    val panelShape = RoundedCornerShape(18.dp)
+    val panelShape = SpotCorners.Panel
     val panelScroll = rememberScrollState()
     // The provider list grows when "다른 출처" opens; the sheet scrolls inside itself so
     // the sync and translation rows below are never cut off the screen (v2.15.5).
@@ -1496,7 +1497,7 @@ private fun LyricsInfoPanel(
                 color = if (pinned != null) Velo.PlayerInk else Velo.PlayerInk.copy(alpha = 0.85f),
                 maxLines = 1,
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .clip(SpotCorners.Thumb)
                     .background(
                         if (pinned != null) Velo.PlayerInk.copy(alpha = 0.20f)
                         else Velo.PlayerInk.copy(alpha = 0.07f)
@@ -1527,7 +1528,7 @@ private fun LyricsInfoPanel(
                 style = MaterialTheme.typography.labelSmall,
                 color = Velo.PlayerInk.copy(alpha = 0.55f),
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .clip(SpotCorners.Thumb)
                     .clickable { com.velomusic.app.AppIntents.requestReport(reportSong, "sync") }
                     .padding(horizontal = 2.dp, vertical = 4.dp)
             )
@@ -1570,7 +1571,7 @@ private fun LyricsInfoPanel(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(SpotCorners.Card)
                         .clickable { extraOpen = !extraOpen }
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1616,7 +1617,7 @@ private fun LyricsInfoPanel(
                 style = MaterialTheme.typography.labelLarge,
                 color = if (translateOn) Velo.Bg else Velo.PlayerInk.copy(alpha = 0.7f),
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .clip(SpotCorners.Thumb)
                     .background(if (translateOn) Velo.PlayerInk else Velo.PlayerInk.copy(alpha = 0.10f))
                     .clickable { onTranslate(!translateOn) }
                     .padding(horizontal = 14.dp, vertical = 6.dp)
@@ -1660,7 +1661,7 @@ private fun LyricsSourceRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(SpotCorners.Card)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1732,7 +1733,7 @@ private fun SyncStep(
         style = MaterialTheme.typography.labelMedium,
         color = if (filled) Velo.PlayerInk else Velo.PlayerInk.copy(alpha = 0.82f),
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(Velo.PlayerInk.copy(alpha = if (filled) 0.16f else 0.08f))
             .clickable(
                 interactionSource = interaction,
@@ -2028,7 +2029,7 @@ internal fun LyricsPaneBody(
                     Row(
                         Modifier
                             .height(48.dp)
-                            .clip(CircleShape)
+                            .clip(SpotCorners.Card)
                             .background(Velo.PlayerControl)
                             .clickable(onClick = onRetry)
                             .padding(horizontal = 20.dp),
@@ -2549,7 +2550,7 @@ private fun SyncChip(text: String, repeat: Boolean = false, onClick: () -> Unit)
         style = MaterialTheme.typography.labelMedium,
         color = Velo.PlayerInk.copy(alpha = 0.86f),
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(Velo.PlayerInk.copy(alpha = 0.08f))
             .clickable(
                 interactionSource = interaction,
@@ -2575,9 +2576,9 @@ private fun LyricWarningToast(
     ) {
         Row(
             Modifier
-                .clip(CircleShape)
+                .clip(SpotCorners.Thumb)
                 .background(Velo.PlayerPanel)
-                .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), CircleShape)
+                .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), SpotCorners.Thumb)
                 .clickable(onClick = onDismiss)
                 .padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -2948,7 +2949,7 @@ private fun PlayerMiniHeader(
         Row(
             Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(SpotCorners.Card)
                 .clickable(onClick = onOpenCover)
                 .padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -2972,7 +2973,7 @@ private fun PlayerMiniHeader(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(SpotCorners.Card)
                             .clickable(enabled = subtitle.isNotBlank()) { onOpenArtist(subtitle) }
                             .padding(horizontal = 2.dp, vertical = 1.dp)
                     )
@@ -3111,7 +3112,7 @@ private fun RecommendedPane(
                     style = MaterialTheme.typography.labelLarge,
                     color = Velo.Bg,
                     modifier = Modifier
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Thumb)
                         .background(Velo.PlayerInk)
                         .clickable { onPlay(items, 0) }
                         .padding(horizontal = 13.dp, vertical = 8.dp)
@@ -3287,7 +3288,7 @@ private fun FlyingCover(
                 val shown = (rect.width / side).coerceIn(0.001f, 2f)
                 // The corner is a hairline at the bar's tile and melts into the page's
                 // square as it grows; drawn in local pixels so it is one path per frame.
-                val localRadius = (MorphSpec.coverRadiusDp(f, h, 10f, MagazineSpec.COVER_RADIUS_DP, growLate = false) * density / shown)
+                val localRadius = (MorphSpec.coverRadiusDp(f, h, SpotCorners.THUMB_DP, MagazineSpec.COVER_RADIUS_DP, growLate = false) * density / shown)
                 val path = Path().apply {
                     addRoundRect(
                         RoundRect(
@@ -3494,9 +3495,9 @@ private fun QualityBadge(trackId: String?, onOpenAudio: (() -> Unit)? = null) {
     val text = label ?: return
     Row(
         Modifier
-            .clip(RoundedCornerShape(7.dp))
+            .clip(SpotCorners.Card)
             .then(if (onOpenAudio != null) Modifier.clickable(onClick = onOpenAudio) else Modifier)
-            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.38f), RoundedCornerShape(7.dp))
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.38f), SpotCorners.Card)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -3619,11 +3620,12 @@ private fun PhonePlayer(
             }
         }
 
-        // One short crossfade between the pages of the phone player (v1.1.0): no slides,
-        // no flying cover, no springs.
-        androidx.compose.animation.Crossfade(
+        // v1.1.1: a page change in the phone player is the light move - a 200ms fade with
+        // a 22dp rise from below, and a short fade-out. No flying cover, no springs.
+        val pageRisePx = rememberSpotRisePx()
+        androidx.compose.animation.AnimatedContent(
             targetState = view,
-            animationSpec = tween(Spot.FADE_MS),
+            transitionSpec = { spotEnter(pageRisePx).togetherWith(spotExit()) },
             label = "phonePage",
             modifier = Modifier.fillMaxWidth().weight(1f)
         ) { page ->
@@ -3744,7 +3746,7 @@ private fun SpotifyCoverPage(
             Box(
                 Modifier
                     .size(side)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(SpotCorners.Card)
             ) {
                 ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 10.dp, iconSize = 52.dp)
             }
@@ -3775,7 +3777,7 @@ private fun SpotifyCoverPage(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(SpotCorners.Card)
                             .clickable(enabled = artist.isNotBlank()) { callbacks.onOpenArtist(artist) }
                     )
                     if (track != null) {
@@ -3906,7 +3908,7 @@ private fun SpotifyBottomKey(
 ) {
     Column(
         Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(SpotCorners.Card)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -4017,9 +4019,9 @@ private fun PlayerHintPill(
         Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.PlayerControl)
-            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.12f), SpotCorners.Card)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -4181,27 +4183,24 @@ private fun LyricsView(
     wordMode: Boolean,
     onWordMode: (Boolean) -> Unit
 ) {
-    // v1.1.0 Spotify-style lyrics card: a solid rounded surface with a "가사" header and a
-    // full-screen toggle (expand to the edges of the player). Word-by-word colouring stays;
-    // no glow, no blur, no stagger.
+    // v1.1.1: the words sit straight on the player's dark gradient - the solid rounded box
+    // behind the lyrics is gone. A quiet "가사" header (full-screen toggle, info key) stays
+    // without a surface of its own, and word-by-word colouring stays as it was.
     var expanded by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(if (expanded) 0.dp else 14.dp)
     Column(
         Modifier
             .fillMaxSize()
             .padding(
-                start = if (expanded) 0.dp else 14.dp,
-                end = if (expanded) 0.dp else 14.dp,
+                start = if (expanded) 0.dp else 24.dp,
+                end = if (expanded) 0.dp else 24.dp,
                 top = if (expanded) 0.dp else 2.dp,
                 bottom = if (expanded) 0.dp else 6.dp
             )
-            .clip(shape)
-            .background(Velo.Surface)
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 2.dp),
+                .padding(start = 0.dp, end = 0.dp, top = 8.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -4220,7 +4219,7 @@ private fun LyricsView(
             ) {
                 Icon(
                     if (expanded) VeloIcons.ChevronDown else VeloIcons.ChevronUp,
-                    contentDescription = if (expanded) "카드로 보기" else "전체 화면",
+                    contentDescription = if (expanded) "기본 보기" else "전체 화면",
                     tint = Velo.PlayerInk.copy(alpha = 0.82f),
                     modifier = Modifier.size(20.dp)
                 )
@@ -4279,7 +4278,7 @@ private fun LyricsView(
                 )
             }
             Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp, start = 8.dp, end = 8.dp),
+                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp, start = 0.dp, end = 0.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -4287,7 +4286,7 @@ private fun LyricsView(
                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
                     color = Velo.PlayerInk.copy(alpha = if (translateOn) 0.9f else 0.55f),
                     modifier = Modifier
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Thumb)
                         .background(if (translateOn) Velo.PlayerInk.copy(alpha = 0.12f) else Color.Transparent)
                         .clickable { onTranslate(!translateOn) }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -4299,7 +4298,7 @@ private fun LyricsView(
                         style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
                         color = Velo.PlayerInk.copy(alpha = if (wordMode) 0.9f else 0.55f),
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(SpotCorners.Thumb)
                             .background(if (wordMode) Velo.PlayerInk.copy(alpha = 0.12f) else Color.Transparent)
                             .clickable { onWordMode(!wordMode) }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -4339,7 +4338,7 @@ private fun SwipeToRemove(
             Modifier
                 .matchParentSize()
                 .graphicsLayer { alpha = QueueSwipe.reveal(tx, maxPx) }
-                .clip(RoundedCornerShape(12.dp))
+                .clip(SpotCorners.Card)
                 .background(Velo.Danger.copy(alpha = 0.14f)),
             contentAlignment = Alignment.CenterEnd
         ) {
@@ -4481,7 +4480,7 @@ private fun QueueReorderList(
                         }
                         .background(
                             Velo.PlayerInk.copy(alpha = 0.08f * lift),
-                            RoundedCornerShape(12.dp)
+                            SpotCorners.Card
                         )
                         // The list's own scroll (and the row's pull to delete) never turns
                         // into a tap: only a finger that stayed inside the touch slop
@@ -4517,7 +4516,7 @@ private fun QueueReorderList(
                     Box(
                         Modifier
                             .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(SpotCorners.Card)
                             .pointerInput(item.id, order.size) {
                                 detectDragGestures(
                                     onDragStart = {
@@ -4600,7 +4599,7 @@ private fun QueueView(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(SpotCorners.Card)
                 .background(Velo.PlayerInk.copy(alpha = 0.08f))
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -4608,7 +4607,7 @@ private fun QueueView(
             Box(
                 Modifier
                     .size(46.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.PlayerInk.copy(alpha = 0.10f)),
                 contentAlignment = Alignment.Center
             ) {
@@ -4797,7 +4796,7 @@ private fun SectionAction(icon: androidx.compose.ui.graphics.vector.ImageVector,
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(SpotCorners.Card)
             .clickable(onClick = onClick)
             .padding(vertical = 11.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -4953,7 +4952,7 @@ private fun ArtistSection(
             if (name.isNotBlank()) {
                 Box(
                     Modifier
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Thumb)
                         .background(Velo.PlayerInk.copy(alpha = 0.12f))
                         .clickable { onOpenArtist(name) }
                         .padding(horizontal = 12.dp, vertical = 7.dp)
@@ -4988,7 +4987,7 @@ private fun ArtistSection(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .clickable { onPlay(artistTracks, index) }
                     .padding(vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -5035,7 +5034,7 @@ private fun RecommendationsSection(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .clickable { onPlay(rows, index) }
                     .padding(vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -5074,7 +5073,7 @@ private fun AudioToggleRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .clickable { onToggle(!on) }
             .padding(vertical = 10.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -5087,7 +5086,7 @@ private fun AudioToggleRow(
             Spacer(Modifier.width(10.dp))
             Box(
                 Modifier
-                    .clip(CircleShape)
+                    .clip(SpotCorners.Thumb)
                     .background(if (on) Velo.Text else Velo.Surface2)
                     .padding(horizontal = 11.dp, vertical = 5.dp)
             ) {
@@ -5128,6 +5127,7 @@ internal fun PlayerAudioSheet(onDismiss: () -> Unit) {
     LaunchedEffect(Unit) { com.velomusic.app.audio.SpatialLab.probe(context) }
 
     androidx.compose.material3.ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Velo.Surface,
@@ -5161,12 +5161,12 @@ internal fun PlayerAudioSheet(onDismiss: () -> Unit) {
                     Column(
                         Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(SpotCorners.Card)
                             .background(if (selected) Velo.Surface2 else Velo.Surface)
                             .border(
                                 width = if (selected) 1.6.dp else 0.8.dp,
                                 color = if (selected) Velo.Text else Velo.Line,
-                                shape = RoundedCornerShape(14.dp)
+                                shape = SpotCorners.Card
                             )
                             .clickable(enabled = !selected) { settings.setAudioQuality(option) }
                             .padding(horizontal = 12.dp, vertical = 10.dp)

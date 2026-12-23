@@ -195,9 +195,9 @@ private fun PlayerDarkPreview(light: Boolean) {
             Modifier
                 .weight(1f)
                 .height(74.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(SpotCorners.Card)
                 .background(if (light) Color(0xFFF2F2F6) else Color(0xFF17171B))
-                .border(0.8.dp, Velo.Line, RoundedCornerShape(12.dp))
+                .border(0.8.dp, Velo.Line, SpotCorners.Card)
                 .padding(8.dp)
         ) {
             Column {
@@ -216,13 +216,13 @@ private fun PlayerDarkPreview(light: Boolean) {
             Modifier
                 .weight(1f)
                 .height(74.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(SpotCorners.Card)
                 .background(
                     androidx.compose.ui.graphics.Brush.linearGradient(
                         listOf(Color(0xFF3A2C6B), Color(0xFF121018))
                     )
                 )
-                .border(0.8.dp, Velo.Line, RoundedCornerShape(12.dp))
+                .border(0.8.dp, Velo.Line, SpotCorners.Card)
                 .padding(8.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -248,12 +248,12 @@ private fun LabPanel(active: Boolean, content: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(SpotCorners.Panel)
             .background(Velo.Surface)
             .border(
                 width = if (active) 1.2.dp else 0.8.dp,
                 color = if (active) Velo.Text.copy(alpha = 0.28f) else Velo.Line,
-                shape = RoundedCornerShape(20.dp)
+                shape = SpotCorners.Panel
             )
             .padding(horizontal = 13.dp, vertical = 13.dp)
     ) {

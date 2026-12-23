@@ -116,9 +116,9 @@ fun MoodAllScreen(
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = pad.dp, vertical = 10.dp)
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Thumb)
                         .background(Velo.Surface)
-                        .border(0.8.dp, Velo.Line, CircleShape)
+                        .border(0.8.dp, Velo.Line, SpotCorners.Thumb)
                         .clickable { onSearch("") }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -167,9 +167,9 @@ fun MoodAllScreen(
                             Modifier
                                 .weight(1f)
                                 .height(38.dp)
-                                .clip(CircleShape)
+                                .clip(SpotCorners.Thumb)
                                 .background(Velo.Surface)
-                                .border(0.8.dp, Velo.Line, CircleShape)
+                                .border(0.8.dp, Velo.Line, SpotCorners.Thumb)
                                 .clickable { onSearch(word) },
                             contentAlignment = Alignment.Center
                         ) {
@@ -207,7 +207,7 @@ private fun MoodBigCard(
         modifier
             .height(132.dp)
             .pressScale(onClick = onClick, scale = 0.98f)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface2)
     ) {
         ArtImage(art, Modifier.fillMaxSize(), corner = 18.dp, iconSize = 26.dp)

@@ -12,8 +12,12 @@ import com.velomusic.app.player.StreamResolver
 import com.velomusic.app.data.ThemeMode
 import com.velomusic.app.ui.HOME_FILTERS
 import com.velomusic.app.ui.MagazineColors
+import com.velomusic.app.ui.MagazineSpec
 import com.velomusic.app.ui.Spot
+import com.velomusic.app.ui.SpotCorners
+import com.velomusic.app.ui.SpotMotion
 import com.velomusic.app.ui.Thumbs
+import com.velomusic.app.ui.WaterFlow
 import com.velomusic.app.ui.buildSweep
 import com.velomusic.app.ui.homeGreeting
 import com.velomusic.app.ui.homeSectionMatchesFilter
@@ -55,12 +59,12 @@ class VeloMusicLiteTest {
     @Test
     fun packageAndVersionAreTheLiteOnes() {
         assertTrue(BuildConfig.APPLICATION_ID.startsWith("com.velomusic.lite"))
-        assertEquals("1.1.0", BuildConfig.VERSION_NAME)
-        assertEquals(2, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.1", BuildConfig.VERSION_NAME)
+        assertEquals(3, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.velomusic.lite\""))
-        assertTrue(gradle.contains("versionName = \"1.1.0\""))
-        assertTrue(gradle.contains("versionCode = 2"))
+        assertTrue(gradle.contains("versionName = \"1.1.1\""))
+        assertTrue(gradle.contains("versionCode = 3"))
         val strings = File(main, "res/values/strings.xml").readText()
         assertTrue(strings.contains("<string name=\"app_name\">VeloMusic Lite</string>"))
     }
@@ -385,7 +389,9 @@ class VeloMusicLiteTest {
         assertEquals(150, Spot.FADE_FAST_MS)
         assertTrue(Spot.FADE_SLOW_MS in 150..220)
         val app = source("ui/App.kt")
-        assertTrue(app.contains("fadeIn(tween(Spot.FADE_MS)).togetherWith(fadeOut(tween(Spot.FADE_FAST_MS)))"))
+        // v1.1.1: a page change is the shared light move - fade plus a small rise from below.
+        assertTrue(app.contains("spotEnter(detailRisePx).togetherWith(spotExit())"))
+        assertTrue(app.contains("SpotMotion.IN_MS"))
         assertFalse(app.contains("MorphPage("))
         val home = source("ui/MusicHomeScreen.kt")
         assertFalse(home.contains("HeroGlow("))
@@ -398,8 +404,8 @@ class VeloMusicLiteTest {
         assertFalse(artist.contains("blur("))
         val player = source("ui/PlayerScreen.kt")
         assertFalse(player.contains("rememberInfiniteTransition("))
-        assertTrue(player.contains("Crossfade("))
-        assertTrue(player.contains("Spot.FADE_MS"))
+        assertTrue(player.contains("spotEnter(pageRisePx).togetherWith(spotExit())"))
+        assertTrue(player.contains("SpotMotion.IN_MS"))
         val seek = source("ui/Seek.kt")
         assertFalse(seek.contains("rememberInfiniteTransition("))
         val components = source("ui/Components.kt")
@@ -445,7 +451,7 @@ class VeloMusicLiteTest {
         assertTrue(collection.contains("SpotIconKey(VeloIcons.Download"))
         assertTrue(collection.contains("SpotIconKey(VeloIcons.Shuffle"))
         assertTrue(collection.contains("if (isCurrent) Spot.green else Spot.text"))
-        assertTrue(collection.contains("RoundedCornerShape(8.dp)"))
+        assertTrue(collection.contains("SpotCorners."))
 
         val artist = source("ui/ArtistScreen.kt")
         assertTrue(artist.contains("height(290.dp)"))
@@ -457,7 +463,7 @@ class VeloMusicLiteTest {
         val player = source("ui/PlayerScreen.kt")
         assertTrue(player.contains("playerSourceLabel(state.queueTitle)"))
         assertTrue(player.contains("SpotifyCoverPage("))
-        assertTrue(player.contains("RoundedCornerShape(10.dp)"))
+        assertTrue(player.contains("SpotCorners.Card"))
         assertTrue(player.contains("PlaybackManager.toggleShuffle()"))
         assertTrue(player.contains("PlaybackManager.cycleRepeat()"))
         assertTrue(player.contains("VeloIcons.Shuffle, \"셔플\""))
@@ -473,6 +479,137 @@ class VeloMusicLiteTest {
         assertEquals("재생 중", playerSourceLabel(null))
         assertEquals("내 보관함", playerSourceLabel("보관함"))
         assertEquals("아이유", playerSourceLabel("아이유"))
+    }
+
+    // ---- v1.1.1: low corners, light rise motion, lyrics box removed ---------
+
+    @Test
+    fun lowCornerTokensUnifyEveryShapeInTheApp() {
+        // One sharp scale: chips/thumbs 4dp, cards/tiles/inputs 6dp, biggest containers 8dp.
+        assertEquals(4f, SpotCorners.THUMB_DP)
+        assertEquals(6f, SpotCorners.CARD_DP)
+        assertEquals(8f, SpotCorners.PANEL_DP)
+        assertTrue(SpotCorners.PANEL_DP <= 8f)
+        val ui = source("ui/SpotifyUi.kt")
+        assertTrue(ui.contains("object SpotCorners"))
+        assertTrue(ui.contains("val Sheet: RoundedCornerShape = RoundedCornerShape(topStart = PANEL_DP.dp, topEnd = PANEL_DP.dp)"))
+        assertTrue(ui.contains("fun of(radius: Dp): RoundedCornerShape = RoundedCornerShape(radius.coerceIn(0.dp, CARD_DP.dp))"))
+
+        // No rounded corner above the 8dp ceiling survives anywhere in the main sources.
+        val literal = Regex("""RoundedCornerShape\(\s*(\d+(?:\.\d+)?)\.dp\s*\)""")
+        val offenders = ArrayList<String>()
+        for (file in allMainKotlin()) {
+            for (m in literal.findAll(file.readText())) {
+                if (m.groupValues[1].toFloat() > 8f) offenders += "${file.name}: ${m.value}"
+            }
+        }
+        assertTrue("rounded corners above 8dp remain: $offenders", offenders.isEmpty())
+
+        // Every ModalBottomSheet uses the 8dp top-corner sheet shape.
+        var sheets = 0
+        var sheetShapes = 0
+        for (file in allMainKotlin()) {
+            val text = file.readText()
+            sheets += Regex("""ModalBottomSheet\(\s*$""", RegexOption.MULTILINE).findAll(text).count()
+            sheetShapes += text.split("shape = SpotCorners.Sheet").size - 1
+        }
+        assertTrue("modal sheets found: $sheets", sheets >= 15)
+        assertEquals(sheets, sheetShapes)
+
+        // The radius constants behind cards, covers and the player card are low too.
+        assertTrue(MagazineSpec.CARD_RADIUS_DP <= 6f)
+        assertTrue(MagazineSpec.TILE_RADIUS_DP <= 6f)
+        assertTrue(MagazineSpec.COVER_RADIUS_DP <= 6f)
+        assertTrue(WaterFlow.CARD_RADIUS_DP <= 8f)
+        assertTrue(WaterFlow.COVER_RADIUS_DP <= 6f)
+        assertTrue(WaterFlow.PLAYER_COVER_RADIUS_DP <= 6f)
+
+        // The main screens and artwork route every radius through the token scale.
+        assertTrue(source("ui/Components.kt").contains("SpotCorners.of(corner)"))
+        assertTrue(source("ui/PlaylistCover.kt").contains("SpotCorners.of(corner)"))
+        assertTrue(source("ui/Magazine.kt").contains("SpotCorners.of(radius)"))
+        assertTrue(source("ui/Glass.kt").contains("val Card = SpotCorners.Card"))
+        assertTrue(source("ui/Glass.kt").contains("val Bar = SpotCorners.Panel"))
+
+        // Pill-shaped text buttons (chips, follow/save, toggles) became 4dp chips.
+        val home = source("ui/MusicHomeScreen.kt")
+        assertTrue(home.contains("SpotCorners.Thumb"))
+        val artist = source("ui/ArtistScreen.kt")
+        assertTrue(artist.contains("SpotCorners.Thumb"))
+        val search = source("ui/SearchScreen.kt")
+        assertTrue(search.contains("val shape = SpotCorners.Card"))
+        // Round controls stay round.
+        assertTrue(source("ui/SpotifyUi.kt").contains(".clip(CircleShape)"))
+        val player = source("ui/PlayerScreen.kt")
+        val transport = player.substringAfter("private fun PlayerTransport(").substringBefore("private fun TransportKey(")
+        assertTrue(transport.contains("CircleShape"))
+    }
+
+    @Test
+    fun fadeAndRiseMotionIsShortAndShared() {
+        // 16-28dp rise, 180-240ms in, short fade out - FastOutSlowIn, no spring.
+        assertTrue(SpotMotion.RISE_DP in 16f..28f)
+        assertTrue(SpotMotion.IN_MS in 180..240)
+        assertTrue(SpotMotion.OUT_MS in 100..200)
+        val ui = source("ui/SpotifyUi.kt")
+        assertTrue(ui.contains("fun Modifier.spotRise("))
+        assertTrue(ui.contains("slideInVertically(tween(SpotMotion.IN_MS, easing = FastOutSlowInEasing)) { initialRisePx }"))
+        assertTrue(ui.contains("fadeIn(tween(SpotMotion.IN_MS, easing = FastOutSlowInEasing)) +"))
+        assertTrue(ui.contains("fun spotExit(): ExitTransition = fadeOut(tween(Spot.FADE_FAST_MS))"))
+        val rise = ui.substringAfter("fun Modifier.spotRise(").substringBefore("fun playerSourceLabel")
+        assertTrue(rise.contains("translationY = (1f - p) * travelDp.dp.toPx()"))
+        assertFalse(rise.contains("spring("))
+
+        val app = source("ui/App.kt")
+        // Tabs: every switch fades and rises the incoming page; the page stays composed.
+        val tabPage = app.substringAfter("private fun TabPage(").substringBefore("object TabKeepAlive")
+        assertTrue(tabPage.contains("rise.snapTo(0f)"))
+        assertTrue(tabPage.contains("rise.animateTo(1f, tween(SpotMotion.IN_MS, easing = FastOutSlowInEasing))"))
+        assertTrue(tabPage.contains("translationY = (1f - rise.value) * risePx"))
+        assertTrue(app.contains("spotEnter(detailRisePx).togetherWith(spotExit())"))
+        assertTrue(app.contains("slideInVertically("))
+
+        val home = source("ui/MusicHomeScreen.kt")
+        assertTrue(home.contains("animationSpec = tween(SpotMotion.IN_MS, easing = FastOutSlowInEasing)"))
+        assertTrue(home.contains("translationY = (1f - appear) * SpotMotion.RISE_DP.dp.toPx()"))
+        assertTrue(home.contains("spotRise(key = \"bar-\" + title)"))
+        assertTrue(home.contains("spotRise(key = \"track-\" + track.id)"))
+
+        val player = source("ui/PlayerScreen.kt")
+        assertTrue(player.contains("val appear = remember { Animatable(if (open) 0f else 1f) }"))
+        assertTrue(player.contains("appear.animateTo(1f, tween(SpotMotion.IN_MS, easing = FastOutSlowInEasing))"))
+        assertTrue(player.contains("appear.animateTo(0f, tween(Spot.FADE_FAST_MS, easing = FastOutSlowInEasing))"))
+        assertTrue(player.contains("alpha = appear.value"))
+        assertTrue(player.contains("translationY = (1f - appear.value) * SpotMotion.RISE_DP.dp.toPx()"))
+        assertTrue(player.contains("spotEnter(pageRisePx).togetherWith(spotExit())"))
+    }
+
+    @Test
+    fun lyricsHaveNoBackgroundBox() {
+        val player = source("ui/PlayerScreen.kt")
+        val lyricsView = player.substringAfter("private fun LyricsView(").substringBefore("private fun SwipeToRemove(")
+        // The solid rounded box behind the lyrics is gone.
+        assertFalse(lyricsView.contains("background(Velo.Surface)"))
+        assertFalse(lyricsView.contains("clip(shape)"))
+        assertFalse(lyricsView.contains("RoundedCornerShape(if (expanded)"))
+        assertFalse(lyricsView.contains("val shape ="))
+        // The header stays, box-free, with the full-screen toggle.
+        assertTrue(lyricsView.contains("\"가사\""))
+        assertTrue(lyricsView.contains("\"전체 화면\""))
+        assertTrue(lyricsView.contains("VeloIcons.Info"))
+        // The small translation/word toggles are 4dp chips now.
+        assertTrue(lyricsView.contains("SpotCorners.Thumb"))
+        assertTrue(lyricsView.contains("번역"))
+        assertTrue(lyricsView.contains("단어별"))
+        // Word-by-word colouring is untouched.
+        assertTrue(lyricsView.contains("LyricsPaneBody("))
+        assertTrue(player.contains("buildSweep("))
+        assertTrue(player.contains("wordMode"))
+        // The lyric info panel is an 8dp panel, not an 18dp card.
+        assertTrue(player.contains("val panelShape = SpotCorners.Panel"))
+        // The tablet lyrics pane was already box-free.
+        val tablet = player.substringAfter("private fun TabletPlayer(").substringBefore("private fun LyricsInfoPanel(")
+        assertFalse(tablet.contains("background(Velo.Surface)"))
     }
 
     // ---- heavy animations -------------------------------------------------

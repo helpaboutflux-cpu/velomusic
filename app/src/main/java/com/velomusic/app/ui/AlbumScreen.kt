@@ -316,7 +316,7 @@ private fun AlbumKey(label: String, filled: Boolean, enabled: Boolean, onClick: 
         color = fg,
         maxLines = 1,
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .background(bg)
             .pressScale(onClick = onClick, enabled = enabled, scale = 0.94f)
             .padding(horizontal = 14.dp, vertical = 9.dp)
@@ -352,7 +352,7 @@ private fun AlbumSaveKey(saved: Boolean, enabled: Boolean, onClick: () -> Unit) 
                 scaleX = pop.value
                 scaleY = pop.value
             }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .background(bg)
             .pressScale(onClick = onClick, enabled = enabled, scale = 0.94f)
             .padding(horizontal = 14.dp, vertical = 9.dp),

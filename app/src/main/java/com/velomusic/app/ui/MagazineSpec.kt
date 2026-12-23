@@ -68,9 +68,9 @@ object MagazineSpec {
     const val PHONE_PAD_DP = 20f
     const val TABLET_PAD_DP = 32f
 
-    const val CARD_RADIUS_DP = 22f
-    const val TILE_RADIUS_DP = 18f
-    const val COVER_RADIUS_DP = 26f
+    const val CARD_RADIUS_DP = 6f
+    const val TILE_RADIUS_DP = 4f
+    const val COVER_RADIUS_DP = 6f
     const val ROW_HEIGHT_DP = 72f
 
     const val TITLE_SIZE_SP = 40f

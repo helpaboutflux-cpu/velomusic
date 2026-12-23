@@ -75,7 +75,7 @@ fun SettingsCategoryHeader(
             .padding(start = 6.dp, top = 26.dp, bottom = 10.dp)
             .then(
                 if (onClick != null) Modifier
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                    .clip(SpotCorners.Card)
                     .clickable(onClick = onClick)
                 else Modifier
             )
@@ -148,7 +148,7 @@ fun HomeBannerSection(modifier: Modifier = Modifier) {
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 5.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .clickable { settings.setHomeBanner(choice.id, !checked) }
                     .padding(horizontal = 2.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -231,7 +231,7 @@ private fun HomeBannerAutoSection() {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(SpotCorners.Card)
                 .clickable { settings.setBannerAuto(!auto) }
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically

@@ -598,7 +598,7 @@ fun VeloFlowButton(
             sweep.animateTo(1f, tween(VeloKit.ms(VeloKit.PANEL_MS, pace), easing = VeloKitEase))
         }
     }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = SpotCorners.Card
     val background = if (primary) VeloViolet else Velo.Surface
     val foreground = if (primary) Color.White else Velo.Text
     val outline = if (primary) VeloViolet else Velo.Line
@@ -701,9 +701,9 @@ fun <T> VeloSlidingTabs(
     }
     BoxWithConstraints(
         modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface2)
-            .border(0.8.dp, Velo.Line, RoundedCornerShape(14.dp))
+            .border(0.8.dp, Velo.Line, SpotCorners.Card)
             .padding(4.dp)
     ) {
         val itemWidth = maxWidth / items.size
@@ -714,9 +714,9 @@ fun <T> VeloSlidingTabs(
                 .offset(x = itemWidth * anim.value)
                 .width(itemWidth)
                 .height(30.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(SpotCorners.Card)
                 .background(if (Velo.isDark) VeloVioletDeep else VeloViolet)
-                .border(0.8.dp, if (Velo.isDark) VeloVioletLine else VeloViolet, RoundedCornerShape(10.dp))
+                .border(0.8.dp, if (Velo.isDark) VeloVioletLine else VeloViolet, SpotCorners.Card)
         )
         Row(Modifier.fillMaxWidth().zIndex(1f)) {
             items.forEach { item ->
@@ -725,7 +725,7 @@ fun <T> VeloSlidingTabs(
                     Modifier
                         .weight(1f)
                         .height(30.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(SpotCorners.Card)
                         .clickable(enabled = enabledFor(item)) { onSelect(item) },
                     contentAlignment = Alignment.Center
                 ) {

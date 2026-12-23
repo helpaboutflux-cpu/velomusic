@@ -521,11 +521,11 @@ fun ThemeSection(modifier: Modifier = Modifier) {
                 Column(
                     Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(SpotCorners.Card)
                         .border(
                             width = if (selected) 1.6.dp else 0.8.dp,
                             color = if (selected) Velo.Text else Velo.Line,
-                            shape = RoundedCornerShape(14.dp)
+                            shape = SpotCorners.Card
                         )
                         .clickable { settings.setTheme(option) }
                         .padding(8.dp),
@@ -593,7 +593,7 @@ private fun ThemePreview(mode: ThemeMode) {
         Modifier
             .fillMaxWidth()
             .height(74.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(SpotCorners.Card)
             .background(
                 when (mode) {
                     ThemeMode.Dark -> darkBg
@@ -627,14 +627,14 @@ private fun ThemePreview(mode: ThemeMode) {
                     Modifier
                         .weight(1f)
                         .height(30.dp)
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(SpotCorners.Card)
                         .background(card)
                 )
                 Box(
                     Modifier
                         .weight(1f)
                         .height(30.dp)
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(SpotCorners.Card)
                         .background(card)
                 )
             }
@@ -925,11 +925,11 @@ fun MusicSearchSection(modifier: Modifier = Modifier) {
                     Modifier
                         .weight(1f)
                         .height(92.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(SpotCorners.Card)
                         .border(
                             width = if (selected) 1.6.dp else 0.8.dp,
                             color = if (selected) Velo.Text else Velo.Line,
-                            shape = RoundedCornerShape(14.dp)
+                            shape = SpotCorners.Card
                         )
                         .clickable { settings.setMusicSearch(option) }
                         .padding(horizontal = 8.dp, vertical = 10.dp),
@@ -973,7 +973,7 @@ fun MusicSearchSection(modifier: Modifier = Modifier) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.Surface2)
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically

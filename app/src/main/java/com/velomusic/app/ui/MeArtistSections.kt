@@ -78,7 +78,7 @@ fun FollowedArtistRail(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.Surface)
                     .padding(16.dp)
             ) {
@@ -164,7 +164,7 @@ fun FrequentArtistSection(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = ScreenPad, vertical = 2.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(SpotCorners.Card)
                     .background(Velo.Surface.copy(alpha = 0.72f))
                     .tapOrLongPress(
                         onClick = { if (pending == artist.name) pending = null else onOpen(artist.name) },
@@ -260,7 +260,7 @@ fun WeekdayChartCard(
         modifier
             .fillMaxWidth()
             .padding(horizontal = ScreenPad)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface)
             .padding(horizontal = 14.dp, vertical = 14.dp)
     ) {
@@ -299,7 +299,7 @@ fun WeekdayChartCard(
                         Modifier
                             .fillMaxWidth()
                             .height((12 + 66 * (ms.toFloat() / max)).dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(SpotCorners.Card)
                             .background(if (top) Velo.Accent else Velo.wash(if (ms > 0) 0.12f else 0.05f))
                     )
                     Spacer(Modifier.height(5.dp))

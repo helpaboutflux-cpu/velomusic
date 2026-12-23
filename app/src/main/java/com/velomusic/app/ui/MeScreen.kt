@@ -196,7 +196,7 @@ fun MeScreen(
                     Modifier
                         .fillMaxWidth()
                         .height(52.dp)
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Thumb)
                         .background(Velo.Text)
                         .clickable(onClick = onOpenSettings),
                     horizontalArrangement = Arrangement.Center,
@@ -247,7 +247,7 @@ private fun StatsSummary(totalMs: Long, plays: Int, tracks: Int, streak: Int) {
 private fun StatCell(value: String, label: String, modifier: Modifier = Modifier) {
     Column(
         modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.wash(0.05f))
             .padding(vertical = 11.dp, horizontal = 10.dp)
     ) {
@@ -301,9 +301,9 @@ private fun MePill(label: String, filled: Boolean, onClick: () -> Unit) {
         style = MaterialTheme.typography.labelLarge,
         color = if (filled) Velo.Bg else Velo.Text,
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(if (filled) Velo.Text else Velo.Surface2)
-            .border(0.8.dp, if (filled) Velo.Text else Velo.Line, CircleShape)
+            .border(0.8.dp, if (filled) Velo.Text else Velo.Line, SpotCorners.Thumb)
             .clickable(onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 10.dp)
     )
@@ -561,7 +561,7 @@ private fun Field(
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface2)
             .padding(horizontal = 13.dp, vertical = 12.dp)
     ) {

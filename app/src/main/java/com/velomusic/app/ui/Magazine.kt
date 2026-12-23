@@ -71,7 +71,7 @@ fun Modifier.magazineCard(
     line: Color = Velo.Line,
     elevation: Dp = 0.dp
 ): Modifier {
-    val shape = RoundedCornerShape(radius)
+    val shape = SpotCorners.of(radius)
     return this
         .clip(shape)
         .background(fill)
@@ -302,7 +302,7 @@ fun CuratedCard(
             .height(height)
             .containerOrigin(morphKeyOf(card), MagazineSpec.CARD_RADIUS_DP.dp)
             .pressScale(onClick = onOpen, scale = 0.985f)
-            .clip(RoundedCornerShape(MagazineSpec.CARD_RADIUS_DP.dp))
+            .clip(SpotCorners.of(MagazineSpec.CARD_RADIUS_DP.dp))
             .background(Velo.Surface2)
     ) {
         ArtImage(
@@ -448,7 +448,7 @@ fun PlaylistGridCard(
             )
             .magazineCard(radius = MagazineSpec.TILE_RADIUS_DP.dp)
             .then(
-                if (selected) Modifier.border(1.4.dp, Velo.Accent, RoundedCornerShape(MagazineSpec.TILE_RADIUS_DP.dp))
+                if (selected) Modifier.border(1.4.dp, Velo.Accent, SpotCorners.of(MagazineSpec.TILE_RADIUS_DP.dp))
                 else Modifier
             )
             .padding(start = 9.dp, end = 9.dp),
@@ -576,7 +576,7 @@ fun CardSongRow(
                     Box(
                         Modifier
                             .size(48.dp)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(11.dp))
+                            .clip(SpotCorners.Card)
                             .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (selected) 0.35f else 0.15f)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -621,7 +621,7 @@ fun CardSongRow(
                         // Some height and width of its own, or the target is the thin line
                         // of 12sp text and nothing else.
                         Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(SpotCorners.Card)
                             .clickable(onClick = onSubtitleClick)
                             .padding(horizontal = 2.dp, vertical = 3.dp)
                     } else Modifier

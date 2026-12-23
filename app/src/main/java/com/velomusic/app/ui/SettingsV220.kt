@@ -58,7 +58,7 @@ fun PlaylistBackdropSection(modifier: Modifier = Modifier) {
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .background(if (selected) Velo.wash(0.06f) else Velo.Surface2.copy(alpha = 0f))
                     .clickable { settings.setPlaylistBackdrop(option) }
                     .padding(horizontal = 10.dp, vertical = 9.dp),
@@ -123,7 +123,7 @@ fun LibraryStartSection(modifier: Modifier = Modifier) {
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .background(if (selected) Velo.wash(0.06f) else Velo.Surface2.copy(alpha = 0f))
                     .clickable { settings.setLibraryStart(option) }
                     .padding(horizontal = 10.dp, vertical = 9.dp),

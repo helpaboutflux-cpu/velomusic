@@ -255,12 +255,12 @@ private fun WelcomePage() {
         Box(
             Modifier
                 .size(118.dp)
-                .clip(RoundedCornerShape(30.dp))
+                .clip(SpotCorners.Card)
                 .background(Brush.linearGradient(listOf(Color(0xFF8465EC), Color(0xFF54D6C0))))
             ,
             contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.size(74.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFFFDFCF9))) {
+            Box(Modifier.size(74.dp).clip(SpotCorners.Card).background(Color(0xFFFDFCF9))) {
                 VeloMark(Modifier.fillMaxSize(), corner = 0.28f)
             }
         }
@@ -316,7 +316,7 @@ private fun LkPage(
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface)
             .padding(14.dp)
     ) {
@@ -346,12 +346,12 @@ private fun ThemePage(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(SpotCorners.Card)
                 .background(if (active) Velo.wash(0.08f) else Velo.Surface)
                 .border(
                     0.8.dp,
                     if (active) Velo.Text else Velo.Line,
-                    RoundedCornerShape(16.dp)
+                    SpotCorners.Card
                 )
                 .clickable { onSelect(mode) }
                 .padding(horizontal = 14.dp, vertical = 14.dp),
@@ -360,7 +360,7 @@ private fun ThemePage(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
             Box(
                 Modifier
                     .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(SpotCorners.Card)
                     .background(
                         when (mode) {
                             ThemeMode.Light -> Brush.linearGradient(
@@ -435,9 +435,9 @@ private fun BatteryPage() {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface)
-            .border(0.8.dp, Velo.Line, RoundedCornerShape(20.dp))
+            .border(0.8.dp, Velo.Line, SpotCorners.Card)
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -557,9 +557,9 @@ private fun GestureCard(icon: androidx.compose.ui.graphics.vector.ImageVector, t
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface)
-            .border(0.8.dp, Velo.Line, RoundedCornerShape(18.dp))
+            .border(0.8.dp, Velo.Line, SpotCorners.Card)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

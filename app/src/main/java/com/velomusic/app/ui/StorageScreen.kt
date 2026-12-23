@@ -83,7 +83,7 @@ fun StorageScreen(vm: MainViewModel, onBack: () -> Unit) {
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = ScreenPad, vertical = 8.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(SpotCorners.Card)
                     .background(Brush.linearGradient(listOf(Velo.wash(0.10f), Velo.wash(0.035f))))
                     .padding(18.dp)
             ) {
@@ -112,9 +112,9 @@ fun StorageScreen(vm: MainViewModel, onBack: () -> Unit) {
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = ScreenPad, vertical = 3.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(SpotCorners.Card)
                         .background(Velo.Surface)
-                        .border(0.8.dp, Velo.Line, RoundedCornerShape(18.dp))
+                        .border(0.8.dp, Velo.Line, SpotCorners.Card)
                         .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

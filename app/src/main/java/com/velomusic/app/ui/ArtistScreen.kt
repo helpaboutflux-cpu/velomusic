@@ -257,9 +257,9 @@ fun ArtistScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = if (following) Spot.text else Spot.onGreen,
                             modifier = Modifier
-                                .clip(CircleShape)
+                                .clip(SpotCorners.Thumb)
                                 .background(if (following) Color.Transparent else Spot.green)
-                                .border(1.dp, if (following) Spot.muted else Spot.green, CircleShape)
+                                .border(1.dp, if (following) Spot.muted else Spot.green, SpotCorners.Thumb)
                                 .clickable {
                                     vm.library.toggleFollow(artistName)
                                     if (!following) celebrations++
@@ -395,7 +395,7 @@ fun ArtistScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = Spot.muted,
                             modifier = Modifier
-                                .clip(CircleShape)
+                                .clip(SpotCorners.Thumb)
                                 .clickable { onOpenAllSongs(artistName) }
                                 .padding(horizontal = 10.dp, vertical = 7.dp)
                         )
@@ -409,7 +409,7 @@ fun ArtistScreen(
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 8.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(SpotCorners.Card)
                             .background(if (isCurrent) Spot.green.copy(alpha = 0.14f) else Color.Transparent)
                             // A scroll past the row is not a tap on it (v2.15.5).
                             .tapOrLongPress(
@@ -451,7 +451,7 @@ fun ArtistScreen(
                                 Box(
                                     Modifier
                                         .size(44.dp)
-                                        .clip(RoundedCornerShape(4.dp))
+                                        .clip(SpotCorners.Thumb)
                                         .background(Color.Black.copy(alpha = if (selection.holds(track)) 0.35f else 0.15f)),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -834,7 +834,7 @@ private fun ArtistButton(label: String, filled: Boolean, enabled: Boolean, onCli
             else -> Velo.Text
         },
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(SpotCorners.Thumb)
             .background(if (filled && enabled) Velo.Text else Color.Transparent)
             .then(
                 if (!filled) Modifier.background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.2f else 0.8f)) else Modifier
@@ -945,6 +945,7 @@ private fun ArtistMenuSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Velo.Surface,
@@ -1009,7 +1010,7 @@ private fun ArtistMenuRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(SpotCorners.Card)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 11.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1050,6 +1051,7 @@ private fun ArtistInfoSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
+        shape = SpotCorners.Sheet,
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Velo.Surface,
@@ -1096,7 +1098,7 @@ private fun ArtistInfoSheet(
                     color = Velo.Bg,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Thumb)
                         .background(Velo.Text)
                         .clickable { onOpenChannel(channel) }
                         .padding(vertical = 13.dp),
@@ -1157,7 +1159,7 @@ private fun ArtistNewsCard(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(8.dp)
-                    .clip(CircleShape)
+                    .clip(SpotCorners.Thumb)
                     .background(Color.Black.copy(alpha = 0.55f))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             )
@@ -1165,7 +1167,7 @@ private fun ArtistNewsCard(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .padding(7.dp)
-                    .clip(CircleShape)
+                    .clip(SpotCorners.Thumb)
                     .background(Velo.Text.copy(alpha = 0.9f))
                     .clickable(onClick = onMore)
                     .padding(horizontal = 7.dp, vertical = 4.dp)
@@ -1268,7 +1270,7 @@ fun FanDaysBar(days: Int, modifier: Modifier = Modifier) {
         modifier
             .fillMaxWidth()
             .padding(horizontal = ScreenPad)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(SpotCorners.Card)
             .background(Velo.Surface.copy(alpha = 0.72f))
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically

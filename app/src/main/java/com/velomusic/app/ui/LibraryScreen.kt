@@ -432,7 +432,7 @@ private fun LocalFilesRow(count: Int?, onClick: () -> Unit) {
         Box(
             Modifier
                 .size(42.dp)
-                .clip(RoundedCornerShape(11.dp))
+                .clip(SpotCorners.Card)
                 .background(Velo.Surface2),
             contentAlignment = Alignment.Center
         ) {
@@ -569,7 +569,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.historySection(
                 color = if (confirm) Velo.Danger else Velo.Muted,
                 maxLines = 1,
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .clip(SpotCorners.Thumb)
                     .clickable {
                         if (confirm) {
                             tracks.forEach { onRemove(it.id) }
@@ -651,7 +651,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.playlistGrid(
                     style = MaterialTheme.typography.labelLarge,
                     color = Velo.Text,
                     modifier = Modifier
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Thumb)
                         .background(Velo.Surface2)
                         .clickable { onDownloadSelected(selectedIds) }
                         .padding(horizontal = 11.dp, vertical = 7.dp)
@@ -662,7 +662,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.playlistGrid(
                     style = MaterialTheme.typography.labelLarge,
                     color = Velo.Danger,
                     modifier = Modifier
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Thumb)
                         .background(Velo.Surface2)
                         .clickable { onDeleteSelected(selectedIds) }
                         .padding(horizontal = 11.dp, vertical = 7.dp)
@@ -921,7 +921,7 @@ private fun OfflineTile(count: Int, modifier: Modifier = Modifier, onClick: () -
         Box(
             Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(SpotCorners.Card)
                 .background(Velo.Surface2),
             contentAlignment = Alignment.Center
         ) {
@@ -986,7 +986,7 @@ private fun CollectionHeadCard(
                 Row(
                     Modifier
                         .height(38.dp)
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Thumb)
                         .background(Velo.Text)
                         .clickable(onClick = onPlay)
                         .padding(horizontal = 16.dp),
@@ -1055,7 +1055,7 @@ private fun AccountPlaylistCard(
             color = if (importing) Velo.Muted2 else Velo.Bg,
             maxLines = 1,
             modifier = Modifier
-                .clip(CircleShape)
+                .clip(SpotCorners.Thumb)
                 .background(if (importing) Velo.Surface2 else Velo.Text)
                 .clickable(enabled = !importing, onClick = onImport)
                 .padding(horizontal = 11.dp, vertical = 7.dp)

@@ -67,7 +67,7 @@ fun BackgroundPlaySection(modifier: Modifier = Modifier) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(SpotCorners.Card)
                 .clickable {
                     BatteryGuard.open(context)
                     unrestricted = BatteryGuard.isUnrestricted(context)
@@ -137,7 +137,7 @@ fun StartupLoadSection(modifier: Modifier = Modifier) {
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(SpotCorners.Card)
                     .background(if (selected) Velo.wash(0.06f) else Velo.Surface2.copy(alpha = 0f))
                     .clickable { settings.setStartupLoad(option) }
                     .padding(horizontal = 10.dp, vertical = 9.dp),
@@ -270,7 +270,7 @@ fun PlaybackLogSection(modifier: Modifier = Modifier) {
                     Modifier
                         .fillMaxWidth()
                         .heightIn(max = 240.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(SpotCorners.Card)
                         .background(Velo.Surface2)
                         .verticalScroll(rememberScrollState())
                         .padding(10.dp)
