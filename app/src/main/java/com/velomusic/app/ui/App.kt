@@ -804,11 +804,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // played rather than a spinner (v2.13.0). A second tap on Loop while this runs owns
         // the feed, and this one stands down.
         val seq = loopSeq.incrementAndGet()
+        val requestId = PlaybackManager.beginPlayRequest()
         scope.launch {
             val first = kotlinx.coroutines.withTimeoutOrNull(2_800L) {
                 runCatching { com.velomusic.app.data.LoopVideos.resolve(rows.first()) }.getOrNull()
             } ?: rows.first()
             if (!loopOpen || seq != loopSeq.get()) return@launch
+            // v2.15.9: anything newer (a tap, a widget key) supersedes this lookup.
+            if (!PlaybackManager.isCurrentPlayRequest(requestId)) return@launch
             PlaybackManager.play(
                 context,
                 listOf(first) + rows.drop(1),
@@ -817,7 +820,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 videoItemIndex = 0,
                 radio = true,
                 source = ListenSource.Home,
-                musicVideo = true
+                musicVideo = true,
+                requestId = requestId
             )
         }
     }
@@ -867,7 +871,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     !(alreadyPlayable && ytmCatalogue)))
         if (needsOfficial) {
             // A catalogue song: show it at once, then find its YouTube stream.
-            PlaybackManager.showPending(queue, queueStart, title, video = false, source = source)
+            val requestId = PlaybackManager.showPending(
+                queue, queueStart, title, video = false, source = source, radio = single
+            )
             scope.launch {
                 // The lookup and the start run outside the click; a failure here used to
                 // close the app from a coroutine instead of saying so in the player.
@@ -876,15 +882,26 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     // A song tapped after this one owns the player now: the answer to the old
                     // tap must not replace it (the "이전 곡이 계속 나오는" report, v2.10.0).
                     if (seq != playSeq.get()) return@launch
+                    // v2.15.9: any newer play request (a tap on another list, a widget key,
+                    // Loop, a remote key) supersedes this lookup as well.
+                    if (!PlaybackManager.isCurrentPlayRequest(requestId)) return@launch
                     if (resolved.needsMatch) {
+                        PlaybackManager.cancelPending(requestId)
                         PlaybackManager.setNotice("재생할 음원을 찾지 못했습니다")
                         return@launch
                     }
                     val updated = queue.toMutableList().also { it[queueStart] = resolved }
-                    PlaybackManager.play(context, updated, queueStart, title, radio = single, source = source)
+                    PlaybackManager.play(
+                        context, updated, queueStart, title,
+                        radio = single, source = source, requestId = requestId
+                    )
                     if (!single) resolveQueue(updated, resolved)
                 }.onFailure { error ->
                     if (seq != playSeq.get()) return@launch
+                    if (!PlaybackManager.isCurrentPlayRequest(requestId)) return@launch
+                    // The pending song never started: put back what the player really
+                    // holds so the screen never shows a song with another one's sound.
+                    PlaybackManager.cancelPending(requestId)
                     PlaybackManager.setNotice(
                         "재생을 시작하지 못했습니다: " + (error.message ?: error.javaClass.simpleName)
                     )
@@ -906,16 +923,21 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         val queue = listOf(track)
         // Put the tap on screen at once (buffering) and open the video screen, so the
         // player lookup below never looks like a tap that did nothing.
-        PlaybackManager.showPending(queue, 0, "YouTube", video = true, source = source)
+        val requestId = PlaybackManager.showPending(queue, 0, "YouTube", video = true, source = source)
         playerOpen = false
         videoOpen = true
         scope.launch {
             val hasVideo = withContext(Dispatchers.IO) {
                 runCatching {
-                    StreamResolver.canPlayVideo(StreamResolver.player(track.id))
+                    StreamResolver.canPlayVideo(StreamResolver.player(track.id, needVideo = true))
                 }.getOrDefault(false)
             }
-            PlaybackManager.play(context, queue, 0, "YouTube", if (hasVideo) 0 else null, source = source)
+            // v2.15.9: a newer tap/play request owns the player now; this answer is stale.
+            if (!PlaybackManager.isCurrentPlayRequest(requestId)) return@launch
+            PlaybackManager.play(
+                context, queue, 0, "YouTube", if (hasVideo) 0 else null,
+                source = source, requestId = requestId
+            )
             if (!hasVideo) {
                 PlaybackManager.setNotice("이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다")
                 videoOpen = false

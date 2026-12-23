@@ -403,7 +403,8 @@ class V2152Test {
         assertTrue(schedule.contains("error.rethrowIfCancellation()"))
         val searchBlock = schedule.substringAfter("searchJob = viewModelScope.launch")
         assertFalse("no plain runCatching left around the search awaits", searchBlock.contains("runCatching {"))
-        assertTrue(schedule.contains("val store = runCatchingCancellable {"))
+        // v2.15.9: the store is asked in parallel (async) with the catalogue, still cancellation-safe.
+        assertTrue(schedule.contains("val store = async {\n                                    runCatchingCancellable {"))
         assertTrue(schedule.contains("val catalogue = async {\n                                    runCatchingCancellable {"))
 
         val lyrics = vm.substringAfter("fun searchLyrics(")
@@ -568,7 +569,7 @@ class V2152Test {
     @Test
     fun thisBuildIs2152() {
         val text = gradle()
-        assertTrue(text.contains("versionCode = 63"))
-        assertTrue(text.contains("versionName = \"2.15.8\""))
+        assertTrue(text.contains("versionCode = 64"))
+        assertTrue(text.contains("versionName = \"2.15.9\""))
     }
 }

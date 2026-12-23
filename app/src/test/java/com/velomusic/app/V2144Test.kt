@@ -135,10 +135,13 @@ class V2144Test {
 
     @Test
     fun `the catalogue is given longer than the store's own budget`() {
-        // 4.5s cut the Korean catalogue off on a phone network, and with the Korean storefront
-        // empty for an English title that one timeout was the whole difference.
+        // The catalogue is still asked beside the store on its own budget, not only after it.
+        // v2.15.9: the budgets were tightened (catalogue 5s, store 6s) so a slow store never
+        // holds the search page.
         val vm = source("MainViewModel.kt")
-        assertTrue(vm.contains("withTimeout(6_500) { InnerTube.musicSearch(q) }"))
+        assertTrue(vm.contains("withTimeout(MUSIC_CATALOGUE_TIMEOUT_MS) { InnerTube.musicSearch(q) }"))
+        assertTrue(vm.contains("private const val MUSIC_CATALOGUE_TIMEOUT_MS = 5_000L"))
+        assertTrue(vm.contains("private const val ITUNES_SEARCH_TIMEOUT_MS = 6_000L"))
         assertFalse(vm.contains("withTimeout(4_500) { InnerTube.musicSearch(q) }"))
     }
 

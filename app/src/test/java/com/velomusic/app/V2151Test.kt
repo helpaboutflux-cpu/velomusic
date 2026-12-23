@@ -345,7 +345,7 @@ class V2151Test {
     fun thisBuildIs2151() {
         val gradle = listOf("build.gradle.kts", "app/build.gradle.kts")
             .map(::File).firstOrNull { it.isFile }?.readText() ?: error("gradle not found")
-        assertTrue(gradle.contains("versionCode = 63"))
-        assertTrue(gradle.contains("versionName = \"2.15.8\""))
+        assertTrue(gradle.contains("versionCode = 64"))
+        assertTrue(gradle.contains("versionName = \"2.15.9\""))
     }
 }

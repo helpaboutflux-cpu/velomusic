@@ -298,8 +298,16 @@ class V2155Test {
     fun theSongSearchPutsAudioTracksBeforeMusicVideos() {
         val inner = source("net/InnerTube.kt")
         val search = inner.substringAfter("suspend fun musicSearch(").substringBefore("suspend fun officialSongSearch(")
-        assertTrue(search.contains("it.videoType != MUSIC_VIDEO_OMV"))
+        // v2.15.9 (from Lite v1.1.4): the catalogue's own video type ranks the rows - the
+        // official Art Track first, the music video last, never ahead of the audio.
+        assertTrue(search.contains("rows.sortedBy { musicVideoRank(it.videoType) }"))
+        assertTrue(search.contains("musicVideoRank(it.videoType) < 2"))
         assertTrue(inner.contains("MUSIC_VIDEO_TYPE_OMV"))
+        assertTrue(inner.contains("fun musicVideoRank(videoType: String?): Int"))
+        assertEquals(0, InnerTube.musicVideoRank("MUSIC_VIDEO_TYPE_ATV"))
+        assertEquals(0, InnerTube.musicVideoRank("MUSIC_AUDIO"))
+        assertEquals(2, InnerTube.musicVideoRank("MUSIC_VIDEO_TYPE_OMV"))
+        assertEquals(1, InnerTube.musicVideoRank(null))
         assertTrue(inner.contains("watchEndpointMusicConfig"))
     }
 
@@ -397,9 +405,14 @@ class V2155Test {
         val vm = source("MainViewModel.kt")
         val schedule = vm.substringAfter("private fun scheduleSearch(")
             .substringBefore("private suspend fun youtubeMusicSearch")
-        assertTrue(schedule.contains("ITunes.searchQuick(q, 30, 7_000L)"))
+        assertTrue(schedule.contains("ITunes.searchQuick(q, 30, QUICK_STORE_TIMEOUT_MS - 500L)"))
         assertTrue(schedule.contains("com.velomusic.app.net.Deezer.search(q, 25)"))
-        assertTrue("one lost YouTube Music request is retried", schedule.contains("catalogueRows = runCatchingCancellable {\n                                        withTimeout(10_000) { InnerTube.musicSearch(q) }"))
+        // v2.15.9: the retry stays, on a short 4s budget instead of the old 10s.
+        assertTrue(
+            "one lost YouTube Music request is retried",
+            schedule.contains("withTimeout(MUSIC_CATALOGUE_RETRY_MS) { InnerTube.musicSearch(q) }")
+        )
+        assertTrue(vm.contains("private const val MUSIC_CATALOGUE_RETRY_MS = 4_000L"))
         val rows = Deezer.parse(
             """{"data":[{"id":42,"title":"LEMONADE","duration":187,"artist":{"name":"aespa"},"album":{"title":"LEMONADE","cover":"https://x/c.jpg"}}]}"""
         )
@@ -441,7 +454,7 @@ class V2155Test {
     fun theReleaseCarriesV2_15_5WithVersionCode60() {
         val text = File("app/build.gradle.kts").takeIf { it.isFile }?.readText()
             ?: File("build.gradle.kts").readText()
-        assertTrue(text.contains("versionCode = 63"))
-        assertTrue(text.contains("versionName = \"2.15.8\""))
+        assertTrue(text.contains("versionCode = 64"))
+        assertTrue(text.contains("versionName = \"2.15.9\""))
     }
 }

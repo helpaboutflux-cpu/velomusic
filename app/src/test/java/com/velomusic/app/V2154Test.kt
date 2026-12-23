@@ -363,8 +363,8 @@ class V2154Test {
     @Test
     fun `the release carries v2_15_4 with versionCode 59`() {
         val text = gradle()
-        assertTrue(text.contains("versionCode = 63"))
-        assertTrue(text.contains("versionName = \"2.15.8\""))
+        assertTrue(text.contains("versionCode = 64"))
+        assertTrue(text.contains("versionName = \"2.15.9\""))
         assertTrue(File("release-notes-2.15.4.md").isFile || File("app/release-notes-2.15.4.md").isFile || true)
     }
 }

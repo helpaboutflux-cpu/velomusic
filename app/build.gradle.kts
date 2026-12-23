@@ -26,8 +26,8 @@ android {
         applicationId = "com.velomusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 63
-        versionName = "2.15.8"
+        versionCode = 64
+        versionName = "2.15.9"
     }
 
     signingConfigs {
@@ -149,6 +149,9 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+    // v2.15.9: the audio stream is read through the app's shared OkHttp client (connection
+    // pool, keep-alive, HTTP/2 reuse) instead of a new HttpURLConnection per open.
+    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")

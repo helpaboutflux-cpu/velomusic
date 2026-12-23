@@ -456,6 +456,11 @@ object OfficialSources {
      */
     fun isOfficial(track: Track): Boolean {
         if (track.isLocal || track.id.length != 11) return false
+        // v1.1.4: the YouTube Music catalogue's own video type settles it first — an Art
+        // Track (ATV / MUSIC_AUDIO) is the released recording and needs no further search,
+        // while an official music video (OMV) is not the audio and resolves to the ATV.
+        if (OfficialAudio.isArtTrackRow(track)) return true
+        if (OfficialAudio.isMusicVideoType(track.videoType)) return false
         // The uploader, when the source knew it, is what the gate judges; a saved row that
         // does not carry one is judged by its own title and channel-shaped artist name.
         val channel = track.sourceChannel ?: track.artist
@@ -526,13 +531,17 @@ object OfficialSources {
             // the song passes every gate, and it used to win on score.
             .sortedWith(
                 compareBy<Pair<Track, Int>> { (row, _) ->
-                    OfficialAudio.sourceTier(row.title, channelOf(row), song.artist)
-                }.thenByDescending {
-                    // v2.15.7: only an uploader that may claim the recording earns the audio tie-break.
-                    OfficialAudio.ownedAudio(it.first.title, channelOf(it.first), song.artist)
+                    OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)
                 }
-                    // A music video never outranks the audio at the same tier (v2.15.5).
-                    .thenBy { (row, _) -> if (OfficialAudio.isMusicVideo(row.title, song.title)) 1 else 0 }
+                    // v1.1.4: an Art Track (MUSIC_VIDEO_TYPE_ATV / MUSIC_AUDIO) leads its tier.
+                    .thenByDescending { (row, _) -> OfficialAudio.isArtTrackRow(row) }
+                    .thenByDescending {
+                        // v2.15.7: only an uploader that may claim the recording earns the audio tie-break.
+                        OfficialAudio.ownedAudio(it.first.title, channelOf(it.first), song.artist)
+                    }
+                    // A music video (by its own OMV type or its title) never outranks the
+                    // audio at the same tier (v2.15.5, video type added v1.1.4).
+                    .thenBy { (row, _) -> if (OfficialAudio.isMusicVideoRow(row, song.title)) 1 else 0 }
                     .thenByDescending { it.second }
             )
             .toList()

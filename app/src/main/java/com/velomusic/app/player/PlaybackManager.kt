@@ -208,9 +208,56 @@ object PlaybackManager {
      */
     @Volatile private var pressAt: Long = 0L
     @Volatile private var pressPlaying: Boolean = false
-    /** When the listener last moved the playhead, and the position waiting for READY. */
+    /** When the listener last moved the playhead, and the seek waiting for READY. */
     @Volatile private var lastSeekAt = 0L
-    @Volatile private var pendingSeekMs: Long? = null
+
+    /**
+     * A seek asked for while its song was still loading, kept with the track it belongs to
+     * (v2.15.9). Applied when that exact track is READY; dropped when the track changes.
+     *
+     * It used to be a bare `Long?` that was only used when the player held no item at all.
+     * Tapping a late lyric line while a song was buffering therefore called `seekTo` on a
+     * player with no duration to bound it, the player reported the end of the song, and the
+     * end-of-track handler moved to the next song ("가사 뒷부분을 누르면 다른 노래로
+     * 넘어가버려").
+     */
+    @Volatile private var pendingSeek: LyricSeek.Pending? = null
+
+    /**
+     * Monotonic id of the newest request to show or start a song (v2.15.9).
+     *
+     * A tap starts asynchronous work (the official-upload lookup, the picture check, the
+     * ring-around warm-up). A slower answer that belongs to an older tap must never
+     * overwrite the song the listener has moved on to, so every request carries the id it
+     * was issued with and a result whose id is no longer the newest one is discarded.
+     */
+    private val playGate = PlayRequestGate()
+
+    /** The newest play request's id. */
+    fun playRequestId(): Long = playGate.current()
+
+    /** Starts a new play request and returns its id; every older request becomes stale. */
+    fun beginPlayRequest(): Long = playGate.begin()
+
+    /** Whether [requestId] is still the newest play request (no newer tap has come since). */
+    fun isCurrentPlayRequest(requestId: Long): Boolean = playGate.isCurrent(requestId)
+
+    /**
+     * A song shown on screen at once before its lookup finished ([showPending]), kept so a
+     * press of Play during the wait can start that very song (v2.15.9).
+     */
+    private data class PendingShow(
+        val requestId: Long,
+        val queue: List<Track>,
+        val startIndex: Int,
+        val title: String,
+        val video: Boolean,
+        val radio: Boolean,
+        val source: ListenSource,
+        val trackId: String
+    )
+
+    @Volatile private var pendingShow: PendingShow? = null
 
     /** A seek's own re-buffer is not a stalled stream. */
     private const val SEEK_GRACE_MS = 4_500L
@@ -645,6 +692,10 @@ object PlaybackManager {
         val queueIndex = id?.let { mediaId -> queue.indexOfFirst { it.id == mediaId } } ?: -1
         val healthy = p.isPlaying || p.playbackState == Player.STATE_READY
         val sameItem = id == lastMediaId
+        // v2.15.9: the player moved to another item. The position it reports for the first
+        // moments can still be the previous song's (the bar showed a new song at "2:58"),
+        // so the new track starts at 0:00 and with its own length.
+        val switched = id != null && id != lastMediaId
         // A press on the play key is answered before the player reports it; that report
         // arrives a moment later and still carries the old answer (v2.13.0).
         val pressed = android.os.SystemClock.elapsedRealtime() - pressAt < 600L
@@ -656,7 +707,9 @@ object PlaybackManager {
         // nearest second: a fresher number here redrew the whole app several times a second.
         val position = if (count == 0) st.positionMs
         else runCatching { p.currentPosition }.getOrDefault(st.positionMs)
-        val positionChanged = !sameItem || kotlin.math.abs(position - st.positionMs) >= 1_000L
+        val positionChanged = switched || !sameItem || kotlin.math.abs(position - st.positionMs) >= 1_000L
+        val playerDuration = runCatching { p.duration }.getOrDefault(C.TIME_UNSET)
+        val trackDuration = track?.let { (it.durationSec * 1000L).coerceAtLeast(0L) } ?: 0L
         _state.value = st.copy(
             current = track ?: st.current,
             queue = queue,
@@ -664,10 +717,15 @@ object PlaybackManager {
             else if (queueIndex >= 0) queueIndex else p.currentMediaItemIndex.coerceAtLeast(0),
             playing = playingNow,
             buffering = p.playbackState == Player.STATE_BUFFERING,
-            durationMs = if (p.duration > 0 && p.duration != C.TIME_UNSET) p.duration else st.durationMs,
+            durationMs = when {
+                playerDuration > 0L && playerDuration != C.TIME_UNSET -> playerDuration
+                switched -> trackDuration
+                else -> st.durationMs
+            },
             // An empty player sits at 0:00, and reading that back would wipe the place the
-            // restored song was left at on the bar the app opened on (v2.9.1).
-            positionMs = if (positionChanged) position else st.positionMs,
+            // restored song was left at on the bar the app opened on (v2.9.1). A switched
+            // track always starts at 0:00 (v2.15.9).
+            positionMs = if (switched) 0L else if (positionChanged) position else st.positionMs,
             repeatMode = p.repeatMode,
             shuffle = p.shuffleModeEnabled,
             videoMode = videoMode,
@@ -706,6 +764,10 @@ object PlaybackManager {
                 pushArtworkAhead()
             }
             lastPositionMs = 0L
+            // A queued lyric seek for the song that just left never lands on this one.
+            pendingSeek?.let { pending ->
+                if (!LyricSeek.appliesTo(pending, id)) pendingSeek = null
+            }
         } else if (id != null) {
             // The player reports the real length a moment after the item starts.
             val dur = _state.value.durationMs
@@ -846,8 +908,22 @@ object PlaybackManager {
          * each row to the one official *audio* upload the app settled on for its song;
          * doing that to a feed of videos would put the still covers back.
          */
-        musicVideo: Boolean = false
+        musicVideo: Boolean = false,
+        /**
+         * The request id a pending lookup was issued with ([showPending]). When it is no
+         * longer the newest play request, this call belongs to an older tap and does
+         * nothing: the song the listener moved on to keeps playing (v2.15.9).
+         */
+        requestId: Long? = null
     ) {
+        if (requestId != null && !isCurrentPlayRequest(requestId)) {
+            PlaybackLog.note("건너뜀", "이전 탭의 재생 요청 도착 · 무시")
+            return
+        }
+        // This play is the newest request: every older pending lookup is stale now.
+        beginPlayRequest()
+        pendingShow = null
+        pendingSeek = null
         // One tap starts a whole chain - a queue plan, media items, the controller, the
         // artwork, the recommendations - and any one of them refusing used to close the
         // app from the click itself. The tap now reports what failed instead.
@@ -927,6 +1003,7 @@ object PlaybackManager {
             // not a paused song that needs a second tap (v2.15.5).
             playing = !startPaused,
             durationMs = (track.durationSec * 1000L).coerceAtLeast(0L),
+            positionMs = startPositionMs.coerceAtLeast(0L),
             error = null,
             notice = null
         )
@@ -1110,6 +1187,10 @@ object PlaybackManager {
         radioJob?.cancel()
         radioJob = scope.launch {
             val items = runCatching { Radio.related(track, taste = autoPlayTaste()) }.getOrDefault(emptyList())
+            // v2.15.9: the recommendations belong to the song that asked for them. If the
+            // listener has moved to another song while they loaded, they must not be put
+            // behind that song's queue.
+            if (_state.value.current?.id != track.id) return@launch
             if (items.isNotEmpty()) {
                 appendQueue(items)
                 val now = _state.value
@@ -1127,14 +1208,21 @@ object PlaybackManager {
         startIndex: Int,
         title: String,
         video: Boolean,
-        source: ListenSource = ListenSource.Other
-    ) {
+        source: ListenSource = ListenSource.Other,
+        /** A single tapped song: the rest of the queue becomes recommendations. */
+        radio: Boolean = false
+    ): Long {
         val plan = QueuePlan.of(list, startIndex)
-        val track = plan.startTrack ?: return
+        // This pending display is the newest play request; a lookup still running for an
+        // earlier tap is stale from here on (v2.15.9).
+        val requestId = beginPlayRequest()
+        val track = plan.startTrack ?: return requestId
+        pendingShow = PendingShow(requestId, list, startIndex, title, video, radio, source, track.id)
         currentSource = source
         radioMode = false
         listMode = false
         lastPositionMs = 0L
+        pendingSeek = null
         tracksById[track.id] = track
         ArtworkCache.request(track.thumbnail)
         _state.value = _state.value.copy(
@@ -1146,9 +1234,46 @@ object PlaybackManager {
             buffering = true,
             playing = false,
             durationMs = (track.durationSec * 1000L).coerceAtLeast(0L),
+            // A pending song starts at 0:00 on the bar: it has no playhead until the player
+            // actually holds it (v2.15.9).
+            positionMs = 0L,
             error = null,
             notice = null
         )
+        return requestId
+    }
+
+    /**
+     * Drops a pending display whose lookup did not become a play (v2.15.9).
+     *
+     * The screen goes back to what the player really holds: a failed lookup must never leave
+     * the tapped song sitting on the player with the previous song's sound and position
+     * underneath it.
+     */
+    fun cancelPending(requestId: Long) {
+        if (!isCurrentPlayRequest(requestId)) return
+        val pending = pendingShow?.takeIf { it.requestId == requestId }
+        if (pending != null) pendingShow = null
+        val p = player
+        val live = runCatching { p?.mediaItemCount ?: 0 }.getOrDefault(0)
+        if (p != null && live > 0) {
+            // Back to the song the player really holds.
+            runCatching { refresh(p) }
+            _state.value = _state.value.copy(buffering = p.playbackState == Player.STATE_BUFFERING)
+        } else {
+            val st = _state.value
+            if (pending == null || st.current?.id == pending.trackId) {
+                _state.value = st.copy(
+                    current = null,
+                    queue = emptyList(),
+                    index = 0,
+                    buffering = false,
+                    playing = false,
+                    durationMs = 0L,
+                    positionMs = 0L
+                )
+            }
+        }
     }
 
     /**
@@ -1326,7 +1451,9 @@ object PlaybackManager {
         radioAsked.clear()
         tracksById.clear()
         pendingStart = null
-        pendingSeekMs = null
+        pendingSeek = null
+        pendingShow = null
+        beginPlayRequest()
         savedPositionMs = 0L
         lastPositionMs = 0L
         consecutiveFailures = 0
@@ -1343,6 +1470,23 @@ object PlaybackManager {
         pressCount++
         pendingAutoPlay = false
         gapJob?.cancel()
+        val st0 = _state.value
+        val c0 = controller
+        val live0 = runCatching { c0?.mediaItemCount ?: 0 }.getOrDefault(0)
+        val held0 = if (live0 > 0) runCatching { c0?.currentMediaItem?.mediaId }.getOrNull() else null
+        val displayed0 = st0.current?.id
+        // v2.15.9: the song on screen is not the song the player holds (a tapped song whose
+        // lookup is still running after [showPending], or a display that outlived its player
+        // item). Pressing Play must start the song on screen - never toggle the previous song
+        // the player still has loaded ("재생을 눌러도 안나와 누르기 전 곡이 재생되고든").
+        val pendingNow = pendingShow?.takeIf {
+            it.trackId == displayed0 && isCurrentPlayRequest(it.requestId)
+        }
+        if (displayed0 != null && (pendingNow != null || PlayerDisplay.holdsOtherSong(displayed0, live0, held0))) {
+            val ctx = appContext
+            if (ctx != null) startDisplayed(ctx, st0)
+            return
+        }
         val c = controller
         // Nothing in the player itself: on a cold process the song on the bar lives in the
         // app's state only, and a play on an empty player does nothing at all. The key
@@ -1412,6 +1556,38 @@ object PlaybackManager {
         }
     }
 
+    /**
+     * Starts the song the screen is showing when the player does not hold it (v2.15.9).
+     *
+     * A pending tap ([showPending]) starts its own queue - with the flags it was shown with
+     * - and any other displayed track lays the state's queue into the player again from the
+     * row on screen. Never toggles whatever the player happened to hold before.
+     */
+    private fun startDisplayed(context: Context, st: PlayerState): Boolean {
+        val displayed = st.current ?: return false
+        val pending = pendingShow?.takeIf { it.trackId == displayed.id && isCurrentPlayRequest(it.requestId) }
+        pendingShow = null
+        if (pending != null) {
+            PlaybackLog.note("재생", "대기 중인 곡 바로 시작 · ${displayed.title.take(24)}")
+            play(
+                context,
+                pending.queue,
+                pending.startIndex,
+                pending.title,
+                videoItemIndex = if (pending.video) 0 else null,
+                radio = pending.radio,
+                source = pending.source,
+                requestId = pending.requestId
+            )
+            return true
+        }
+        val queue = st.queue.ifEmpty { listOf(displayed) }
+        val row = st.index.coerceIn(0, queue.lastIndex)
+        PlaybackLog.note("재생", "화면의 곡 시작 · ${displayed.title.take(24)}")
+        play(context, queue, row, st.queueTitle, source = currentSource)
+        return true
+    }
+
     /** The player's own volume, 0..1, from the audio sheet's 음량 설정. */
     fun volume(): Float = sanitizeVolume(
         runCatching { controller?.volume ?: lastVolume }.getOrDefault(lastVolume),
@@ -1431,6 +1607,13 @@ object PlaybackManager {
         // A cold process has no queue at all: the session on disk is read back first, so the
         // mini player's key resumes the song where it was left instead of doing nothing.
         restoreSession(context)
+        // v2.15.9: the screen is showing a pending song the player has not started yet. The
+        // key starts that song, not whatever the player still holds.
+        val st0 = _state.value
+        val pendingNow = pendingShow?.takeIf {
+            it.trackId == st0.current?.id && isCurrentPlayRequest(it.requestId)
+        }
+        if (pendingNow != null && startDisplayed(context.applicationContext, st0)) return
         // The state carrying the song is not the player holding it. After the app was
         // closed and opened again (or its process was killed) the controller connects to a
         // service with no media item, and every play/pause on that empty player is a no-op -
@@ -1728,25 +1911,56 @@ object PlaybackManager {
         seekTo(row)
     }
 
-    fun seekToPosition(ms: Long) {
+    /**
+     * Moves the playhead to [ms] (the progress bar, the video page).
+     *
+     * v2.15.9: the seek only happens on the track the player really holds and is READY on;
+     * while the song is still loading it is queued against that exact track ([pendingSeek])
+     * and applied when that track is READY, clamped inside its length. Before, a late lyric
+     * line tapped while loading could land past the stream's end and make the player report
+     * the end of the song, which advanced to the next one.
+     */
+    fun seekToPosition(ms: Long) = requestSeek(ms, expectTrackId = null)
+
+    /**
+     * A lyric line tapped on the lyrics of [trackId]: ignored when that is no longer the
+     * song on screen (the words the finger touched belonged to the previous song).
+     */
+    fun seekToLyric(trackId: String?, ms: Long) {
+        val current = _state.value.current?.id
+        if (!trackId.isNullOrBlank() && current != null && trackId != current) {
+            PlaybackLog.note("건너뜀", "이전 곡 가사 탭 무시")
+            return
+        }
+        requestSeek(ms, expectTrackId = trackId)
+    }
+
+    private fun requestSeek(ms: Long, expectTrackId: String?) {
         val target = ms.coerceAtLeast(0L)
-        lastSeekAt = android.os.SystemClock.elapsedRealtime()
         withController { c ->
-            // A seek only moves the playhead: it never calls play() or pause(), so a tap on
-            // the words of a song that is still starting cannot stop it. While the item is
-            // not prepared yet (no media item, unknown length) the position is kept and
-            // applied as soon as the player is READY.
-            val count = runCatching { c.mediaItemCount }.getOrDefault(0)
-            if (count <= 0) {
-                pendingSeekMs = target
+            val st = _state.value
+            val trackId = st.current?.id
+            // The lyric tap was rendered for a song the screen has already moved past.
+            if (!expectTrackId.isNullOrBlank() && trackId != null && expectTrackId != trackId) {
                 return@withController
             }
-            guarded("그 위치로 이동하지 못했습니다") {
-                val duration = runCatching { c.duration }.getOrDefault(C.TIME_UNSET)
-                val limit = if (duration > 0 && duration != C.TIME_UNSET) {
-                    (duration - 400L).coerceAtLeast(0L)
-                } else target
-                c.seekTo(target.coerceAtMost(limit))
+            val playerTrackId = runCatching { c.currentMediaItem?.mediaId }.getOrNull()
+            val count = runCatching { c.mediaItemCount }.getOrDefault(0)
+            val state = runCatching { c.playbackState }.getOrDefault(Player.STATE_IDLE)
+            val duration = runCatching { c.duration }.getOrDefault(C.TIME_UNSET)
+            when (val decision = LyricSeek.decide(trackId, target, playerTrackId, count, state, duration)) {
+                is LyricSeek.Decision.Apply -> {
+                    lastSeekAt = android.os.SystemClock.elapsedRealtime()
+                    guarded("그 위치로 이동하지 못했습니다") { c.seekTo(decision.positionMs) }
+                }
+                is LyricSeek.Decision.Queue -> {
+                    // Still loading / changing to this song: remember where the listener
+                    // pointed and move there once that exact track is READY. Never seek a
+                    // loading player past its end.
+                    pendingSeek = decision.pending
+                    PlaybackLog.note("이동 예약", "준비 후 · ${decision.pending.targetMs / 1000}초")
+                }
+                LyricSeek.Decision.Ignore -> {}
             }
         }
     }
@@ -1769,6 +1983,22 @@ object PlaybackManager {
     }
 
     fun currentPosition(): Long = runCatching { controller?.currentPosition ?: 0L }.getOrDefault(0L)
+
+    /**
+     * The playhead of the track with [trackId], or 0 while the player is not holding that
+     * track (v2.15.9).
+     *
+     * A pending song (shown before its lookup finished) or a track change in flight must
+     * never borrow the playhead of the song the player still holds - that is how the bar
+     * showed the new song at "2:58 / 3:01".
+     */
+    fun positionFor(trackId: Any?): Long {
+        val id = trackId as? String ?: return 0L
+        val c = controller ?: return 0L
+        val held = runCatching { c.currentMediaItem?.mediaId }.getOrNull()
+        val position = if (held == id) runCatching { c.currentPosition }.getOrDefault(0L) else 0L
+        return PlayerDisplay.positionFor(id, held, position)
+    }
 
     fun currentTrack(): Track? = _state.value.current
 
@@ -1865,7 +2095,7 @@ object PlaybackManager {
                 _state.value = st.copy(buffering = true)
                 scope.launch {
                     val data = runCatching {
-                        kotlinx.coroutines.withContext(Dispatchers.IO) { StreamResolver.player(track.id) }
+                        kotlinx.coroutines.withContext(Dispatchers.IO) { StreamResolver.player(track.id, needVideo = true) }
                     }.getOrNull()
                     applyVideoMode(context, track, on, data != null && StreamResolver.canPlayVideo(data))
                 }
@@ -1895,6 +2125,14 @@ object PlaybackManager {
     private fun applyVideoMode(context: Context, track: Track, on: Boolean, supported: Boolean) {
         val c = controller ?: return
         val st = _state.value
+        // v2.15.9: the picture lookup ran in the background while the listener could have
+        // moved to another song. Its answer belongs to the song that is no longer on screen
+        // and must never replace the item that is playing now.
+        val liveId = runCatching { c.currentMediaItem?.mediaId }.getOrNull()
+        if (st.current?.id != track.id || liveId != track.id) {
+            _state.value = _state.value.copy(buffering = false)
+            return
+        }
         if (!supported || !QueuePlan.isPlayable(track)) {
             _state.value = st.copy(buffering = false, notice = "이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다")
             return
@@ -2760,6 +2998,10 @@ object PlaybackManager {
                 stalledSince = 0L
                 bufferingSince = 0L
             }
+            // A queued lyric seek for the song that just left never lands on this one.
+            pendingSeek?.let { pending ->
+                if (!LyricSeek.appliesTo(pending, mediaItem?.mediaId)) pendingSeek = null
+            }
             lastTransitionReason = reason
         }
 
@@ -2858,9 +3100,19 @@ object PlaybackManager {
                 // One song that played is not a run of failures (v2.9.2).
                 consecutiveFailures = 0
                 emptyRefills = 0
-                pendingSeekMs?.let { target ->
-                    pendingSeekMs = null
-                    runCatching { player.seekTo(target) }
+                // v2.15.9: a lyric seek asked for while this song was loading lands now,
+                // clamped inside the track's real length, and only on the exact track it
+                // was asked for. Anything else is dropped: it was for another song.
+                pendingSeek?.let { pending ->
+                    val readyId = runCatching { player.currentMediaItem?.mediaId }.getOrNull()
+                    val duration = runCatching { player.duration }.getOrDefault(C.TIME_UNSET)
+                    val position = LyricSeek.resolvePending(pending, readyId, duration)
+                    pendingSeek = null
+                    if (position != null) {
+                        lastSeekAt = android.os.SystemClock.elapsedRealtime()
+                        PlaybackLog.note("이동", "준비 후 가사 위치 · ${position / 1000}초")
+                        runCatching { player.seekTo(position) }
+                    }
                 }
                 // Keep the queue ahead of the player: a short timeline behind a long queue is
                 // what let the music stop after two songs while the screen showed more (v2.9.2).
@@ -2868,6 +3120,10 @@ object PlaybackManager {
             }
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                 val item = player.currentMediaItem
+                // A queued seek for the previous song never lands on this one.
+                pendingSeek?.let { pending ->
+                    if (!LyricSeek.appliesTo(pending, item?.mediaId)) pendingSeek = null
+                }
                 val track = item?.mediaId?.let { tracksById[it] }
                 if (track != null) {
                     if (_state.value.videoMode && !loopFeed) {

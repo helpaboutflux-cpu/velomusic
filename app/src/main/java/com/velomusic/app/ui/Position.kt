@@ -29,7 +29,10 @@ import kotlin.math.abs
  */
 @Composable
 fun rememberPlaybackPosition(playing: Boolean, key: Any?, smooth: Boolean = true): Long {
-    var position by remember(key) { mutableLongStateOf(PlaybackManager.currentPosition()) }
+    // v2.15.9: the playhead belongs to the track with [key]: while the player still holds
+    // another song (a pending tap, a track change in flight) the clock starts at 0:00 instead
+    // of borrowing the previous song's position.
+    var position by remember(key) { mutableLongStateOf(PlaybackManager.positionFor(key)) }
     val playingNow = rememberUpdatedState(playing)
     // v2.15.8: the paused half-second timer wakes the main thread; it has no business
     // running while the screen is in the background / off.
@@ -37,14 +40,14 @@ fun rememberPlaybackPosition(playing: Boolean, key: Any?, smooth: Boolean = true
 
     LaunchedEffect(key, playing, smooth, screenActive) {
         if (!screenActive) return@LaunchedEffect
-        var anchorPos = PlaybackManager.currentPosition()
+        var anchorPos = PlaybackManager.positionFor(key)
         var anchorAt = SystemClock.elapsedRealtime()
         var lastSample = anchorAt
 
         fun sample(now: Long) {
             if (now - lastSample < SAMPLE_MS) return
             lastSample = now
-            val real = PlaybackManager.currentPosition()
+            val real = PlaybackManager.positionFor(key)
             val isPlaying = playingNow.value
             val predicted = if (isPlaying) anchorPos + (now - anchorAt) else anchorPos
             if (!isPlaying || abs(real - predicted) > DRIFT_MS) {
@@ -59,7 +62,7 @@ fun rememberPlaybackPosition(playing: Boolean, key: Any?, smooth: Boolean = true
             while (true) {
                 val now = SystemClock.elapsedRealtime()
                 sample(now)
-                position = if (playingNow.value) anchorPos + (now - anchorAt) else PlaybackManager.currentPosition()
+                position = if (playingNow.value) anchorPos + (now - anchorAt) else PlaybackManager.positionFor(key)
                 delay(if (playingNow.value) 100 else 500)
             }
         }
@@ -73,7 +76,7 @@ fun rememberPlaybackPosition(playing: Boolean, key: Any?, smooth: Boolean = true
                     // Keep the reported value from running past the end of the track.
                     position = anchorPos + (now - anchorAt)
                 } else {
-                    anchorPos = PlaybackManager.currentPosition()
+                    anchorPos = PlaybackManager.positionFor(key)
                     anchorAt = now
                     position = anchorPos
                 }
@@ -151,7 +154,7 @@ fun rememberPlayhead(playing: Boolean, key: Any?, smooth: Boolean = true): Playh
 
     LaunchedEffect(key, playing, smooth, screenActive) {
         if (!screenActive) return@LaunchedEffect
-        var anchorPos = PlaybackManager.currentPosition()
+        var anchorPos = PlaybackManager.positionFor(key)
         var anchorAt = SystemClock.elapsedRealtime()
         var lastSample = anchorAt
         playhead.rawState.longValue = anchorPos
@@ -161,7 +164,7 @@ fun rememberPlayhead(playing: Boolean, key: Any?, smooth: Boolean = true): Playh
         fun sample(now: Long) {
             if (now - lastSample < SAMPLE_MS) return
             lastSample = now
-            val real = PlaybackManager.currentPosition()
+            val real = PlaybackManager.positionFor(key)
             val isPlaying = playingNow.value
             val predicted = if (isPlaying) anchorPos + (now - anchorAt) else anchorPos
             if (!isPlaying || abs(real - predicted) > DRIFT_MS) {
@@ -185,7 +188,7 @@ fun rememberPlayhead(playing: Boolean, key: Any?, smooth: Boolean = true): Playh
             while (true) {
                 val now = SystemClock.elapsedRealtime()
                 sample(now)
-                publish(if (playingNow.value) anchorPos + (now - anchorAt) else PlaybackManager.currentPosition())
+                publish(if (playingNow.value) anchorPos + (now - anchorAt) else PlaybackManager.positionFor(key))
                 delay(if (playingNow.value) 100 else 500)
             }
         }
@@ -197,7 +200,7 @@ fun rememberPlayhead(playing: Boolean, key: Any?, smooth: Boolean = true): Playh
                 if (playingNow.value) {
                     publish(anchorPos + (now - anchorAt))
                 } else {
-                    anchorPos = PlaybackManager.currentPosition()
+                    anchorPos = PlaybackManager.positionFor(key)
                     anchorAt = now
                     publish(anchorPos)
                 }

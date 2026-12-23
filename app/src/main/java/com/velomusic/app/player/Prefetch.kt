@@ -24,8 +24,14 @@ object Prefetch {
     /** How many rows behind the playing one are kept warm by a single call. */
     const val AHEAD = 4
 
-    /** How many of a long window are given a first chunk of audio, not only a stream url. */
-    const val AUDIO_AHEAD = 6
+    /**
+     * How many of a long window are given a short head start of audio, not only a stream url.
+     * v2.15.9 (from Lite v1.1.3): the head start is the nearest rows only (the next song and
+     * the one after it) and a small first chunk ([PlaybackCache.PREFETCH_BYTES]), not a
+     * megabyte per row - the warm-up's job is a fast first beat without spending data on
+     * songs that may never play.
+     */
+    const val AUDIO_AHEAD = 2
 
     /** How many rows of the first home shelf are warmed for the first tap. */
     const val HOME_ROWS = 3
@@ -117,6 +123,9 @@ object Prefetch {
                 }
                 runCatching { ArtworkCache.request(playable.thumbnail) }
                 if (!playable.isLocal && playable.id.isNotBlank() && !playable.needsMatch) {
+                    // The stream url is worked out now and kept in StreamUrlCache, so the
+                    // song starts on its first beat instead of waiting for an InnerTube
+                    // round trip when it is due (v2.15.9, from Lite v1.1.3).
                     runCatching { StreamResolver.prefetch(playable.id) }
                     if (at < AUDIO_AHEAD) runCatching { PlaybackCache.prefetch(ctx, playable.id) }
                 }

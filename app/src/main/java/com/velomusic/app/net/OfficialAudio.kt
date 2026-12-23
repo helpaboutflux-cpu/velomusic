@@ -151,6 +151,49 @@ object OfficialAudio {
      */
     fun isOfficialArtTrack(track: Track): Boolean = isTopicChannel(track.artist)
 
+    /**
+     * v1.1.4 — the YouTube Music catalogue's own track kind, which outranks title wording.
+     *
+     * `musicVideoType` says what the catalogue row actually is: `MUSIC_VIDEO_TYPE_ATV` (and
+     * a plain `MUSIC_AUDIO` kind) is the released Art Track / official audio itself, while
+     * `MUSIC_VIDEO_TYPE_OMV` is the official music video. Before this the row's title was
+     * the only witness — a catalogue music video usually has no "MV" in its title — so an
+     * OMV could be ranked at the same tier as the ATV and even beat it on score.
+     */
+    fun isArtTrackType(videoType: String?): Boolean {
+        val v = videoType?.uppercase().orEmpty()
+        if (v.isEmpty()) return false
+        if (v.contains("OMV")) return false
+        return v.contains("ATV") || v.contains("AUDIO")
+    }
+
+    /** True when the catalogue row is an official music video (OMV). */
+    fun isMusicVideoType(videoType: String?): Boolean {
+        val v = videoType?.uppercase().orEmpty()
+        return v.isNotEmpty() && v.contains("OMV")
+    }
+
+    /** The catalogue row is an Art Track / official audio by its own video type. */
+    fun isArtTrackRow(track: Track): Boolean = isArtTrackType(track.videoType)
+
+    /** The row is a music video by its own video type or by words in its title. */
+    fun isMusicVideoRow(track: Track, songTitle: String = ""): Boolean =
+        isMusicVideoType(track.videoType) || isMusicVideo(track.title.takeIf { it.isNotBlank() } ?: track.uploadTitle.orEmpty(), songTitle)
+
+    /**
+     * v1.1.4: the source tier of a whole catalogue row, so the row's own video type counts.
+     *
+     *  - an Art Track (`MUSIC_VIDEO_TYPE_ATV` / `MUSIC_AUDIO`) is the released recording: tier 0;
+     *  - an official music video (`MUSIC_VIDEO_TYPE_OMV`) is never tier 0 — it is the video of
+     *    the song, at best tier 1;
+     *  - everything else keeps the title/channel tier of [sourceTier].
+     */
+    fun sourceTierOf(track: Track, channel: String, artist: String = ""): Int {
+        if (isArtTrackRow(track)) return 0
+        val base = sourceTier(track.title, channel, artist)
+        return if (isMusicVideoType(track.videoType)) maxOf(base, 1) else base
+    }
+
     /** `\b` matching for latin words, plain containment for Korean. */
     private fun hasWord(haystack: String, word: String): Boolean = countWord(haystack, word) > 0
 
@@ -518,8 +561,8 @@ object OfficialAudio {
 
     private val jongseong = arrayOf(
         "", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "l", "l", "p",
-        "l", "m", "p", "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t"
-    )
+        "l", "m", "p", "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t", "t"
+    ) // 28 entries: index 27 is final ㅎ (좋, 놓, 않…), which used to index past the array (v1.1.4)
 
     /** [text] with its Hangul syllables written in Latin letters; other letters untouched. */
     fun romanize(text: String): String {
@@ -718,9 +761,21 @@ object OfficialAudio {
     fun isSearchableRow(track: Track, songTitle: String = ""): Boolean =
         isSearchableSong(track.title, track.sourceChannel ?: track.artist, songTitle)
 
-    /** The recording itself, for a row that carries its uploader in [Track.sourceChannel]. */
-    fun isOfficialRecording(track: Track, songTitle: String = ""): Boolean =
-        isOfficialMusic(track.title, track.sourceChannel.orEmpty(), track.artist, songTitle)
+    /**
+     * The recording itself, for a row that carries its uploader in [Track.sourceChannel].
+     *
+     * v1.1.4: the artist passed to the gate is empty (unknown). A general YouTube row has
+     * its uploader in both [Track.sourceChannel] and [Track.artist] (`streamItemToTrack`),
+     * and handing that uploader to the gate as "the song's artist" made [channelIsArtist]
+     * compare the channel with itself — true for every upload on YouTube. The gate now only
+     * accepts a Topic channel, a label/distributor, VEVO or an upload whose own title says
+     * it is the audio; the song's own artist gate (v2.15.7 [contradictedBy]) is untouched.
+     */
+    fun isOfficialRecording(track: Track, songTitle: String = ""): Boolean {
+        val channel = track.sourceChannel?.takeIf { it.isNotBlank() }
+            ?: track.artist.takeIf { isTopicChannel(it) }.orEmpty()
+        return isOfficialMusic(track.title, channel, "", songTitle)
+    }
 
     /** The strictest answer: the label's audio itself, not a music video. */
     fun isOfficialAudio(title: String, channel: String, songTitle: String = ""): Boolean {
@@ -760,6 +815,9 @@ object OfficialAudio {
         // a fan, a video about the song. This is the penalty that used to be a small one,
         // which let a live stage win whenever the official audio was absent (v2.0.2).
         if (!isOfficialMusic(title, channel, artist, songTitle)) score -= 70
+        // v1.1.4: the audio ranks above the music video of the same song (v2.15.5 rule,
+        // applied to the scoring too so an audio upload is not pushed down by an MV).
+        if (isMusicVideo(title, songTitle)) score -= 12
         return score
     }
 

@@ -27,7 +27,17 @@ import java.util.concurrent.ConcurrentHashMap
 object PlaybackCache {
 
     private const val MAX_BYTES = 512L * 1024 * 1024
-    private const val PREFETCH_BYTES = 1_500_000L
+
+    /**
+     * How much of a coming song is fetched ahead into the disk cache (v2.15.9, from Lite
+     * v1.1.3).
+     *
+     * The warm-up only needs the first beats to be there so the song starts at once; the
+     * rest streams as it plays. 384KB covers tens of seconds of the stream, finishes
+     * faster than the old 1.5MB head start (which took seconds on a mobile connection), and
+     * spends far less data on rows the listener may not reach.
+     */
+    const val PREFETCH_BYTES = 384_000L
 
     @Volatile private var simpleCache: SimpleCache? = null
     @Volatile private var database: StandaloneDatabaseProvider? = null
@@ -106,7 +116,13 @@ object PlaybackCache {
             } finally {
                 prefetching.remove(videoId)
             }
-        }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+        }.apply {
+            // The thread name marks this as a background warm-up: InnerTube lets a tap's own
+            // player call go first and keeps the 400ms gap only between warm-ups (v2.15.9).
+            name = "velo-prefetch-audio"
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }.start()
     }
 
     fun release() {

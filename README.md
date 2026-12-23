@@ -4,9 +4,25 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.15.8 (versionCode 63)
+- 버전: 2.15.9 (versionCode 64)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
+
+## 2.15.9 — 곡 로딩 속도·가사 점프·트랙 바뀜·검색 속도
+
+"노래 가져오는게 너무 느려", "노래가 대기중일때 가사 뒷부분을 누르면 다른 노래로 넘어가버려", "일반 벨로뮤직도 이래 같이 수정해줘",
+"응 해줘"(검색 속도) 제보에 따라 네 가지를 고쳤습니다(기능·디자인 유지, Lite v1.1.3의 속도 최적화·v1.1.4의 안전한 공식 음원 수정 이식).
+- **로딩 속도**: 오디오 아이템은 첫 오디오 주소를 준 클라이언트에서 해석 체인 종료(`enoughForPlayback`, `needVideo`), `warmUp`은 헤더만,
+  탭의 player 호출은 백그라운드 워밍업 게이트를 건너뜀(`reservePlayerSlot`), 다음 곡 주소 `StreamUrlCache` 선반입 + 384KB 선행 버퍼(`AUDIO_AHEAD = 2`),
+  `PlaybackTuning` 750ms 시작, 스트림은 공유 OkHttp 연결 풀(`Http.mediaClient`, `OkHttpDataSource`).
+- **가사 탭 스킵 수정**: `LyricSeek` — 플레이어가 그 곡을 들고 READY일 때만 이동, 로딩 중이면 곡 ID에 묶어 예약(`pendingSeek`) 후 READY에서 적용,
+  `0 .. (길이 - 1000ms)` 클램프, 곡이 바뀌면 예약 취소, 이전 곡 가사 탭 무시(`seekToLyric`).
+- **트랙 바뀜·이전 곡 재생 수정**: `PlayRequestGate` 단조 요청 ID로 늦은 비동기 결과 무시, 실패한 대기 정리(`cancelPending`),
+  재생 버튼은 화면의 곡을 시작(`startDisplayed`, `PlayerDisplay`), 전환 시 위치·길이 0으로 리셋, UI 시계는 자기 곡 위치만(`positionFor`), `applyVideoMode`·라디오 가드.
+- **검색 속도**: 아티스트 조회 `async` 병렬화, YouTube Music 결과 즉시 표시(점진 렌더링), 디바운스 220ms·타임아웃 단축(5s/6s/3.5s/4s),
+  5분·20개 `SearchResultCache`.
+- **공식 음원 안전 수정**: 로마자 종성 ㅎ 크래시 수정, Art Track(ATV) 우선 정렬(`musicVideoRank`, `sourceTierOf`, `isArtTrackRow`).
+- 테스트: `V2159Test` 추가, 버전 단언 갱신. 릴리스 노트 `release-notes-2.15.9.md`.
 
 ## 2.15.8 — 배터리 절전 근본 패치
 

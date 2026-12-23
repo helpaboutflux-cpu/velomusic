@@ -123,8 +123,9 @@ fun CanvasVideoLoop(
                 // app saw when it started.
                 StreamResolver.refreshNetwork(context)
                 // Resolve the song once; a progressive file is the one a silent background
-                // loop can play with its own small decoder.
-                val data = StreamResolver.player(id)
+                // loop can play with its own small decoder. The picture needs the video
+                // capable answer (v2.15.9, needVideo).
+                val data = StreamResolver.player(id, needVideo = true)
                 if (data.playable && data.progressive.any { it.url != null }) {
                     StreamResolver.videoUri(id)
                 } else null

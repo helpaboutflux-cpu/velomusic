@@ -529,7 +529,10 @@ fun PlayerOverlay(
                     onOpenMore = { track?.let(onMoreSheet) },
                     onToggleFavorite = onToggleFavorite,
                     onSeekLine = { start ->
-                        PlaybackManager.seekToPosition((start - autoOffset - userOffset).coerceAtLeast(0))
+                        // v2.15.9: the tap carries the song whose words were touched; a tap
+                        // that lands after the track changed is ignored instead of seeking
+                        // the new song (or a loading player) to the old line's time.
+                        PlaybackManager.seekToLyric(track?.id, (start - autoOffset - userOffset).coerceAtLeast(0))
                     },
                     onRetry = { LyricsSync.reload() },
                     onOffset = { delta ->
@@ -641,7 +644,9 @@ fun PlayerOverlay(
                     onOpenAudio = { audioOpen = true },
                     onSeek = { PlaybackManager.seekToPosition(it) },
                     onSeekLine = { start ->
-                        PlaybackManager.seekToPosition((start - autoOffset - userOffset).coerceAtLeast(0))
+                        // v2.15.9: gated on the song these words belong to and on the player
+                        // being READY on it; a tap while loading is queued, never a blind seek.
+                        PlaybackManager.seekToLyric(track?.id, (start - autoOffset - userOffset).coerceAtLeast(0))
                     }
                 )
             }

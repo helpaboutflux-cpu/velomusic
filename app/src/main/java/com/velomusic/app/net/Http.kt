@@ -1,5 +1,6 @@
 package com.velomusic.app.net
 
+import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -49,8 +50,17 @@ object Http {
 
     private val jar = Jar()
 
+    /**
+     * One connection pool for every client below (v2.15.9, from Lite v1.1.3): the TLS
+     * handshake to a host is done once and the next request reuses the open HTTP/2
+     * connection instead of paying for DNS + TCP + TLS again. A player call and the stream
+     * it returns can even share the same pooled connection when they land on the same host.
+     */
+    private val pool: ConnectionPool by lazy { ConnectionPool(8, 5, TimeUnit.MINUTES) }
+
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .connectionPool(pool)
             .cookieJar(jar)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -71,12 +81,33 @@ object Http {
      */
     val authClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .connectionPool(pool)
             .cookieJar(okhttp3.CookieJar.NO_COOKIES)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    /**
+     * The client the audio stream itself is read through (v2.15.9, from Lite v1.1.3).
+     *
+     * It is built on [client], so both share the same connection pool: keep-alive and
+     * HTTP/2 reuse work for the media downloads as well, and a googlevideo connection
+     * opened for one song can carry the next range request of that song instead of a
+     * fresh handshake. No cookie travels with it - googlevideo needs none, and the YouTube
+     * cookies must stay on the InnerTube requests only. The call timeout is removed: a
+     * 20 second ceiling would cut a song off mid-stream.
+     */
+    val mediaClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
             .build()
     }
 

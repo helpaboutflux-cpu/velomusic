@@ -192,7 +192,8 @@ class ExportService : Service() {
     }
 
     private suspend fun exportVideo(track: Track, name: String): MediaDownloads.Target {
-        val data = StreamResolver.player(track.id, force = true)
+        // A saved video needs the picture-capable answer (v2.15.9, needVideo).
+        val data = StreamResolver.player(track.id, force = true, needVideo = true)
         var agent = data.userAgent.ifBlank { Http.USER_AGENT }
         var url = StreamResolver.chooseVideo(data)?.url
         if (url == null) {
