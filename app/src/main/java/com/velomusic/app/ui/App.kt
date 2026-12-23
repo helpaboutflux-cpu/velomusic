@@ -265,9 +265,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     // A report about a song or its lyrics, opened by the lyrics panel or a song's menu.
     var reportTrack by remember { mutableStateOf<Pair<Track, String>?>(null) }
     var actionContext by remember { mutableStateOf<SheetContext>(SheetContext.Shelf) }
-    // Every tap that starts a song takes a number; a slower lookup from an earlier tap sees
-    // that a newer one owns the player and stops instead of starting its own song over it.
-    val playSeq = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    // v1.1.6: the lookup that finds a tapped catalogue song's stream. A new tap cancels it
+    // at once; the generation it was given (PlaybackManager) is what refuses a late answer
+    // that arrives after a newer song already owns the player.
+    val resolveJobRef = remember { java.util.concurrent.atomic.AtomicReference<kotlinx.coroutines.Job?>(null) }
     // The first-run tour (v2.7.0): shown once, after the opening has landed, and brought
     // back by 설정 > 앱 정보 > 온보딩 다시 보기.
     val settingsStore = remember { com.velomusic.app.data.SettingsStore.get(context) }
@@ -675,9 +676,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     ) {
         if (list.isEmpty()) return
         val start = index.coerceIn(0, list.size - 1)
-        // This tap is the newest one; a lookup still running for an earlier tap is not
-        // allowed to start its song on top of this one (v2.10.0).
-        val seq = playSeq.incrementAndGet()
+        // This tap is the newest one: the lookup still running for an earlier tap is cancelled
+        // at once, and PlaybackManager refuses its late answer by generation (v1.1.6).
+        resolveJobRef.getAndSet(null)?.cancel()
         queueOnOpen = false
         playerOpen = true
         // A single song tapped in a search or on the home screen starts its own queue: the
@@ -709,30 +710,41 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     !com.velomusic.app.data.OfficialSources.isOfficial(selected) &&
                     !(alreadyPlayable && ytmCatalogue)))
         if (needsOfficial) {
-            // A catalogue song: show it at once, then find its YouTube stream.
-            PlaybackManager.showPending(queue, queueStart, title, video = false, source = source)
-            scope.launch {
+            // A catalogue song: show it at once at 0:00, then find its YouTube stream. The
+            // request takes a generation; the song before it is paused and never resumed by
+            // the play key, and an answer for an older tap is discarded (v1.1.6).
+            val generation = PlaybackManager.showPending(
+                queue, queueStart, title, video = false, source = source, radio = single
+            )
+            val job = scope.launch {
                 // The lookup and the start run outside the click; a failure here used to
                 // close the app from a coroutine instead of saying so in the player.
                 runCatching {
                     val resolved = vm.resolveForPlayback(selected)
                     // A song tapped after this one owns the player now: the answer to the old
-                    // tap must not replace it (the "이전 곡이 계속 나오는" report, v2.10.0).
-                    if (seq != playSeq.get()) return@launch
+                    // tap is discarded and touches nothing (v1.1.6 generation gate).
+                    if (!PlaybackManager.isCurrentRequest(generation)) return@launch
                     if (resolved.needsMatch) {
-                        PlaybackManager.setNotice("재생할 음원을 찾지 못했습니다")
+                        PlaybackManager.abandonPending(generation, "재생할 음원을 찾지 못했습니다")
                         return@launch
                     }
                     val updated = queue.toMutableList().also { it[queueStart] = resolved }
-                    PlaybackManager.play(context, updated, queueStart, title, radio = single, source = source)
+                    val started = PlaybackManager.resolvePending(
+                        context, generation, resolved, radio = single, source = source
+                    )
+                    if (!started) return@launch
                     if (!single) resolveQueue(updated, resolved)
                 }.onFailure { error ->
-                    if (seq != playSeq.get()) return@launch
-                    PlaybackManager.setNotice(
+                    if (!PlaybackManager.isCurrentRequest(generation)) return@launch
+                    PlaybackManager.abandonPending(
+                        generation,
                         "재생을 시작하지 못했습니다: " + (error.message ?: error.javaClass.simpleName)
                     )
                 }
             }
+            resolveJobRef.set(job)
+            // So the play key knows this lookup is still running (and does not start a second).
+            PlaybackManager.watchPending(generation, job)
             return
         }
         PlaybackManager.play(context, queue, queueStart, title, radio = single, source = source)
@@ -925,7 +937,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             // them keeps them composed as well, so coming back is the page sliding away
             // instead of the home being built again.
             mountedTabs.add(tab)
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = underAlpha }) {
+            // v1.1.6: the pages stop above the system navigation bar. The floating capsule
+            // is a sibling with its own navigationBarsPadding, so the search results no longer
+            // draw under the 3-button nav bar (the "하얀 그리움" row that looked like a ghost
+            // bar behind it).
+            Box(Modifier.fillMaxSize().navigationBarsPadding().graphicsLayer { alpha = underAlpha }) {
             TabHostFrame(
                 active = tab,
                 placed = tabsPlaced,
@@ -1031,7 +1047,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             // from below, and a short fade-out. No morph, no spring.
             val detailRisePx = rememberSpotRisePx()
             AnimatedContent(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().navigationBarsPadding(),
                 targetState = detail,
                 transitionSpec = {
                     spotEnter(detailRisePx).togetherWith(spotExit())

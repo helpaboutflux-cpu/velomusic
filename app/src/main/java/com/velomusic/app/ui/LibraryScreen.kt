@@ -153,7 +153,8 @@ fun LibraryScreen(
     // 나중에 볼 동영상 is one playlist of the account that the library keeps in step with;
     // it is always listed first on the YouTube shelf.
     val watchLater = LibraryOrder.watchLater(library.playlists)
-    val youtubeLists = LibraryOrder.mirrored(library.playlists)
+    // v1.1.6: YouTube playlists mirrored from regular VeloMusic / the account (pl_yt_…).
+    val youtubeLists = LibraryOrder.searchMirrored(library.playlists, q)
     val musicLists = playlists
     val currentId = player.current?.id
 
@@ -292,6 +293,11 @@ fun LibraryScreen(
                         onOpenDownloads = { downloadsOpen = true },
                         downloadCount = library.downloads.count { it.status == "done" }
                     )
+                    youtubePlaylistShelf(
+                        playlists = youtubeLists,
+                        pad = pad,
+                        onOpenPlaylist = onOpenPlaylist
+                    )
                     likedSection(
                         title = "좋아요",
                         subtitle = "${favorites.size}곡",
@@ -360,6 +366,11 @@ fun LibraryScreen(
                         },
                         onOpenDownloads = { downloadsOpen = true },
                         downloadCount = library.downloads.count { it.status == "done" }
+                    )
+                    youtubePlaylistShelf(
+                        playlists = youtubeLists,
+                        pad = pad,
+                        onOpenPlaylist = onOpenPlaylist
                     )
                     likedSection(
                         title = "좋아요한 음악",
@@ -782,6 +793,32 @@ private fun androidx.compose.foundation.lazy.LazyListScope.youtubeAccountSection
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * v1.1.6: YouTube playlists that arrived with the LK account.
+ *
+ * Regular VeloMusic mirrors the account's YouTube playlists into the library as `pl_yt_…`
+ * rows (and 나중에 볼 동영상 as `pl_yt_WL`). They travel through `velomusic:v1` like any other
+ * playlist, but Lite lists only 내 재생목록 on its shelves, so they were stored and never
+ * shown. They are listed here under their own heading and open like any playlist.
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.youtubePlaylistShelf(
+    playlists: List<Playlist>,
+    pad: Float,
+    onOpenPlaylist: (String) -> Unit
+) {
+    if (playlists.isEmpty()) return
+    item { SectionBar("유튜브 플레이리스트", subtitle = "${playlists.size}개") }
+    items(playlists, key = { "ytpl-" + it.id }) { playlist ->
+        Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
+            SavedYouTubePlaylistRow(
+                playlist = playlist,
+                onOpen = { onOpenPlaylist(playlist.id) },
+                pinned = playlist.sourceId == LibraryOrder.WATCH_LATER_SOURCE
+            )
         }
     }
 }

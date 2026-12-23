@@ -92,6 +92,13 @@ object SyncProfiles {
         val active = Profiles.normalize(activeId)
         val mine = buildData(state, taste, queue, queueTitle, blocks, now)
         val data = profileDataOf(previous)
+        // v1.1.6: fields another VeloMusic build wrote on this profile's share are kept as
+        // they are. Regular VeloMusic's YouTube playlists live in `playlists` (mirrored as
+        // `pl_yt_…` rows) and both sides read them; any other key a build adds is carried
+        // over untouched instead of being wiped by Lite's next write.
+        val previousShare = data.optJSONObject(active)
+            ?: if (previous != null && !hasProfileData(previous) && active == Profiles.DEFAULT_ID) previous else null
+        copyMissing(mine, previousShare)
         // Every profile's share that this document already held stays exactly as it was:
         // another profile signed into the same account is not overwritten by this one.
         data.put(active, mine)
@@ -125,6 +132,9 @@ object SyncProfiles {
             // 1.6.0 reads, so a browser player still shows the songs and the queue of the
             // profile listening on the phone.
             copyInto(this, mine)
+            // v1.1.6: top-level keys this build does not know (written by regular VeloMusic
+            // or a newer client) stay in the document - a Lite write never wipes them.
+            copyMissing(this, previous)
         }
     }
 
@@ -168,6 +178,22 @@ object SyncProfiles {
         val out = ArrayList<Profile>(arr.length())
         for (i in 0 until arr.length()) Profile.fromJson(arr.optJSONObject(i))?.let { out.add(it) }
         return out.distinctBy { it.id }
+    }
+
+    /** Copies every key of [source] that [target] does not carry yet, as a deep copy. */
+    private fun copyMissing(target: JSONObject, source: JSONObject?) {
+        if (source == null) return
+        val keys = source.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (target.has(key)) continue
+            when (val value = source.opt(key)) {
+                null -> Unit
+                is JSONObject -> target.put(key, JSONObject(value.toString()))
+                is JSONArray -> target.put(key, JSONArray(value.toString()))
+                else -> target.put(key, value)
+            }
+        }
     }
 
     private fun copyInto(target: JSONObject, from: JSONObject) {

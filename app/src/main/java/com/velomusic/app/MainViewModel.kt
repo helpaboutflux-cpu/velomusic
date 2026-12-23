@@ -1276,6 +1276,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // v1.1.6 search budgets: every source answers within a few seconds, in parallel.
+    private val SEARCH_DEBOUNCE_MS = 220L
+    private val SEARCH_MUSIC_TIMEOUT_MS = 5_000L
+    private val SEARCH_MUSIC_RETRY_TIMEOUT_MS = 3_500L
+    private val SEARCH_STORE_TIMEOUT_MS = 6_000L
+    private val SEARCH_ARTIST_TIMEOUT_MS = 3_500L
+    private val SEARCH_DEEZER_TIMEOUT_MS = 4_000L
+    private val SEARCH_PLAYLIST_TIMEOUT_MS = 6_000L
+    private val SEARCH_TASTE_TIMEOUT_MS = 3_000L
+
     private fun scheduleSearch(immediate: Boolean = false) {
         searchJob?.cancel()
         val q = _query.value.trim()
@@ -1293,210 +1303,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrDefault(emptySet())
         matchJob?.cancel()
         searchJob = viewModelScope.launch {
-            if (!immediate) delay(420)
-            _search.value = UiState.Loading
-            _searchNotice.value = null
+            // v1.1.6: a shorter pause while typing (was 420ms).
+            if (!immediate) delay(SEARCH_DEBOUNCE_MS)
             val mode = _mode.value
             val method = settings.musicSearch.value
+            // v1.1.6: the same search (mode, method, normalised words) within five minutes
+            // comes back at once instead of paying for the whole network round again.
+            val cacheKey = SearchCache.key(mode.name, method.name, q)
+            SearchCache.get(cacheKey)?.let { cached ->
+                _searchNotice.value = null
+                _search.value = UiState.Ready(cached)
+                if (mode == SearchMode.MUSIC && method == MusicSearch.ITUNES_MATCH && cached.music.isNotEmpty()) {
+                    startMatching(q, cached.music)
+                }
+                if (cached.music.any { needsKorean(it.title) }) {
+                    localizeSearchRows(q, cached.music)
+                }
+                return@launch
+            }
+            _search.value = UiState.Loading
+            _searchNotice.value = null
             // runCatchingCancellable, not runCatching (v2.15.2): a newer search or a changed
             // query cancels this job, and that CancellationException must end the job here
             // instead of landing in onFailure as the error message (R8 left "w0 was cancelled"
             // on the search page with a 다시 시도 button).
             runCatchingCancellable {
-                if (mode == SearchMode.MUSIC) {
-                    coroutineScope {
-                        // Artists are asked for in the same round as the songs, so the row
-                        // above the songs is already there when the answer arrives.
-                        val artists = runCatchingCancellable {
-                            withTimeout(6_000) { ITunes.artistSearch(q, 6) }
-                        }.getOrDefault(emptyList())
-                        // Playlists other people made are searched beside the songs; a
-                        // playlist is a way into a whole mood in one tap.
-                        val people = async {
-                            runCatchingCancellable {
-                                withTimeout(9_000) {
-                                    YouTubeSource.search(q, YouTubeSource.Filter.PLAYLISTS)
-                                }
-                            }.getOrNull()?.playlists.orEmpty()
-                        }
-                        val initial = when (method) {
-                            MusicSearch.ITUNES_MATCH -> {
-                                // The taste pass runs beside the store's own answer: the words
-                                // typed plus an artist of the listener's own library finds a
-                                // song the store's popularity order leaves out (v2.10.0).
-                                val taste = async {
-                                    runCatchingCancellable {
-                                        withTimeout(8_000) {
-                                            val phrases = com.velomusic.app.data.SearchFill
-                                                .tastePhrases(q, tasteLibrary())
-                                            if (phrases.isEmpty()) emptyList()
-                                            else phrases.flatMap { phrase ->
-                                                runCatchingCancellable { youtubeMusicSearch(phrase) }
-                                                    .getOrDefault(emptyList())
-                                            }
-                                        }
-                                    }.getOrDefault(emptyList())
-                                }
-                                // The YouTube Music catalogue, asked in the same round as the
-                                // store. Its budget is the page's own (v2.14.4): 4.5s cut the
-                                // answer off on a slow phone network, and with the store's
-                                // Korean storefront empty for an English title, that one
-                                // timeout was the difference between finding REBELS and not.
-                                val catalogue = async {
-                                    runCatchingCancellable {
-                                        withTimeout(6_500) { InnerTube.musicSearch(q) }
-                                    }.getOrDefault(emptyList())
-                                }
-                                // The song has to be found even when one store is having a bad
-                                // minute. A failure or an empty answer is not the end of the
-                                // search, it is the reason to ask YouTube - which is where the
-                                // song would be played from anyway.
-                                val store = runCatchingCancellable { withTimeout(15_000) { ITunes.search(q, 50) } }
-                                val fromStore = store.getOrNull().orEmpty()
-                                // The YouTube Music catalogue is asked beside the store, not
-                                // only after it (v2.14.0). A store is its own catalogue: the
-                                // Korean one has never carried eldon's smaller releases, and
-                                // "rebels" answered with Tom Petty and none of the REBELS the
-                                // listener meant. Its `SONGS` rows are released songs, so they
-                                // are merged in even when the store answered, and the store's
-                                // own order still leads.
-                                var catalogueRows = catalogue.await()
-                                // One lost request is not an outage (v2.15.5): the YouTube
-                                // Music search is asked once more before anything falls back
-                                // to the uploaders' videos of the general YouTube search.
-                                if (catalogueRows.isEmpty()) {
-                                    catalogueRows = runCatchingCancellable {
-                                        withTimeout(10_000) { InnerTube.musicSearch(q) }
-                                    }.getOrDefault(emptyList())
-                                }
-                                if (fromStore.isNotEmpty()) {
-                                    val exact = fillExact(q, fromStore, taste.await())
-                                    SearchPayload(
-                                        music = com.velomusic.app.data.SearchFill.mergeCatalogue(
-                                            q,
-                                            store = fromStore + exact,
-                                            catalogue = catalogueRows
-                                        ),
-                                        artists = artists
-                                    )
-                                } else {
-                                    // The official catalogues next, before general YouTube:
-                                    // the store again on a short hard budget, then Deezer,
-                                    // whose rows are released songs too. Only when all of
-                                    // them are empty does the search drop to YouTube's own
-                                    // video results (v2.15.5).
-                                    var official = catalogueRows
-                                    if (official.isEmpty() && store.isFailure) {
-                                        official = runCatchingCancellable {
-                                            withTimeout(8_000) { ITunes.searchQuick(q, 30, 7_000L) }
-                                        }.getOrDefault(emptyList()).orEmpty()
-                                    }
-                                    if (official.isEmpty()) {
-                                        official = runCatchingCancellable {
-                                            withTimeout(7_000) {
-                                                com.velomusic.app.net.Deezer.search(q, 25)
-                                            }
-                                        }.getOrDefault(emptyList())
-                                    }
-                                    if (official.isNotEmpty()) {
-                                        SearchPayload(music = official, artists = artists)
-                                    } else {
-                                        val fromYouTube = youtubeMusicSearch(q)
-                                        when {
-                                            fromYouTube.isNotEmpty() -> {
-                                                _searchNotice.value =
-                                                    "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
-                                                SearchPayload(music = fromYouTube, artists = artists)
-                                            }
-                                            // Neither source answered with a song: only now is the
-                                            // search itself a failure, and the store's own error is
-                                            // the one worth showing.
-                                            store.isFailure -> throw store.exceptionOrNull()
-                                                ?: IllegalStateException("검색에 실패했습니다")
-                                            else -> SearchPayload(music = emptyList(), artists = artists)
-                                        }
-                                    }
-                                }
-                            }
-                            MusicSearch.YOUTUBE_AUDIO ->
-                                SearchPayload(music = youtubeMusicSearch(q), artists = artists)
-                            MusicSearch.YOUTUBE_MUSIC -> {
-                                var fromMusic = runCatchingCancellable {
-                                    withTimeout(14_000) { InnerTube.musicSearch(q) }
-                                }.getOrNull().orEmpty()
-                                // A retry, then the other official catalogues, before the
-                                // general YouTube search (v2.15.5).
-                                if (fromMusic.isEmpty()) {
-                                    fromMusic = runCatchingCancellable {
-                                        withTimeout(10_000) { InnerTube.musicSearch(q) }
-                                    }.getOrDefault(emptyList())
-                                }
-                                if (fromMusic.isEmpty()) {
-                                    fromMusic = runCatchingCancellable {
-                                        withTimeout(7_000) { com.velomusic.app.net.Deezer.search(q, 25) }
-                                    }.getOrDefault(emptyList())
-                                }
-                                if (fromMusic.isNotEmpty()) {
-                                    SearchPayload(music = fromMusic, artists = artists)
-                                } else {
-                                    _searchNotice.value =
-                                        "유튜브 뮤직 검색이 응답하지 않아 유튜브 검색으로 대신했습니다"
-                                    SearchPayload(music = youtubeMusicSearch(q), artists = artists)
-                                }
-                            }
-                        }
-                        // A query that names a mood ("크리스마스") is answered by the mood
-                        // first: songs of the day come before a literal title match, and a
-                        // few more of them are asked for when the literal answer is thin.
-                        val mood = com.velomusic.app.data.Moods.ofQuery(q)
-                        val moodRows = if (mood == null) emptyList() else {
-                            runCatchingCancellable {
-                                withTimeout(10_000) { ITunes.search(mood.search, 15) }
-                            }.getOrDefault(emptyList())
-                        }
-                        val merged = when {
-                            mood == null -> initial.music
-                            moodRows.isEmpty() && initial.music.isEmpty() -> emptyList()
-                            moodRows.isEmpty() -> com.velomusic.app.data.Moods.reorder(q, initial.music)
-                            else -> com.velomusic.app.data.Moods.reorder(
-                                q,
-                                (moodRows + initial.music).distinctBy { it.title.lowercase().trim() + "|" + it.artist.lowercase().trim() }
-                            )
-                        }
-                            // A store's own live album ("… (Live)") is a real release, but it
-                            // is not what the listener typed unless they typed "live" too: a
-                            // search is answered with the studio recording (v2.0.2).
-                            .filter {
-                                !com.velomusic.app.net.OfficialAudio.isStage(it.title, it.artist, q) &&
-                                    !com.velomusic.app.net.OfficialAudio.isInstrumental(it.title, it.artist, q)
-                            }
-                            // The Korean original before a Japanese or English release of
-                            // the same song: searching "에이티즈 BAD" used to answer with
-                            // the Japanese version, which reads right and sounds foreign
-                            // (v2.8.0).
-                            .let { com.velomusic.app.net.OfficialAudio.preferOriginal(it) }
-                            // One row per song: the store and YouTube answered the same title
-                            // in two languages, and both belong to one song (v2.10.0).
-                            .let { com.velomusic.app.data.SongIdentity.distinct(it) }
-                            // The artists the listener plays come first among the rows whose
-                            // title is the words typed: the song was found, and it is here.
-                            .let { com.velomusic.app.data.SearchFill.promote(it, q, tasteKeys) }
-                        initial.copy(music = merged, playlists = people.await())
+                when (mode) {
+                    SearchMode.MUSIC -> musicSearch(q, method, tasteKeys)
+                    SearchMode.PLAYLISTS -> {
+                        // A search for playlists shows playlists only: the listener asked for
+                        // a list, not for songs that happen to be in one (v2.5.0).
+                        val found = youtubeSearch(q, YouTubeSource.Filter.PLAYLISTS)
+                        SearchPayload(playlists = found.playlists)
                     }
-                } else if (mode == SearchMode.PLAYLISTS) {
-                    // A search for playlists shows playlists only: the listener asked for
-                    // a list, not for songs that happen to be in one (v2.5.0).
-                    val found = youtubeSearch(q, YouTubeSource.Filter.PLAYLISTS)
-                    SearchPayload(playlists = found.playlists)
-                } else {
-                    val yt = youtubeSearch(q, _ytFilter.value)
-                    SearchPayload(youtube = yt)
+                    else -> {
+                        val yt = youtubeSearch(q, _ytFilter.value)
+                        SearchPayload(youtube = yt)
+                    }
                 }
             }.onSuccess { payload ->
                 val empty = payload.music.isEmpty() && payload.artists.isEmpty() &&
                     payload.playlists.isEmpty() &&
                     payload.youtube.videos.isEmpty() &&
                     payload.youtube.channels.isEmpty() && payload.youtube.playlists.isEmpty()
+                SearchCache.put(cacheKey, payload)
                 _search.value = if (empty) UiState.Failed("결과가 없습니다") else UiState.Ready(payload)
                 if (mode == SearchMode.MUSIC && method == MusicSearch.ITUNES_MATCH && payload.music.isNotEmpty()) {
                     startMatching(q, payload.music)
@@ -1515,11 +1365,211 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * One music search (v1.1.6) - every source starts in the same round.
+     *
+     *  - iTunes artists, the YouTube Music catalogue, the iTunes store, the taste pass and
+     *    the playlists row run in parallel (artists used to be awaited before anything
+     *    else started, holding the songs behind a 6s call).
+     *  - The YouTube Music rows are drawn the moment they arrive as a first [UiState.Ready]
+     *    (progressive rendering); the store merge, exact-title fill, mood order and artists
+     *    follow on the same page. A slow store can no longer keep the screen on a spinner.
+     *  - Every budget is short (YouTube Music 5s, store 6s, artists 3.5s, Deezer 4s) and no
+     *    source is asked in a long 14s -> 10s -> 7s -> 15s chain.
+     */
+    private suspend fun musicSearch(q: String, method: MusicSearch, tasteKeys: Set<String>): SearchPayload = coroutineScope {
+        val artistsDeferred = async {
+            runCatchingCancellable {
+                withTimeout(SEARCH_ARTIST_TIMEOUT_MS) { ITunes.artistSearch(q, 6) }
+            }.getOrDefault(emptyList())
+        }
+        // Playlists other people made are searched beside the songs; a playlist is a way
+        // into a whole mood in one tap.
+        val peopleDeferred = async {
+            runCatchingCancellable {
+                withTimeout(SEARCH_PLAYLIST_TIMEOUT_MS) {
+                    YouTubeSource.search(q, YouTubeSource.Filter.PLAYLISTS)
+                }
+            }.getOrNull()?.playlists.orEmpty()
+        }
+        // A query that names a mood ("크리스마스") is answered by the mood first: songs of
+        // the day come before a literal title match.
+        val mood = com.velomusic.app.data.Moods.ofQuery(q)
+        val moodDeferred = async {
+            if (mood == null) emptyList()
+            else runCatchingCancellable {
+                withTimeout(SEARCH_STORE_TIMEOUT_MS) { ITunes.search(mood.search, 15) }
+            }.getOrDefault(emptyList())
+        }
+        val initial = when (method) {
+            MusicSearch.ITUNES_MATCH -> {
+                // The YouTube Music catalogue is the fast, playable answer: it is asked
+                // first and its rows are shown at once when they arrive.
+                val catalogueDeferred = async {
+                    runCatchingCancellable {
+                        withTimeout(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }
+                    }.getOrDefault(emptyList())
+                }
+                // The iTunes store answers the same round, on its own 6s budget.
+                val storeDeferred = async {
+                    runCatchingCancellable {
+                        withTimeout(SEARCH_STORE_TIMEOUT_MS) { ITunes.search(q, 50) }
+                    }
+                }
+                // The taste pass runs beside the store: the words typed plus an artist of
+                // the listener's own library finds songs the store's popularity order leaves out.
+                val tasteDeferred = async {
+                    runCatchingCancellable {
+                        withTimeout(SEARCH_TASTE_TIMEOUT_MS) {
+                            val phrases = com.velomusic.app.data.SearchFill
+                                .tastePhrases(q, tasteLibrary())
+                            if (phrases.isEmpty()) emptyList()
+                            else phrases.flatMap { phrase ->
+                                runCatchingCancellable { youtubeMusicSearch(phrase) }
+                                    .getOrDefault(emptyList())
+                            }
+                        }
+                    }.getOrDefault(emptyList())
+                }
+                var catalogueRows = catalogueDeferred.await()
+                // One short retry is not an outage (v2.15.5), but it stays inside the budget.
+                if (catalogueRows.isEmpty()) {
+                    catalogueRows = runCatchingCancellable {
+                        withTimeout(SEARCH_MUSIC_RETRY_TIMEOUT_MS) { InnerTube.musicSearch(q) }
+                    }.getOrDefault(emptyList())
+                }
+                if (catalogueRows.isNotEmpty()) {
+                    // Progressive rendering: YouTube Music's rows are on screen now, while
+                    // the store and the artists row are still travelling.
+                    val early = refineMusic(q, catalogueRows, tasteKeys)
+                    if (early.isNotEmpty()) {
+                        _searchNotice.value = null
+                        _search.value = UiState.Ready(SearchPayload(music = early))
+                    }
+                }
+                val store = storeDeferred.await()
+                val fromStore = store.getOrNull().orEmpty()
+                if (fromStore.isNotEmpty()) {
+                    val exact = fillExact(q, fromStore, tasteDeferred.await())
+                    SearchPayload(
+                        music = com.velomusic.app.data.SearchFill.mergeCatalogue(
+                            q,
+                            store = fromStore + exact,
+                            catalogue = catalogueRows
+                        )
+                    )
+                } else {
+                    // The official catalogues next, before general YouTube: a short retry
+                    // of the store only when it failed, then Deezer (4s). Only when all of
+                    // them are empty does the search drop to YouTube's own video results.
+                    var official = catalogueRows
+                    if (official.isEmpty() && store.isFailure) {
+                        official = runCatchingCancellable {
+                            withTimeout(SEARCH_DEEZER_TIMEOUT_MS) {
+                                com.velomusic.app.net.Deezer.search(q, 25)
+                            }
+                        }.getOrDefault(emptyList()).orEmpty()
+                    }
+                    if (official.isEmpty()) {
+                        official = runCatchingCancellable {
+                            withTimeout(SEARCH_DEEZER_TIMEOUT_MS) {
+                                com.velomusic.app.net.Deezer.search(q, 25)
+                            }
+                        }.getOrDefault(emptyList())
+                    }
+                    if (official.isNotEmpty()) {
+                        SearchPayload(music = official)
+                    } else {
+                        val fromYouTube = youtubeMusicSearch(q)
+                        when {
+                            fromYouTube.isNotEmpty() -> {
+                                _searchNotice.value =
+                                    "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
+                                SearchPayload(music = fromYouTube)
+                            }
+                            // Neither source answered with a song: only now is the search
+                            // itself a failure, and the store's own error is the one worth
+                            // showing.
+                            store.isFailure -> throw store.exceptionOrNull()
+                                ?: IllegalStateException("검색에 실패했습니다")
+                            else -> SearchPayload(music = emptyList())
+                        }
+                    }
+                }
+            }
+            MusicSearch.YOUTUBE_AUDIO -> SearchPayload(music = youtubeMusicSearch(q))
+            MusicSearch.YOUTUBE_MUSIC -> {
+                var fromMusic = runCatchingCancellable {
+                    withTimeout(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }
+                }.getOrNull().orEmpty()
+                if (fromMusic.isEmpty()) {
+                    fromMusic = runCatchingCancellable {
+                        withTimeout(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }
+                    }.getOrDefault(emptyList())
+                }
+                if (fromMusic.isEmpty()) {
+                    fromMusic = runCatchingCancellable {
+                        withTimeout(SEARCH_DEEZER_TIMEOUT_MS) {
+                            com.velomusic.app.net.Deezer.search(q, 25)
+                        }
+                    }.getOrDefault(emptyList())
+                }
+                if (fromMusic.isNotEmpty()) {
+                    SearchPayload(music = fromMusic)
+                } else {
+                    _searchNotice.value =
+                        "유튜브 뮤직 검색이 응답하지 않아 유튜브 검색으로 대신했습니다"
+                    SearchPayload(music = youtubeMusicSearch(q))
+                }
+            }
+        }
+        val moodRows = moodDeferred.await()
+        val merged = when {
+            mood == null -> initial.music
+            moodRows.isEmpty() && initial.music.isEmpty() -> emptyList()
+            moodRows.isEmpty() -> com.velomusic.app.data.Moods.reorder(q, initial.music)
+            else -> com.velomusic.app.data.Moods.reorder(
+                q,
+                (moodRows + initial.music).distinctBy { it.title.lowercase().trim() + "|" + it.artist.lowercase().trim() }
+            )
+        }.let { refineMusic(q, it, tasteKeys) }
+        initial.copy(
+            music = merged,
+            artists = artistsDeferred.await(),
+            playlists = peopleDeferred.await()
+        )
+    }
+
+    /**
+     * The one order and filter every music answer goes through (v2.0.2 - v2.10.0):
+     * no live stage or instrumental, the Korean original before another language's release,
+     * one row per song, the listener's own artists first. Pure, so the early YouTube Music
+     * rows and the final merged list read the same way.
+     */
+    private fun refineMusic(q: String, rows: List<Track>, tasteKeys: Set<String>): List<Track> =
+        rows
+            // A store's own live album ("… (Live)") is a real release, but it is not what
+            // the listener typed unless they typed "live" too: a search is answered with
+            // the studio recording (v2.0.2).
+            .filter {
+                !com.velomusic.app.net.OfficialAudio.isStage(it.title, it.artist, q) &&
+                    !com.velomusic.app.net.OfficialAudio.isInstrumental(it.title, it.artist, q)
+            }
+            // The Korean original before a Japanese or English release of the same song
+            // (v2.8.0).
+            .let { com.velomusic.app.net.OfficialAudio.preferOriginal(it) }
+            // One row per song: the store and YouTube answered the same title in two
+            // languages, and both belong to one song (v2.10.0).
+            .let { com.velomusic.app.data.SongIdentity.distinct(it) }
+            // The artists the listener plays come first among the rows whose title is the
+            // words typed (v2.10.0).
+            .let { com.velomusic.app.data.SearchFill.promote(it, q, tasteKeys) }
+
+    /**
      * The YouTube fallback of a music search: one source, one budget, and an empty answer
      * instead of an exception, because it is already the second chance.
      */
     private suspend fun youtubeMusicSearch(q: String): List<Track> = runCatchingCancellable {
-        withTimeout(15_000) { YouTubeSource.musicSearch(q) }
+        withTimeout(8_000) { YouTubeSource.musicSearch(q) }
     }.getOrDefault(emptyList())
 
     /** The rows of the listener's library the taste pass reads: liked first, then recent. */

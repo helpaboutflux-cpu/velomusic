@@ -14,6 +14,16 @@ import com.velomusic.app.player.Prefetch
 import com.velomusic.app.player.ResolvedStream
 import com.velomusic.app.player.StreamResolver
 import com.velomusic.app.player.StreamUrlCache
+import com.velomusic.app.player.PlayRequestGate
+import com.velomusic.app.player.QueueNext
+import com.velomusic.app.player.PlayerState
+import com.velomusic.app.data.LibraryOrder
+import com.velomusic.app.data.LibraryState
+import com.velomusic.app.data.ListenSource
+import com.velomusic.app.data.Playlist
+import com.velomusic.app.data.Profile
+import com.velomusic.app.data.SyncMerge
+import com.velomusic.app.data.SyncProfiles
 import com.velomusic.app.data.ThemeMode
 import com.velomusic.app.data.Profiles
 import com.velomusic.app.data.Track
@@ -77,12 +87,12 @@ class VeloMusicLiteTest {
     @Test
     fun packageAndVersionAreTheLiteOnes() {
         assertTrue(BuildConfig.APPLICATION_ID.startsWith("com.velomusic.lite"))
-        assertEquals("1.1.5", BuildConfig.VERSION_NAME)
-        assertEquals(7, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.6", BuildConfig.VERSION_NAME)
+        assertEquals(8, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.velomusic.lite\""))
-        assertTrue(gradle.contains("versionName = \"1.1.5\""))
-        assertTrue(gradle.contains("versionCode = 7"))
+        assertTrue(gradle.contains("versionName = \"1.1.6\""))
+        assertTrue(gradle.contains("versionCode = 8"))
         val strings = File(main, "res/values/strings.xml").readText()
         assertTrue(strings.contains("<string name=\"app_name\">VeloMusic Lite</string>"))
     }
@@ -1642,6 +1652,359 @@ class VeloMusicLiteTest {
         assertEquals(mint.spec, Profiles.canonicalColor("#7c3aed"))
         assertEquals("#C9E2FF-#E2F1FF", Profiles.canonicalColor("#C9E2FF-#E2F1FF"))
         assertEquals("#FFD4CB-#FFE9DA", Profiles.stopsOf("#FFD4CB-#FFE9DA").let { it.first + "-" + it.second })
+    }
+
+
+    // ---- v1.1.6: play requests, screen position, ghost bar --------------------
+
+    @Test
+    fun stalePlayGenerationCanNeverOverwriteANewerTrack() {
+        // Track A is tapped: its lookup gets generation 1.
+        val genA = PlayRequestGate.nextGeneration(PlayRequestGate.NO_REQUEST)
+        assertEquals(1L, genA)
+        // Track B is tapped while A is still resolving: B gets generation 2.
+        val genB = PlayRequestGate.nextGeneration(genA)
+        assertEquals(2L, genB)
+        assertTrue(PlayRequestGate.accepts(genB, genB))
+        // A's late answer carries generation 1: refused against the active generation 2.
+        assertFalse(PlayRequestGate.accepts(genA, genB))
+        assertFalse(PlayRequestGate.allows(genA, genB))
+        assertFalse(PlayRequestGate.accepts(PlayRequestGate.NO_REQUEST, genB))
+        // A fresh request (no tag) always applies, and a generation never stays 0.
+        assertTrue(PlayRequestGate.allows(PlayRequestGate.NO_REQUEST, genB))
+        assertEquals(1L, PlayRequestGate.nextGeneration(Long.MAX_VALUE))
+        assertEquals(Long.MAX_VALUE, PlayRequestGate.nextGeneration(Long.MAX_VALUE - 1))
+
+        // The pending state shows B; A's resolvePending cannot replace it.
+        val trackA = testTrack("aaaaaaaaaaa", "하얀 그리움").copy(artist = "fromis_9", durationSec = 181)
+        val trackB = testTrack("bbbbbbbbbbb", "Ling Ling").copy(artist = "검정치마", durationSec = 229)
+        val pendingB = PlayRequestGate.Pending(genB, listOf(trackB), 0, "검색 결과", true, ListenSource.Search)
+        val shown = PlayRequestGate.pendingState(PlayerState(current = trackA, positionMs = 120_000L), pendingB)
+        assertEquals(trackB.id, shown.current?.id)
+        assertEquals(0L, shown.positionMs)
+
+        // Wired into the player and the screen:
+        val pm = source("player/PlaybackManager.kt")
+        assertTrue(pm.contains("fun showPending("))
+        assertTrue(pm.contains("): Long {"))
+        assertTrue(pm.contains("val generation = PlayRequestGate.nextGeneration(playGeneration)"))
+        assertTrue(pm.contains("requestGeneration: Long = PlayRequestGate.NO_REQUEST"))
+        assertTrue(pm.contains("if (!PlayRequestGate.allows(requestGeneration, playGeneration)) return"))
+        assertTrue(pm.contains("fun resolvePending("))
+        assertTrue(pm.contains("if (!PlayRequestGate.accepts(generation, playGeneration)) return false"))
+        assertTrue(pm.contains("fun abandonPending("))
+        assertTrue(pm.contains("fun isCurrentRequest(generation: Long)"))
+        assertTrue(pm.contains("pendingJob?.cancel()"))
+        val app = source("ui/App.kt")
+        assertTrue(app.contains("resolveJobRef.getAndSet(null)?.cancel()"))
+        assertTrue(app.contains("val generation = PlaybackManager.showPending("))
+        assertTrue(app.contains("if (!PlaybackManager.isCurrentRequest(generation)) return@launch"))
+        assertTrue(app.contains("PlaybackManager.resolvePending("))
+        assertTrue(app.contains("PlaybackManager.abandonPending("))
+        assertFalse(app.contains("playSeq"))
+    }
+
+    @Test
+    fun pendingAndSwitchedTrackStartAtZeroWithTheirOwnDuration() {
+        // The recording: Ling Ling paused at 0:13 (and 2:58) -> the screen flipped to
+        // 하얀 그리움 with 0:13 / 3:01. Neither the old position nor the old length may survive.
+        val ling = testTrack("bbbbbbbbbbb", "Ling Ling").copy(artist = "검정치마", durationSec = 229)
+        val hayan = testTrack("ccccccccccc", "하얀 그리움").copy(artist = "fromis_9", durationSec = 181)
+        val before = PlayerState(current = ling, positionMs = 258_000L, durationMs = 229_000L, playing = true)
+        val pending = PlayRequestGate.Pending(1L, listOf(hayan), 0, "검색 결과", true, ListenSource.Search)
+        val shown = PlayRequestGate.pendingState(before, pending)
+        assertEquals("하얀 그리움", shown.current?.title)
+        assertEquals(0L, shown.positionMs)
+        assertEquals(181_000L, shown.durationMs)
+        assertTrue(shown.buffering)
+        assertTrue(shown.playing)
+        assertFalse(shown.videoMode)
+        // A real switch (play) resets the same way.
+        val switched = PlayRequestGate.switchedState(before, listOf(hayan), 0, hayan, "검색 결과", video = false, playing = true)
+        assertEquals(0L, switched.positionMs)
+        assertEquals(181_000L, switched.durationMs)
+        // A restore point is kept; a negative one is clamped.
+        assertEquals(120_000L, PlayRequestGate.positionAfterSwitch(120_000L))
+        assertEquals(0L, PlayRequestGate.positionAfterSwitch(-5L))
+        // The clock reads the state's own 0:00 while the player still holds the old song.
+        assertTrue(PlayRequestGate.useStatePosition("ccccccccccc", "bbbbbbbbbbb", true))
+        assertTrue(PlayRequestGate.useStatePosition("ccccccccccc", "bbbbbbbbbbb", false))
+        assertFalse(PlayRequestGate.useStatePosition("ccccccccccc", "ccccccccccc", false))
+
+        val pm = source("player/PlaybackManager.kt")
+        assertTrue(pm.contains("PlayRequestGate.pendingState(_state.value, pending, video = video)"))
+        assertTrue(pm.contains("PlayRequestGate.switchedState("))
+        assertTrue(pm.contains("positionMs = PlayRequestGate.positionAfterSwitch(0L)"))
+        assertTrue(pm.contains("PlayRequestGate.useStatePosition(st.current?.id, liveId"))
+        assertTrue(pm.contains("durationMs = PlayRequestGate.durationAfterSwitch(track).takeIf { it > 0L }"))
+        // A pending song is preserved when an event from the old song arrives.
+        assertTrue(pm.contains("val pendingNow = activePending()"))
+        assertTrue(pm.contains("if (pendingNow != null && id != pendingNow.trackId)"))
+        assertTrue(pm.contains("if (activePending() != null) return\n            ensureAutoPlay(player)"))
+        // The old song is paused the moment a pending song replaces it on screen.
+        assertTrue(pm.contains("runCatching { controller?.pause() }"))
+    }
+
+    @Test
+    fun playPauseActsOnTheSongOnScreenNotOnTheStalePlayerItem() {
+        // g06 -> g08: screen shows 하얀 그리움 (pending), player still holds Ling Ling.
+        assertEquals(
+            PlayRequestGate.PlayDecision.RESUME_PENDING,
+            PlayRequestGate.decidePlay("ccccccccccc", "bbbbbbbbbbb", pending = true)
+        )
+        // Displayed song differs from the loaded item without a pending flag: start the shown one.
+        assertEquals(
+            PlayRequestGate.PlayDecision.START_DISPLAYED,
+            PlayRequestGate.decidePlay("ccccccccccc", "bbbbbbbbbbb", pending = false)
+        )
+        // The same song on screen and in the player: an ordinary play/pause.
+        assertEquals(
+            PlayRequestGate.PlayDecision.TOGGLE,
+            PlayRequestGate.decidePlay("bbbbbbbbbbb", "bbbbbbbbbbb", pending = false)
+        )
+        // An empty (cold) player restores from the session as before.
+        assertEquals(
+            PlayRequestGate.PlayDecision.TOGGLE,
+            PlayRequestGate.decidePlay("bbbbbbbbbbb", null, pending = false)
+        )
+
+        val pm = source("player/PlaybackManager.kt")
+        assertTrue(pm.contains("PlayRequestGate.decidePlay(shown?.id, liveId, pending != null)"))
+        assertTrue(pm.contains("PlayRequestGate.PlayDecision.RESUME_PENDING ->"))
+        assertTrue(pm.contains("PlayRequestGate.PlayDecision.START_DISPLAYED ->"))
+        assertTrue(pm.contains("if (activePending() != null) {\n            toggle()\n            return\n        }"))
+        assertTrue(pm.contains("if (activePending() != null) return"))
+    }
+
+    @Test
+    fun miniPlayerIsSingleAndContentStopsAboveTheSystemNavBar() {
+        val app = source("ui/App.kt")
+        // One mini player (its definition + its one call) and one floating capsule.
+        assertEquals(1, Regex("fun LiveMiniPlayer\\(").findAll(app).count())
+        assertEquals(1, Regex("(?<!fun )LiveMiniPlayer\\(").findAll(app).count())
+        assertEquals(1, Regex("fun FloatingNavBar\\(").findAll(app).count())
+        assertEquals(1, Regex("(?<!fun )FloatingNavBar\\(").findAll(app).count())
+        val miniBars = app.substringAfter("private fun miniPlayerBars()").substringBefore("private fun LiveTabletNowPlayingBar")
+        assertTrue(miniBars.contains("PlaybackManager.state"))
+        assertTrue(miniBars.contains(".distinctUntilChanged()"))
+        val comps = source("ui/Components.kt")
+        assertEquals(1, Regex("fun MiniPlayer\\(").findAll(comps).count())
+        // f02's 하얀 그리움 "ghost bar" was the search result list (곡 20개 row) drawn under
+        // the transparent 3-button navigation bar. The tab pages and detail pages now stop
+        // above the system navigation bar; the floating capsule keeps its own inset.
+        assertTrue(app.contains("Box(Modifier.fillMaxSize().navigationBarsPadding().graphicsLayer { alpha = underAlpha })"))
+        assertTrue(app.contains("modifier = Modifier.fillMaxSize().navigationBarsPadding(),"))
+        assertTrue(app.contains(".align(Alignment.BottomCenter)\n                    .navigationBarsPadding()"))
+    }
+
+    // ---- v1.1.6: search speed ------------------------------------------------
+
+    @Test
+    fun searchCacheNormalizesKeysAndExpiresAfterFiveMinutes() {
+        assertEquals(SearchCache.TTL_MS, 5 * 60_000L)
+        assertEquals(SearchCache.MAX_ENTRIES, 20)
+        assertEquals("하얀 그리움", SearchCache.normalize("  하얀   그리움  "))
+        val k = SearchCache.key("music", "itunes_match", "  하얀   그리움 ")
+        assertEquals("MUSIC|ITUNES_MATCH|하얀 그리움", k)
+        assertEquals(k, SearchCache.key("MUSIC", "ITUNES_MATCH", "하얀 그리움"))
+        assertEquals(
+            SearchCache.key("MUSIC", "ITUNES_MATCH", "IU good day"),
+            SearchCache.key("MUSIC", "ITUNES_MATCH", "iu  Good   Day")
+        )
+        assertTrue(SearchCache.key("MUSIC", "ITUNES_MATCH", "a") != SearchCache.key("MUSIC", "YOUTUBE_MUSIC", "a"))
+        assertTrue(SearchCache.key("MUSIC", "ITUNES_MATCH", "a") != SearchCache.key("PLAYLISTS", "ITUNES_MATCH", "a"))
+
+        SearchCache.clear()
+        val payload = SearchPayload(music = listOf(testTrack("aaaaaaaaaaa", "하얀 그리움")))
+        val t0 = 1_000_000L
+        SearchCache.put(k, payload, t0)
+        assertTrue(SearchCache.get(k, t0 + 1_000L) === payload)
+        // Still valid exactly at five minutes, gone one millisecond after.
+        assertTrue(SearchCache.get(k, t0 + SearchCache.TTL_MS) === payload)
+        assertNull(SearchCache.get(k, t0 + SearchCache.TTL_MS + 1))
+        assertNull(SearchCache.get(k, t0 + 1_000L))
+
+        // Bounded at 20 entries: the least recently used is dropped first.
+        SearchCache.clear()
+        for (i in 0 until 25) SearchCache.put("k$i", SearchPayload(), t0 + i)
+        assertEquals(SearchCache.MAX_ENTRIES, SearchCache.size())
+        assertNull(SearchCache.get("k0", t0 + 100L))
+        assertNotNull(SearchCache.get("k24", t0 + 100L))
+        SearchCache.clear()
+
+        // Wired into the search: debounce 220ms, parallel artists, progressive YouTube Music.
+        val vm = source("MainViewModel.kt")
+        assertTrue(vm.contains("private val SEARCH_DEBOUNCE_MS = 220L"))
+        assertTrue(vm.contains("if (!immediate) delay(SEARCH_DEBOUNCE_MS)"))
+        assertTrue(vm.contains("SearchCache.key(mode.name, method.name, q)"))
+        assertTrue(vm.contains("SearchCache.get(cacheKey)?.let { cached ->"))
+        assertTrue(vm.contains("SearchCache.put(cacheKey, payload)"))
+        assertTrue(vm.contains("val artistsDeferred = async {"))
+        assertTrue(vm.contains("private val SEARCH_MUSIC_TIMEOUT_MS = 5_000L"))
+        assertTrue(vm.contains("private val SEARCH_STORE_TIMEOUT_MS = 6_000L"))
+        assertTrue(vm.contains("private val SEARCH_ARTIST_TIMEOUT_MS = 3_500L"))
+        assertTrue(vm.contains("private val SEARCH_DEEZER_TIMEOUT_MS = 4_000L"))
+        val artistsPos = vm.indexOf("val artistsDeferred = async {")
+        val musicPos = vm.indexOf("withTimeout(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }")
+        assertTrue(artistsPos in 0 until musicPos)
+        assertTrue(vm.contains("// Progressive rendering: YouTube Music's rows are on screen now"))
+        assertTrue(vm.contains("_search.value = UiState.Ready(SearchPayload(music = early))"))
+        assertFalse(vm.contains("withTimeout(15_000) { ITunes.search(q, 50) }"))
+        assertFalse(vm.contains("withTimeout(15_000) { YouTubeSource.musicSearch(q) }"))
+    }
+
+    // ---- v1.1.6: LK sync keeps regular VeloMusic's YouTube playlists ---------
+
+    @Test
+    fun lkSyncRoundTripsRegularVeloMusicYouTubePlaylists() {
+        val yt = Playlist(
+            id = "pl_yt_PL1234567",
+            name = "Reels에서 가져옴",
+            tracks = listOf(
+                Track(
+                    id = "dQw4w9WgXcQ",
+                    title = "하얀 그리움",
+                    artist = "fromis_9",
+                    durationSec = 181,
+                    sourceChannel = "fromis_9 - Topic",
+                    videoType = "MUSIC_VIDEO_TYPE_ATV"
+                )
+            ),
+            createdAt = 1_000L,
+            sourceId = "PL1234567890",
+            updatedAt = 2_000L,
+            savedAt = 1_500L
+        )
+        val share = JSONObject()
+            .put("playlists", JSONArray().put(yt.toJson()))
+            // A field only another build knows: it must survive a Lite write untouched.
+            .put("ytPlaylists", JSONArray().put(yt.toJson()))
+        val remote = JSONObject()
+            .put("v", 3)
+            .put("profiles", JSONArray().put(Profile("default", "기본", Profiles.PALETTE.first()).toJson()))
+            .put("profileData", JSONObject().put("default", share))
+            .put("playlists", JSONArray().put(yt.toJson()))
+            .put("ytPlaylists", JSONArray().put(yt.toJson()))
+
+        // Lite (empty library) reads the regular VeloMusic share: the YouTube playlist arrives
+        // whole - sourceId, the video type and the channel gate included.
+        val mine = SyncProfiles.dataFor(remote, "default")
+        assertNotNull(mine)
+        val merged = SyncMerge.merge(LibraryState(), mine)
+        val arrived = merged.playlists.firstOrNull { it.id == "pl_yt_PL1234567" }
+        assertNotNull(arrived)
+        assertEquals("Reels에서 가져옴", arrived!!.name)
+        assertEquals("PL1234567890", arrived.sourceId)
+        assertEquals(1, arrived.tracks.size)
+        assertEquals("MUSIC_VIDEO_TYPE_ATV", arrived.tracks[0].videoType)
+        assertEquals("fromis_9 - Topic", arrived.tracks[0].sourceChannel)
+        // Lite files it as a YouTube playlist, not as one of 내 재생목록.
+        assertTrue(LibraryOrder.isMirror(arrived))
+        assertFalse(LibraryOrder.own(merged.playlists).any { it.id == arrived.id })
+        assertTrue(LibraryOrder.mirrored(merged.playlists).any { it.id == arrived.id })
+        assertTrue(LibraryOrder.searchMirrored(merged.playlists, "reels").any { it.id == arrived.id })
+        assertTrue(LibraryOrder.searchMirrored(merged.playlists, "zzzz").isEmpty())
+
+        // Merging is a union: a playlist Lite already had stays, nothing is dropped.
+        val localOwn = Playlist(id = "pl_local", name = "내 목록", tracks = listOf(testTrack("aaaaaaaaaaa")), createdAt = 500L)
+        val both = SyncMerge.merge(LibraryState(playlists = listOf(localOwn)), mine)
+        assertTrue(both.playlists.any { it.id == "pl_local" })
+        assertTrue(both.playlists.any { it.id == arrived.id })
+        // A second device's copy with the same sourceId but no local sourceId keeps it.
+        val twin = Playlist(id = "pl_twin", name = "Reels에서 가져옴", tracks = emptyList(), createdAt = 300L)
+        val mergedTwin = SyncMerge.merge(LibraryState(playlists = listOf(twin)), mine)
+        assertNull(mergedTwin.playlists.first { it.id == "pl_twin" }.sourceId) // different id, untouched
+
+        // Writing back from Lite: the YouTube playlist stays in playlists, profileData and
+        // the top of the document, and the unknown ytPlaylists key is not wiped.
+        val payload = SyncProfiles.toPayload(
+            roster = listOf(Profile("default", "기본", Profiles.PALETTE.first())),
+            activeId = "default",
+            state = merged,
+            taste = null,
+            device = "Android",
+            previous = remote,
+            now = 5_000L
+        )
+        val writtenShare = payload.optJSONObject("profileData")!!.optJSONObject("default")!!
+        assertTrue(writtenShare.optJSONArray("ytPlaylists") != null)
+        assertEquals(1, writtenShare.optJSONArray("ytPlaylists")!!.length())
+        assertEquals(1, payload.optJSONArray("ytPlaylists")!!.length())
+        fun playlistsOf(arr: JSONArray?): List<Playlist> {
+            if (arr == null) return emptyList()
+            val out = ArrayList<Playlist>(arr.length())
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(Playlist.fromJson(it)) }
+            return out
+        }
+        val back = playlistsOf(payload.optJSONArray("playlists"))
+        val written = back.firstOrNull { it.id == "pl_yt_PL1234567" }
+        assertNotNull(written)
+        assertEquals("PL1234567890", written!!.sourceId)
+        assertEquals("MUSIC_VIDEO_TYPE_ATV", written.tracks[0].videoType)
+        val fromShare = playlistsOf(writtenShare.optJSONArray("playlists"))
+        assertTrue(fromShare.any { it.id == "pl_yt_PL1234567" && it.sourceId == "PL1234567890" })
+
+        // The Lite library actually draws the YouTube playlist shelf.
+        val library = source("ui/LibraryScreen.kt")
+        assertTrue(library.contains("val youtubeLists = LibraryOrder.searchMirrored(library.playlists, q)"))
+        assertTrue(Regex("youtubePlaylistShelf\\(").findAll(library).count() >= 3)
+        assertTrue(library.contains("SectionBar(\"유튜브 플레이리스트\""))
+    }
+
+
+    @Test
+    fun playNextInsertsRightAfterCurrentAndNextPlaysIt() {
+        val a = testTrack("aaaaaaaaaaa", "Ling Ling").copy(durationSec = 229)
+        val b = testTrack("bbbbbbbbbbb", "다음 곡")
+        val c = testTrack("ccccccccccc", "그 다음 곡")
+        val x = testTrack("xxxxxxxxxxx", "하얀 그리움").copy(artist = "fromis_9", durationSec = 181)
+
+        // A new song goes directly behind the one that is playing.
+        val plan = QueueNext.plan(listOf(a, b, c), a.id, 0, x)
+        assertTrue(plan is QueueNext.Action.Insert)
+        val insert = plan as QueueNext.Action.Insert
+        assertEquals(listOf(a.id, x.id, b.id, c.id), insert.queue.map { it.id })
+        assertEquals(1, insert.row)
+        assertEquals(1, insert.playerIndex)
+
+        // The Next key follows the pinned song wherever the timeline puts it (shuffle too).
+        val live = insert.queue.map { it.id }
+        assertEquals(1, QueueNext.pinnedIndex(live, 0, x.id))
+        assertEquals(2, QueueNext.pinnedIndex(listOf(x.id, b.id, a.id, c.id), 0, a.id))
+        assertNull(QueueNext.pinnedIndex(live, 1, x.id)) // already playing
+        assertNull(QueueNext.pinnedIndex(live, 0, "zzzzzzzzzzz"))
+
+        // A song already right behind stays there and is pinned.
+        assertTrue(QueueNext.plan(listOf(a, b, c), a.id, 0, b) is QueueNext.Action.AlreadyNext)
+        // A song further down is moved right behind the current one.
+        val moved = QueueNext.plan(listOf(a, b, c), a.id, 0, c) as QueueNext.Action.Move
+        assertEquals(listOf(a.id, c.id, b.id), moved.queue.map { it.id })
+        assertEquals(1, moved.to)
+        assertEquals(2, moved.playerFrom)
+        assertEquals(1, moved.playerTo)
+        // A song above the current row also lands right after it.
+        val fromAbove = QueueNext.plan(listOf(x, a, b), a.id, 1, x) as QueueNext.Action.Move
+        assertEquals(listOf(a.id, x.id, b.id), fromAbove.queue.map { it.id })
+        assertEquals(listOf(0, 1), listOf(fromAbove.playerFrom, fromAbove.playerTo))
+        // A row the player cannot open yet (catalogue row) does not shift the timeline index.
+        val pendingRow = testTrack("itunes:1", "미해결").copy(match = "미해결")
+        val ins2 = QueueNext.plan(listOf(a, pendingRow, b), a.id, 0, x) as QueueNext.Action.Insert
+        assertEquals(listOf(a.id, x.id, pendingRow.id, b.id), ins2.queue.map { it.id })
+        assertEquals(1, ins2.playerIndex)
+        // Such a catalogue row is resolved first instead of being refused.
+        assertEquals(QueueNext.Action.NotPlayable, QueueNext.plan(listOf(a, b), a.id, 0, pendingRow))
+        assertEquals(QueueNext.Action.AlreadyPlaying, QueueNext.plan(listOf(a, b), a.id, 0, a))
+
+        val pm = source("player/PlaybackManager.kt")
+        assertTrue(pm.contains("QueueNext.plan(st.queue, st.current?.id, st.index, track)"))
+        assertTrue(pm.contains("QueueNext.Action.NotPlayable ->"))
+        assertTrue(pm.contains("QueueNext.pinnedIndex(ids, c.currentMediaItemIndex, pin)"))
+        assertTrue(pm.contains("pinnedNextId = track.id"))
+        assertTrue(pm.contains("c.addMediaItem(position, buildItem(track, video = st.videoMode && !track.isLocal))"))
+        assertTrue(pm.contains("prefetchAround(action.queue,"))
+        assertTrue(pm.contains("val pin = pinnedNextId"))
+        assertTrue(pm.contains("reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO"))
+        assertTrue(source("ui/App.kt").contains("SheetAction(VeloIcons.Next, \"다음 순서로 재생\", Velo.Text) {\n                    PlaybackManager.playNext(track)"))
     }
 
     /** Minimal 8-bit RGB/RGBA PNG decoder (java.util.zip only - the unit-test JVM has no java.desktop). */

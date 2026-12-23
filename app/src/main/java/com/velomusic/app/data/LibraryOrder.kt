@@ -47,6 +47,23 @@ object LibraryOrder {
     fun mirrored(playlists: List<Playlist>): List<Playlist> =
         newestFirst(playlists.filter { isMirror(it) })
 
+    /**
+     * The YouTube shelf narrowed by the library's search words (v1.1.6).
+     *
+     * Regular VeloMusic mirrors the account's YouTube playlists into the library as `pl_yt_…`
+     * rows (and 나중에 볼 동영상 as `pl_yt_WL`); they sync through the LK account like every
+     * other playlist. Lite only lists 내 재생목록 on its shelves, so these were stored and
+     * never shown - this is what the YouTube playlist section lists.
+     */
+    fun searchMirrored(playlists: List<Playlist>, query: String): List<Playlist> {
+        val q = query.trim()
+        val lists = mirrored(playlists)
+        if (q.isEmpty()) return lists
+        return lists.filter { playlist ->
+            playlist.name.contains(q, true) || playlist.tracks.any { matches(it, q) }
+        }
+    }
+
     /** 나중에 볼 동영상, when the account sync has brought it. */
     fun watchLater(playlists: List<Playlist>): Playlist? =
         playlists.firstOrNull { it.sourceId == WATCH_LATER_SOURCE }
