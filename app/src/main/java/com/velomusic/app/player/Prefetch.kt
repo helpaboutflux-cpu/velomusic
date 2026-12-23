@@ -19,6 +19,39 @@ import kotlinx.coroutines.runBlocking
  * are sequential with a short gap: a burst of them is what gets this phone's address
  * bot-checked, and then nothing plays at all.
  */
+/**
+ * VeloMusic Lite v1.1.4 — how much of the queue is prefetched depends on the connection.
+ *
+ *  - **Wi-Fi**: the queue behind the playing song is cached ahead, up to 20 songs, a whole
+ *    song each (the light stream is only a megabyte or two).
+ *  - **Mobile data**: by default only the next 1–2 songs are fetched lightly (a 384KB head
+ *    start, [Prefetch.AUDIO_AHEAD]); the setting "모바일 데이터에서도 대기열 미리 받기" turns
+ *    the full Wi-Fi queue prefetch on for mobile data too.
+ */
+object PrefetchPolicy {
+    /** Wi-Fi: how many rows behind the playing song are prefetched (15–20). */
+    const val WIFI_QUEUE_COUNT = 20
+
+    /** Mobile data default: only the next 1–2 songs, lightly. */
+    const val MOBILE_QUEUE_COUNT = 2
+
+    /** Wi-Fi: how many of those rows get their audio cached (all of them). */
+    const val WIFI_AUDIO_COUNT = WIFI_QUEUE_COUNT
+
+    fun queueCount(unmetered: Boolean, allowMobile: Boolean): Int =
+        if (unmetered || allowMobile) WIFI_QUEUE_COUNT else MOBILE_QUEUE_COUNT
+
+    /** Whether the queue behind is cached in full for the next rows (Wi-Fi or the toggle). */
+    fun fullAudio(unmetered: Boolean, allowMobile: Boolean): Boolean = unmetered || allowMobile
+
+    /** True on Wi-Fi / ethernet; false only when the active connection is metered (mobile data). */
+    fun isUnmetered(context: Context): Boolean = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE)
+            as? android.net.ConnectivityManager
+        cm == null || !cm.isActiveNetworkMetered
+    }.getOrDefault(true)
+}
+
 object Prefetch {
 
     /** How many rows behind the playing one are kept warm by a single call. */
@@ -114,9 +147,17 @@ object Prefetch {
         if (rows.isEmpty()) return
         val ctx = context.applicationContext
         val token = nextToken(channel)
+        // v1.1.4: the network decides how far ahead the queue is cached. Wi-Fi caches up to
+        // 20 songs in full; mobile data only the next 1–2 lightly unless the listener turned
+        // on "모바일 데이터에서도 대기열 미리 받기".
+        val allowMobile = com.velomusic.app.data.SettingsStore.mobileQueuePrefetchNow()
+        val unmetered = PrefetchPolicy.isUnmetered(ctx)
+        val limit = PrefetchPolicy.queueCount(unmetered, allowMobile)
+        val full = PrefetchPolicy.fullAudio(unmetered, allowMobile)
         start(if (channel == CHANNEL_QUEUE) "velo-prefetch-queue" else "velo-prefetch") {
             rows.forEachIndexed { at, row ->
                 if (!current(channel, token)) return@start
+                if (at >= limit) return@start
                 var playable = row
                 if (row.needsMatch && resolve != null) {
                     playable = runCatching { runBlocking { resolve(row) } }.getOrNull() ?: row
@@ -127,9 +168,18 @@ object Prefetch {
                     // song starts on its first beat instead of waiting for an InnerTube
                     // round trip when it is due (v1.1.3). Audio only: Lite plays sound.
                     runCatching { StreamResolver.prefetch(playable.id) }
-                    if (at < AUDIO_AHEAD) runCatching { PlaybackCache.prefetch(ctx, playable.id) }
+                    if (full) {
+                        // Wi-Fi (or the mobile toggle): cache the whole coming song ahead.
+                        if (at < PrefetchPolicy.WIFI_AUDIO_COUNT) runCatching {
+                            PlaybackCache.prefetch(ctx, playable.id, full = true)
+                        }
+                    } else {
+                        if (at < AUDIO_AHEAD) runCatching { PlaybackCache.prefetch(ctx, playable.id) }
+                    }
                 }
-                if (at < rows.lastIndex) runCatching { Thread.sleep(if (at < AUDIO_AHEAD) 180L else 900L) }
+                if (at < rows.lastIndex && at + 1 < limit) runCatching {
+                    Thread.sleep(if (full) 220L else if (at < AUDIO_AHEAD) 180L else 900L)
+                }
             }
         }
     }

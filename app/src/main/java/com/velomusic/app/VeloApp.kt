@@ -139,6 +139,8 @@ class VeloApp : Application(), ImageLoaderFactory {
         val startUp = Thread {
             runCatching { com.velomusic.app.LaunchTrace.mark("시작 스레드") }
             runCatching { com.velomusic.app.player.PlaybackLog.attach(this) }
+            // v1.1.4: the smart-cache ledger is read here, beside the other launch reads.
+            runCatching { com.velomusic.app.player.SmartCache.attach(this) }
             // The two files the first screen is built from are read here, beside the opening:
             // the page the last launch saved, and the song it was left playing (v2.14.4).
             // Both used to be read later - the page on the view model's own lane, the session

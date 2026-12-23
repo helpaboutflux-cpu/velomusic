@@ -48,8 +48,8 @@ object SettingsSearch {
         SettingEntry(
             category = 1,
             group = "저장 공간",
-            items = listOf("캐시 지우기", "다운로드"),
-            keywords = listOf("저장", "용량", "캐시", "오프라인", "다운로드", "cache", "storage", "download")
+            items = listOf("캐시 지우기", "다운로드", "모바일 데이터에서도 대기열 미리 받기", "스마트 캐시"),
+            keywords = listOf("저장", "용량", "캐시", "오프라인", "다운로드", "cache", "storage", "download", "모바일", "데이터", "프리캐시", "프리페치", "prefetch", "mobile")
         ),
         SettingEntry(
             category = 2,

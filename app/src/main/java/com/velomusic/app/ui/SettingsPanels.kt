@@ -655,10 +655,10 @@ fun CacheRow(modifier: Modifier = Modifier, onOpenStorage: () -> Unit = {}) {
         Column(Modifier.weight(1f)) {
             Text("재생 캐시", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
             Text(
-                "들었던 곡은 기기에 저장돼 다음 재생이 바로 시작됩니다 · " + sizeLabel(size),
+                "들었던 곡은 30일, 대기열 자동 캐시는 7일 보관돼 다음 재생이 바로 시작됩니다 · " + sizeLabel(size),
                 style = MaterialTheme.typography.labelMedium,
                 color = Velo.Muted2,
-                maxLines = 2
+                maxLines = 3
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -690,6 +690,57 @@ fun CacheRow(modifier: Modifier = Modifier, onOpenStorage: () -> Unit = {}) {
                 }
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         )
+    }
+}
+
+/**
+ * v1.1.4: "모바일 데이터에서도 대기열 미리 받기".
+ *
+ * Off (default): Wi-Fi caches the queue behind the playing song (up to 20 songs) in the
+ * background, and mobile data only prepares the next 1–2 lightly. On: mobile data follows
+ * the same Wi-Fi queue prefetch.
+ */
+@Composable
+fun MobilePrefetchSection(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val allow by settings.mobileQueuePrefetch.collectAsStateWithLifecycle()
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "모바일 데이터에서도 대기열 미리 받기",
+                style = MaterialTheme.typography.titleMedium,
+                color = Velo.Text
+            )
+            Text(
+                if (allow) {
+                    "모바일 데이터에서도 대기열 뒤의 곡을 최대 20곡까지 미리 받아 둡니다."
+                } else {
+                    "기본: Wi-Fi에서는 대기열 뒤 20곡까지 미리 받고, 모바일 데이터에서는 다음 1~2곡만 가볍게 준비합니다."
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.Muted2,
+                maxLines = 3
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .width(52.dp)
+                .height(30.dp)
+                .clip(CircleShape)
+                .background(if (allow) Velo.Text else Velo.Surface3)
+                .clickable { settings.setMobileQueuePrefetch(!allow) }
+        ) {
+            Box(
+                Modifier
+                    .padding(3.dp)
+                    .offset(x = if (allow) 22.dp else 0.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (allow) Velo.Bg else Velo.Muted2)
+            )
+        }
     }
 }
 

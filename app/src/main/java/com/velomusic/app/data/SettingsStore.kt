@@ -113,6 +113,16 @@ class SettingsStore private constructor(context: Context) {
     /** Optional relay base for the YouTube Music endpoints (empty means direct). */
     val musicProxy: StateFlow<String> = _proxy.asStateFlow()
 
+    // v1.1.4: Wi-Fi always prefetches the queue ahead (up to 20 songs); mobile data keeps
+    // to the next 1–2 songs unless this toggle is on.
+    private val _mobilePrefetch = MutableStateFlow(prefs.getBoolean("mobile_queue_prefetch", false))
+    val mobileQueuePrefetch: StateFlow<Boolean> = _mobilePrefetch.asStateFlow()
+
+    fun setMobileQueuePrefetch(on: Boolean) {
+        prefs.edit().putBoolean("mobile_queue_prefetch", on).apply()
+        _mobilePrefetch.value = on
+    }
+
     private val _autoPlayTaste = MutableStateFlow(prefs.getBoolean("autoplay_taste", true))
     /**
      * Whether the songs picked after this one may lean toward what the listener already
@@ -892,6 +902,9 @@ class SettingsStore private constructor(context: Context) {
          * answers with the default, which is the listener's own choice for a fresh install.
          */
         fun excludesInstrumentalNow(): Boolean = instance?.excludeInstrumentalRecs ?: true
+
+        /** "모바일 데이터에서도 대기열 미리 받기" read without a context (v1.1.4). */
+        fun mobileQueuePrefetchNow(): Boolean = instance?._mobilePrefetch?.value ?: false
 
         fun get(context: Context): SettingsStore =
             instance ?: synchronized(this) {

@@ -249,6 +249,10 @@ fun SettingsScreen(
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "저장 공간") {
                     CacheRow(onOpenStorage = onOpenStorage)
+                    Spacer(Modifier.height(16.dp))
+                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+                    Spacer(Modifier.height(14.dp))
+                    MobilePrefetchSection()
                 }
             }
         }

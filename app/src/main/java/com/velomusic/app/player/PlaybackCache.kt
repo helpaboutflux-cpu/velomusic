@@ -38,6 +38,21 @@ object PlaybackCache {
      */
     const val PREFETCH_BYTES = 384_000L
 
+    /**
+     * How much of a coming song is cached on Wi-Fi (v1.1.4).
+     *
+     * On Wi-Fi the queue behind the playing song is cached ahead (up to 20 songs), and a
+     * whole song is only a few megabytes on the light stream: this ceiling covers a full
+     * song and CacheWriter stops at the end of the stream, so a song shorter than this is
+     * cached in full for an instant, offline-safe replay. On mobile data the small
+     * [PREFETCH_BYTES] head start stays unless the listener turns on "모바일 데이터에서도
+     * 대기열 미리 받기".
+     */
+    const val WIFI_PREFETCH_BYTES = 12_000_000L
+
+    /** At most two full-song downloads run at once, so a Wi-Fi queue warm-up stays quiet. */
+    private val audioGate = java.util.concurrent.Semaphore(2)
+
     @Volatile private var simpleCache: SimpleCache? = null
     @Volatile private var database: StandaloneDatabaseProvider? = null
     private val prefetching = ConcurrentHashMap<String, Boolean>()
@@ -75,6 +90,24 @@ object PlaybackCache {
             val c = cache(context)
             c.keys.toList().forEach { key -> c.removeResource(key) }
         }
+        runCatching { SmartCache.clear(context) }
+    }
+
+    /** Bytes held for every cached audio stream, keyed by the `velo://audio/{id}` key. */
+    internal fun cachedBytesByKey(context: Context): Map<String, Long> = runCatching {
+        val c = cache(context)
+        val out = HashMap<String, Long>()
+        for (key in c.keys.toList()) {
+            if (CachePolicy.videoIdOf(key) == null) continue
+            val bytes = runCatching { c.getCachedBytes(key, 0, Long.MAX_VALUE) }.getOrDefault(0L)
+            if (bytes > 0L) out[key] = bytes
+        }
+        out
+    }.getOrDefault(emptyMap())
+
+    /** Removes one cached key (used by the smart cache sweep). */
+    internal fun removeKey(context: Context, key: String) {
+        runCatching { cache(context).removeResource(key) }
     }
 
     /**
@@ -92,27 +125,41 @@ object PlaybackCache {
             val key = StreamResolver.audioUri(videoId)
             c.removeResource(key)
         }
+        runCatching { SmartCache.forget(context, videoId) }
     }
 
     /**
      * Fills the start of a track into the cache ahead of time. Safe to call for a track
      * that is already cached or already being fetched: it returns at once.
      */
-    fun prefetch(context: Context, videoId: String) {
+    fun prefetch(context: Context, videoId: String, full: Boolean = false) {
         if (prefetching.putIfAbsent(videoId, true) != null) return
+        // The ledger marks this song AUTO (7 days) unless the listener has already played it
+        // as USER (30 days) — v1.1.4 dual-TTL smart cache.
+        runCatching { SmartCache.markPrefetched(context, videoId) }
+        val app = context.applicationContext
         Thread {
+            var acquired = false
             try {
                 val uri = android.net.Uri.parse(StreamResolver.audioUri(videoId))
-                val spec = DataSpec.Builder()
+                val builder = DataSpec.Builder()
                     .setUri(uri)
                     .setKey(uri.toString())
-                    .setLength(PREFETCH_BYTES)
-                    .build()
-                val source = cacheDataSource(context).createDataSource()
+                if (full) {
+                    // Wi-Fi queue prefetch: a whole song (up to the ceiling, EOF ends it).
+                    audioGate.acquire()
+                    acquired = true
+                    builder.setLength(WIFI_PREFETCH_BYTES)
+                } else {
+                    builder.setLength(PREFETCH_BYTES)
+                }
+                val spec = builder.build()
+                val source = cacheDataSource(app).createDataSource()
                 CacheWriter(source, spec, null, null).cache()
             } catch (_: Throwable) {
                 // A warm-up is an optimisation: a failure must never surface anywhere.
             } finally {
+                if (acquired) audioGate.release()
                 prefetching.remove(videoId)
             }
         }.apply {

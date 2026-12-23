@@ -190,19 +190,31 @@ object YouTubeSource {
     /** Higher means "more like the song the listener typed", not more popular. */
     fun musicScore(track: Track): Int {
         var score = 0
-        // Nothing the app cannot vouch for is a song result: this is a filter expressed as
-        // a number, so the official rows are always ahead of anything else (v2.0.2).
-        if (!OfficialAudio.isOfficialMusic(track.title, track.sourceChannel ?: track.artist, track.artist, "")) {
+        // v1.1.4: the uploader is the channel, never "the song's own artist". A general
+        // YouTube row carries its uploader in both sourceChannel and artist, and passing
+        // that artist to isOfficialMusic made channelIsArtist compare the channel with
+        // itself (true for every upload) — so unofficial re-uploads were never penalised.
+        // Here the gate sees the channel only; the song's artist is unknown.
+        val channel = track.sourceChannel?.takeIf { it.isNotBlank() }
+            ?: track.artist.takeIf { OfficialAudio.isTopicChannel(it) }.orEmpty()
+        val uploader = (track.sourceChannel?.takeIf { it.isNotBlank() } ?: track.artist).lowercase()
+        val title = track.title.lowercase()
+        if (!OfficialAudio.isOfficialMusic(track.title, channel, "", "")) {
             score -= 80
         }
-        val uploader = track.artist.lowercase()
-        val title = track.title.lowercase()
+        // v1.1.4: what the catalogue itself says the row is beats any title wording: an Art
+        // Track (MUSIC_VIDEO_TYPE_ATV / MUSIC_AUDIO) is the official audio; an OMV is the MV.
+        if (OfficialAudio.isArtTrackRow(track)) score += 60
+        else if (OfficialAudio.isTopicChannel(uploader)) score += 50
+        if (OfficialAudio.ownedAudio(track.title, channel, "")) score += 14
+        if (OfficialAudio.isMusicVideoType(track.videoType)) score -= 14
+        if (OfficialAudio.isMusicVideo(track.title)) score -= 8
         if (uploader.endsWith(" - topic")) score += 40
         if (uploader.contains("topic")) score += 24
-        if (title.contains("official audio")) score += 18
-        if (title.contains("official music video") || title.contains("official mv")) score += 16
+        if (title.contains("official audio")) score += 24
+        if (title.contains("official music video") || title.contains("official mv")) score += 8
         if (title.contains(" audio")) score += 10
-        if (title.contains("mv") || title.contains("m/v")) score += 6
+        if (title.contains("mv") || title.contains("m/v")) score += 4
         if (title.contains("cover") || title.contains("커버")) score -= 8
         if (title.contains("reaction") || title.contains("리액션")) score -= 40
         // Lyric videos and fancams are not the song itself; official audio and MVs are.

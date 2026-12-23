@@ -727,14 +727,29 @@ object InnerTube {
         collect(json.optJSONObject("contents"), "musicResponsiveListItemRenderer", items)
         val rows = items.mapNotNull { musicItemToTrack(it) }
             .filter { !OfficialAudio.isStage(it.title, it.artist, query) }
-        // The audio tracks first (v2.15.5): a SONGS answer can hold a music video (`OMV`)
-        // beside the official audio (`ATV`), and the video is only a fallback when the
-        // service holds no audio track for the song at all.
-        val audio = rows.filter { it.videoType != MUSIC_VIDEO_OMV }
-        if (audio.isNotEmpty()) audio else rows
+        // The audio tracks first (v2.15.5), and inside them the official Art Track first
+        // (v1.1.4): a SONGS answer can hold a music video (`OMV`) beside the official audio
+        // (`ATV`). Art Tracks lead, other rows follow in the catalogue's order, and the
+        // music video is only a fallback when the service holds no audio track at all.
+        val ranked = rows.sortedBy { musicVideoRank(it.videoType) }
+        val audio = ranked.filter { musicVideoRank(it.videoType) < 2 }
+        if (audio.isNotEmpty()) audio else ranked
     }
 
     private const val MUSIC_VIDEO_OMV = "MUSIC_VIDEO_TYPE_OMV"
+
+    /**
+     * v1.1.4: how a YouTube Music row should be ranked by its own `musicVideoType`.
+     *
+     * 0 = the released Art Track / official audio (`MUSIC_VIDEO_TYPE_ATV`, `MUSIC_AUDIO` or
+     * any audio kind); 1 = anything else in catalogue order; 2 = the official music video
+     * (`MUSIC_VIDEO_TYPE_OMV`), which never ranks ahead of the audio.
+     */
+    fun musicVideoRank(videoType: String?): Int = when {
+        OfficialAudio.isArtTrackType(videoType) -> 0
+        OfficialAudio.isMusicVideoType(videoType) -> 2
+        else -> 1
+    }
 
     /**
      * The official recording of a song for [query], as a list of candidates.

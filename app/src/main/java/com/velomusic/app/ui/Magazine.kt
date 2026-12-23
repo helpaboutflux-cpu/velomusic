@@ -696,8 +696,8 @@ fun RecapMagazineCard(
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            if (Velo.isDark) Color(0xFF1D1A2B) else Color(0xFFEDE9F7),
-                            if (Velo.isDark) Color(0xFF17151F) else Color(0xFFF7F5FB)
+                            if (Velo.isDark) Color(0xFF122423) else Color(0xFFE6FAF6),
+                            if (Velo.isDark) Color(0xFF0F1F1D) else Color(0xFFF6FDFB)
                         )
                     )
                 )
@@ -720,7 +720,7 @@ fun RecapMagazineCard(
                     .background(
                         Brush.horizontalGradient(
                             listOf(
-                                if (Velo.isDark) Color(0xFF1B1826) else Color(0xFFF3F0FA),
+                                if (Velo.isDark) Color(0xFF112523) else Color(0xFFEAF9F6),
                                 Color.Transparent
                             )
                         )

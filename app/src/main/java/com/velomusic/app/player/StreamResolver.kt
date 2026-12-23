@@ -5,6 +5,7 @@ import com.velomusic.app.net.Format
 import com.velomusic.app.net.Http
 import com.velomusic.app.net.InnerTube
 import com.velomusic.app.net.PlayerData
+import com.velomusic.app.net.ResolvedFormat
 import com.velomusic.app.net.YouTubeSource
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
@@ -286,9 +287,7 @@ object StreamResolver {
                     return ResolvedStream(it.url, it.mime, 0, it.height, YouTubeSource.NPE_USER_AGENT)
                 }
             } else {
-                npe.audio.filter { it.mime.contains("mp4") }.minByOrNull { it.bitrate }?.let {
-                    return ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
-                } ?: npe.audio.minByOrNull { it.bitrate }?.let {
+                chooseNpeAudio(npe.audio)?.let {
                     return ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
                 }
             }
@@ -311,32 +310,64 @@ object StreamResolver {
         chooseAudio(data)
     }
 
+    /** The light mobile-data window: 48–64kbps AAC/Opus (v1.1.4). */
+    const val LIGHT_BITRATE_MIN = 48_000L
+    const val LIGHT_BITRATE_MAX = 64_000L
+
+    /** The lightest stream in the pool: 48–64kbps first, otherwise the lowest bitrate. */
+    private fun lightAudio(pool: List<Format>): Format? =
+        pool.filter { it.bitrate in LIGHT_BITRATE_MIN..LIGHT_BITRATE_MAX }.minByOrNull { it.bitrate }
+            ?: pool.minByOrNull { it.bitrate }
+
     fun chooseAudio(data: PlayerData): Format? {
         val withUrl = data.audio.filter { it.url != null }
         if (withUrl.isEmpty()) return null
         val mp4 = withUrl.filter { it.mime.contains("mp4") }
         val pool = if (mp4.isNotEmpty()) mp4 else withUrl
-        // 음질 설정 (v2.5.0): the player's own audio sheet can ask for the best the song has
-        // or for the lighter stream that costs less data. The pick is read from the one
-        // setting, so every path - a tap, a prefetch, a restored session - follows it.
+        // 음질 설정 (v2.5.0) + v1.1.4 자동 음질 조절: Auto follows the connection. Wi-Fi gets
+        // the good stream the song has (like Best), mobile data the light 48–64kbps stream
+        // so playback starts fast and spends little data. The listener can still pin Best
+        // or Saver in the player's own 오디오 sheet; every path (tap, prefetch, restore)
+        // reads the same setting.
         return when (AudioQuality.current) {
-            // VeloMusic Lite: the compact stream is the default, the best only when chosen.
-            AudioQuality.Auto, AudioQuality.Saver -> pool.minByOrNull { it.bitrate }
+            // Mobile data / Saver look at every audio stream (AAC and Opus alike) for the
+            // lightest 48–64kbps one; Wi-Fi / Best prefer the AAC (mp4) pool and its best.
+            AudioQuality.Auto -> if (AudioQuality.onWifi) pool.maxByOrNull { it.bitrate } else lightAudio(withUrl)
             AudioQuality.Best -> pool.maxByOrNull { it.bitrate }
+            AudioQuality.Saver -> lightAudio(withUrl)
+        }
+    }
+
+    /** The lightest of NewPipe's audio streams for the same choice (the fallback path). */
+    private fun chooseNpeAudio(formats: List<ResolvedFormat>): ResolvedFormat? {
+        if (formats.isEmpty()) return null
+        val mp4 = formats.filter { it.mime.contains("mp4") }
+        val pool = if (mp4.isNotEmpty()) mp4 else formats
+        return when (AudioQuality.current) {
+            AudioQuality.Auto -> if (AudioQuality.onWifi) pool.maxByOrNull { it.bitrate } else {
+                pool.filter { it.bitrate in LIGHT_BITRATE_MIN..LIGHT_BITRATE_MAX }.minByOrNull { it.bitrate }
+                    ?: pool.minByOrNull { it.bitrate }
+            }
+            AudioQuality.Best -> pool.maxByOrNull { it.bitrate }
+            AudioQuality.Saver -> pool.minByOrNull { it.bitrate }
         }
     }
 
     /** The listener's 음질 choice, kept where the resolver can read it without a Context. */
     enum class AudioQuality(val label: String, val detail: String) {
-        Auto("데이터 절약 (Lite 기본)", "가장 가벼운 음원으로 재생"),
+        Auto("자동", "Wi-Fi는 좋은 음질, 모바일 데이터는 48~64kbps 가벼운 음원"),
         Best("최고 음질", "그 곡이 가진 가장 좋은 음원"),
-        Saver("데이터 절약", "더 가벼운 음원으로 재생");
+        Saver("데이터 절약", "가장 가벼운 음원으로 재생");
 
         companion object {
             fun of(name: String?): AudioQuality = entries.firstOrNull { it.name == name } ?: Auto
 
             @Volatile
             var current: AudioQuality = Auto
+
+            /** The last connection the app saw: Wi-Fi (true) or metered mobile data (false). */
+            @Volatile
+            var onWifi: Boolean = true
         }
     }
 
@@ -404,13 +435,24 @@ object StreamResolver {
         }
     }
 
-    /** Reads the phone's connection, so the automatic quality is the right one now. */
+    /**
+     * Reads the phone's connection, so the automatic quality is the right one now.
+     *
+     * Both the picture quality and the audio quality (v1.1.4: Wi-Fi good, mobile data the
+     * light 48–64kbps stream) follow [VideoQuality.onWifi] / [AudioQuality.onWifi]. When the
+     * connection flips between Wi-Fi and mobile data, the already-resolved stream urls were
+     * picked for the other bitrate, so the url cache is dropped once.
+     */
     fun refreshNetwork(context: android.content.Context) {
-        VideoQuality.onWifi = runCatching {
+        val wifi = runCatching {
             val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
                 as? android.net.ConnectivityManager
             cm == null || !cm.isActiveNetworkMetered
         }.getOrDefault(true)
+        val flipped = VideoQuality.onWifi != wifi || AudioQuality.onWifi != wifi
+        VideoQuality.onWifi = wifi
+        AudioQuality.onWifi = wifi
+        if (flipped) StreamUrlCache.clear()
     }
 
     /**

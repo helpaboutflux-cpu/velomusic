@@ -69,6 +69,10 @@ object DeferredStart {
         step("sync") { VeloSync.start(app) }
         step("blocks") { BlockStore.get(app) }
         step("lyrics") { LyricsSync.start(app) }
+        // v1.1.4: one light sweep of the dual-TTL smart cache on app start (7-day queue
+        // auto-prefetch / 30-day played songs, 500MB cap). One low-priority thread, no
+        // polling and no WorkManager.
+        step("cache") { com.velomusic.app.player.SmartCache.sweepAsync(app) }
         steps = done
         runs += 1
         return true

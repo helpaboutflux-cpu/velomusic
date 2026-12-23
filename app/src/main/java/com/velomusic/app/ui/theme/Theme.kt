@@ -164,8 +164,8 @@ object Velo {
         }
         // The profile's colour is laid over the accent last, and only the accent: the rest
         // of the canvas keeps the calm the magazine design is built on (v2.15.0). In the
-        // Spotify dark theme (v1.1.0) the point colour stays #1DB954, so the profile colour
-        // only paints the light theme.
+        // dark theme (v1.1.0) the point colour stays mint teal #14B8A6, so the profile
+        // colour only paints the light theme.
         if (!dark) accentOverride?.let { own ->
             Accent = own
             AccentSoft = own

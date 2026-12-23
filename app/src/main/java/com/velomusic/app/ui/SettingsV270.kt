@@ -189,7 +189,7 @@ fun SettingSwitch(
             )
         }
         Spacer(Modifier.width(12.dp))
-        // Velo UI switch (v2.15.4): a violet 52×30 track and a white knob sliding on the Water
+        // Velo UI switch (v2.15.4): a mint teal 52×30 track and a white knob sliding on the Water
         // Flow curve, instead of the old black capsule that jumped.
         VeloSwitch(on = on, onChange = onChange)
     }

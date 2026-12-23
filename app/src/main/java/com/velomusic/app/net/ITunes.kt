@@ -1039,6 +1039,11 @@ object ITunes {
             song.title,
             song.artist
         )
+        // v1.1.4: the YouTube Music catalogue's own video type — an Art Track (ATV /
+        // MUSIC_AUDIO) is the released audio and beats everything at the same title match;
+        // an official music video (OMV) is the video of the song, never the audio itself.
+        if (OfficialAudio.isArtTrackRow(candidate)) score += 30
+        if (OfficialAudio.isMusicVideoType(candidate.videoType)) score -= 18
         // The title is not the song: another artist's upload of the same name scored as the
         // exact match and played instead of it ("Monster", v2.10.0). An upload that names
         // somebody else is pushed below every answer rather than ranked below them.
@@ -1139,14 +1144,18 @@ object ITunes {
             // passed it and scored above the plain audio of another upload.
             .sortedWith(
                 compareBy<Pair<Track, Int>> { (row, _) ->
-                    OfficialAudio.sourceTier(row.title, channelOf(row), song.artist)
-                }.thenByDescending {
-                    // v2.15.7: only an uploader that may claim the recording (the artist's own
-                    // channel, a Topic channel, a label) earns the audio word tie-break.
-                    OfficialAudio.ownedAudio(it.first.title, channelOf(it.first), song.artist)
+                    OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)
                 }
-                    // A music video never outranks the audio at the same tier (v2.15.5).
-                    .thenBy { (row, _) -> if (OfficialAudio.isMusicVideo(row.title, song.title)) 1 else 0 }
+                    // v1.1.4: an Art Track (MUSIC_VIDEO_TYPE_ATV / MUSIC_AUDIO) leads its tier.
+                    .thenByDescending { (row, _) -> OfficialAudio.isArtTrackRow(row) }
+                    .thenByDescending {
+                        // v2.15.7: only an uploader that may claim the recording (the artist's own
+                        // channel, a Topic channel, a label) earns the audio word tie-break.
+                        OfficialAudio.ownedAudio(it.first.title, channelOf(it.first), song.artist)
+                    }
+                    // A music video (its own OMV type or its title) never outranks the audio
+                    // at the same tier (v2.15.5, video type added v1.1.4).
+                    .thenBy { (row, _) -> if (OfficialAudio.isMusicVideoRow(row, song.title)) 1 else 0 }
                     .thenByDescending { it.second }
             )
         val best = scored.firstOrNull() ?: return null

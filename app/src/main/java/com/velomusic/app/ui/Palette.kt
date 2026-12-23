@@ -47,8 +47,8 @@ data class ArtworkPalette(
 
     companion object {
         val Default = ArtworkPalette(
-            top = Color(0xFF1A1626),
-            mid = Color(0xFF0A0812),
+            top = Color(0xFF122423),
+            mid = Color(0xFF0A1514),
             accent = Velo.Accent
         )
         val Warm = ArtworkPalette(

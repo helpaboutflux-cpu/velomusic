@@ -76,8 +76,8 @@ import com.velomusic.app.ui.theme.Velo
  *  - animated line icons that run **once per tap**: nothing loops, nothing runs while idle,
  *    and the animated fraction is read only inside the draw lambda, so a move invalidates
  *    the drawing and never recomposes a page;
- *  - the Velo switch (52×30 track, 24 knob, violet when on);
- *  - motion buttons (solid violet primary, press scale, a light sweep across the face, an
+ *  - the Velo switch (52×30 track, 24 knob, mint teal when on);
+ *  - motion buttons (solid mint teal primary, press scale, a light sweep across the face, an
  *    arrow that slides on press);
  *  - a sliding tab indicator.
  *
@@ -86,11 +86,11 @@ import com.velomusic.app.ui.theme.Velo
  */
 val VeloKitEase: Easing = Easing { WaterFlow.cubicBezier(0.208f, 0f, 0.043f, 1f, it) }
 
-/** The one accent the kit paints a primary action with. */
-val VeloViolet = Color(0xFF7C3AED)
-val VeloVioletDeep = Color(0xFF5B21B6)
-val VeloVioletSoft = Color(0xFFF1EBFF)
-val VeloVioletLine = Color(0xFFD8C9FB)
+/** The one accent the kit paints a primary action with — v1.1.4 mint teal #14B8A6. */
+val VeloMint = Color(MagazineColors.MINT_TEAL)
+val VeloMintDeep = Color(MagazineColors.MINT_TEAL_DEEP)
+val VeloMintSoft = Color(MagazineColors.MINT_TEAL_SOFT)
+val VeloMintLine = Color(MagazineColors.MINT_TEAL_LINE)
 
 /** Pure numbers behind the kit: timings and the keyframes of the CSS icon presets. */
 object VeloKit {
@@ -521,7 +521,7 @@ fun VeloTapPopIcon(
 }
 
 /**
- * The Velo UI switch: a 52×30dp track that turns violet #7C3AED when on, and a 24dp white
+ * The Velo UI switch: a 52×30dp track that turns mint teal #14B8A6 when on, and a 24dp white
  * knob that slides 22dp on the Water Flow curve (240ms at 1.00x, paced by the listener's
  * speed). The knob position and the colour are read only in the draw lambda.
  */
@@ -548,8 +548,8 @@ fun VeloSwitch(
     ) {
         Canvas(Modifier.size(width = 52.dp, height = 30.dp)) {
             val p = progress.value
-            val track = lerp(Color(0xFFEEEEF2), VeloViolet, p)
-            val border = lerp(Color(0xFFE3E3E8), VeloViolet, p)
+            val track = lerp(Color(0xFFEEEEF2), VeloMint, p)
+            val border = lerp(Color(0xFFE3E3E8), VeloMint, p)
             drawRoundRect(color = track, cornerRadius = CornerRadius(size.height / 2f, size.height / 2f))
             drawRoundRect(
                 color = border,
@@ -567,7 +567,7 @@ fun VeloSwitch(
 }
 
 /**
- * A Velo motion button: solid violet #7C3AED for the one primary action, an outlined card
+ * A Velo motion button: solid mint teal #14B8A6 for the one primary action, an outlined card
  * for a secondary one. On press it scales to 0.98 (160ms), a light band sweeps across its
  * face (380ms) and an optional arrow slides 4dp. All three read their animated fractions on
  * the draw layer only.
@@ -599,9 +599,11 @@ fun VeloFlowButton(
         }
     }
     val shape = SpotCorners.Card
-    val background = if (primary) VeloViolet else Velo.Surface
-    val foreground = if (primary) Color.White else Velo.Text
-    val outline = if (primary) VeloViolet else Velo.Line
+    // v1.1.4: mint teal — bright #14B8A6 with dark ink on the dark canvas, deep #0F766E
+    // with white ink on the light canvas, so the primary action keeps its contrast.
+    val background = if (primary) (if (Velo.isDark) VeloMint else VeloMintDeep) else Velo.Surface
+    val foreground = if (primary) (if (Velo.isDark) Color(0xFF04201C) else Color.White) else Velo.Text
+    val outline = if (primary) (if (Velo.isDark) VeloMint else VeloMintDeep) else Velo.Line
     Box(
         modifier
             .graphicsLayer {
@@ -678,10 +680,10 @@ fun VeloFlowButton(
  * Water Flow curve) instead of jumping: the Velo UI sliding tab.
  *
  * v2.15.7: the indicator is drawn first and the labels on a higher zIndex above it, and
- * the selected label is always white on the violet pill. In dark mode the pill and the
- * selected label were both [VeloVioletDeep], so the chosen tab read as an empty violet box;
- * in light mode the pill was a white card with violet text. The pill is the brand violet in
- * both themes now, so a selected label is legible over it wherever the tabs sit.
+ * the selected label is always white on the mint teal pill. In dark mode the pill and the
+ * selected label were once the same tone, so the chosen tab read as an empty box; the pill
+ * is mint teal in both themes now ([VeloMintDeep] with white ink keeps contrast), so a
+ * selected label is legible over it wherever the tabs sit.
  */
 @Composable
 fun <T> VeloSlidingTabs(
@@ -715,8 +717,8 @@ fun <T> VeloSlidingTabs(
                 .width(itemWidth)
                 .height(30.dp)
                 .clip(SpotCorners.Card)
-                .background(if (Velo.isDark) VeloVioletDeep else VeloViolet)
-                .border(0.8.dp, if (Velo.isDark) VeloVioletLine else VeloViolet, SpotCorners.Card)
+                .background(if (Velo.isDark) VeloMintDeep else VeloMintDeep)
+                .border(0.8.dp, if (Velo.isDark) VeloMintLine else VeloMintDeep, SpotCorners.Card)
         )
         Row(Modifier.fillMaxWidth().zIndex(1f)) {
             items.forEach { item ->

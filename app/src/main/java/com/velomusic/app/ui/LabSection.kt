@@ -219,7 +219,7 @@ private fun PlayerDarkPreview(light: Boolean) {
                 .clip(SpotCorners.Card)
                 .background(
                     androidx.compose.ui.graphics.Brush.linearGradient(
-                        listOf(Color(0xFF3A2C6B), Color(0xFF121018))
+                        listOf(Color(0xFF0E4F48), Color(0xFF0A1B19))
                     )
                 )
                 .border(0.8.dp, Velo.Line, SpotCorners.Card)

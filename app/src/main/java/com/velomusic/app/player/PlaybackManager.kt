@@ -969,6 +969,13 @@ object PlaybackManager {
             }
         }
         prefetchAround(plan.queue, plan.startIndex)
+            // v1.1.4: the song the listener just started is USER-cached (30-day TTL, refreshed
+            // on every play) and one light sweep of the dual-TTL cache runs quietly behind it.
+            runCatching {
+                val app = context.applicationContext
+                if (!track.isLocal && track.id.length == 11) SmartCache.markPlayed(app, track.id)
+                SmartCache.sweepAsync(app)
+            }
             PlaybackLog.note(
                 "재생",
                 "${track.title.take(28)} · 대기열 ${plan.queue.size}곡 중 ${plan.startIndex + 1}번째 · " +
@@ -2215,8 +2222,9 @@ object PlaybackManager {
         Prefetch.warmQueue(ctx, rows, resolve = resolveTrack)
     }
 
-    /** How many rows behind the playing song are warmed in the background. */
-    private val PREFETCH_QUEUE = 15
+    /** How many rows behind the playing song are warmed in the background (v1.1.4: 15 → 20,
+     *  the Wi-Fi queue prefetch window; mobile data still stops after 1–2 in PrefetchPolicy). */
+    private val PREFETCH_QUEUE = 20
 
     /** Warms a shelf the listener is about to tap, for a first play that starts at once. */
     fun prefetchRows(context: Context, rows: List<Track>) {
@@ -2891,6 +2899,14 @@ object PlaybackManager {
                     // buffering.
                     val settled = _state.value
                     prefetchAround(settled.queue, settled.index)
+                    // v1.1.4: an automatically advanced song was listened to as well: it
+                    // becomes USER-cached (30 days from this play) and the cache is swept.
+                    appContext?.let { app ->
+                        if (!track.isLocal && track.id.length == 11) {
+                            runCatching { SmartCache.markPlayed(app, track.id) }
+                        }
+                        SmartCache.sweepAsync(app)
+                    }
                 }
                 maybeAutoRadio()
                 maybeRefill()

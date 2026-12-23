@@ -96,7 +96,7 @@ object Profiles {
      * gradients from v2.15.1).
      */
     val GRADIENTS = listOf(
-        ProfileGradient("라벤더", "#D9CDFF", "#F8D8F2", "#8B5CF6"),
+        ProfileGradient("민트 틸", "#CCFBF1", "#F0FDFA", "#14B8A6"),
         ProfileGradient("스카이", "#C9E2FF", "#E2F1FF", "#3B82F6"),
         ProfileGradient("민트", "#C6F2E5", "#E6F9EF", "#0EA886"),
         ProfileGradient("피치", "#FFD4CB", "#FFE9DA", "#F2684A"),

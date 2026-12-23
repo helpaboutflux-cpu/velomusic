@@ -109,8 +109,8 @@ fun OnboardingScreen(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        if (Velo.isDark) Color(0xFF15131C) else Velo.Bg,
-                        if (Velo.isDark) Color(0xFF0C0B10) else Velo.Bg
+                        if (Velo.isDark) Color(0xFF122423) else Velo.Bg,
+                        if (Velo.isDark) Color(0xFF0A1414) else Velo.Bg
                     )
                 )
             )
@@ -256,7 +256,7 @@ private fun WelcomePage() {
             Modifier
                 .size(118.dp)
                 .clip(SpotCorners.Card)
-                .background(Brush.linearGradient(listOf(Color(0xFF8465EC), Color(0xFF54D6C0))))
+                .background(Brush.linearGradient(listOf(Color(MagazineColors.MINT_TEAL), Color(MagazineColors.MINT_TEAL_LIGHT))))
             ,
             contentAlignment = Alignment.Center
         ) {
@@ -367,10 +367,10 @@ private fun ThemePage(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
                                 listOf(Color(0xFFF8F8FA), Color(0xFFECECF2))
                             )
                             ThemeMode.Dark -> Brush.linearGradient(
-                                listOf(Color(0xFF14141A), Color(0xFF232330))
+                                listOf(Color(0xFF121212), Color(0xFF232323))
                             )
                             ThemeMode.System -> Brush.linearGradient(
-                                listOf(Color(0xFFF8F8FA), Color(0xFF14141A))
+                                listOf(Color(0xFFF8F8FA), Color(0xFF121212))
                             )
                         }
                     )

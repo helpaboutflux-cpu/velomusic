@@ -695,7 +695,7 @@ fun CollectionScreen(
                     } else {
                         // Spotify action bar (v1.1.2): save-to-library for a curated list,
                         // offline save and search-in-playlist on the left, the playlist's own
-                        // ⋮ menu for a local list, then shuffle and the big round #1DB954
+                        // ⋮ menu for a local list, then shuffle and the big round #14B8A6
                         // play on the right.
                         Row(
                             Modifier

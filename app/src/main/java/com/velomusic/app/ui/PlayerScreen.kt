@@ -865,9 +865,9 @@ private fun PlayerCoverArt(
                 shape = shape,
                 clip = false,
                 ambientColor = if (Velo.isDark) Color.Black.copy(alpha = 0.55f)
-                else Color(0xFF2A2438).copy(alpha = 0.16f),
+                else Color(0xFF142322).copy(alpha = 0.16f),
                 spotColor = if (Velo.isDark) Color.Black.copy(alpha = 0.65f)
-                else Color(0xFF2A2438).copy(alpha = 0.22f)
+                else Color(0xFF142322).copy(alpha = 0.22f)
             )
             .clip(shape)
             .then(dragModifier)
@@ -2149,6 +2149,9 @@ object LyricsSpec {
     const val SCROLL_HOLD_MS = 3_000L
     /** Words light up a touch early so the beat and the ink land together. */
     const val WORD_LEAD_MS = 120L
+
+    /** v1.1.4: how long the newly lit word fades from dim to lit (80–120ms). */
+    const val WORD_FADE_MS = 100
     /** How far a line is parked from its resting place per line between it and the active one. */
     const val LINE_DRIFT_DP = 3.5f
     /** No touch on the lyrics for this long leaves only the words on screen. */
@@ -2390,7 +2393,10 @@ private fun SyncedLyrics(
                         // of thirty syllables is measured and laid out thirty times a
                         // second at most, not a hundred and twenty (v2.14.5).
                         annotated = if (wordMode && isActive && Lrc.usesWordSweep(line)) {
-                            buildSweep(line, playhead.sweep, Velo.PlayerInk)
+                            // v1.1.4: the word that just lit up fades in over 100ms (colour
+                            // + alpha only - no blur, glow, scale or stagger).
+                            val fade = rememberWordFade(line, playhead, enabled = true)
+                            buildSweep(line, playhead.sweep, Velo.PlayerInk, fade)
                         } else null,
                         scale = scale,
                         blurRadius = 0f,
@@ -2441,12 +2447,15 @@ internal fun buildSweep(
     line: LyricLine,
     position: Long,
     /** The line's ink; the player passes its palette's, a test the default. */
-    ink: Color = Color.Black
+    ink: Color = Color.Black,
+    /** v1.1.4: the word that just lit up, with its 0→1 fade progress (80–120ms). */
+    fade: WordFade? = null
 ): AnnotatedString = buildAnnotatedString {
     val base = ink.copy(alpha = 0.30f)
     val lit = ink
     // VeloMusic Lite: plain text highlight only. Each word is either dim or fully lit by
-    // its start stamp - no per-character sweep, no soft gradient edge, no glow.
+    // its start stamp - no per-character sweep, no soft gradient edge, no glow. v1.1.4 adds
+    // one short colour/alpha fade on the word that just lit (no blur, glow or scale).
     val at = position + LyricsSpec.WORD_LEAD_MS
 
     fun appendDim(text: String) {
@@ -2454,9 +2463,17 @@ internal fun buildSweep(
         withStyle(SpanStyle(color = base)) { append(text) }
     }
 
+    var wordIndex = -1
     fun appendWord(word: LyricWord) {
+        wordIndex += 1
         val litNow = at >= word.startMs
-        withStyle(SpanStyle(color = if (litNow) lit else base)) { append(word.text) }
+        val settling = fade != null && litNow && fade.wordIndex == wordIndex && fade.progress < 1f
+        if (settling) {
+            val color = lerp(base, lit, fade!!.progress.coerceIn(0f, 1f))
+            withStyle(SpanStyle(color = color)) { append(word.text) }
+        } else {
+            withStyle(SpanStyle(color = if (litNow) lit else base)) { append(word.text) }
+        }
     }
 
     val full = line.text
@@ -2481,6 +2498,52 @@ internal fun buildSweep(
 
 /** The sweep as plain text, for the test that the spaces survive the words. */
 internal fun sweepText(line: LyricLine, position: Long): String = buildSweep(line, position).text
+
+/**
+ * v1.1.4 — the fast word fade: the word that is currently being lit carries its 0→1 fade
+ * progress, so [buildSweep] can colour it between the dim and the lit ink over
+ * [LyricsSpec.WORD_FADE_MS] (100ms).
+ */
+data class WordFade(val wordIndex: Int, val progress: Float)
+
+/**
+ * The index (among the line's non-blank timed words, the same order [buildSweep] walks) of
+ * the word that is lit at [position], or -1 before the first word. Pure, so a test can pin
+ * when each word takes over.
+ */
+internal fun activeWordIndex(line: LyricLine, position: Long): Int {
+    val at = position + LyricsSpec.WORD_LEAD_MS
+    var index = -1
+    var atWord = -1
+    for (word in line.words) {
+        if (word.text.isBlank()) continue
+        atWord += 1
+        if (at >= word.startMs) index = atWord
+    }
+    return index
+}
+
+/**
+ * The 0→1 fade of the word that just lit. Restarted only when the lit word changes, over
+ * 100ms on FastOutSlowIn - a light colour/alpha fade, nothing else (no blur, glow or
+ * scale). Returns null while the line has not started or the fade is not wanted.
+ */
+@Composable
+private fun rememberWordFade(line: LyricLine, playhead: Playhead, enabled: Boolean): WordFade? {
+    if (!enabled) return null
+    val index = activeWordIndex(line, playhead.sweep)
+    if (index < 0) return null
+    val progress = remember(line) { Animatable(1f) }
+    var shown by remember(line) { mutableIntStateOf(-1) }
+    LaunchedEffect(line, index) {
+        if (index != shown) {
+            shown = index
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(LyricsSpec.WORD_FADE_MS, easing = FastOutSlowInEasing))
+        }
+    }
+    return WordFade(index, progress.value)
+}
 
 @Composable
 private fun SyncPanel(
@@ -4143,7 +4206,9 @@ private fun LyricsHintLine(
             // The sweep when the source timed the words, the plain line otherwise. The
             // clock is read here, inside the bar's own text, at the colour's step.
             val annotated = if (line.words.size >= 2) {
-                buildSweep(line, playhead.sweep, Velo.PlayerInk)
+                // Same 100ms word fade as the lyrics page (v1.1.4).
+                val fade = rememberWordFade(line, playhead, enabled = true)
+                buildSweep(line, playhead.sweep, Velo.PlayerInk, fade)
             } else null
             Text(
                 annotated ?: androidx.compose.ui.text.AnnotatedString(line.text),

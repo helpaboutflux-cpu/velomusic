@@ -33,11 +33,11 @@ import com.velomusic.app.ui.theme.Velo
 /**
  * VeloMusic Lite v1.1.0 — the Spotify-style palette and motion.
  *
- * Dark is now the default theme. These helpers read the six Spotify colours straight from
- * [MagazineColors] while the app is in its dark theme, so the green point colour stays
- * #1DB954 even when a profile's own colour is set. In the light theme every helper falls
- * back to the Velo tokens (purple accent, off-white canvas), so switching to Light never
- * loses contrast.
+ * Dark is now the default theme. These helpers read the dark colours straight from
+ * [MagazineColors] while the app is in its dark theme, so the mint teal point colour stays
+ * #14B8A6 even when a profile's own colour is set. In the light theme every helper falls
+ * back to the Velo tokens (deep mint teal accent, off-white canvas), so switching to Light
+ * never loses contrast.
  *
  * Motion is deliberately small: a 180ms fade for page/state changes and a plain click for
  * keys. No springs, slides, staggers or endless pulses.
@@ -59,7 +59,7 @@ object Spot {
     val green: Color @Composable get() = if (Velo.isDark) Color(MagazineColors.SPOTIFY_GREEN) else Velo.Accent
     val line: Color @Composable get() = if (Velo.isDark) Color(MagazineColors.SPOTIFY_LINE) else Velo.Line
 
-    /** Ink drawn inside the green circle (black on Spotify green, white on the light purple). */
+    /** Ink drawn inside the mint teal circle (black on the bright tone, white on the deep tone). */
     val onGreen: Color @Composable get() = if (Velo.isDark) Color(MagazineColors.SPOTIFY_BLACK) else Color.White
 
     /** The big round play key of the dark player: white disc, black glyph. */

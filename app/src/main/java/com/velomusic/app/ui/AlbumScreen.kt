@@ -198,7 +198,7 @@ fun AlbumScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val playable = tracks.isNotEmpty()
-                // Velo motion button (v2.15.4): the one violet primary action of the page.
+                // Velo motion button (v2.15.4): the one mint teal primary action of the page.
                 VeloFlowButton(
                     text = "전체 재생",
                     onClick = { if (playable) onPlay(tracks, 0, title) },

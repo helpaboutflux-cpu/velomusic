@@ -15,7 +15,17 @@ import com.velomusic.app.player.ResolvedStream
 import com.velomusic.app.player.StreamResolver
 import com.velomusic.app.player.StreamUrlCache
 import com.velomusic.app.data.ThemeMode
+import com.velomusic.app.data.Track
+import com.velomusic.app.data.TrackKind
+import com.velomusic.app.net.ITunes
+import com.velomusic.app.net.OfficialAudio
+import com.velomusic.app.player.CachePolicy
+import com.velomusic.app.player.PrefetchPolicy
 import com.velomusic.app.ui.HOME_FILTERS
+import com.velomusic.app.ui.LyricsSpec
+import com.velomusic.app.ui.WordFade
+import com.velomusic.app.ui.activeWordIndex
+import androidx.compose.ui.graphics.lerp
 import com.velomusic.app.ui.MagazineColors
 import com.velomusic.app.ui.MagazineSpec
 import com.velomusic.app.ui.Spot
@@ -66,12 +76,12 @@ class VeloMusicLiteTest {
     @Test
     fun packageAndVersionAreTheLiteOnes() {
         assertTrue(BuildConfig.APPLICATION_ID.startsWith("com.velomusic.lite"))
-        assertEquals("1.1.3", BuildConfig.VERSION_NAME)
-        assertEquals(5, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.4", BuildConfig.VERSION_NAME)
+        assertEquals(6, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.velomusic.lite\""))
-        assertTrue(gradle.contains("versionName = \"1.1.3\""))
-        assertTrue(gradle.contains("versionCode = 5"))
+        assertTrue(gradle.contains("versionName = \"1.1.4\""))
+        assertTrue(gradle.contains("versionCode = 6"))
         val strings = File(main, "res/values/strings.xml").readText()
         assertTrue(strings.contains("<string name=\"app_name\">VeloMusic Lite</string>"))
     }
@@ -341,23 +351,43 @@ class VeloMusicLiteTest {
             reason = null
         )
         val previous = StreamResolver.AudioQuality.current
+        val previousWifi = StreamResolver.AudioQuality.onWifi
         try {
+            // v1.1.4: Auto follows the connection - mobile data takes the light 48-64kbps
+            // stream (itag 139), Wi-Fi the good stream the song has (itag 141).
             StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Auto
+            StreamResolver.AudioQuality.onWifi = false
             assertEquals(139, StreamResolver.chooseAudio(data)?.itag)
-            StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Best
+            StreamResolver.AudioQuality.onWifi = true
             assertEquals(141, StreamResolver.chooseAudio(data)?.itag)
+            StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Best
+            StreamResolver.AudioQuality.onWifi = false
+            assertEquals(141, StreamResolver.chooseAudio(data)?.itag)
+            StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Saver
+            StreamResolver.AudioQuality.onWifi = true
+            assertEquals(139, StreamResolver.chooseAudio(data)?.itag)
         } finally {
             StreamResolver.AudioQuality.current = previous
+            StreamResolver.AudioQuality.onWifi = previousWifi
         }
         assertTrue(StreamResolver.AudioQuality.entries.any { it == StreamResolver.AudioQuality.Saver })
     }
 
     @Test
-    fun accentIsTheVeloPurpleInLightAndSpotifyGreenInDark() {
-        // Light keeps the Velo purple; the default Spotify dark theme carries #1DB954.
-        assertEquals(0xFF7C3AED, MagazineColors.LIGHT_ACCENT)
-        assertEquals(0xFF1DB954, MagazineColors.SPOTIFY_GREEN)
-        assertEquals(0xFF1DB954, MagazineColors.DARK_ACCENT)
+    fun accentIsMintTealInBothThemes() {
+        // v1.1.4: one point colour for the whole app - mint teal #14B8A6. The light theme
+        // uses its deeper tone so text and controls keep contrast on white.
+        assertEquals(0xFF14B8A6, MagazineColors.MINT_TEAL)
+        assertEquals(0xFF14B8A6, MagazineColors.SPOTIFY_GREEN)
+        assertEquals(0xFF14B8A6, MagazineColors.DARK_ACCENT)
+        assertEquals(MagazineColors.MINT_TEAL_DEEP, MagazineColors.LIGHT_ACCENT)
+        assertEquals(MagazineColors.MINT_TEAL_DEEP, MagazineColors.TEAL_LIGHT)
+        assertEquals(MagazineColors.MINT_TEAL_LIGHT, MagazineColors.TEAL_DARK)
+        // The deeper tone is a mint teal family colour (green and blue lead red).
+        val r = (MagazineColors.MINT_TEAL_DEEP shr 16) and 0xFF
+        val g = (MagazineColors.MINT_TEAL_DEEP shr 8) and 0xFF
+        val b = MagazineColors.MINT_TEAL_DEEP and 0xFF
+        assertTrue(g > r && b > r)
     }
 
     // ---- v1.1.0: Spotify design, dark default, plain fades -----------------
@@ -381,12 +411,12 @@ class VeloMusicLiteTest {
         assertEquals(0xFF181818, MagazineColors.SPOTIFY_CARD)
         assertEquals(0xFF282828, MagazineColors.SPOTIFY_SUB)
         assertEquals(0xFFB3B3B3, MagazineColors.SPOTIFY_MUTED)
-        assertEquals(0xFF1DB954, MagazineColors.SPOTIFY_GREEN)
+        assertEquals(0xFF14B8A6, MagazineColors.SPOTIFY_GREEN)
         assertEquals(0xFF121212, MagazineColors.DARK_BG)
         assertEquals(0xFF181818, MagazineColors.DARK_CARD)
         assertEquals(0xFF282828, MagazineColors.DARK_CARD_INSET)
         assertEquals(0xFFB3B3B3, MagazineColors.DARK_MUTED)
-        assertEquals(0xFF1DB954, MagazineColors.DARK_ACCENT)
+        assertEquals(0xFF14B8A6, MagazineColors.DARK_ACCENT)
         assertEquals(0xFFFFFFFF, MagazineColors.DARK_INK)
     }
 
@@ -951,5 +981,431 @@ class VeloMusicLiteTest {
         val audio = player?.let { StreamResolver.chooseAudio(it) }
         println("player=${player != null} playable=${player?.playable} reason=${player?.reason} audioItag=${audio?.itag}")
         assertNotNull("player answer", player)
+    }
+
+    // ---- v1.1.4: mint teal theme, icons, dual-TTL smart cache, network audio, word fade, official audio ----
+
+    @Test
+    fun mintTealIsTheSingleThemeColourAndNoGreenPurpleRemains() {
+        // One point colour everywhere: mint teal #14B8A6 (light uses the deep tone).
+        assertEquals(0xFF14B8A6, MagazineColors.MINT_TEAL)
+        val banned = listOf("1DB954", "7C3AED", "8465EC", "9C8CFF", "8B5CF6", "54D6C0", "VeloViolet")
+        val hits = ArrayList<String>()
+        val files = allMainKotlin() + main.resolve("res").walkTopDown()
+            .filter { it.isFile && (it.extension == "xml" || it.extension == "kt") }.toList()
+        for (file in files) {
+            // data/Profiles.kt keeps one lowercase legacy key ("#7c3aed" -> palette entry 0)
+            // so a profile saved under the old purple is migrated to mint teal, not painted.
+            if (file.name == "Profiles.kt") continue
+            val text = file.readText()
+            for (token in banned) {
+                if (text.contains(token, ignoreCase = true)) hits += "${file.name}: $token"
+            }
+        }
+        assertTrue("old green/purple point colours remain: $hits", hits.isEmpty())
+        // The profile palette's first colour moved from lavender to mint teal as well.
+        val profiles = source("data/Profiles.kt")
+        assertTrue(profiles.contains("ProfileGradient(\"민트 틸\", \"#CCFBF1\", \"#F0FDFA\", \"#14B8A6\")"))
+        // The theme tokens are the mint teal family.
+        assertTrue(MagazineColors.MINT_TEAL_LIGHT != MagazineColors.MINT_TEAL)
+        assertTrue(MagazineColors.MINT_TEAL_DEEP != MagazineColors.MINT_TEAL)
+        val ui = source("ui/VeloUiKit.kt")
+        assertTrue(ui.contains("val VeloMint = Color(MagazineColors.MINT_TEAL)"))
+        assertTrue(source("ui/EntryMotion.kt").contains("val ACCENT = Color(MagazineColors.MINT_TEAL)"))
+    }
+
+    @Test
+    fun launcherAndStoreIconsCarryMintTeal() {
+        val fg = File(main, "res/drawable/ic_launcher_foreground.xml").readText()
+        assertTrue(fg.contains("#14B8A6"))
+        assertFalse(fg.contains("#8465EC"))
+        val themes = File(main, "res/values/themes.xml").readText()
+        assertTrue(themes.contains("#14B8A6"))
+        // Every legacy mipmap PNG has the mint teal bar and no purple pixels left.
+        val mipmaps = File(main, "res").listFiles().orEmpty()
+            .filter { it.isDirectory && it.name.startsWith("mipmap-") && it.name != "mipmap-anydpi-v26" }
+            .flatMap { dir -> dir.listFiles().orEmpty().filter { it.extension == "png" } }
+        assertTrue("mipmap pngs found", mipmaps.size >= 8)
+        for (png in mipmaps) {
+            val pixels = pngPixels(png)
+            var mint = 0
+            var purple = 0
+            for (argb in pixels) {
+                val r = (argb shr 16) and 0xFF
+                val g = (argb shr 8) and 0xFF
+                val b = argb and 0xFF
+                val a = (argb ushr 24) and 0xFF
+                if (a < 200) continue
+                if (g > 150 && b > 120 && r < 60) mint++
+                if (b > 200 && r > 100 && g < 140) purple++
+            }
+            assertTrue("${png.name}: mint teal bar missing", mint > 0)
+            assertEquals("${png.name}: purple remains", 0, purple)
+        }
+    }
+
+    @Test
+    fun dualTtlSmartCacheSeparatesQueuePrefetchFromPlayedSongs() {
+        val day = CachePolicy.DAY_MS
+        assertEquals(7L * day, CachePolicy.AUTO_TTL_MS)
+        assertEquals(30L * day, CachePolicy.USER_TTL_MS)
+        assertEquals(500L * 1024 * 1024, CachePolicy.CAP_BYTES)
+        val now = 1_800_000_000_000L
+        val id = "dQw4w9WgXcQ"
+
+        // A queue prefetch alone is AUTO: 7 days after it was fetched it is gone.
+        val auto = CachePolicy.markPrefetched(null, id, now - 6L * day)
+        assertEquals(CachePolicy.Origin.AUTO, auto.origin)
+        assertFalse(CachePolicy.isExpired(auto, now))
+        assertTrue(CachePolicy.isExpired(auto, now + 1L * day))
+        assertTrue(CachePolicy.isExpired(auto.copy(prefetchedAt = now - 8L * day), now))
+
+        // A played song is USER: still kept after 7 days, gone only after 30 days from play.
+        val played = CachePolicy.markPlayed(auto, id, now)
+        assertEquals(CachePolicy.Origin.USER, played.origin)
+        assertEquals(now, played.lastPlayedAt)
+        assertFalse(CachePolicy.isExpired(played, now + 29L * day))
+        assertTrue(CachePolicy.isExpired(played, now + 30L * day))
+        // Playing it again refreshes the 30-day timer.
+        val replayed = CachePolicy.markPlayed(played, id, now + 29L * day)
+        assertFalse(CachePolicy.isExpired(replayed, now + 50L * day))
+        // A later queue prefetch never downgrades a played song back to AUTO.
+        val afterPrefetch = CachePolicy.markPrefetched(played, id, now + 2L * day)
+        assertEquals(CachePolicy.Origin.USER, afterPrefetch.origin)
+        assertEquals(now, afterPrefetch.lastPlayedAt)
+        assertEquals(now + 2L * day, afterPrefetch.prefetchedAt)
+    }
+
+    @Test
+    fun smartCacheSweepDropsExpiredThenOldestAutoBeforeUserOverCap() {
+        val now = 1_800_000_000_000L
+        val day = CachePolicy.DAY_MS
+        val autoOld = CachePolicy.Entry("aaaaaaaaaaa", CachePolicy.Origin.AUTO, prefetchedAt = now - 2 * day, bytes = 60)
+        val autoNew = CachePolicy.Entry("bbbbbbbbbbb", CachePolicy.Origin.AUTO, prefetchedAt = now - 1 * day, bytes = 60)
+        val userOld = CachePolicy.Entry("ccccccccccc", CachePolicy.Origin.USER, lastPlayedAt = now - 5 * day, bytes = 60)
+        val userNew = CachePolicy.Entry("ddddddddddd", CachePolicy.Origin.USER, lastPlayedAt = now - 1 * day, bytes = 60)
+        val expiredAuto = CachePolicy.Entry("eeeeeeeeeee", CachePolicy.Origin.AUTO, prefetchedAt = now - 8 * day, bytes = 50)
+        val expiredUser = CachePolicy.Entry("fffffffffff", CachePolicy.Origin.USER, lastPlayedAt = now - 31 * day, bytes = 50)
+        val entries = listOf(autoOld, autoNew, userOld, userNew, expiredAuto, expiredUser)
+        val total = entries.sumOf { it.bytes }
+        // First: both expired rows go regardless of room.
+        val plan = CachePolicy.plan(entries, now, total, capBytes = 500)
+        assertEquals(setOf("eeeeeeeeeee", "fffffffffff"), plan.remove.map { it.videoId }.toSet())
+        assertEquals(4, plan.keep.size)
+        // Over the cap: the oldest AUTO is dropped before any USER.
+        // total 340 with the 100 expired bytes gone leaves 240 over the 200 cap: the
+        // oldest AUTO (autoOld, 60) is dropped first and 180 fits, so autoNew / USER stay.
+        val tight = CachePolicy.plan(entries, now, totalBytes = 340, capBytes = 200)
+        assertTrue(tight.remove.any { it.videoId == autoOld.videoId })
+        assertFalse(tight.remove.any { it.videoId == autoNew.videoId })
+        assertFalse(tight.remove.any { it.videoId == userOld.videoId })
+        // When only USER entries are over the cap, the oldest played goes first.
+        val users = CachePolicy.plan(listOf(userOld, userNew), now, totalBytes = 120, capBytes = 60)
+        assertEquals(listOf(userOld.videoId), users.remove.map { it.videoId })
+        assertTrue(CachePolicy.videoIdOf(CachePolicy.keyOf("dQw4w9WgXcQ")) == "dQw4w9WgXcQ")
+    }
+
+    @Test
+    fun smartCacheIsWiredToStartupAndPlaybackWithoutAnyPolling() {
+        val smart = source("player/SmartCache.kt")
+        assertTrue(smart.contains("velo-cache-sweep"))
+        assertTrue(smart.contains("Thread({" ))
+        assertFalse(smart.contains("while (true)"))
+        assertFalse(smart.contains("WorkManager"))
+        assertFalse(smart.contains("PeriodicWorkRequest"))
+        val deferred = source("DeferredStart.kt")
+        assertTrue(deferred.contains("step(\"cache\") { com.velomusic.app.player.SmartCache.sweepAsync(app) }"))
+        val manager = source("player/PlaybackManager.kt")
+        assertTrue(manager.contains("SmartCache.markPlayed(app, track.id)"))
+        assertTrue(manager.contains("SmartCache.sweepAsync(app)"))
+        val cache = source("player/PlaybackCache.kt")
+        assertTrue(cache.contains("SmartCache.markPrefetched(context, videoId)"))
+        assertTrue(cache.contains("SmartCache.clear(context)"))
+        assertTrue(cache.contains("fun prefetch(context: Context, videoId: String, full: Boolean = false)"))
+        assertTrue(cache.contains("WIFI_PREFETCH_BYTES"))
+        assertTrue(cache.contains("fun cachedBytesByKey(context: Context)"))
+    }
+
+    @Test
+    fun prefetchFollowsTheNetworkAndTheMobileDataToggle() {
+        // Wi-Fi: queue behind cached up to 20 songs; mobile default only the next 1-2.
+        assertEquals(20, PrefetchPolicy.WIFI_QUEUE_COUNT)
+        assertEquals(2, PrefetchPolicy.MOBILE_QUEUE_COUNT)
+        assertTrue(PrefetchPolicy.WIFI_QUEUE_COUNT in 15..20)
+        assertEquals(20, PrefetchPolicy.queueCount(unmetered = true, allowMobile = false))
+        assertEquals(2, PrefetchPolicy.queueCount(unmetered = false, allowMobile = false))
+        assertEquals(20, PrefetchPolicy.queueCount(unmetered = false, allowMobile = true))
+        assertTrue(PrefetchPolicy.fullAudio(unmetered = true, allowMobile = false))
+        assertFalse(PrefetchPolicy.fullAudio(unmetered = false, allowMobile = false))
+        assertTrue(PrefetchPolicy.fullAudio(unmetered = false, allowMobile = true))
+
+        val prefetch = source("player/Prefetch.kt")
+        assertTrue(prefetch.contains("SettingsStore.mobileQueuePrefetchNow()"))
+        assertTrue(prefetch.contains("val limit = PrefetchPolicy.queueCount(unmetered, allowMobile)"))
+        assertTrue(prefetch.contains("if (at >= limit) return@start"))
+        assertTrue(prefetch.contains("PlaybackCache.prefetch(ctx, playable.id, full = true)"))
+        // The v1.1.3 mobile / light head start line is still there.
+        assertTrue(prefetch.contains("if (at < AUDIO_AHEAD) runCatching { PlaybackCache.prefetch(ctx, playable.id) }"))
+        assertTrue(source("player/PlaybackManager.kt").contains("private val PREFETCH_QUEUE = 20"))
+
+        // The settings toggle: default OFF, persisted, and shown in Settings under 저장 공간.
+        val store = source("data/SettingsStore.kt")
+        assertTrue(store.contains("prefs.getBoolean(\"mobile_queue_prefetch\", false)"))
+        assertTrue(store.contains("fun setMobileQueuePrefetch(on: Boolean)"))
+        assertTrue(store.contains("fun mobileQueuePrefetchNow(): Boolean = instance?._mobilePrefetch?.value ?: false"))
+        val panels = source("ui/SettingsPanels.kt")
+        assertTrue(panels.contains("\"모바일 데이터에서도 대기열 미리 받기\""))
+        assertTrue(panels.contains("fun MobilePrefetchSection("))
+        assertTrue(source("ui/SettingsScreen.kt").contains("MobilePrefetchSection()"))
+        // Cache description states the two lifetimes.
+        assertTrue(panels.contains("30일") && panels.contains("7일"))
+    }
+
+    @Test
+    fun audioQualityAutoFollowsTheNetwork() {
+        assertEquals(48_000L, StreamResolver.LIGHT_BITRATE_MIN)
+        assertEquals(64_000L, StreamResolver.LIGHT_BITRATE_MAX)
+        fun format(itag: Int, bitrate: Long, mime: String = "audio/mp4; codecs=\"mp4a.40.2\"") =
+            Format(itag, mime, bitrate, "https://x/$itag", 0, 0, "")
+        val data = PlayerData(
+            videoId = "dQw4w9WgXcQ",
+            title = "t", author = "a", lengthSec = 200, thumbnail = null,
+            audio = listOf(
+                format(141, 256_000),
+                format(250, 70_000, "audio/webm; codecs=\"opus\""),
+                format(140, 130_000),
+                format(139, 48_000),
+                format(251, 160_000, "audio/webm; codecs=\"opus\"")
+            ),
+            video = emptyList(), progressive = emptyList(), captions = emptyList(),
+            playable = true, reason = null
+        )
+        val previous = StreamResolver.AudioQuality.current
+        val previousWifi = StreamResolver.AudioQuality.onWifi
+        try {
+            StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Auto
+            StreamResolver.AudioQuality.onWifi = true
+            assertEquals(141, StreamResolver.chooseAudio(data)?.itag)   // Wi-Fi: good stream
+            StreamResolver.AudioQuality.onWifi = false
+            assertEquals(139, StreamResolver.chooseAudio(data)?.itag)   // mobile: 48kbps light stream
+            // If nothing sits in 48-64kbps, the lowest bitrate is the fallback.
+            val heavier = data.copy(audio = listOf(format(140, 130_000), format(250, 70_000, "audio/webm; codecs=\"opus\"")))
+            assertEquals(250, StreamResolver.chooseAudio(heavier)?.itag)
+        } finally {
+            StreamResolver.AudioQuality.current = previous
+            StreamResolver.AudioQuality.onWifi = previousWifi
+        }
+        val resolver = source("player/StreamResolver.kt")
+        assertTrue(resolver.contains("AudioQuality.onWifi = wifi"))
+        assertTrue(resolver.contains("if (flipped) StreamUrlCache.clear()"))
+        assertTrue(resolver.contains("AudioQuality.Saver -> lightAudio(withUrl)"))
+        assertTrue(resolver.contains("AudioQuality.Auto -> if (AudioQuality.onWifi) pool.maxByOrNull { it.bitrate } else lightAudio(withUrl)"))
+        val sheet = source("ui/PlayerScreen.kt")
+        assertTrue(sheet.contains("StreamResolver.AudioQuality.entries.forEach"))
+    }
+
+    @Test
+    fun wordHighlightFadesInWithA100msColourFade() {
+        assertTrue(LyricsSpec.WORD_FADE_MS in 80..120)
+        assertEquals(100, LyricsSpec.WORD_FADE_MS)
+        val line = LyricLine(
+            text = "hello world",
+            startMs = 10_000L,
+            endMs = 12_000L,
+            words = listOf(
+                LyricWord("hello", 10_500L, 11_200L),
+                LyricWord("world", 11_200L, 12_000L)
+            )
+        )
+        assertEquals(-1, activeWordIndex(line, 10_000L))
+        assertEquals(0, activeWordIndex(line, 10_600L))
+        assertEquals(1, activeWordIndex(line, 11_500L))
+        val ink = Color(0xFF101010)
+        val dim = ink.copy(alpha = 0.30f)
+        // Mid-fade: the new word sits between the dim and lit ink; the next word stays dim.
+        val half = buildSweep(line, 10_600L, ink, WordFade(0, 0.5f))
+        val hello = half.spanStyles.firstOrNull { it.end == 5 }!!
+        assertEquals(lerp(dim, ink, 0.5f), hello.item.color)
+        val world = half.spanStyles.firstOrNull { it.end == "hello world".length }!!
+        assertEquals(dim, world.item.color)
+        // Full progress and no fade argument behave exactly as v1.1.3 (fully lit).
+        assertEquals(ink, buildSweep(line, 10_600L, ink, WordFade(0, 1f)).spanStyles.first { it.end == 5 }.item.color)
+        assertEquals(ink, buildSweep(line, 10_600L, ink).spanStyles.first { it.end == 5 }.item.color)
+        // The previous word stays fully lit when the next one starts fading.
+        val next = buildSweep(line, 11_500L, ink, WordFade(1, 0.25f))
+        assertEquals(ink, next.spanStyles.first { it.end == 5 }.item.color)
+        assertEquals(lerp(dim, ink, 0.25f), next.spanStyles.first { it.end == "hello world".length }.item.color)
+
+        val player = source("ui/PlayerScreen.kt")
+        assertTrue(player.contains("private fun rememberWordFade(line: LyricLine, playhead: Playhead, enabled: Boolean): WordFade?"))
+        assertTrue(player.contains("progress.animateTo(1f, tween(LyricsSpec.WORD_FADE_MS, easing = FastOutSlowInEasing))"))
+        assertTrue(player.contains("const val WORD_FADE_MS = 100"))
+        assertTrue(player.contains("buildSweep(line, playhead.sweep, Velo.PlayerInk, fade)"))
+        // Light only: no blur/glow/scale/stagger was added to the word fade.
+        val fadeFn = player.substringAfter("private fun rememberWordFade(").substringBefore("private fun SyncPanel(")
+        assertFalse(fadeFn.contains("blur"))
+        assertFalse(fadeFn.contains("glow"))
+        assertFalse(fadeFn.contains("scale"))
+        assertFalse(fadeFn.contains("spring"))
+    }
+
+    @Test
+    fun officialArtTrackOutranksMusicVideoAndUnofficialUploads() {
+        // Video types speak first: ATV / MUSIC_AUDIO is the released audio, OMV is the video.
+        assertTrue(OfficialAudio.isArtTrackType("MUSIC_VIDEO_TYPE_ATV"))
+        assertTrue(OfficialAudio.isArtTrackType("MUSIC_AUDIO"))
+        assertFalse(OfficialAudio.isArtTrackType("MUSIC_VIDEO_TYPE_OMV"))
+        assertTrue(OfficialAudio.isMusicVideoType("MUSIC_VIDEO_TYPE_OMV"))
+        assertEquals(0, InnerTube.musicVideoRank("MUSIC_VIDEO_TYPE_ATV"))
+        assertEquals(0, InnerTube.musicVideoRank("MUSIC_AUDIO"))
+        assertEquals(1, InnerTube.musicVideoRank(null))
+        assertEquals(2, InnerTube.musicVideoRank("MUSIC_VIDEO_TYPE_OMV"))
+
+        // The bug fixed in v1.1.4: a general YouTube row carries its uploader in BOTH artist
+        // and sourceChannel; handing that artist to isOfficialMusic made every upload the
+        // artist's own channel (channelIsArtist compared the channel with itself).
+        val random = Track(
+            id = "aaaaaaaaaaa", title = "좋은 날", artist = "Random Uploads",
+            sourceChannel = "Random Uploads", kind = TrackKind.VIDEO, durationSec = 230
+        )
+        assertFalse(OfficialAudio.isOfficialRecording(random))
+        // A title that merely claims "Official Audio" is not a Topic / label upload: it
+        // earns no ownedAudio bonus, so the real recording still ranks ahead of it.
+        val claiming = random.copy(title = "좋은 날 (Official Audio)")
+        assertFalse(OfficialAudio.ownedAudio(claiming.title, "Random Uploads", ""))
+        val topic = Track(
+            id = "bbbbbbbbbbb", title = "좋은 날", artist = "IU - Topic",
+            sourceChannel = "IU - Topic", kind = TrackKind.VIDEO, durationSec = 230
+        )
+        assertTrue(OfficialAudio.isOfficialRecording(topic))
+        val mv = Track(
+            id = "ccccccccccc", title = "좋은 날 (Official Music Video)", artist = "IU",
+            sourceChannel = "IU", kind = TrackKind.VIDEO, durationSec = 230
+        )
+        assertTrue(OfficialAudio.isOfficialRecording(mv))
+
+        // Ranking by musicScore: Topic audio > official MV > unofficial re-upload.
+        assertTrue(YouTubeSource.musicScore(topic) > YouTubeSource.musicScore(mv))
+        assertTrue(YouTubeSource.musicScore(mv) > YouTubeSource.musicScore(random))
+        assertTrue(YouTubeSource.musicScore(topic) > YouTubeSource.musicScore(claiming))
+
+        // A YouTube Music catalogue row: ATV beats the OMV of the same song.
+        val atv = Track(
+            id = "ddddddddddd", title = "좋은 날", artist = "아이유", kind = TrackKind.MUSIC,
+            durationSec = 230, videoType = "MUSIC_VIDEO_TYPE_ATV"
+        )
+        val omv = Track(
+            id = "eeeeeeeeeee", title = "좋은 날", artist = "아이유", kind = TrackKind.MUSIC,
+            durationSec = 230, videoType = "MUSIC_VIDEO_TYPE_OMV"
+        )
+        assertTrue(OfficialAudio.isArtTrackRow(atv))
+        assertTrue(OfficialAudio.isMusicVideoRow(omv))
+        assertEquals(0, OfficialAudio.sourceTierOf(atv, "", "아이유"))
+        assertEquals(1, OfficialAudio.sourceTierOf(omv, "", "아이유"))
+        assertTrue(ITunes.matchScore(atv, atv) > ITunes.matchScore(omv, omv))
+        assertTrue(YouTubeSource.musicScore(atv) > YouTubeSource.musicScore(omv))
+
+        // v1.1.4 regression: Korean syllables with final ㅎ (좋…, jongseong index 27) used to
+        // crash the title shape used by every match score.
+        assertTrue(OfficialAudio.romanize("좋은 날").startsWith("j"))
+
+        // The matching pickers rank Art Tracks first and MVs never ahead of the audio.
+        val source = source("data/OfficialSources.kt")
+        assertTrue(source.contains("if (OfficialAudio.isArtTrackRow(track)) return true"))
+        assertTrue(source.contains("OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)"))
+        assertTrue(source.contains("OfficialAudio.isMusicVideoRow(row, song.title)"))
+        val itunes = source("net/ITunes.kt")
+        assertTrue(itunes.contains("if (OfficialAudio.isArtTrackRow(candidate)) score += 30"))
+        assertTrue(itunes.contains("OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)"))
+        val tube = source("net/InnerTube.kt")
+        assertTrue(tube.contains("val ranked = rows.sortedBy { musicVideoRank(it.videoType) }"))
+        assertTrue(tube.contains("val audio = ranked.filter { musicVideoRank(it.videoType) < 2 }"))
+        val yt = source("net/YouTubeSource.kt")
+        assertTrue(yt.contains("if (!OfficialAudio.isOfficialMusic(track.title, channel, \"\", \"\"))"))
+        assertTrue(yt.contains("if (OfficialAudio.isArtTrackRow(track)) score += 60"))
+        // v2.15.7 artist/length gates stay in place untouched.
+        val official = source("net/OfficialAudio.kt")
+        assertTrue(official.contains("fun contradictedBy(song: Track, candidate: Track): Boolean"))
+        assertTrue(official.contains("if (farApart(songDurationSec, candidateDurationSec)) return true"))
+        assertTrue(official.contains("val who = uploaderArtist(candidate)"))
+        assertFalse(official.contains("score += 999"))
+    }
+
+    /** Minimal 8-bit RGB/RGBA PNG decoder (java.util.zip only - the unit-test JVM has no java.desktop). */
+    private fun pngPixels(file: File): IntArray {
+        val bytes = file.readBytes()
+        fun intAt(i: Int): Int =
+            ((bytes[i].toInt() and 0xFF) shl 24) or ((bytes[i + 1].toInt() and 0xFF) shl 16) or
+                ((bytes[i + 2].toInt() and 0xFF) shl 8) or (bytes[i + 3].toInt() and 0xFF)
+        var pos = 8
+        var w = 0
+        var h = 0
+        var colorType = 6
+        var bitDepth = 8
+        val idat = java.io.ByteArrayOutputStream()
+        while (pos + 8 <= bytes.size) {
+            val len = intAt(pos)
+            val type = String(bytes, pos + 4, 4, Charsets.US_ASCII)
+            val data = pos + 8
+            if (type == "IHDR") {
+                w = intAt(data)
+                h = intAt(data + 4)
+                bitDepth = bytes[data + 8].toInt() and 0xFF
+                colorType = bytes[data + 9].toInt() and 0xFF
+            } else if (type == "IDAT") {
+                idat.write(bytes, data, len)
+            } else if (type == "IEND") break
+            pos = data + len + 4
+        }
+        require(bitDepth == 8 && (colorType == 6 || colorType == 2)) { "unsupported png: ${file.name}" }
+        val bpp = if (colorType == 6) 4 else 3
+        val total = (w * bpp + 1) * h
+        val inflated = ByteArray(total)
+        val inflater = java.util.zip.Inflater()
+        inflater.setInput(idat.toByteArray())
+        var got = 0
+        while (got < total) {
+            val n = inflater.inflate(inflated, got, total - got)
+            if (n <= 0) break
+            got += n
+        }
+        val out = IntArray(w * h)
+        val stride = w * bpp
+        val prev = ByteArray(stride)
+        val cur = ByteArray(stride)
+        var p = 0
+        for (y in 0 until h) {
+            val filter = inflated[p++].toInt() and 0xFF
+            for (x in 0 until stride) {
+                val raw = inflated[p++].toInt() and 0xFF
+                val a = if (x >= bpp) cur[x - bpp].toInt() and 0xFF else 0
+                val b = prev[x].toInt() and 0xFF
+                val c = if (x >= bpp) prev[x - bpp].toInt() and 0xFF else 0
+                val v = when (filter) {
+                    0 -> raw
+                    1 -> raw + a
+                    2 -> raw + b
+                    3 -> raw + ((a + b) / 2)
+                    4 -> {
+                        val pp = a + b - c
+                        val pa = kotlin.math.abs(pp - a)
+                        val pb = kotlin.math.abs(pp - b)
+                        val pc = kotlin.math.abs(pp - c)
+                        raw + if (pa <= pb && pa <= pc) a else if (pb <= pc) b else c
+                    }
+                    else -> 0
+                } and 0xFF
+                cur[x] = v.toByte()
+            }
+            for (x in 0 until w) {
+                val r = cur[x * bpp].toInt() and 0xFF
+                val g = cur[x * bpp + 1].toInt() and 0xFF
+                val bl = cur[x * bpp + 2].toInt() and 0xFF
+                val al = if (bpp == 4) cur[x * bpp + 3].toInt() and 0xFF else 255
+                out[y * w + x] = (al shl 24) or (r shl 16) or (g shl 8) or bl
+            }
+            System.arraycopy(cur, 0, prev, 0, stride)
+        }
+        return out
     }
 }

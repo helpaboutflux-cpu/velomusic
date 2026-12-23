@@ -167,7 +167,7 @@ fun rememberIntro(): Animatable<Float, AnimationVector1D> {
  * The VeloMusic mark: the app's real icon, drawn.
  *
  * It is the launcher icon itself - the cream plate and the three equalizer bars, the middle
- * one in the app's purple - so the mark in the middle of the opening, the mark that lands in
+ * one in the app's mint teal (#14B8A6) - so the mark in the middle of the opening, the mark that lands in
  * the home header and the icon on the launcher are one and the same. Drawing it instead of
  * loading a bitmap is what lets it be any size the flight needs (160dp in the middle of the
  * opening, 38dp in the header) with no second asset and no quality loss in between.
@@ -180,8 +180,8 @@ object VeloLogo {
     /** The two outer bars. */
     val INK = Color(0xFF22252C)
 
-    /** The middle bar: the one colour the icon has. */
-    val ACCENT = Color(0xFF8465EC)
+    /** The middle bar: the one colour the icon has — mint teal #14B8A6 (v1.1.4). */
+    val ACCENT = Color(MagazineColors.MINT_TEAL)
 
     /** One equalizer bar, as a share of the mark's square. */
     class Bar(
