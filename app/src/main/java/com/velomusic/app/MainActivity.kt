@@ -251,7 +251,7 @@ class MainActivity : ComponentActivity() {
         }
         val settings = runCatching { SettingsStore.get(this) }.getOrNull()
         setContent {
-            val mode by (settings?.theme ?: MutableStateFlow(ThemeMode.Light)).collectAsStateWithLifecycle()
+            val mode by (settings?.theme ?: MutableStateFlow(ThemeMode.Dark)).collectAsStateWithLifecycle()
             // 설정 > 애니메이션 속도: one value, provided once, read by every water flow move.
             val speedFallback = remember { MutableStateFlow(com.velomusic.app.data.FlowPace.DEFAULT) }
             val flowSpeed by (settings?.flowSpeed ?: speedFallback)

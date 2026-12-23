@@ -117,25 +117,25 @@ object Velo {
             Surface = Color(MagazineColors.DARK_CARD)
             Surface2 = Color(MagazineColors.DARK_CARD_INSET)
             Surface3 = Color(MagazineColors.DARK_CARD_DEEP)
-            Glass = Color(0x99141418)
-            GlassSoft = Color(0x80141418)
-            GlassStrong = Color(0xE6141418)
-            GlassLine = Color(0x24FFFFFF)
+            Glass = Color(0xF2181818)
+            GlassSoft = Color(0xE6242424)
+            GlassStrong = Color(0xFF282828)
+            GlassLine = Color(0x14FFFFFF)
             Accent = Color(MagazineColors.DARK_ACCENT)
             AccentSoft = Color(0xFFFFFFFF)
             Teal = Color(MagazineColors.TEAL_DARK)
             Text = Color(MagazineColors.DARK_INK)
             Muted = Color(MagazineColors.DARK_MUTED)
             Muted2 = Color(MagazineColors.DARK_MUTED_2)
-            Line = Color(0xFF262630)
+            Line = Color(MagazineColors.SPOTIFY_LINE)
             Danger = Color(MagazineColors.DANGER_DARK)
             Wash = Color(0xFFFFFFFF)
             Shadow = Color(MagazineColors.DARK_SHADOW)
             PlayerInk = Color(0xFFFFFFFF)
-            PlayerChip = Color(0x1FFFFFFF)
-            PlayerChipStrong = Color(0x2EFFFFFF)
-            PlayerControl = Color(0x1FFFFFFF)
-            PlayerPanel = Color(0x26FFFFFF)
+            PlayerChip = Color(0xFF282828)
+            PlayerChipStrong = Color(0xFF333333)
+            PlayerControl = Color(0xFF282828)
+            PlayerPanel = Color(0xFF181818)
         } else {
             Bg = Color(MagazineColors.LIGHT_BG)
             BgSoft = Color(MagazineColors.LIGHT_BG_DEEP)
@@ -163,28 +163,30 @@ object Velo {
             PlayerPanel = Color(0x85FFFFFF)
         }
         // The profile's colour is laid over the accent last, and only the accent: the rest
-        // of the canvas keeps the calm the magazine design is built on (v2.15.0).
-        accentOverride?.let { own ->
+        // of the canvas keeps the calm the magazine design is built on (v2.15.0). In the
+        // Spotify dark theme (v1.1.0) the point colour stays #1DB954, so the profile colour
+        // only paints the light theme.
+        if (!dark) accentOverride?.let { own ->
             Accent = own
-            if (!dark) AccentSoft = own
+            AccentSoft = own
         }
     }
 }
 
 private val darkColors = darkColorScheme(
-    primary = Color(0xFF8B5CF6),
-    onPrimary = Color(0xFF0A0A0E),
-    primaryContainer = Color(0xFF24242B),
-    onPrimaryContainer = Color(0xFFF5F5F7),
-    secondary = Color(0xFF4FD1C5),
-    onSecondary = Color(0xFF04201E),
-    background = Color(MagazineColors.DARK_BG),
-    onBackground = Color(MagazineColors.DARK_INK),
-    surface = Color(MagazineColors.DARK_CARD),
-    onSurface = Color(MagazineColors.DARK_INK),
-    surfaceVariant = Color(MagazineColors.DARK_CARD_INSET),
-    onSurfaceVariant = Color(MagazineColors.DARK_MUTED),
-    outline = Color(0xFF262630),
+    primary = Color(MagazineColors.SPOTIFY_GREEN),
+    onPrimary = Color(MagazineColors.SPOTIFY_BLACK),
+    primaryContainer = Color(MagazineColors.SPOTIFY_SUB),
+    onPrimaryContainer = Color(MagazineColors.SPOTIFY_TEXT),
+    secondary = Color(MagazineColors.SPOTIFY_GREEN),
+    onSecondary = Color(MagazineColors.SPOTIFY_BLACK),
+    background = Color(MagazineColors.SPOTIFY_BG),
+    onBackground = Color(MagazineColors.SPOTIFY_TEXT),
+    surface = Color(MagazineColors.SPOTIFY_CARD),
+    onSurface = Color(MagazineColors.SPOTIFY_TEXT),
+    surfaceVariant = Color(MagazineColors.SPOTIFY_SUB),
+    onSurfaceVariant = Color(MagazineColors.SPOTIFY_MUTED),
+    outline = Color(MagazineColors.SPOTIFY_LINE),
     error = Color(MagazineColors.DANGER_DARK),
     onError = Color(0xFF1A0505)
 )

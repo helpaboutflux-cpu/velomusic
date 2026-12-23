@@ -25,8 +25,12 @@ import kotlinx.coroutines.delay
 /** The spring Apple Music uses for sheets: soft, quick, slightly bouncy. */
 val VeloSpring: SpringSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 360f)
 
-/** A snappier spring for press feedback. */
-val VeloPressSpring: SpringSpec<Float> = spring(dampingRatio = 0.55f, stiffness = 900f)
+/**
+ * v1.1.0: press feedback is a short 130ms scale, not a spring. The Lite app keeps only plain
+ * fades and this one quiet press answer - no overshoot, no bounce, no extra work after the
+ * finger lifts.
+ */
+val VeloPressSpring: androidx.compose.animation.core.AnimationSpec<Float> = tween(130)
 
 /**
  * The water-flow settle curve, cubic-bezier(0.2, 0, 0, 1): a soft start and a long

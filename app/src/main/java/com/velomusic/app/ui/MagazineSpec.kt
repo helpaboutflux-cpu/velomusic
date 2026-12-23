@@ -21,17 +21,30 @@ object MagazineColors {
     const val LIGHT_ACCENT = 0xFF7C3AED
     const val LIGHT_SHADOW = 0x14000000
 
-    // Dark: the same structure, with a near-black canvas and dark surface cards.
-    const val DARK_BG = 0xFF0A0A0E
-    const val DARK_BG_DEEP = 0xFF060609
-    const val DARK_CARD = 0xFF141418
-    const val DARK_CARD_INSET = 0xFF1C1C22
-    const val DARK_CARD_DEEP = 0xFF26262D
-    const val DARK_LINE = 0xFF26263066
-    const val DARK_INK = 0xFFF5F5F7
-    const val DARK_MUTED = 0xFF9B9BA6
-    const val DARK_MUTED_2 = 0xFF6E6E7A
-    const val DARK_ACCENT = 0xFF8B5CF6
+    // Spotify-style dark (v1.1.0, now the default theme): flat near-black surfaces with the
+    // green point colour. Light stays the Velo purple. The six Spotify names below are the
+    // single source the redesigned home, playlist, artist and player screens read.
+    const val SPOTIFY_BG = 0xFF121212
+    const val SPOTIFY_CARD = 0xFF181818
+    const val SPOTIFY_SUB = 0xFF282828
+    const val SPOTIFY_TEXT = 0xFFFFFFFF
+    const val SPOTIFY_MUTED = 0xFFB3B3B3
+    const val SPOTIFY_MUTED_2 = 0xFF8A8A8A
+    const val SPOTIFY_GREEN = 0xFF1DB954
+    const val SPOTIFY_LINE = 0xFF2A2A2A
+    const val SPOTIFY_BLACK = 0xFF000000
+
+    // Dark: the same structure, with Spotify's canvas, cards and green point colour.
+    const val DARK_BG = SPOTIFY_BG
+    const val DARK_BG_DEEP = 0xFF0A0A0A
+    const val DARK_CARD = SPOTIFY_CARD
+    const val DARK_CARD_INSET = SPOTIFY_SUB
+    const val DARK_CARD_DEEP = 0xFF333333
+    const val DARK_LINE = SPOTIFY_LINE
+    const val DARK_INK = SPOTIFY_TEXT
+    const val DARK_MUTED = SPOTIFY_MUTED
+    const val DARK_MUTED_2 = SPOTIFY_MUTED_2
+    const val DARK_ACCENT = SPOTIFY_GREEN
     const val DARK_SHADOW = 0x66000000
 
     const val TEAL_LIGHT = 0xFF0E7C72

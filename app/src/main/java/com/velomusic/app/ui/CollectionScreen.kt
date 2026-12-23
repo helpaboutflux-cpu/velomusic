@@ -389,13 +389,12 @@ fun CollectionScreen(
     val savedMix = mix?.let { library.playlists.firstOrNull { p -> p.sourceId == it.id } }
 
     val bleed = statusBarBleed()
-    // The playlist page's own colour: the reference fades the blurred cover into pure
-    // white in light and near-black in dark. The canvas's off-white would leave a strip
-    // where the picture ended, which is the seam the listener kept seeing.
-    val pageBg = if (Velo.isDark) Color(0xFF0A0A0D) else Color.White
+    // Spotify-style page (v1.1.0): flat #121212 canvas with one static vertical gradient from
+    // the cover's dominant colour down to the canvas. No blur, no Haze. Light keeps its own.
+    val pageBg = Spot.bg
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val coverSize = (maxWidth.value * 0.50f).coerceIn(178f, 232f).dp
-        val topH = maxHeight * 0.36f + bleed
+        val coverSize = (maxWidth.value * 0.56f).coerceIn(200f, 260f).dp
+        val topH = maxHeight * 0.52f + bleed
         // The page's colour starts above the status bar too, or that strip would show the
         // app's off-white canvas as a band over a white page.
         Box(
@@ -416,17 +415,17 @@ fun CollectionScreen(
                     .offset(y = -bleed)
                     .clipToBounds()
             ) {
-                // VeloMusic Lite: the page backdrop is always the still single-hue gradient.
-                // The blurred artwork layers (70dp .blur) are gone.
+                // VeloMusic Lite v1.1.0: the page backdrop is always a still single-hue
+                // gradient (cover dominant colour -> #121212). No blur layers.
                 run {
-                    val tint = if (Velo.isDark) 0.58f else 0.34f
+                    val tint = if (Velo.isDark) 0.82f else 0.34f
                     Box(
                         Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
                                     0f to lerp(pageBg, palette.accent, tint),
-                                    0.55f to lerp(pageBg, palette.accent, tint * 0.44f),
+                                    0.45f to lerp(pageBg, palette.accent, tint * 0.55f),
                                     1f to pageBg
                                 )
                             )
@@ -501,59 +500,55 @@ fun CollectionScreen(
 
                     Spacer(Modifier.height(4.dp))
 
-                    // The cover: one rounded square, the playlist's own four-up collage,
-                    // lifted by a shadow shallow enough to stay a shadow.
+                    // The cover: one large square with a small radius, Spotify style.
                     Box(
                         Modifier
                             .size(coverSize)
-                            .shadow(
-                                elevation = 16.dp,
-                                shape = RoundedCornerShape(22.dp),
-                                clip = false,
-                                ambientColor = Color.Black.copy(alpha = 0.16f),
-                                spotColor = Color.Black.copy(alpha = 0.22f)
-                            )
+                            .clip(RoundedCornerShape(8.dp))
                     ) {
                         if (local != null) {
                             PlaylistCover(
                                 playlist = local,
                                 modifier = Modifier.fillMaxSize(),
-                                corner = 22.dp,
+                                corner = 8.dp,
                                 iconSize = 34.dp
                             )
                         } else {
                             ArtImage(
                                 thumbnail,
                                 Modifier.fillMaxSize(),
-                                corner = 22.dp,
+                                corner = 8.dp,
                                 iconSize = 40.dp
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(18.dp))
                     if (route is Route.ArtistSongs) {
                         Text(
                             "모든 노래",
                             style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.sp),
-                            color = ink.copy(alpha = 0.52f),
-                            fontWeight = FontWeight.SemiBold
+                            color = Spot.muted,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
                         )
                         Spacer(Modifier.height(6.dp))
                     }
+                    // 좌측 정렬 굵은 제목 + 메타데이터 (v1.1.0 Spotify 디자인).
                     Text(
                         title,
                         style = MaterialTheme.typography.headlineLarge.copy(
-                            fontSize = 32.sp,
-                            lineHeight = 38.sp,
-                            letterSpacing = (-1.1).sp
+                            fontSize = 26.sp,
+                            lineHeight = 32.sp,
+                            letterSpacing = (-0.7).sp
                         ),
-                        color = ink,
+                        color = Spot.text,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         fontWeight = FontWeight.Bold,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 28.dp)
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -562,36 +557,35 @@ fun CollectionScreen(
                             durationText(totalSec).takeIf { it.isNotBlank() }
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium,
-                        fontSize = 14.sp,
-                        color = ink.copy(alpha = 0.52f),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        fontSize = 13.sp,
+                        color = Spot.muted,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
                     )
                     // A kept chart says when it was saved, small under its name: the
                     // version on the shelf is the one pressed on that day (v2.12.0).
                     val savedNote = local?.let { com.velomusic.app.data.PlaylistStamp.chartNote(it, library.playEvents) }.orEmpty()
                     if (savedNote.isNotBlank()) {
-                        Spacer(Modifier.height(5.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             savedNote,
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 11.sp,
-                            color = ink.copy(alpha = 0.44f),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            color = Spot.muted2,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
                         )
                     }
 
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(16.dp))
 
                     if (selecting) {
                         // The multi-selection bar slides in where the keys were; the list
                         // itself stays put, so a long-press does not throw the page away.
                         androidx.compose.animation.AnimatedVisibility(
                             visible = true,
-                            enter = androidx.compose.animation.fadeIn(tween(220)) +
-                                androidx.compose.animation.expandVertically(tween(280, easing = FastOutSlowInEasing)) +
-                                androidx.compose.animation.slideInVertically(tween(280)) { -it / 4 },
-                            exit = androidx.compose.animation.fadeOut(tween(160)) +
-                                androidx.compose.animation.shrinkVertically(tween(220))
+                            enter = androidx.compose.animation.fadeIn(tween(Spot.FADE_MS)),
+                            exit = androidx.compose.animation.fadeOut(tween(Spot.FADE_FAST_MS))
                         ) {
                             val allChosen = tracks.isNotEmpty() && tracks.all { it.id in selected }
                             SelectionBar(
@@ -647,69 +641,35 @@ fun CollectionScreen(
                         }
                         Spacer(Modifier.height(12.dp))
                     } else {
-                        // The reference's keys: a wide black pill, then two round keys.
+                        // Spotify action bar (v1.1.0): concise icon keys on the left (offline
+                        // save, shuffle, search-in-playlist) and the big round #1DB954 play.
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 22.dp),
+                                .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                Modifier
-                                    .weight(1f)
-                                    .height(54.dp)
-                                    .clip(CircleShape)
-                                    .background(ink)
-                                    .clickable {
-                                        if (allTracks.isEmpty()) return@clickable
-                                        if (playingHere) PlaybackManager.toggle()
-                                        else playHere(allTracks, 0)
-                                    }
-                                    .padding(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    if (playingHere) VeloIcons.Pause else VeloIcons.Play,
-                                    contentDescription = if (playingHere) "일시정지" else "재생",
-                                    tint = Velo.Bg,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Spacer(Modifier.width(9.dp))
-                                Text(
-                                    if (playingHere) "일시정지" else "재생",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontSize = 16.sp,
-                                    color = Velo.Bg,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Box(
-                                Modifier
-                                    .size(54.dp)
-                                    .clip(CircleShape)
-                                    .background(Velo.Surface)
-                                    .border(0.8.dp, Velo.Line, CircleShape)
-                                    .clickable {
-                                        if (allTracks.isNotEmpty()) playHere(allTracks.shuffled(), 0)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(VeloIcons.Shuffle, "셔플", tint = ink, modifier = Modifier.size(21.dp))
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Box(
-                                Modifier
-                                    .size(54.dp)
-                                    .clip(CircleShape)
-                                    .background(Velo.Surface)
-                                    .border(0.8.dp, Velo.Line, CircleShape)
-                                    .clickable { searchOpen = !searchOpen },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(VeloIcons.Search, "검색", tint = ink, modifier = Modifier.size(21.dp))
-                            }
+                            SpotIconKey(VeloIcons.Download, "오프라인 저장", {
+                                if (allTracks.isNotEmpty()) {
+                                    allTracks.forEach { vm.download(it) }
+                                    addedNotice = "오프라인 저장을 시작했습니다"
+                                }
+                            }, tint = Spot.muted, size = 44.dp, iconSize = 21.dp)
+                            SpotIconKey(VeloIcons.Shuffle, "셔플", {
+                                if (allTracks.isNotEmpty()) playHere(allTracks.shuffled(), 0)
+                            }, tint = Spot.muted, size = 44.dp, iconSize = 21.dp)
+                            SpotIconKey(VeloIcons.Search, "검색", { searchOpen = !searchOpen },
+                                tint = if (searchOpen) Spot.green else Spot.muted, size = 44.dp, iconSize = 21.dp)
+                            Spacer(Modifier.weight(1f))
+                            SpotPlayButton(
+                                playing = playingHere,
+                                onClick = {
+                                    if (allTracks.isEmpty()) return@SpotPlayButton
+                                    if (playingHere) PlaybackManager.toggle() else playHere(allTracks, 0)
+                                },
+                                size = 56.dp,
+                                iconSize = 24.dp
+                            )
                         }
                     }
 
@@ -842,15 +802,13 @@ fun CollectionScreen(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .animateItem()
-                                .animateContentSize(tween(220, easing = FastOutSlowInEasing))
-                                .padding(horizontal = 16.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .padding(horizontal = 12.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(
-                                    if (isSelected) Velo.Accent.copy(alpha = if (Velo.isDark) 0.22f else 0.10f)
+                                    if (isSelected) Spot.green.copy(alpha = 0.18f)
                                     else Color.Transparent
                                 )
-                                .padding(start = 2.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             // The song's own area is the press target; the ⋮ beside it is not
@@ -879,43 +837,37 @@ fun CollectionScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (selecting) {
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible = true,
-                                        enter = androidx.compose.animation.fadeIn(tween(160)) +
-                                            androidx.compose.animation.scaleIn(tween(200), initialScale = 0.6f)
-                                    ) {
                                     Box(
                                         Modifier
                                             .size(22.dp)
                                             .clip(CircleShape)
-                                            .background(if (isSelected) Velo.Accent else Color.Transparent)
-                                            .border(1.2.dp, if (isSelected) Velo.Accent else ink.copy(alpha = 0.35f), CircleShape),
+                                            .background(if (isSelected) Spot.green else Color.Transparent)
+                                            .border(1.2.dp, if (isSelected) Spot.green else ink.copy(alpha = 0.35f), CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (isSelected) {
-                                            Icon(VeloIcons.Check, null, tint = Velo.Bg, modifier = Modifier.size(13.dp))
+                                            Icon(VeloIcons.Check, null, tint = Spot.onGreen, modifier = Modifier.size(13.dp))
                                         }
-                                    }
                                     }
                                     Spacer(Modifier.width(10.dp))
                                 }
                                 Box {
-                                    ArtImage(track.thumbnail, Modifier.size(54.dp), corner = 12.dp)
+                                    ArtImage(track.thumbnail, Modifier.size(48.dp), corner = 4.dp)
                                     if (isCurrent) {
                                         NowPlayingOverlay(
                                             player.playing,
-                                            corner = 12.dp,
-                                            modifier = Modifier.size(54.dp)
+                                            corner = 4.dp,
+                                            modifier = Modifier.size(48.dp)
                                         )
                                     }
                                 }
-                                Spacer(Modifier.width(13.dp))
+                                Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         track.title,
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontSize = 16.sp,
-                                        color = if (isCurrent) Velo.Muted2 else ink,
+                                        fontSize = 15.5.sp,
+                                        color = if (isCurrent) Spot.green else Spot.text,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -924,7 +876,7 @@ fun CollectionScreen(
                                         track.artist,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontSize = 13.sp,
-                                        color = ink.copy(alpha = 0.45f),
+                                        color = Spot.muted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -936,8 +888,8 @@ fun CollectionScreen(
                                     // songs is read with its running times (v2.5.0).
                                     com.velomusic.app.util.formatDuration(track.durationSec),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontSize = 13.sp,
-                                    color = ink.copy(alpha = 0.45f)
+                                    fontSize = 12.5.sp,
+                                    color = Spot.muted
                                 )
                                 Spacer(Modifier.width(2.dp))
                                 IconAction(
@@ -945,17 +897,10 @@ fun CollectionScreen(
                                     "더보기",
                                     { onTrackMore(track) },
                                     size = 18.dp,
-                                    tint = ink.copy(alpha = 0.55f)
+                                    tint = Spot.muted
                                 )
                             }
                         }
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp + 54.dp + 13.dp, end = 16.dp)
-                                .height(0.8.dp)
-                                .background(Velo.Line.copy(alpha = 0.8f))
-                        )
                     }
                 }
             }

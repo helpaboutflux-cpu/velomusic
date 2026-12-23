@@ -178,135 +178,127 @@ fun ArtistScreen(
     var toast by remember { mutableStateOf<String?>(null) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
 
-    Box(Modifier.fillMaxSize().background(Velo.Bg).blockTaps()) {
-        // ---- one colour field over the entire page, behind the status bar too --
-        val bleed = statusBarBleed()
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(maxHeight + bleed)
-                .offset(y = -bleed)
-        ) {
-        val deep = if (Velo.isDark) 0.52f else 0.34f
-        val top by animateColorAsState(lerp(Velo.Bg, palette.top, deep), tween(700), label = "artistTop")
-        val mid by animateColorAsState(lerp(Velo.Bg, palette.mid, deep * 0.82f), tween(700), label = "artistMid")
-        val low by animateColorAsState(lerp(Velo.Bg, palette.accent, deep * 0.55f), tween(700), label = "artistLow")
-        // VeloMusic Lite: no blurred artwork backdrop - the static gradient above stands alone.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to top,
-                        0.32f to mid,
-                        0.66f to low,
-                        1f to lerp(Velo.Bg, palette.accent, if (Velo.isDark) 0.10f else 0.18f)
-                    )
-                )
-        )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = if (Velo.isDark) 0f else 0.08f),
-                            Color.Transparent,
-                            Color.White.copy(alpha = if (Velo.isDark) 0f else 0.14f)
-                        )
-                    )
-                )
-        )
-
-        }
-        }
-
+    Box(Modifier.fillMaxSize().background(Spot.bg).blockTaps()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = NavStackInset)
         ) {
+            // ---- Spotify artist header (v1.1.0): full-width image, a static dark scrim
+            // over its lower half, the large bold name bottom-left, then the action bar:
+            // follow · shuffle on the left, the big round green play on the right.
             item {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 10.dp, end = ScreenPad, top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconAction(VeloIcons.Back, "뒤로", onBack, size = 22.dp)
-                    Spacer(Modifier.weight(1f))
-                    // The page's own ⋮: what this artist means to the listener, and the
-                    // mix that starts from them (v2.1.0).
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.72f))
-                            .border(0.8.dp, Velo.Line, CircleShape)
-                            .clickable { menuOpen = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(VeloIcons.More, "아티스트 더보기", tint = Velo.Text, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-
-            item {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = ScreenPad, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    ArtImage(page?.avatar, Modifier.size(132.dp), corner = 66.dp, iconSize = 42.dp)
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        artistName,
-                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, letterSpacing = (-1f).sp),
-                        color = Velo.Text,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (page != null) {
-                        Text(
-                            listOfNotNull(
-                                subscribersText(page.subscribers),
-                                page.songs.size.takeIf { it > 0 }?.let { "곡 $it" },
-                                page.albums.size.takeIf { it > 0 }?.let { "앨범 $it" },
-                                page.videos.size.takeIf { it > 0 }?.let { "영상 $it" }
-                            ).joinToString(" · "),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Velo.Muted
-                        )
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ArtistButton(if (following) "팔로잉" else "팔로우", filled = !following, enabled = true) {
-                            vm.library.toggleFollow(artistName)
-                            if (!following) celebrations++
-                        }
-                        ArtistButton("재생", filled = true, enabled = songs.isNotEmpty()) {
-                            if (songs.isNotEmpty()) onPlay(songs, 0)
-                        }
+                Column(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().height(290.dp)) {
+                        ArtImage(art ?: page?.avatar, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 56.dp)
                         Box(
                             Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.82f))
-                                .border(0.8.dp, Velo.Line, CircleShape)
-                                .clickable(enabled = songs.size > 1) {
-                                    if (songs.isNotEmpty()) onPlay(songs.shuffled(), 0)
-                                },
-                            contentAlignment = Alignment.Center
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to Color.Black.copy(alpha = 0.34f),
+                                        0.42f to Color.Black.copy(alpha = 0.10f),
+                                        0.76f to Spot.bg.copy(alpha = 0.78f),
+                                        1f to Spot.bg
+                                    )
+                                )
+                        )
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 6.dp, end = 6.dp, top = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(VeloIcons.Shuffle, "셔플", tint = Velo.Text, modifier = Modifier.size(18.dp))
+                            SpotIconKey(VeloIcons.Back, "뒤로", onBack, size = 44.dp, iconSize = 23.dp)
+                            Spacer(Modifier.weight(1f))
+                            SpotIconKey(VeloIcons.More, "아티스트 더보기", { menuOpen = true }, size = 44.dp, iconSize = 20.dp)
+                        }
+                        Column(
+                            Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 20.dp, end = 20.dp, bottom = 14.dp)
+                        ) {
+                            Text(
+                                artistName,
+                                style = MaterialTheme.typography.headlineLarge.copy(
+                                    fontSize = 34.sp,
+                                    lineHeight = 40.sp,
+                                    letterSpacing = (-1f).sp
+                                ),
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (page != null) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    listOfNotNull(
+                                        subscribersText(page.subscribers),
+                                        page.songs.size.takeIf { it > 0 }?.let { "곡 $it" },
+                                        page.albums.size.takeIf { it > 0 }?.let { "앨범 $it" },
+                                        page.videos.size.takeIf { it > 0 }?.let { "영상 $it" }
+                                    ).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontSize = 12.5.sp,
+                                    color = Color.White.copy(alpha = 0.78f)
+                                )
+                            }
                         }
                     }
-                    if (following) {
-                        Spacer(Modifier.height(12.dp))
-                        FanDaysBar(days = library.followDays(artistName))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, top = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (following) "팔로잉" else "팔로우",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (following) Spot.text else Spot.onGreen,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (following) Color.Transparent else Spot.green)
+                                .border(1.dp, if (following) Spot.muted else Spot.green, CircleShape)
+                                .clickable {
+                                    vm.library.toggleFollow(artistName)
+                                    if (!following) celebrations++
+                                }
+                                .padding(horizontal = 18.dp, vertical = 9.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        SpotIconKey(
+                            VeloIcons.Shuffle,
+                            "셔플",
+                            { if (songs.isNotEmpty()) onPlay(songs.shuffled(), 0) },
+                            tint = Spot.muted,
+                            size = 44.dp,
+                            iconSize = 21.dp
+                        )
+                        Spacer(Modifier.weight(1f))
+                        val playingHere = player.playing && player.current != null &&
+                            songs.any { it.id == player.current?.id }
+                        SpotPlayButton(
+                            playing = playingHere,
+                            onClick = {
+                                if (songs.isEmpty()) return@SpotPlayButton
+                                if (playingHere) PlaybackManager.toggle()
+                                else {
+                                    val start = songs.indexOfFirst { it.id == player.current?.id }.coerceAtLeast(0)
+                                    onPlay(songs, if (player.current != null && start >= 0) start else 0)
+                                }
+                            },
+                            size = 56.dp,
+                            iconSize = 24.dp
+                        )
                     }
+                    if (following) {
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.padding(horizontal = 20.dp)) {
+                            FanDaysBar(days = library.followDays(artistName))
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
                 }
             }
 
@@ -382,79 +374,43 @@ fun ArtistScreen(
                 }
             }
 
-            // ---- ② 인기 곡: five at most; the rest is one page away ---------
+            // ---- ② 인기 곡: numbered compact rows, Spotify style (v1.1.0) --------
             if (songs.isNotEmpty()) {
                 item {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = ScreenPad, vertical = 10.dp),
+                            .padding(horizontal = ScreenPad, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "인기 곡",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = Velo.Text,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                "가장 많이 들은 다섯 곡",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Velo.Muted2
-                            )
-                        }
-                        // The five songs play as their own queue, in order or shuffled, so
-                        // the two keys do exactly what they say (v2.7.0). The shuffle used
-                        // to reorder the whole discography and start at its first row, which
-                        // played a song the listener had not picked.
-                        Box(
-                            Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.8f))
-                                .clickable(enabled = popular.isNotEmpty()) {
-                                    if (popular.isNotEmpty()) onPlay(popular, 0)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(VeloIcons.Play, "인기 곡 재생", tint = Velo.Text, modifier = Modifier.size(14.dp))
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Box(
-                            Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.8f))
-                                .clickable(enabled = popular.size > 1) {
-                                    if (popular.size > 1) onPlay(popular.shuffled(), 0)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(VeloIcons.Shuffle, "인기 곡 셔플", tint = Velo.Text, modifier = Modifier.size(14.dp))
-                        }
-                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "인기 곡",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Spot.text,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
                         Text(
                             "모든 노래 (${songs.size})",
                             style = MaterialTheme.typography.labelLarge,
-                            color = Velo.Text.copy(alpha = 0.78f),
+                            color = Spot.muted,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.8f))
                                 .clickable { onOpenAllSongs(artistName) }
-                                .padding(horizontal = 13.dp, vertical = 7.dp)
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
                         )
                     }
                 }
                 items(popular.withIndex().toList(), key = { "song-" + it.value.id + "-" + it.index }) { entry ->
                     val index = entry.index
                     val track = entry.value
+                    val isCurrent = track.id == player.current?.id
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(Velo.Surface.copy(alpha = if (Velo.isDark) 0.14f else 0.52f))
+                            .padding(horizontal = 8.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isCurrent) Spot.green.copy(alpha = 0.14f) else Color.Transparent)
                             // A scroll past the row is not a tap on it (v2.15.5).
                             .tapOrLongPress(
                                 onClick = {
@@ -477,16 +433,25 @@ fun ArtistScreen(
                                     else selection.toggle(track)
                                 }
                             )
-                            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            .padding(start = 6.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Text(
+                            "${index + 1}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 15.sp,
+                            color = if (isCurrent) Spot.green else Spot.muted,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.width(26.dp)
+                        )
                         Box {
-                            ArtImage(track.thumbnail, Modifier.size(46.dp), corner = 10.dp)
+                            ArtImage(track.thumbnail, Modifier.size(44.dp), corner = 4.dp)
                             if (selection.active) {
                                 Box(
                                     Modifier
-                                        .size(46.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(4.dp))
                                         .background(Color.Black.copy(alpha = if (selection.holds(track)) 0.35f else 0.15f)),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -504,31 +469,39 @@ fun ArtistScreen(
                                 }
                             }
                         }
-                        Spacer(Modifier.width(11.dp))
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 track.title,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Velo.Text,
+                                fontSize = 15.sp,
+                                color = if (isCurrent) Spot.green else Spot.text,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                listOfNotNull(
-                                    track.album ?: track.artist,
-                                    releasedLabel(track.releasedAt)
-                                ).joinToString(" · "),
+                                track.artist,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Velo.Muted2,
+                                fontSize = 12.5.sp,
+                                color = Spot.muted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (track.durationSec > 0) {
+                            Text(
+                                com.velomusic.app.util.formatDuration(track.durationSec),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 12.sp,
+                                color = Spot.muted
+                            )
+                        }
                         Box(
-                            Modifier.size(38.dp).clip(CircleShape).clickable { onTrackMore(track) },
+                            Modifier.size(36.dp).clip(CircleShape).clickable { onTrackMore(track) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(VeloIcons.More, "더보기", tint = Velo.Muted, modifier = Modifier.size(18.dp))
+                            Icon(VeloIcons.More, "더보기", tint = Spot.muted, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -583,23 +556,24 @@ fun ArtistScreen(
                         items(page.albums, key = { "al-" + it.id }) { album ->
                             Column(
                                 Modifier
-                                    .width(142.dp)
+                                    .width(146.dp)
                                     .pressScale(onClick = { onOpenAlbum(artistName, album.title) })
                             ) {
-                                ArtImage(album.thumbnail, Modifier.size(142.dp), corner = 14.dp)
+                                ArtImage(album.thumbnail, Modifier.size(146.dp), corner = 6.dp)
                                 Spacer(Modifier.height(8.dp))
                                 Text(
                                     album.title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontSize = 13.sp,
-                                    color = Velo.Text,
+                                    fontSize = 13.5.sp,
+                                    color = Spot.text,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     album.subtitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Velo.Muted2,
+                                    color = Spot.muted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

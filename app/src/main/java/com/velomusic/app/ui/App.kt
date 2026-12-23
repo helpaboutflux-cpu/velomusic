@@ -139,6 +139,10 @@ internal fun routeForCard(card: com.velomusic.app.data.BrowseCard): Route = when
     // The banner's own cards: one of this app's playlists, or the month's numbers (v2.1.0).
     card.id.startsWith("pl:") -> Route.LocalPlaylist(card.id.removePrefix("pl:"))
     card.id.startsWith("stats:") -> Route.Stats
+    // v1.1.0 Spotify home quick tiles: liked songs, recent plays, all playlists.
+    card.id == "liked:" -> Route.SavedList("favorites", "all")
+    card.id == "recent:" -> Route.SavedList("history", "all")
+    card.id == "playlists:" -> Route.Playlists
     else -> Route.MusicBrowse(card.id, card.title, card.subtitle, card.thumbnail)
 }
 
@@ -1027,42 +1031,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 modifier = Modifier.fillMaxSize(),
                 targetState = detail,
                 transitionSpec = {
-                    // A library card opens into its page the way the reference does: the
-                    // card's shelf stays where it is and the page grows out of the card's
-                    // place, from 90% with the card's own spring, instead of sliding in from
-                    // the side. Other pages keep the horizontal move that says "back".
-                    val morph = (targetState as? Route)?.let { morphKeyOf(it) } != null
-                    val leavingMorph = (initialState as? Route)?.let { morphKeyOf(it) } != null
-                    if (targetState != null) {
-                        if (morph) {
-                            // The card's page is revealed by its own growing window; the
-                            // home it grew out of stays drawn under it until it has landed.
-                            fadeIn(tween(1))
-                                .togetherWith(
-                                    fadeOut(tween(220, delayMillis = 540))
-                                )
-                        } else {
-                            (slideInHorizontally(
-                                animationSpec = tween(300, easing = FastOutSlowInEasing)
-                            ) { width -> width } + fadeIn(tween(240)))
-                                .togetherWith(fadeOut(tween(170)))
-                        }
-                    } else if (leavingMorph) {
-                        // Closing a card's page: the home fades in from its first frame and
-                        // the page shrinks over it, so the window always has something real
-                        // under it - the shelf the card was pressed on.
-                        fadeIn(tween(160))
-                            .togetherWith(
-                                fadeOut(tween(ContainerCloseMillis + 40))
-                            )
-                    } else {
-                        fadeIn(tween(240))
-                            .togetherWith(
-                                slideOutHorizontally(
-                                    animationSpec = tween(280, easing = FastOutSlowInEasing)
-                                ) { width -> width } + fadeOut(tween(200))
-                            )
-                    }
+                    // v1.1.0: one short fade for every page change (Spotify-style, light motion).
+                    // No slides, no container morph, no springs.
+                    fadeIn(tween(Spot.FADE_MS)).togetherWith(fadeOut(tween(Spot.FADE_FAST_MS)))
                 },
                 label = "detail"
             ) { route ->
@@ -1225,10 +1196,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             )
                         }
                         if (morphKey != null) {
-                            MorphPage(
-                                morph = navMorph,
-                                leaving = this.transition.targetState == EnterExitState.PostExit
-                            ) { page() }
+                            // v1.1.0: the container morph is gone; the page fades in.
+                            page()
                         } else page()
                     }
                     else -> Unit
@@ -1442,18 +1411,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         androidx.compose.animation.AnimatedVisibility(
             visible = profilePageOpen,
             enter = androidx.compose.animation.fadeIn(
-                androidx.compose.animation.core.tween(260)
-            ) + androidx.compose.animation.slideInVertically(
-                animationSpec = androidx.compose.animation.core.tween(
-                    380,
-                    easing = androidx.compose.animation.core.FastOutSlowInEasing
-                )
-            ) { it / 10 },
+                androidx.compose.animation.core.tween(Spot.FADE_MS)
+            ),
             exit = androidx.compose.animation.fadeOut(
-                androidx.compose.animation.core.tween(200)
-            ) + androidx.compose.animation.slideOutVertically(
-                animationSpec = androidx.compose.animation.core.tween(240)
-            ) { it / 12 }
+                androidx.compose.animation.core.tween(Spot.FADE_FAST_MS)
+            )
         ) {
             Box(Modifier.fillMaxSize().background(Velo.Bg)) {
                 ProfilePage(
@@ -1556,7 +1518,7 @@ private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
         val index = tabs.indexOf(current).coerceAtLeast(0)
         val position by animateFloatAsState(
             targetValue = index.toFloat(),
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+            animationSpec = tween(Spot.FADE_MS),
             label = "navPill"
         )
 

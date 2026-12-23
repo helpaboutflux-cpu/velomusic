@@ -584,8 +584,9 @@ fun GlassEffectsSection(modifier: Modifier = Modifier) {
 /** A tiny device drawing of what each theme looks like. */
 @Composable
 private fun ThemePreview(mode: ThemeMode) {
-    val darkBg = Color(0xFF17171B)
-    val darkCard = Color(0xFF2A2A30)
+    // v1.1.0: dark preview shows the Spotify palette (#121212 canvas, #282828 card).
+    val darkBg = Color(MagazineColors.SPOTIFY_BG)
+    val darkCard = Color(MagazineColors.SPOTIFY_SUB)
     val lightBg = Color(0xFFF2F2F6)
     val lightCard = Color(0xFFFFFFFF)
     Box(

@@ -9,9 +9,15 @@ import com.velomusic.app.net.LyricWord
 import com.velomusic.app.net.PlayerData
 import com.velomusic.app.net.YouTubeSource
 import com.velomusic.app.player.StreamResolver
+import com.velomusic.app.data.ThemeMode
+import com.velomusic.app.ui.HOME_FILTERS
 import com.velomusic.app.ui.MagazineColors
+import com.velomusic.app.ui.Spot
 import com.velomusic.app.ui.Thumbs
 import com.velomusic.app.ui.buildSweep
+import com.velomusic.app.ui.homeGreeting
+import com.velomusic.app.ui.homeSectionMatchesFilter
+import com.velomusic.app.ui.playerSourceLabel
 import com.velomusic.app.ui.sweepText
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -49,12 +55,12 @@ class VeloMusicLiteTest {
     @Test
     fun packageAndVersionAreTheLiteOnes() {
         assertTrue(BuildConfig.APPLICATION_ID.startsWith("com.velomusic.lite"))
-        assertEquals("1.0.0", BuildConfig.VERSION_NAME)
-        assertEquals(1, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.0", BuildConfig.VERSION_NAME)
+        assertEquals(2, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.velomusic.lite\""))
-        assertTrue(gradle.contains("versionName = \"1.0.0\""))
-        assertTrue(gradle.contains("versionCode = 1"))
+        assertTrue(gradle.contains("versionName = \"1.1.0\""))
+        assertTrue(gradle.contains("versionCode = 2"))
         val strings = File(main, "res/values/strings.xml").readText()
         assertTrue(strings.contains("<string name=\"app_name\">VeloMusic Lite</string>"))
     }
@@ -336,9 +342,137 @@ class VeloMusicLiteTest {
     }
 
     @Test
-    fun accentIsTheVeloPurple() {
+    fun accentIsTheVeloPurpleInLightAndSpotifyGreenInDark() {
+        // Light keeps the Velo purple; the default Spotify dark theme carries #1DB954.
         assertEquals(0xFF7C3AED, MagazineColors.LIGHT_ACCENT)
-        assertEquals(0xFF8B5CF6, MagazineColors.DARK_ACCENT)
+        assertEquals(0xFF1DB954, MagazineColors.SPOTIFY_GREEN)
+        assertEquals(0xFF1DB954, MagazineColors.DARK_ACCENT)
+    }
+
+    // ---- v1.1.0: Spotify design, dark default, plain fades -----------------
+
+    @Test
+    fun darkThemeIsTheDefaultForAFreshInstall() {
+        assertEquals(ThemeMode.Dark, ThemeMode.of(null))
+        assertEquals(ThemeMode.Dark, ThemeMode.of("unknown"))
+        assertEquals(ThemeMode.Light, ThemeMode.of("Light"))
+        assertEquals(ThemeMode.System, ThemeMode.of("System"))
+        val store = source("data/SettingsStore.kt")
+        assertTrue(store.contains("entries.firstOrNull { it.name == name } ?: Dark"))
+        val activity = source("MainActivity.kt")
+        assertTrue(activity.contains("MutableStateFlow(ThemeMode.Dark)"))
+        assertFalse(activity.contains("MutableStateFlow(ThemeMode.Light)"))
+    }
+
+    @Test
+    fun spotifyDarkPaletteMatchesTheRequestedColours() {
+        assertEquals(0xFF121212, MagazineColors.SPOTIFY_BG)
+        assertEquals(0xFF181818, MagazineColors.SPOTIFY_CARD)
+        assertEquals(0xFF282828, MagazineColors.SPOTIFY_SUB)
+        assertEquals(0xFFB3B3B3, MagazineColors.SPOTIFY_MUTED)
+        assertEquals(0xFF1DB954, MagazineColors.SPOTIFY_GREEN)
+        assertEquals(0xFF121212, MagazineColors.DARK_BG)
+        assertEquals(0xFF181818, MagazineColors.DARK_CARD)
+        assertEquals(0xFF282828, MagazineColors.DARK_CARD_INSET)
+        assertEquals(0xFFB3B3B3, MagazineColors.DARK_MUTED)
+        assertEquals(0xFF1DB954, MagazineColors.DARK_ACCENT)
+        assertEquals(0xFFFFFFFF, MagazineColors.DARK_INK)
+    }
+
+    @Test
+    fun fadesAreShortAndNoSpringsOrInfinitePulsesInTheDesignedScreens() {
+        assertEquals(180, Spot.FADE_MS)
+        assertEquals(150, Spot.FADE_FAST_MS)
+        assertTrue(Spot.FADE_SLOW_MS in 150..220)
+        val app = source("ui/App.kt")
+        assertTrue(app.contains("fadeIn(tween(Spot.FADE_MS)).togetherWith(fadeOut(tween(Spot.FADE_FAST_MS)))"))
+        assertFalse(app.contains("MorphPage("))
+        val home = source("ui/MusicHomeScreen.kt")
+        assertFalse(home.contains("HeroGlow("))
+        assertFalse(home.contains("animateItem("))
+        assertFalse(home.contains("blur("))
+        val collection = source("ui/CollectionScreen.kt")
+        assertFalse(collection.contains("animateItem()"))
+        assertFalse(collection.contains("animateContentSize("))
+        val artist = source("ui/ArtistScreen.kt")
+        assertFalse(artist.contains("blur("))
+        val player = source("ui/PlayerScreen.kt")
+        assertFalse(player.contains("rememberInfiniteTransition("))
+        assertTrue(player.contains("Crossfade("))
+        assertTrue(player.contains("Spot.FADE_MS"))
+        val seek = source("ui/Seek.kt")
+        assertFalse(seek.contains("rememberInfiniteTransition("))
+        val components = source("ui/Components.kt")
+        val playingBars = components.substringAfter("fun PlayingBars(").substringBefore("fun LoadingBox(")
+        assertFalse(playingBars.contains("rememberInfiniteTransition"))
+    }
+
+    @Test
+    fun homeIsTheSpotifyDarkRedesign() {
+        val home = source("ui/MusicHomeScreen.kt")
+        assertTrue(home.contains("Spot.bg"))
+        assertTrue(home.contains("Spot.sub"))
+        assertTrue(home.contains("QuickAccessTile"))
+        assertTrue(home.contains("SpotIconKey(VeloIcons.Search"))
+        assertTrue(home.contains("SpotIconKey(VeloIcons.Settings"))
+        assertTrue(home.contains("HOME_FILTERS"))
+        assertTrue(home.contains("homeGreeting("))
+        assertTrue(home.contains("SpotSectionBar("))
+        assertTrue(home.contains("LazyRow("))
+        assertEquals(listOf("전체", "노래", "플레이리스트", "아티스트"), HOME_FILTERS)
+        assertEquals("좋은 아침이에요", homeGreeting(8))
+        assertEquals("좋은 오후예요", homeGreeting(15))
+        assertEquals("좋은 저녁이에요", homeGreeting(20))
+        assertEquals("늦은 밤이에요", homeGreeting(2))
+        assertTrue(homeSectionMatchesFilter("recent", "노래"))
+        assertTrue(homeSectionMatchesFilter("artists", "아티스트"))
+        assertTrue(homeSectionMatchesFilter("curated", "플레이리스트"))
+        assertTrue(homeSectionMatchesFilter("recent", "전체"))
+        assertFalse(homeSectionMatchesFilter("recent", "아티스트"))
+        assertFalse(homeSectionMatchesFilter("artists", "노래"))
+        // the new quick tiles route to real Lite destinations
+        val app = source("ui/App.kt")
+        assertTrue(app.contains("card.id == \"liked:\" -> Route.SavedList(\"favorites\", \"all\")"))
+        assertTrue(app.contains("card.id == \"recent:\" -> Route.SavedList(\"history\", \"all\")"))
+        assertTrue(app.contains("card.id == \"playlists:\" -> Route.Playlists"))
+    }
+
+    @Test
+    fun playlistArtistAndPlayerUseTheSpotifyLayout() {
+        val collection = source("ui/CollectionScreen.kt")
+        assertTrue(collection.contains("Spot.green"))
+        assertTrue(collection.contains("SpotPlayButton("))
+        assertTrue(collection.contains("SpotIconKey(VeloIcons.Download"))
+        assertTrue(collection.contains("SpotIconKey(VeloIcons.Shuffle"))
+        assertTrue(collection.contains("if (isCurrent) Spot.green else Spot.text"))
+        assertTrue(collection.contains("RoundedCornerShape(8.dp)"))
+
+        val artist = source("ui/ArtistScreen.kt")
+        assertTrue(artist.contains("height(290.dp)"))
+        assertTrue(artist.contains("SpotPlayButton("))
+        assertTrue(artist.contains("Spot.green"))
+        assertTrue(artist.contains("\"\${index + 1}\""))
+        assertTrue(artist.contains("if (following) \"팔로잉\" else \"팔로우\""))
+
+        val player = source("ui/PlayerScreen.kt")
+        assertTrue(player.contains("playerSourceLabel(state.queueTitle)"))
+        assertTrue(player.contains("SpotifyCoverPage("))
+        assertTrue(player.contains("RoundedCornerShape(10.dp)"))
+        assertTrue(player.contains("PlaybackManager.toggleShuffle()"))
+        assertTrue(player.contains("PlaybackManager.cycleRepeat()"))
+        assertTrue(player.contains("VeloIcons.Shuffle, \"셔플\""))
+        assertTrue(player.contains("VeloIcons.Repeat"))
+        assertTrue(player.contains("formatTime(playhead.second)"))
+        assertTrue(player.contains("formatTime(duration.coerceAtLeast(0L))"))
+        assertTrue(player.contains("SpotifyBottomKey(VeloIcons.Lyrics, \"가사\")"))
+        assertTrue(player.contains("SpotifyBottomKey(VeloIcons.Queue, \"재생목록\")"))
+        assertTrue(player.contains("\"가사\""))
+        assertTrue(player.contains("전체 화면"))
+        assertEquals("플레이리스트", playerSourceLabel("재생"))
+        assertEquals("재생 중", playerSourceLabel(""))
+        assertEquals("재생 중", playerSourceLabel(null))
+        assertEquals("내 보관함", playerSourceLabel("보관함"))
+        assertEquals("아이유", playerSourceLabel("아이유"))
     }
 
     // ---- heavy animations -------------------------------------------------
@@ -351,7 +485,10 @@ class VeloMusicLiteTest {
         val player = source("ui/PlayerScreen.kt")
         assertTrue(player.contains("animated.snapTo(1f)"))
         assertFalse(player.contains("animated.animateTo(1f, playerSpring)"))
-        assertTrue(player.contains("val animate = false"))
+        // v1.1.0: the moving-cover canvas backdrop is gone altogether - a static gradient.
+        assertFalse(player.contains("settings.canvasMotion"))
+        assertFalse(player.contains("BackdropArt"))
+        assertTrue(player.contains("static vertical gradient"))
     }
 
     // ---- lyrics: plain text word highlight --------------------------------

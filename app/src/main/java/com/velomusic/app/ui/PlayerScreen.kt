@@ -449,53 +449,8 @@ fun PlayerOverlay(
                 AlbumBackdrop(track, palette, playing = state.playing)
             }
 
-            // The quad that flies: the cover (its travel and its growth on separate
-            // curves, its mirror under it, its sides dissolving while it is in the air),
-            // the words and the three keys, each from where the bar has them to where the
-            // page has them. The reference's own measurements, on VeloMusic's layout.
-            if (!tablet && track != null) {
-                val miniParts = remember(cardFrom, d) { MorphSpec.miniParts(cardFrom, d) }
-                val fullParts = remember(widthPx, heightPx, d, statusTopPx, coverPx, navBottomPx) {
-                    MorphSpec.fullParts(widthPx, heightPx, d, statusTopPx, coverPx, navBottomPx)
-                }
-                val coverTarget = fullParts[MorphPart.COVER] ?: fullCover
-                val playing = state.playing
-                val pauseScale by animateFloatAsState(
-                    targetValue = MorphSpec.pauseScale(playing),
-                    animationSpec = tween(400, easing = FastOutSlowInEasing),
-                    label = "pauseScale"
-                )
-                // The cover travels first and grows late - the reference's own rule for a
-                // cover that is a card inside the page rather than the page itself - so its
-                // move and its size are two curves, not one. It reads the two clocks itself,
-                // in its own layer, so no frame of the move redraws the page around it.
-                FlyingCover(
-                    track = track,
-                    flow = animated,
-                    header = header,
-                    // The bar's own thumbnail, at the rectangle it really occupies: the bar
-                    // measures its cover with `onGloballyPositioned` for exactly this hand-
-                    // over. The computed parts start the tile 10dp in and the real row has
-                    // 12dp of padding, so the last frame of a collapse used to leave the
-                    // flying cover a couple of pixels off the picture underneath it - the
-                    // tiny jump the listener saw as the sheet landed (v2.9.1).
-                    miniCover = coverFrom,
-                    fullCover = coverTarget,
-                    headerCover = headerRect,
-                    pauseScale = pauseScale,
-                    density = d
-                )
-                // The words and keys are no longer dragged to the bar (v2.6.0): the page's
-                // own controls fade out by 0.45, and the bar's own row appears inside the
-                // landing card below, already laid out as the bar lays it out.
-                SheetBarRow(
-                    state = state,
-                    track = track,
-                    card = cardFrom,
-                    flow = animated,
-                    density = d
-                )
-            }
+            // v1.1.0: the phone player draws its own cover and pages (no flying cover); the
+            // tablet and the mini-bar hand-over are unchanged.
 
             // The player's own page, laid out at the full size and pinned to the screen it
             // belongs to, so every control lands on its final pixel: the card only reveals
@@ -631,7 +586,6 @@ fun PlayerOverlay(
             }
             PhonePlayer(
                 view = phoneView,
-                header = header,
                 callbacks = callbacks,
                 vm = vm,
                 state = state,
@@ -645,8 +599,7 @@ fun PlayerOverlay(
                 duration = duration,
                 autoOffset = autoOffset,
                 userOffset = userOffset,
-                dragModifier = dragModifier,
-                geometry = phoneGeometry
+                dragModifier = dragModifier
             )
         }
             // the player's own page, revealed by the card growing underneath it
@@ -657,36 +610,6 @@ fun PlayerOverlay(
             PlayerAudioSheet(onDismiss = { audioOpen = false })
         }
 
-        // The first opening of the player teaches its one gesture: the pill under the keys
-        // slides sideways, and a tap on it goes the same way. It plays once in the app's
-        // life, and the card's own key or its four quiet seconds end it.
-        var tour by remember { mutableStateOf(false) }
-        LaunchedEffect(open, alive) {
-            if (!open) return@LaunchedEffect
-            if (settings.tutorialSeen) return@LaunchedEffect
-            delay(1_150)
-            tour = true
-            delay(4_400)
-            tour = false
-            settings.tutorialSeen = true
-        }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = tour,
-            enter = fadeIn(tween(320)) + slideInVertically(tween(380, easing = FastOutSlowInEasing)) { it / 3 },
-            exit = fadeOut(tween(300)) + slideOutVertically(tween(320)) { it / 3 },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 132.dp)
-                .padding(horizontal = 24.dp)
-        ) {
-            PlayerPillTutorial(
-                art = Thumbs.highRes(track?.thumbnail),
-                onDone = {
-                    tour = false
-                    settings.tutorialSeen = true
-                }
-            )
-        }
     }
     }
 }
@@ -800,177 +723,21 @@ private fun PlayerPillTutorial(art: String?, onDone: () -> Unit) {
  */
 @Composable
 private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boolean = true) {
+    // v1.1.0 Spotify player backdrop: one static vertical gradient from the cover's dominant
+    // colour down to the canvas (#121212 in dark). No bitmap wash, no blur, no drift.
     val base = Velo.Bg
-    // The sharpest still the server has, not the small one a list row may carry: the
-    // backdrop is drawn at full screen width, so a 480px still showed as a soft blur that
-    // sharpened a second later. One url, one cache key, sharp from the first frame.
-    val art = remember(track?.thumbnail) { Thumbs.highRes(track?.thumbnail) }
-    val context = LocalContext.current
-    val settings = remember { SettingsStore.get(context) }
-    val moving by settings.canvasMotion.collectAsStateWithLifecycle()
-
-    // v2.15.8: the field only drifts while the song is playing AND this screen is in front.
-    // The three infinite transitions used to tick at the display's rate whenever the player
-    // was open - paused, or in the background - keeping the GPU awake for a still picture.
-    // The phases are accumulated from frame time, so a pause holds the picture where it was
-    // instead of snapping it back when the song resumes.
-    val screenActive = rememberScreenActive()
-    // VeloMusic Lite: the backdrop is a still picture; no drift/breathe/light-sweep loop.
-    val animate = false
-    val drift = remember { androidx.compose.runtime.mutableFloatStateOf(0.42f) }
-    val breathe = remember { androidx.compose.runtime.mutableFloatStateOf(0.5f) }
-    val slow = remember { androidx.compose.runtime.mutableFloatStateOf(0.30f) }
-    LaunchedEffect(animate) {
-        if (!animate) return@LaunchedEffect
-        var last = withFrameNanos { it }
-        var direction = 1f
-        while (true) {
-            withFrameNanos { now ->
-                val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.1f)
-                last = now
-                drift.floatValue = (drift.floatValue + dt / 24f) % 1f
-                breathe.floatValue += direction * dt / 9f
-                if (breathe.floatValue >= 1f) {
-                    breathe.floatValue = 1f
-                    direction = -1f
-                } else if (breathe.floatValue <= 0f) {
-                    breathe.floatValue = 0f
-                    direction = 1f
-                }
-                slow.floatValue = (slow.floatValue + dt / 38f) % 1f
-            }
-        }
-    }
-    // The blurred layers below are two full screens of 64dp/48dp blur, and the GPU re-blurs
-    // a layer every time that layer changes - so a drift animated at the display's rate was
-    // a full-screen blur per frame, for the whole time the player was open. That is the
-    // frame drop the listener felt on opening it ("플레이어 열때 프레임 드랍", 2026-12-11).
-    // The field drifts over 24, 9 and 38 seconds: stepping it about twice a second is
-    // invisible on a blurred picture and takes the blur from 120 times a second to two
-    // (v2.14.4). The motion itself is unchanged - only the number of pictures it is drawn in.
-    val driftStep by remember {
-        androidx.compose.runtime.derivedStateOf { (drift.floatValue * 40f).roundToInt() / 40f }
-    }
-    val breatheStep by remember {
-        androidx.compose.runtime.derivedStateOf { (breathe.floatValue * 32f).roundToInt() / 32f }
-    }
-    val slowStep by remember {
-        androidx.compose.runtime.derivedStateOf { (slow.floatValue * 24f).roundToInt() / 24f }
-    }
-
-    Box(Modifier.fillMaxSize().background(base)) {
-        if (art != null) {
-            // The wash is baked once per song (BackdropArt), not blurred by the GPU on
-            // every frame the field moves: two full-screen render-effect blurs were the
-            // heaviest thing the player drew, and they were redrawn whenever the drift
-            // stepped (v2.14.5).
-            //
-            // v2.15.1: the producer is keyed by the artwork, and Compose REMEMBERS its state
-            // across that key. It used to see the previous song's bitmap (non-null), skip
-            // `if (value == null)`, and never load the new picture - which is why the
-            // backdrop stayed on the song before it when the next one started. The producer
-            // now always resolves this artwork, and the two pictures cross-fade so a change
-            // of cover dissolves instead of cutting.
-            val wash by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(
-                initialValue = BackdropArt.cached(art),
-                art
-            ) {
-                value = BackdropArt.cached(art) ?: BackdropArt.get(context, art)
-            }
-            androidx.compose.animation.Crossfade(
-                targetState = wash,
-                animationSpec = tween(620, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                label = "backdropWash"
-            ) { bitmap ->
-                if (bitmap == null) return@Crossfade
-                // The far layer: the same cover, larger and slower, so the field has depth.
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val t = if (moving) slowStep else 0f
-                            scaleX = 1.75f + 0.10f * t
-                            scaleY = 1.75f + 0.10f * t
-                            rotationZ = -6f + 12f * t
-                            alpha = 0.42f
-                            translationX = -size.width * 0.04f * t
-                        }
+    val tint = if (Velo.isDark) 0.86f else 0.34f
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0f to lerp(base, palette.accent, tint),
+                    0.46f to lerp(base, palette.accent, tint * 0.42f),
+                    1f to base
                 )
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val angle = driftStep * 2f * Math.PI.toFloat()
-                            val t = if (moving) 1f else 0f
-                            translationX = (kotlin.math.sin(angle) * size.width * 0.035f) * t
-                            translationY = (kotlin.math.cos(angle * 0.7f) * size.height * 0.02f) * t
-                            // Enlarged so the blurred edges never show the cover's border; it
-                            // breathes a little so the field is never frozen.
-                            val grow = 1.28f + 0.05f * breatheStep * t
-                            scaleX = grow
-                            scaleY = grow
-                        }
-                )
-            }
-        }
-        // The song's own moving picture, when it has one: a kept Canvas loop first, then -
-        // if the listener kept the switch on - the official music video, muted and looping.
-        // It lives inside the square cover now (v2.11.0), not over the whole field: the
-        // listener asked for the motion to fill the artwork, cropped, with the field behind
-        // it left as the blurred cover it was.
-        // A band of light that crosses the field, the way a Canvas clip catches the light.
-        if (art != null && moving) {
-            val sweep = (driftStep + 0.35f) % 1f
-            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            palette.accent.copy(alpha = 0.16f),
-                            Color.Transparent
-                        ),
-                        start = Offset(size.width * (sweep - 0.35f), 0f),
-                        end = Offset(size.width * (sweep + 0.35f), size.height)
-                    )
-                )
-            }
-        }
-        // The cover's own colours, animated with the palette, keep the mood moving from
-        // song to song. They are laid over the blurred artwork as a *translucent* wash:
-        // an opaque tint (which this used to be) simply painted the blurred cover away,
-        // which is why the player looked flat instead of like frosted artwork.
-        val tintTop by androidx.compose.animation.animateColorAsState(
-            targetValue = lerp(base, palette.top, if (Velo.isDark) 0.38f else 0.26f),
-            animationSpec = tween(900, easing = FastOutSlowInEasing),
-            label = "tintTop"
-        )
-        val tintMid by androidx.compose.animation.animateColorAsState(
-            targetValue = lerp(base, palette.mid, if (Velo.isDark) 0.30f else 0.20f),
-            animationSpec = tween(900, easing = FastOutSlowInEasing),
-            label = "tintMid"
-        )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to tintTop.copy(alpha = if (Velo.isDark) 0.44f else 0.30f),
-                        0.42f to tintMid.copy(alpha = if (Velo.isDark) 0.30f else 0.20f),
-                        1f to base.copy(alpha = if (Velo.isDark) 0.58f else 0.46f)
-                    )
-                )
-        )
-        // No second scrim over the artwork. The old one darkened the lower half through a
-        // separate rectangle whose edge could be seen against the field, and combined with
-        // the cover's mirror it made the hard box behind the title and the controls. The
-        // animated palette wash above already carries the contrast from top to bottom.
-    }
+            )
+    )
 }
 
 /** The thin bar the player opens and closes with. */
@@ -1307,37 +1074,41 @@ private fun PlayerSeek(
 /** Previous, pause, next: round keys, close together, the middle one filled. */
 @Composable
 private fun PlayerTransport(state: PlayerState, track: Track?) {
+    // v1.1.0 Spotify control row: shuffle · previous · big white circular play/pause ·
+    // next · repeat. Plain keys, no pulse ring, no spring, no morphing glyph.
     val context = LocalContext.current
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        TransportKey(
-            size = 56.dp,
-            chip = true,
-            icon = VeloIcons.Previous,
-            label = "이전 곡",
-            iconSize = 24.dp
-        ) { PlaybackManager.previous() }
-        Spacer(Modifier.width(20.dp))
-        TransportKey(
-            size = 78.dp,
-            chip = false,
-            icon = if (state.playing) VeloIcons.Pause else VeloIcons.Play,
-            label = if (state.playing) "일시정지" else "재생",
-            iconSize = 32.dp,
-            pulse = 1f,
-            onTap = { if (track != null) PlaybackManager.playPause(context) }
-        )
-        Spacer(Modifier.width(20.dp))
-        TransportKey(
-            size = 56.dp,
-            chip = true,
-            icon = VeloIcons.Next,
-            label = "다음 곡",
-            iconSize = 24.dp
-        ) { PlaybackManager.next() }
+        SpotifySmallKey(VeloIcons.Shuffle, "셔플", active = state.shuffle) { PlaybackManager.toggleShuffle() }
+        SpotifySmallKey(VeloIcons.Previous, "이전 곡") { PlaybackManager.previous() }
+        Box(
+            Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(Velo.PlayerInk)
+                .clickable { if (track != null) PlaybackManager.playPause(context) },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                if (state.playing) VeloIcons.Pause else VeloIcons.Play,
+                contentDescription = if (state.playing) "일시정지" else "재생",
+                tint = Velo.Bg,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+        SpotifySmallKey(VeloIcons.Next, "다음 곡") { PlaybackManager.next() }
+        SpotifySmallKey(
+            if (state.repeatMode == Player.REPEAT_MODE_ONE) VeloIcons.RepeatOne else VeloIcons.Repeat,
+            when (state.repeatMode) {
+                Player.REPEAT_MODE_ONE -> "한 곡 반복"
+                Player.REPEAT_MODE_ALL -> "전체 반복"
+                else -> "반복"
+            },
+            active = state.repeatMode != Player.REPEAT_MODE_OFF
+        ) { PlaybackManager.cycleRepeat() }
     }
 }
 
@@ -3744,20 +3515,12 @@ private fun QualityBadge(trackId: String?, onOpenAudio: (() -> Unit)? = null) {
     }
 }
 
-/** Three dots while the words are on their way, and through the track's opening. */
+/** Three still dots while the words are on their way, and through the track's opening. */
 @Composable
 private fun LyricDots(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "lyricDots")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
-        label = "dotsPhase"
-    )
+    // v1.1.0: the endless wave is gone; a static ellipsis says "loading" without a loop.
     Row(modifier, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        repeat(3) { i ->
-            val wave = sin((phase * 2f * PI.toFloat()) - i * 0.9f)
-            val a = 0.30f + 0.55f * ((wave + 1f) / 2f)
+        listOf(0.34f, 0.52f, 0.72f).forEach { a ->
             Box(
                 Modifier
                     .padding(horizontal = 4.dp)
@@ -3780,7 +3543,6 @@ private fun LyricDots(modifier: Modifier = Modifier) {
 @Composable
 private fun PhonePlayer(
     view: PhoneView,
-    header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     callbacks: PhoneCallbacks,
     state: PlayerState,
     track: Track?,
@@ -3794,391 +3556,374 @@ private fun PhonePlayer(
     autoOffset: Long,
     userOffset: Long,
     dragModifier: Modifier,
-    geometry: PhoneGeometry,
     vm: com.velomusic.app.MainViewModel? = null
 ) {
-    val density = LocalDensity.current
-    val d = density.density
     val context = LocalContext.current
     val library by LibraryStore.get(context).state.collectAsStateWithLifecycle()
     val settings = remember { SettingsStore.get(context) }
-    val flowSpeed = LocalFlowSpeed.current
     var translateOn by remember(track?.id) { mutableStateOf(settings.autoTranslateLyrics) }
     var syncOpen by remember { mutableStateOf(false) }
     val wordLyrics by settings.wordLyrics.collectAsStateWithLifecycle()
     var wordMode by remember(track?.id) { mutableStateOf(wordLyrics) }
     LaunchedEffect(wordLyrics) { wordMode = wordLyrics }
 
-    // The pages live only while they are open, and leave only after the sheet's own spring
-    // has brought the cover home - so a tap on the small cover returns with the same move
-    // that opened the page, instead of cutting it off.
-    val pageOpen = view != PhoneView.Player
-    var pagesAlive by remember { mutableStateOf(pageOpen) }
-    // The page the last settle started from (v2.15.5). Entering any page from the player -
-    // whichever page the edited order holds beside it and whichever side the swipe came
-    // from - starts the cover's lift from the player's own square, so the cover rises into
-    // the header exactly as it does for the lyrics page.
-    var previousView by remember { mutableStateOf(view) }
-    LaunchedEffect(view, flowSpeed) {
-        val from = previousView
-        previousView = view
-        if (pageOpen) {
-            pagesAlive = true
-            if (from == PhoneView.Player && header.value > 0.001f) {
-                // A close that was cut short left the cover half-way: start the lift over.
-                header.snapTo(0f)
-            }
-            header.animateTo(1f, PageMotion.openSpec(flowSpeed))
-        } else {
-            header.animateTo(0f, PageMotion.closeSpec(flowSpeed))
-            pagesAlive = false
-        }
-    }
-
-    // Quiet words: three seconds without a touch on the lyrics and the seek line, the
-    // transport and the pill under them slide away together; any touch brings them back.
-    // Keyed by the page too: coming back to the words is a fresh look, so the controls are
-    // there until the new quiet three seconds pass.
-    var immersed by remember(track?.id, view) { mutableStateOf(false) }
-    var touchTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(view, immersed, touchTick, syncOpen) {
-        if (view != PhoneView.Lyrics || immersed || syncOpen) return@LaunchedEffect
-        delay(LyricsSpec.IMMERSE_AFTER_MS)
-        immersed = true
-    }
-
-    val scope = rememberCoroutineScope()
-
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
+    ) {
+        // Top bar: down/back on the left, where playback came from in the middle, more right.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = 6.dp)
+                .then(dragModifier),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        if (view == PhoneView.Player) callbacks.onClose() else callbacks.onView(PlayerMode.Cover)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    VeloIcons.ChevronDown,
+                    contentDescription = if (view == PhoneView.Player) "닫기" else "플레이어로",
+                    tint = Velo.PlayerInk,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Text(
+                playerSourceLabel(state.queueTitle),
+                style = MaterialTheme.typography.labelLarge,
+                color = Velo.PlayerInk.copy(alpha = 0.86f),
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable { track?.let(callbacks.onMoreSheet) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(VeloIcons.More, contentDescription = "더보기", tint = Velo.PlayerInk, modifier = Modifier.size(21.dp))
+            }
+        }
+
+        // One short crossfade between the pages of the phone player (v1.1.0): no slides,
+        // no flying cover, no springs.
+        androidx.compose.animation.Crossfade(
+            targetState = view,
+            animationSpec = tween(Spot.FADE_MS),
+            label = "phonePage",
+            modifier = Modifier.fillMaxWidth().weight(1f)
+        ) { page ->
+            when (page) {
+                PhoneView.Player -> SpotifyCoverPage(
+                    state = state,
+                    track = track,
+                    favorite = favorite,
+                    playhead = playhead,
+                    duration = duration,
+                    callbacks = callbacks
+                )
+                PhoneView.Lyrics -> LyricsView(
+                    track = track,
+                    lyrics = lyrics,
+                    loading = lyricsLoading,
+                    playhead = playhead,
+                    playing = state.playing,
+                    autoOffsetMs = autoOffset,
+                    userOffsetMs = userOffset,
+                    translateOn = translateOn,
+                    onTranslate = {
+                        translateOn = it
+                        settings.autoTranslateLyrics = it
+                        callbacks.onTranslateChanged(it)
+                    },
+                    syncOpen = syncOpen,
+                    onSyncOpen = { syncOpen = !syncOpen },
+                    sources = sources,
+                    lockedSource = lockedSource,
+                    onChooseSource = callbacks.onChooseSource,
+                    onChooseAuto = callbacks.onChooseAuto,
+                    onSeekLine = callbacks.onSeekLine,
+                    onRetry = callbacks.onRetry,
+                    onOffset = callbacks.onOffset,
+                    onResetOffset = callbacks.onResetOffset,
+                    wordMode = wordMode,
+                    onWordMode = {
+                        wordMode = it
+                        settings.setWordLyrics(it)
+                    }
+                )
+                PhoneView.Queue -> Box(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+                    QueueView(state = state, track = track, onTrackMore = callbacks.onMoreSheet)
+                }
+                PhoneView.Info -> Box(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+                    ExploreView(
+                        state = state,
+                        track = track,
+                        favorite = favorite,
+                        library = library,
+                        onTrackMore = callbacks.onMoreSheet,
+                        onAddToPlaylist = callbacks.onAddToPlaylist,
+                        onDownload = callbacks.onDownload,
+                        onOpenArtist = callbacks.onOpenArtist,
+                        onToggleFavorite = callbacks.onToggleFavorite,
+                        onPlay = { list, index ->
+                            PlaybackManager.play(context, list, index, "${track?.title.orEmpty()} 추천", radio = true)
+                        },
+                        initialSection = 0,
+                        showTabs = true,
+                        vm = vm
+                    )
+                }
+                PhoneView.Artist -> Box(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+                    ExploreView(
+                        state = state,
+                        track = track,
+                        favorite = favorite,
+                        library = library,
+                        onTrackMore = callbacks.onMoreSheet,
+                        onAddToPlaylist = callbacks.onAddToPlaylist,
+                        onDownload = callbacks.onDownload,
+                        onOpenArtist = callbacks.onOpenArtist,
+                        onToggleFavorite = callbacks.onToggleFavorite,
+                        onPlay = { list, index ->
+                            PlaybackManager.play(context, list, index, "${track?.title.orEmpty()} 추천", radio = true)
+                        },
+                        initialSection = 1,
+                        showTabs = false,
+                        vm = vm
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The phone player's cover page, Spotify style (v1.1.0): generous margins around a 10dp
+ * square cover, left-aligned bold title and muted artist with the like key, a thin seek
+ * line with both times, shuffle · previous · big white circular play · next · repeat, and
+ * the concise bottom bar of the functions Lite really has.
+ */
+@Composable
+private fun SpotifyCoverPage(
+    state: PlayerState,
+    track: Track?,
+    favorite: Boolean,
+    playhead: Playhead,
+    duration: Long,
+    callbacks: PhoneCallbacks
+) {
+    val context = LocalContext.current
+    Column(
+        Modifier
+            .fillMaxSize()
             .padding(horizontal = 24.dp)
     ) {
-        PlayerHandle(dragModifier)
-        Spacer(Modifier.height(10.dp))
-
-        Box(
+        BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clipToBounds()
-                // Any finger on the words - a line, the empty page, a key - is a touch that
-                // brings the quiet controls back. It is not consumed, so the line still
-                // seeks and the list still scrolls.
-                .pointerInput(view) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        touchTick++
-                        immersed = false
-                    }
-                }
+                .padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center
         ) {
-            // ---- the player's own page ------------------------------------------
-            Column(
+            val side = minOf(maxWidth.value, maxHeight.value).coerceAtLeast(140f).dp
+            Box(
                 Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = (1f - header.value).coerceIn(0f, 1f) }
+                    .size(side)
+                    .clip(RoundedCornerShape(10.dp))
             ) {
-                // The cover itself is the flying layer above this column; its room is here.
-                Spacer(Modifier.size(geometry.coverSide))
-                Spacer(Modifier.height(22.dp))
-                Row(verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                track?.title ?: "재생할 곡을 골라 주세요",
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontSize = 25.sp,
-                                    lineHeight = 31.sp,
-                                    letterSpacing = (-0.5).sp
-                                ),
-                                color = Velo.PlayerInk,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (track != null) {
-                                Spacer(Modifier.width(8.dp))
-                                QualityBadge(track.id, callbacks.onOpenAudio)
-                            }
-                        }
-                        Spacer(Modifier.height(3.dp))
-                        val artist = track?.artist.orEmpty()
-                        Text(
-                            artist.ifBlank { "VeloMusic" },
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
-                            color = Velo.PlayerInk.copy(alpha = if (artist.isNotBlank()) 0.78f else 0.56f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(enabled = artist.isNotBlank()) { callbacks.onOpenArtist(artist) }
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    LikeButton(favorite) { track?.let(callbacks.onToggleFavorite) }
-                    Spacer(Modifier.width(8.dp))
-                    RoundGlassButton(
-                        icon = VeloIcons.More,
-                        label = "노래 정보",
-                        onClick = { callbacks.onView(PlayerMode.Info) },
-                        fill = Velo.PlayerControl
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    RoundGlassButton(
-                        icon = VeloIcons.ChevronDown,
-                        label = "닫기",
-                        onClick = callbacks.onClose,
-                        fill = Velo.PlayerControl
-                    )
-                }
-            }
-
-            // ---- the pages that grew out of the cover -----------------------------
-            if (pagesAlive) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val open = header.value
-                            alpha = open
-                            translationY = (1f - open) * 26f * d
-                        }
-                ) {
-                    // The header: the flying cover is the small album art at its left, so
-                    // its room is kept empty and the words sit beside it. Tapping that
-                    // empty room is a tap on the cover, and it comes home to the player.
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(60.dp)
-                            .offset(y = (-8).dp)
-                            .pointerInput(view) {
-                                var down = 0f
-                                detectVerticalDragGestures(
-                                    onDragStart = { down = 0f },
-                                    onVerticalDrag = { change, dy -> change.consume(); down += dy },
-                                    onDragEnd = { if (down > 56f) callbacks.onView(PlayerMode.Cover) }
-                                )
-                            },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // The flying cover's own rectangle starts on the page's 24dp
-                        // margin, on the same line as the words and everything under them;
-                        // this row keeps its room, so a tap on it is a tap on the cover.
-                        Box(
-                            Modifier
-                                .size(72.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    // On the words the first tap on the small cover brings
-                                    // the quiet controls back; only a second tap - with them
-                                    // already on screen - leaves for the player. Everywhere
-                                    // else the cover is the way home (v2.0.1).
-                                    if (view == PhoneView.Lyrics && immersed) {
-                                        immersed = false
-                                        touchTick++
-                                    } else {
-                                        callbacks.onView(PlayerMode.Cover)
-                                    }
-                                }
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                track?.title ?: "",
-                                style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 24.sp),
-                                color = Velo.PlayerInk,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    track?.artist.orEmpty(),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                                    color = Velo.PlayerInk.copy(alpha = 0.62f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                // The provider beside the artist on the lyrics page (v2.15.0),
-                                // back in v2.15.3 - Apple Music alone stays unnamed.
-                                val headerSource = LyricsRepository.visibleSource(lyrics?.source)
-                                if (view == PhoneView.Lyrics && headerSource != null) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        headerSource,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                        color = Velo.PlayerInk.copy(alpha = 0.4f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                        RoundGlassButton(
-                            if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline,
-                            "좋아요",
-                            { track?.let(callbacks.onToggleFavorite) },
-                            size = 38.dp,
-                            iconSize = 18.dp
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        RoundGlassButton(
-                            VeloIcons.ChevronDown,
-                            "커버",
-                            { callbacks.onView(PlayerMode.Cover) },
-                            size = 38.dp,
-                            iconSize = 18.dp
-                        )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Box(Modifier.fillMaxWidth().weight(1f)) {
-                        AnimatedContent(
-                            targetState = view,
-                            transitionSpec = {
-                                // The shorter way round decides the direction, so the wrap
-                                // from the player back to 자세히 slides in from the left
-                                // rather than from the far end of the tour (v2.0.2).
-                                val forward = PlayerPages.isForward(initialState, targetState)
-                                (
-                                    slideInHorizontally(
-                                        animationSpec = tween(340, easing = FastOutSlowInEasing)
-                                    ) { w -> if (forward) w else -w } + fadeIn(tween(240))
-                                    ).togetherWith(
-                                    slideOutHorizontally(
-                                        animationSpec = tween(300, easing = FastOutSlowInEasing)
-                                    ) { w -> if (forward) -w / 3 else w / 3 } + fadeOut(tween(200))
-                                )
-                            },
-                            label = "phonePage"
-                        ) { page ->
-                            when (page) {
-                                PhoneView.Info -> ExploreView(
-                                    state = state,
-                                    track = track,
-                                    favorite = favorite,
-                                    library = library,
-                                    onTrackMore = callbacks.onMoreSheet,
-                                    onAddToPlaylist = callbacks.onAddToPlaylist,
-                                    onDownload = callbacks.onDownload,
-                                    onOpenArtist = callbacks.onOpenArtist,
-                                    onToggleFavorite = callbacks.onToggleFavorite,
-                                    onPlay = { list, index ->
-                                        PlaybackManager.play(context, list, index, "${track?.title.orEmpty()} 추천", radio = true)
-                                    },
-                                    initialSection = 0,
-                                    showTabs = true,
-                                    vm = vm
-                                )
-                                PhoneView.Artist -> ExploreView(
-                                    state = state,
-                                    track = track,
-                                    favorite = favorite,
-                                    library = library,
-                                    onTrackMore = callbacks.onMoreSheet,
-                                    onAddToPlaylist = callbacks.onAddToPlaylist,
-                                    onDownload = callbacks.onDownload,
-                                    onOpenArtist = callbacks.onOpenArtist,
-                                    onToggleFavorite = callbacks.onToggleFavorite,
-                                    onPlay = { list, index ->
-                                        PlaybackManager.play(context, list, index, "${track?.title.orEmpty()} 추천", radio = true)
-                                    },
-                                    initialSection = 1,
-                                    showTabs = false,
-                                    vm = vm
-                                )
-                                PhoneView.Lyrics -> LyricsView(
-                                    track = track,
-                                    lyrics = lyrics,
-                                    loading = lyricsLoading,
-                                    playhead = playhead,
-                                    playing = state.playing,
-                                    autoOffsetMs = autoOffset,
-                                    userOffsetMs = userOffset,
-                                    translateOn = translateOn,
-                                    onTranslate = {
-                                        translateOn = it
-                                        settings.autoTranslateLyrics = it
-                                        callbacks.onTranslateChanged(it)
-                                    },
-                                    syncOpen = syncOpen,
-                                    onSyncOpen = { syncOpen = !syncOpen },
-                                    sources = sources,
-                                    lockedSource = lockedSource,
-                                    onChooseSource = callbacks.onChooseSource,
-                                    onChooseAuto = callbacks.onChooseAuto,
-                                    onSeekLine = callbacks.onSeekLine,
-                                    onRetry = callbacks.onRetry,
-                                    onOffset = callbacks.onOffset,
-                                    onResetOffset = callbacks.onResetOffset,
-                                    wordMode = wordMode,
-                                    onWordMode = {
-                                        wordMode = it
-                                        settings.setWordLyrics(it)
-                                    }
-                                )
-                                PhoneView.Queue -> QueueView(
-                                    state = state,
-                                    track = track,
-                                    onTrackMore = callbacks.onMoreSheet
-                                )
-                                else -> Unit
-                            }
-                        }
-                    }
-                }
+                ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 10.dp, iconSize = 52.dp)
             }
         }
-
-        // ---- the block that never moves: seek, the three keys, the hint ---------
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track?.title ?: "재생할 곡을 골라 주세요",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 22.sp,
+                        lineHeight = 28.sp,
+                        letterSpacing = (-0.4).sp
+                    ),
+                    color = Velo.PlayerInk,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val artist = track?.artist.orEmpty()
+                    Text(
+                        artist.ifBlank { "VeloMusic" },
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
+                        color = Velo.PlayerInk.copy(alpha = if (artist.isNotBlank()) 0.68f else 0.5f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = artist.isNotBlank()) { callbacks.onOpenArtist(artist) }
+                    )
+                    if (track != null) {
+                        Spacer(Modifier.width(8.dp))
+                        QualityBadge(track.id, callbacks.onOpenAudio)
+                    }
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable { track?.let(callbacks.onToggleFavorite) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline,
+                    contentDescription = "좋아요",
+                    tint = if (favorite) Velo.Accent else Velo.PlayerInk.copy(alpha = 0.82f),
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        MochySeekBar(
+            position = { playhead.ms },
+            duration = duration,
+            onSeek = callbacks.onSeek,
+            activeColor = Velo.PlayerInk,
+            inactiveColor = Velo.PlayerInk.copy(alpha = 0.24f),
+            playing = state.playing
+        )
+        Row(Modifier.fillMaxWidth()) {
+            Text(
+                formatTime(playhead.second),
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.PlayerInk.copy(alpha = 0.58f)
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                formatTime(duration.coerceAtLeast(0L)),
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.PlayerInk.copy(alpha = 0.58f)
+            )
+        }
         Spacer(Modifier.height(6.dp))
-        Column(
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            SpotifySmallKey(VeloIcons.Shuffle, "셔플", active = state.shuffle) { PlaybackManager.toggleShuffle() }
+            SpotifySmallKey(VeloIcons.Previous, "이전 곡") { PlaybackManager.previous() }
+            Box(
+                Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(Velo.PlayerInk)
+                    .clickable { if (track != null) PlaybackManager.playPause(context) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (state.playing) VeloIcons.Pause else VeloIcons.Play,
+                    contentDescription = if (state.playing) "일시정지" else "재생",
+                    tint = Velo.Bg,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            SpotifySmallKey(VeloIcons.Next, "다음 곡") { PlaybackManager.next() }
+            SpotifySmallKey(
+                if (state.repeatMode == Player.REPEAT_MODE_ONE) VeloIcons.RepeatOne else VeloIcons.Repeat,
+                when (state.repeatMode) {
+                    Player.REPEAT_MODE_ONE -> "한 곡 반복"
+                    Player.REPEAT_MODE_ALL -> "전체 반복"
+                    else -> "반복"
+                },
+                active = state.repeatMode != Player.REPEAT_MODE_OFF
+            ) { PlaybackManager.cycleRepeat() }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
             Modifier
                 .fillMaxWidth()
-                .animateContentSize(tween(320, easing = FastOutSlowInEasing))
+                .padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            AnimatedVisibility(
-                visible = !immersed,
-                enter = fadeIn(tween(220)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 3 },
-                exit = fadeOut(tween(280)) + slideOutVertically(tween(340, easing = FastOutSlowInEasing)) { it / 3 }
-            ) {
-                Column(Modifier.fillMaxWidth()) {
-                    PlayerSeek(playhead, duration, callbacks.onSeek, playing = state.playing)
-                    Spacer(Modifier.height(14.dp))
-                    PlayerTransport(state, track)
-                    Spacer(Modifier.height(12.dp))
-                    val target = PlayerPages.next(view)
-                    PlayerHintPill(
-                        target = target,
-                        track = track,
-                        lyrics = lyrics,
-                        lyricsLoading = lyricsLoading,
-                        playhead = playhead,
-                        nextTrack = state.queue.getOrNull(state.index + 1),
-                        plays = track?.let { t -> library.playEvents.count { it.trackId == t.id } } ?: 0,
-                        onOpen = { callbacks.onView(modeOf(target)) },
-                        // A flick of the pill is one step of the tour, and the step is taken
-                        // from the page the player is actually on: the tour wraps, so the
-                        // last page's forward step is the player itself (v2.9.1).
-                        //
-                        // The sideways swipe between pages belongs to this pill alone
-                        // (v2.8.0): a drag anywhere on the player used to turn the page,
-                        // which fought the lyrics' own scrolling and the seek line.
-                        onStep = { step -> callbacks.onView(modeOf(PlayerPages.step(view, step))) }
-                    )
-                    // The extra room under the pill lifts the seek line and the three
-                    // keys by the same amount, away from the tab capsule. The pill's own
-                    // touch strip already carries the air under the bar (v2.9.1).
-                    Spacer(Modifier.height(10.dp))
-                }
+            SpotifyBottomKey(VeloIcons.Lyrics, "가사") { callbacks.onView(PlayerMode.Lyrics) }
+            SpotifyBottomKey(VeloIcons.Queue, "재생목록") { callbacks.onView(PlayerMode.Queue) }
+            val artist = track?.artist.orEmpty()
+            if (artist.isNotBlank()) {
+                SpotifyBottomKey(VeloIcons.Person, "아티스트") { callbacks.onOpenArtist(artist) }
             }
+            SpotifyBottomKey(VeloIcons.Info, "노래 정보") { callbacks.onView(PlayerMode.Info) }
         }
+    }
+}
+
+@Composable
+private fun SpotifySmallKey(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean = false,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier
+            .size(46.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (active) Velo.Accent else Velo.PlayerInk.copy(alpha = 0.82f),
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
+private fun SpotifyBottomKey(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = Velo.PlayerInk.copy(alpha = 0.78f),
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = Velo.PlayerInk.copy(alpha = 0.7f),
+            maxLines = 1
+        )
     }
 }
 
@@ -4436,85 +4181,132 @@ private fun LyricsView(
     wordMode: Boolean,
     onWordMode: (Boolean) -> Unit
 ) {
-    Column(Modifier.fillMaxSize()) {
-        if (syncOpen) {
-            LyricsInfoPanel(
-                lyrics = lyrics,
-                loading = loading,
-                translateOn = translateOn,
-                onTranslate = onTranslate,
-                autoOffsetMs = autoOffsetMs,
-                userOffsetMs = userOffsetMs,
-                sources = sources,
-                lockedSource = lockedSource,
-                onChooseSource = onChooseSource,
-                onChooseAuto = onChooseAuto,
-                onOffset = onOffset,
-                onReset = onResetOffset,
-                onRetry = onRetry,
-                // The panel's own X is the way out of it. It was left out of this call -
-                // the default closure did nothing - so the key took the ripple and the
-                // card stayed on the page (v2.9.1).
-                onClose = onSyncOpen
+    // v1.1.0 Spotify-style lyrics card: a solid rounded surface with a "가사" header and a
+    // full-screen toggle (expand to the edges of the player). Word-by-word colouring stays;
+    // no glow, no blur, no stagger.
+    var expanded by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(if (expanded) 0.dp else 14.dp)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(
+                start = if (expanded) 0.dp else 14.dp,
+                end = if (expanded) 0.dp else 14.dp,
+                top = if (expanded) 0.dp else 2.dp,
+                bottom = if (expanded) 0.dp else 6.dp
             )
-            Spacer(Modifier.height(6.dp))
-        }
-        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
-            LyricsPaneBody(
-                track = track,
-                lyrics = lyrics,
-                loading = loading,
-                playhead = playhead,
-                playing = playing,
-                autoOffsetMs = autoOffsetMs,
-                userOffsetMs = userOffsetMs,
-                translateOn = translateOn,
-                onSeekLine = onSeekLine,
-                onRetry = onRetry,
-                onOffset = onOffset,
-                onResetOffset = onResetOffset,
-                wordMode = wordMode
-            )
-        }
+            .clip(shape)
+            .background(Velo.Surface)
+    ) {
         Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                if (translateOn) "번역 켜짐" else "번역",
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                color = Velo.PlayerInk.copy(alpha = if (translateOn) 0.9f else 0.55f),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (translateOn) Velo.PlayerInk.copy(alpha = 0.12f) else Color.Transparent)
-                    .clickable { onTranslate(!translateOn) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                "가사",
+                style = MaterialTheme.typography.titleLarge,
+                color = Velo.PlayerInk,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
             )
-            // The word-by-word switch. It is only offered when the answer really carries
-            // word timings; before this the mode existed but nothing on screen could turn
-            // it on or off (v2.0.0).
-            if (lyrics?.lines?.any { it.words.size >= 2 } == true) {
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    if (wordMode) "단어별" else "줄별",
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                    color = Velo.PlayerInk.copy(alpha = if (wordMode) 0.9f else 0.55f),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (wordMode) Velo.PlayerInk.copy(alpha = 0.12f) else Color.Transparent)
-                        .clickable { onWordMode(!wordMode) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable { expanded = !expanded },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (expanded) VeloIcons.ChevronDown else VeloIcons.ChevronUp,
+                    contentDescription = if (expanded) "카드로 보기" else "전체 화면",
+                    tint = Velo.PlayerInk.copy(alpha = 0.82f),
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(Modifier.weight(1f))
-            RoundGlassButton(
-                VeloIcons.Info,
-                "가사 정보",
-                onSyncOpen,
-                fill = if (syncOpen) Velo.PlayerInk.copy(alpha = 0.22f) else Velo.PlayerControl,
-                size = 34.dp,
-                iconSize = 16.dp
-            )
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (syncOpen) Velo.PlayerInk.copy(alpha = 0.16f) else Color.Transparent)
+                    .clickable(onClick = onSyncOpen),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    VeloIcons.Info,
+                    contentDescription = "가사 정보",
+                    tint = Velo.PlayerInk.copy(alpha = 0.82f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Column(Modifier.fillMaxSize().padding(horizontal = if (expanded) 8.dp else 2.dp)) {
+            if (syncOpen) {
+                LyricsInfoPanel(
+                    lyrics = lyrics,
+                    loading = loading,
+                    translateOn = translateOn,
+                    onTranslate = onTranslate,
+                    autoOffsetMs = autoOffsetMs,
+                    userOffsetMs = userOffsetMs,
+                    sources = sources,
+                    lockedSource = lockedSource,
+                    onChooseSource = onChooseSource,
+                    onChooseAuto = onChooseAuto,
+                    onOffset = onOffset,
+                    onReset = onResetOffset,
+                    onRetry = onRetry,
+                    onClose = onSyncOpen
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+                LyricsPaneBody(
+                    track = track,
+                    lyrics = lyrics,
+                    loading = loading,
+                    playhead = playhead,
+                    playing = playing,
+                    autoOffsetMs = autoOffsetMs,
+                    userOffsetMs = userOffsetMs,
+                    translateOn = translateOn,
+                    onSeekLine = onSeekLine,
+                    onRetry = onRetry,
+                    onOffset = onOffset,
+                    onResetOffset = onResetOffset,
+                    wordMode = wordMode
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp, start = 8.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (translateOn) "번역 켜짐" else "번역",
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                    color = Velo.PlayerInk.copy(alpha = if (translateOn) 0.9f else 0.55f),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (translateOn) Velo.PlayerInk.copy(alpha = 0.12f) else Color.Transparent)
+                        .clickable { onTranslate(!translateOn) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+                if (lyrics?.lines?.any { it.words.size >= 2 } == true) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (wordMode) "단어별" else "줄별",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                        color = Velo.PlayerInk.copy(alpha = if (wordMode) 0.9f else 0.55f),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (wordMode) Velo.PlayerInk.copy(alpha = 0.12f) else Color.Transparent)
+                            .clickable { onWordMode(!wordMode) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+            }
         }
     }
 }

@@ -982,31 +982,10 @@ fun MiniPlayerRow(
  */
 @Composable
 fun PlayingBars(color: Color = Velo.Accent, animate: Boolean = true) {
-    // The four bars are only animated while something is playing (v2.14.2). The infinite
-    // transition used to run either way and write four values every frame, so a paused row
-    // - or a player standing still - kept waking the screen up to draw the same picture.
-    val heights = if (animate) {
-        val transition = rememberInfiniteTransition(label = "bars")
-        val b1 by transition.animateFloat(
-            initialValue = 0.35f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "b1"
-        )
-        val b2 by transition.animateFloat(
-            initialValue = 1f, targetValue = 0.3f,
-            animationSpec = infiniteRepeatable(tween(430), RepeatMode.Reverse), label = "b2"
-        )
-        val b3 by transition.animateFloat(
-            initialValue = 0.5f, targetValue = 0.9f,
-            animationSpec = infiniteRepeatable(tween(610), RepeatMode.Reverse), label = "b3"
-        )
-        val b4 by transition.animateFloat(
-            initialValue = 0.8f, targetValue = 0.4f,
-            animationSpec = infiniteRepeatable(tween(380), RepeatMode.Reverse), label = "b4"
-        )
-        listOf(b1, b2, b3, b4)
-    } else {
-        listOf(0.6f, 1f, 0.7f, 0.45f)
-    }
+    // v1.1.0: the playing bars are a still mark. The endless reverse animation was the
+    // only infinite loop left on song rows and the mini player; a static equaliser says
+    // "this is the current song" without waking the screen or the GPU every frame.
+    val heights = listOf(0.6f, 1f, 0.7f, 0.45f)
     Row(
         modifier = Modifier.height(15.dp).width(20.dp),
         verticalAlignment = Alignment.Bottom,

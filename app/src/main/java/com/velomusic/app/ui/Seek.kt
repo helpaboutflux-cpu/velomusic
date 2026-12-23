@@ -223,22 +223,9 @@ fun MochySeekBar(
         animationSpec = tween(if (dragging) 120 else 240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = "mochySeekHeight"
     )
-    // v2.15.8: the glow transition is only composed while the song is actually playing.
-    // It used to tick at the display's rate for as long as the bar was on screen - paused,
-    // in a hidden page, or in the background - even though its value was never read then.
-    val pulse: () -> Float = if (playing && !dragging) {
-        val transition = rememberInfiniteTransition(label = "mochySeekGlow")
-        val phase = transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(MochySeek.PULSE_MS, easing = LinearEasing), RepeatMode.Restart),
-            label = "mochySeekPhase"
-        )
-        val read: () -> Float = { phase.value }
-        read
-    } else {
-        { 0f }
-    }
+    // v1.1.0: the breathing halo was the last infinite animation on the player. It is gone:
+    // the played line and its small dot stay still, so a paused or playing bar costs nothing
+    // between the seconds of playback.
 
     Box(
         modifier = modifier
@@ -290,20 +277,6 @@ fun MochySeekBar(
                     strokeWidth = h,
                     cap = StrokeCap.Round
                 )
-                val phase = pulse()
-                val glow = MochySeek.glowAlpha(phase, playing && !dragging)
-                if (glow > 0.004f) {
-                    val radius = MochySeek.glowRadiusDp(phase) * density
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(activeColor.copy(alpha = glow), Color.Transparent),
-                            center = Offset(x, y),
-                            radius = radius
-                        ),
-                        radius = radius,
-                        center = Offset(x, y)
-                    )
-                }
                 drawCircle(
                     color = activeColor,
                     radius = MochySeek.thumbDp(dragging) * density / 2f,

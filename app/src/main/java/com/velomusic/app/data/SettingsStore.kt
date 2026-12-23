@@ -11,8 +11,9 @@ enum class ThemeMode(val label: String) {
     Dark("다크 모드");
 
     companion object {
-        // Light is the reference design and the default a fresh install opens with.
-        fun of(name: String?): ThemeMode = entries.firstOrNull { it.name == name } ?: Light
+        // v1.1.0: the Spotify-style dark theme is the default a fresh install opens with.
+        // A saved choice (Light / System) is still honoured.
+        fun of(name: String?): ThemeMode = entries.firstOrNull { it.name == name } ?: Dark
     }
 }
 
