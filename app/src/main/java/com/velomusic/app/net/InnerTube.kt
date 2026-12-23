@@ -215,6 +215,7 @@ object InnerTube {
         visitorByClient.clear()
         visitorData = null
         warmed = false
+        lastPlayerAt = 0L
     }
 
     private val remixClient = JSONObject()
@@ -272,22 +273,54 @@ object InnerTube {
     private val visitorByClient = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /**
-     * The shortest gap between two player calls. A burst of player requests is what gets
-     * an address bot-checked in the first place, so every call waits its turn: a list that
-     * warms itself must never turn a phone's IP into a suspect.
+     * The shortest gap between two background player calls. A burst of player requests is
+     * what gets an address bot-checked in the first place, so the list warm-ups wait their
+     * turn: a list that warms itself must never turn a phone's IP into a suspect.
+     *
+     * A call made for the song the listener just tapped is not a warm-up: it is one request
+     * and it goes at once (v1.1.3). Waiting behind a queued warm-up used to add up to the
+     * whole gap to the wait before the first sound.
      */
     const val PLAYER_MIN_GAP_MS = 400L
 
     @Volatile private var lastPlayerAt = 0L
 
+    private val gateLock = Any()
+
     fun shouldWait(lastAt: Long, now: Long): Boolean = now - lastAt < PLAYER_MIN_GAP_MS
 
+    /** Background warm-up threads (Prefetch, PlaybackCache) are named with this prefix. */
+    const val WARM_THREAD_PREFIX = "velo-prefetch"
+
+    /** Whether the calling thread is a background warm-up rather than a tap's loading thread. */
+    fun isBackgroundWarmThread(name: String = Thread.currentThread().name): Boolean =
+        name.startsWith(WARM_THREAD_PREFIX)
+
+    /**
+     * Reserves the next player-call slot. Interactive calls take the current moment; a
+     * background warm-up waits [PLAYER_MIN_GAP_MS] after whatever was reserved before it.
+     * The reservation is made under the lock and the waiting happens outside of it, so a
+     * sleeping warm-up never holds a tap back (v1.1.3).
+     */
+    fun reservePlayerSlot(interactive: Boolean, now: Long): Long = synchronized(gateLock) {
+        if (interactive) {
+            // A tap goes now. A slot a warm-up already reserved keeps its place in the
+            // future, so the gap after it still holds; only the past is moved up to now.
+            if (lastPlayerAt < now) lastPlayerAt = now
+            now
+        } else {
+            val slot = maxOf(now, lastPlayerAt + PLAYER_MIN_GAP_MS)
+            lastPlayerAt = slot
+            slot
+        }
+    }
+
     /** Spaces player calls out; safe to call from any loading thread. */
-    @Synchronized
-    fun playerGate() {
-        val wait = PLAYER_MIN_GAP_MS - (System.currentTimeMillis() - lastPlayerAt)
-        if (wait in 1..PLAYER_MIN_GAP_MS) runCatching { Thread.sleep(wait) }
-        lastPlayerAt = System.currentTimeMillis()
+    fun playerGate(interactive: Boolean = true) {
+        val slot = reservePlayerSlot(interactive, System.currentTimeMillis())
+        val wait = slot - System.currentTimeMillis()
+        if (wait > 0) runCatching { Thread.sleep(wait) }
+        if (!interactive) lastPlayerAt = maxOf(lastPlayerAt, System.currentTimeMillis())
     }
 
     /**
@@ -315,7 +348,13 @@ object InnerTube {
         if (warmed) return
         warmed = true
         runCatching {
-            Http.get("https://www.youtube.com/").use { it.body?.string() }
+            // Only the response headers are needed: YouTube hands out its visitor cookies
+            // in Set-Cookie on this first answer, and Http's jar saves them before the call
+            // returns. Reading the page body (a megabyte of scripts) held this lock and the
+            // first player call of a launch behind a full download; closing the response
+            // as soon as the headers have arrived keeps the cookies and lets the first
+            // song start at once (v1.1.3).
+            Http.get("https://www.youtube.com/").use { }
         }
     }
 
@@ -393,10 +432,40 @@ object InnerTube {
 
     /** The client profile that last produced a playable response. */
     @Volatile private var preferredClientId: String? = null
+    /** A player response is enough for audio-only playback: one direct audio url is all
+     *  the light m4a stream needs. */
+    fun audioReady(data: PlayerData): Boolean = data.audio.any { it.url != null }
+
+    /** A response that can serve video playback: a muxed file, or a picture half to merge. */
+    fun videoReady(data: PlayerData): Boolean =
+        data.hasProgressiveVideo || data.video.any { it.url != null }
+
+    /** 3 = audio urls + progressive video, 2 = audio urls, 1 = only a progressive file. */
+    fun scoreOf(data: PlayerData): Int = when {
+        audioReady(data) && data.hasProgressiveVideo -> 3
+        audioReady(data) -> 2
+        else -> 1
+    }
+
+    /**
+     * Whether a client answer is enough to stop asking the next client (v1.1.3).
+     *
+     * Lite plays sound only, and its player item is one audio-only `velo://audio/…`
+     * stream. The old chain kept asking the remaining clients for a progressive video
+     * (score 3) that this item never uses, so every song waited for three more round
+     * trips - each one 400ms apart - before the stream it already had was played.
+     */
+    fun enoughForPlayback(score: Int, needVideo: Boolean): Boolean =
+        if (needVideo) score >= 3 else score >= 2
+
     fun playerBlocking(
         videoId: String,
         skipAgents: Set<String> = emptySet(),
-        demotedAgents: Set<String> = emptySet()
+        demotedAgents: Set<String> = emptySet(),
+        /** The item is a video (picture + sound); audio-only items stop at the first audio url. */
+        needVideo: Boolean = false,
+        /** A tap's own call: it does not wait behind background warm-ups. */
+        interactive: Boolean = true
     ): PlayerData {
         warmUp()
         val allowed = playerClients.filter { client -> skipAgents.none { it == client.userAgent } }
@@ -411,7 +480,7 @@ object InnerTube {
         )
         val candidates = if (allowed.isEmpty()) playerClients else ordered
 
-        val first = runPlayers(videoId, candidates)
+        val first = runPlayers(videoId, candidates, needVideo, interactive)
         if (first.playable || !isRefusal(first.reason)) return first
 
         // A refusal is YouTube's bot gate, not this video: the same request carrying a
@@ -419,7 +488,7 @@ object InnerTube {
         // pass, then hand the failure up so the caller can use its other route instead of
         // hammering the endpoint.
         runCatching { Thread.sleep(900) }
-        val second = runPlayers(videoId, candidates)
+        val second = runPlayers(videoId, candidates, needVideo, interactive)
         if (second.playable) return second
         // Last resort on a signed-in phone: the account's own session sometimes passes
         // where every anonymous client is refused.
@@ -430,13 +499,18 @@ object InnerTube {
         return first.copy(reason = first.reason ?: second.reason)
     }
 
-    /** One pass over [candidates]; the best playable answer, or the first refusal. */
-    private fun runPlayers(videoId: String, candidates: List<Client>): PlayerData {
+    /** One pass over [candidates]; the first answer that is enough for this item, or the best. */
+    private fun runPlayers(
+        videoId: String,
+        candidates: List<Client>,
+        needVideo: Boolean = true,
+        interactive: Boolean = true
+    ): PlayerData {
         var best: PlayerData? = null
         var bestScore = -1
         var firstReason: String? = null
         for (client in candidates) {
-            val data = runCatching { fetchPlayer(videoId, client) }.getOrNull() ?: continue
+            val data = runCatching { fetchPlayer(videoId, client, interactive = interactive) }.getOrNull() ?: continue
             if (!data.playable) {
                 // Keep the first answer: a later client's "no longer supported" says
                 // nothing about why the first one refused.
@@ -444,17 +518,13 @@ object InnerTube {
                 continue
             }
             // Prefer a client that returned both audio urls and a progressive video.
-            val score = when {
-                data.audio.any { it.url != null } && data.hasProgressiveVideo -> 3
-                data.audio.any { it.url != null } -> 2
-                else -> 1
-            }
+            val score = scoreOf(data)
             if (score > bestScore) {
                 best = data
                 bestScore = score
                 preferredClientId = client.label
             }
-            if (score == 3) break
+            if (enoughForPlayback(score, needVideo)) break
         }
         return best ?: PlayerData(
             videoId, "", "", 0, null,
@@ -477,7 +547,12 @@ object InnerTube {
     /** Player response of one specific client, without the fallback chain. */
     fun playerWith(videoId: String, client: Client): PlayerData = fetchPlayer(videoId, client)
 
-    private fun fetchPlayer(videoId: String, client: Client, withAuth: Boolean = false): PlayerData {
+    private fun fetchPlayer(
+        videoId: String,
+        client: Client,
+        withAuth: Boolean = false,
+        interactive: Boolean = true
+    ): PlayerData {
         // The id this client was handed last time; a client that has none yet asks
         // anonymously and the answer carries one, which the retry pass then uses.
         val visitor = visitorByClient[client.label] ?: visitorData
@@ -491,7 +566,7 @@ object InnerTube {
         } else {
             LinkedHashMap(client.headers).apply { put("X-Goog-Visitor-Id", visitor) }
         }
-        playerGate()
+        playerGate(interactive)
         val json = post(
             "www.youtube.com",
             "player",
@@ -2019,7 +2094,11 @@ object InnerTube {
         val ios = runCatching {
             fetchPlayer(videoId, iosClient).captions
         }.getOrDefault(emptyList())
-        val usable = if (ios.isNotEmpty()) ios else runCatching { playerBlocking(videoId).captions }.getOrDefault(emptyList())
+        val usable = if (ios.isNotEmpty()) ios else runCatching {
+            // needVideo = true keeps the old full scan here: captions are not the playback
+            // path, and a client that answers with a picture may carry the caption list too.
+            playerBlocking(videoId, needVideo = true).captions
+        }.getOrDefault(emptyList())
         if (usable.isNotEmpty()) captionCache[videoId] = usable
         return usable
     }

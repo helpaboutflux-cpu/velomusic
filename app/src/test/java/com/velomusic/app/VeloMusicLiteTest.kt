@@ -8,7 +8,12 @@ import com.velomusic.app.net.LyricLine
 import com.velomusic.app.net.LyricWord
 import com.velomusic.app.net.PlayerData
 import com.velomusic.app.net.YouTubeSource
+import com.velomusic.app.player.PlaybackCache
+import com.velomusic.app.player.PlaybackTuning
+import com.velomusic.app.player.Prefetch
+import com.velomusic.app.player.ResolvedStream
 import com.velomusic.app.player.StreamResolver
+import com.velomusic.app.player.StreamUrlCache
 import com.velomusic.app.data.ThemeMode
 import com.velomusic.app.ui.HOME_FILTERS
 import com.velomusic.app.ui.MagazineColors
@@ -28,6 +33,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -60,12 +66,12 @@ class VeloMusicLiteTest {
     @Test
     fun packageAndVersionAreTheLiteOnes() {
         assertTrue(BuildConfig.APPLICATION_ID.startsWith("com.velomusic.lite"))
-        assertEquals("1.1.2", BuildConfig.VERSION_NAME)
-        assertEquals(4, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.3", BuildConfig.VERSION_NAME)
+        assertEquals(5, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.velomusic.lite\""))
-        assertTrue(gradle.contains("versionName = \"1.1.2\""))
-        assertTrue(gradle.contains("versionCode = 4"))
+        assertTrue(gradle.contains("versionName = \"1.1.3\""))
+        assertTrue(gradle.contains("versionCode = 5"))
         val strings = File(main, "res/values/strings.xml").readText()
         assertTrue(strings.contains("<string name=\"app_name\">VeloMusic Lite</string>"))
     }
@@ -762,6 +768,168 @@ class VeloMusicLiteTest {
         assertFalse(sweep.contains("appendChar"))
         assertTrue(sweep.contains("SpanStyle(color = if (litNow) lit else base)"))
         assertTrue(player.contains("blurRadius = 0f"))
+    }
+
+    // ---- v1.1.3: song loading speed --------------------------------------
+
+    @Test
+    fun audioOnlyResolutionStopsAtTheFirstUsableClient() {
+        val audio = Format(139, "audio/mp4; codecs=\"mp4a.40.2\"", 48_000, "https://a", 0, 0, "")
+        val video = Format(137, "video/mp4; codecs=\"avc1\"", 2_000_000, "https://v", 0, 1080, "1080p")
+        fun data(audioUrl: String?, videoOnly: Boolean, progressive: Boolean = false) = PlayerData(
+            videoId = "dQw4w9WgXcQ",
+            title = "t",
+            author = "a",
+            lengthSec = 200,
+            thumbnail = null,
+            audio = if (audioUrl != null) listOf(audio.copy(url = audioUrl)) else emptyList(),
+            video = if (videoOnly) listOf(video) else emptyList(),
+            progressive = if (progressive) listOf(video.copy(height = 360)) else emptyList(),
+            captions = emptyList(),
+            playable = true,
+            reason = null
+        )
+        val audioOnly = data("https://audio", videoOnly = false)
+        assertEquals(2, InnerTube.scoreOf(audioOnly))
+        assertEquals(1, InnerTube.scoreOf(data(null, videoOnly = true)))
+        assertEquals(3, InnerTube.scoreOf(data("https://audio", videoOnly = false, progressive = true)))
+        assertTrue(InnerTube.audioReady(audioOnly))
+        assertFalse(InnerTube.videoReady(audioOnly))
+        assertTrue(InnerTube.videoReady(data("https://audio", videoOnly = false, progressive = true)))
+        // Lite plays an audio-only item: the first audio url is enough, so the chain stops
+        // after one request instead of asking the remaining clients for a video.
+        assertTrue(InnerTube.enoughForPlayback(2, needVideo = false))
+        assertFalse(InnerTube.enoughForPlayback(2, needVideo = true))
+        assertTrue(InnerTube.enoughForPlayback(3, needVideo = true))
+        val tube = source("net/InnerTube.kt")
+        assertTrue(tube.contains("if (enoughForPlayback(score, needVideo)) break"))
+        assertFalse(tube.contains("if (score == 3) break"))
+        assertTrue(tube.contains("needVideo: Boolean = false"))
+        assertTrue(source("player/StreamResolver.kt").contains("needVideo = wantVideo"))
+        // The video paths keep asking for a picture-capable answer.
+        assertTrue(source("player/PlaybackManager.kt").contains("StreamResolver.player(track.id, needVideo = true)"))
+        assertTrue(tube.contains("playerBlocking(videoId, needVideo = true).captions"))
+    }
+
+    @Test
+    fun streamUrlCacheServesReusesAndInvalidates() {
+        val id = "dQw4w9WgXcQ"
+        val stream = ResolvedStream("https://rr.googlevideo.com/a", "audio/mp4", 139, 0, "agent-a")
+        StreamUrlCache.clear()
+        try {
+            assertNull(StreamUrlCache.get("audio", id))
+            StreamUrlCache.put("audio", id, stream)
+            assertEquals(stream, StreamUrlCache.get("audio", id))
+            // Video and audio are kept apart
+            assertNull(StreamUrlCache.get("video", id))
+            // A url older than the TTL is not handed out
+            val old = System.currentTimeMillis() - StreamUrlCache.TTL_MS - 1
+            StreamUrlCache.put("audio", id, stream, at = old)
+            assertNull(StreamUrlCache.get("audio", id))
+            StreamUrlCache.put("audio", id, stream)
+            // Invalidating a song drops both the audio and the video url
+            StreamUrlCache.put("video", id, stream)
+            StreamUrlCache.invalidate(id)
+            assertNull(StreamUrlCache.get("audio", id))
+            assertNull(StreamUrlCache.get("video", id))
+            // A 403 from the stream calls rejectAgent -> the stream resolver's invalidate
+            // path uses the same cache; a demoted client's entry is not reused.
+            StreamResolver.clearRejections()
+            StreamResolver.clearDemotions()
+        } finally {
+            StreamUrlCache.clear()
+        }
+    }
+
+    @Test
+    fun nextSongIsResolvedAheadWithoutDownloadingTheWholeSong() {
+        // Only the next two rows get a small head start; everything else is url-only.
+        assertEquals(2, Prefetch.AUDIO_AHEAD)
+        assertEquals(384_000L, PlaybackCache.PREFETCH_BYTES)
+        val cache = source("player/PlaybackCache.kt")
+        assertTrue(cache.contains("CacheWriter(source, spec, null, null).cache()"))
+        assertTrue(cache.contains(".setLength(PREFETCH_BYTES)"))
+        assertTrue(cache.contains("name = \"velo-prefetch-audio\""))
+        val prefetch = source("player/Prefetch.kt")
+        assertTrue(prefetch.contains("runCatching { StreamResolver.prefetch(playable.id) }"))
+        assertTrue(prefetch.contains("if (at < AUDIO_AHEAD) runCatching { PlaybackCache.prefetch(ctx, playable.id) }"))
+        // The warm-up stores the ready-to-play url in StreamUrlCache so the player's
+        // loading thread finds it at once when the next song starts.
+        val resolver = source("player/StreamResolver.kt")
+        val prefetchFn = resolver.substringAfter("fun prefetch(videoId: String, wantVideo: Boolean = false): ResolvedStream?")
+            .substringBefore("/** \"OPUS\"")
+        assertTrue(prefetchFn.contains("StreamUrlCache.put(cacheKind, videoId, resolved)"))
+        assertTrue(prefetchFn.contains("if (isDemoted(agent)) return@runCatching null"))
+        // A warm-up that fails is silent: it never throws to the caller or loops.
+        assertTrue(prefetchFn.contains(".getOrNull()"))
+        assertFalse(prefetch.contains("while (true)"))
+    }
+
+    @Test
+    fun loadControlStartsSoundAt750ms() {
+        assertEquals(750, PlaybackTuning.BUFFER_FOR_PLAYBACK_MS)
+        assertEquals(1_500, PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+        assertEquals(15_000, PlaybackTuning.MIN_BUFFER_MS)
+        assertEquals(60_000, PlaybackTuning.MAX_BUFFER_MS)
+        assertTrue(PlaybackTuning.MIN_BUFFER_MS >= 10_000)
+        assertTrue(PlaybackTuning.MAX_BUFFER_MS > PlaybackTuning.MIN_BUFFER_MS)
+        val tuning = source("player/PlaybackTuning.kt")
+        assertTrue(tuning.contains("setBufferDurationsMs("))
+        val service = source("player/PlaybackService.kt")
+        assertTrue(service.contains("val loadControl = PlaybackTuning.newLoadControl()"))
+        assertTrue(service.contains(".setLoadControl(loadControl)"))
+        assertFalse(service.contains("setBufferDurationsMs(30_000, 120_000, 1_500, 3_000)"))
+    }
+
+    @Test
+    fun playbackStartDoesNotWaitForSlowWorkOrAnotherWarmUp() {
+        val manager = source("player/PlaybackManager.kt")
+        val play = manager.substringAfter("    fun play(\n").substringBefore("    fun startRadio(")
+        // The player is asked to play before any warm-up, radio or queue decoration starts.
+        val playAt = play.indexOf("c.setMediaItems(items, playerStart")
+        val warmAt = play.indexOf("prefetchAround(plan.queue, plan.startIndex)")
+        val instantAt = play.indexOf("appendQueue(instantQueue(track))")
+        assertTrue("play command found", playAt >= 0)
+        assertTrue("warm-up runs after the play command", warmAt > playAt)
+        assertTrue("instant queue runs after the play command", instantAt > playAt)
+        // The tap's path never fetches lyrics, recommendations or player answers itself.
+        assertFalse(play.contains("LyricsRepository"))
+        assertFalse(play.contains("Radio.related("))
+        assertFalse(play.contains("InnerTube."))
+        assertFalse(play.contains("ArtworkCache.fetch("))
+        // Recommendations run in their own coroutine.
+        val radio = manager.substringAfter("    fun startRadio(").substringBefore("    private fun instantQueue(")
+        assertTrue(radio.contains("scope.launch"))
+        // Warm-ups run on their own quiet threads.
+        assertTrue(source("player/Prefetch.kt").contains("Thread(block, name).apply"))
+        // A tap's player call is interactive: it is not held behind the 400ms warm-up gap
+        // and the gate does not sleep while holding its lock.
+        val tube = source("net/InnerTube.kt")
+        assertTrue(tube.contains("fun playerGate(interactive: Boolean = true)"))
+        assertTrue(tube.contains("fun reservePlayerSlot(interactive: Boolean, now: Long): Long = synchronized(gateLock)"))
+        assertTrue(tube.contains("if (!interactive) lastPlayerAt = maxOf(lastPlayerAt, System.currentTimeMillis())"))
+        assertTrue(tube.contains("const val WARM_THREAD_PREFIX = \"velo-prefetch\""))
+        assertTrue(source("player/StreamResolver.kt").contains("interactive = !InnerTube.isBackgroundWarmThread()"))
+        // The cookie warm-up takes only the response headers; it does not download the page.
+        val warm = tube.substringAfter("fun warmUp()").substringBefore("private fun post(")
+        assertTrue(warm.contains("Http.get(\"https://www.youtube.com/\").use { }"))
+        assertFalse(warm.contains("body?.string()"))
+    }
+
+    @Test
+    fun streamsUseTheSharedOkHttpConnectionPool() {
+        val http = source("net/Http.kt")
+        assertTrue(http.contains("ConnectionPool(8, 5, TimeUnit.MINUTES)"))
+        assertTrue(http.contains(".connectionPool(pool)"))
+        assertTrue(http.contains("val mediaClient: OkHttpClient"))
+        assertTrue(http.contains(".callTimeout(0, TimeUnit.SECONDS)"))
+        assertTrue(http.contains("client.newBuilder()"))
+        val ds = source("player/VeloDataSource.kt")
+        assertTrue(ds.contains("OkHttpDataSource.Factory(Http.mediaClient)"))
+        assertTrue(ds.contains(".setUserAgent(userAgent)"))
+        assertFalse(ds.contains("DefaultHttpDataSource"))
+        val gradle = File(app, "build.gradle.kts").readText()
+        assertTrue(gradle.contains("androidx.media3:media3-datasource-okhttp:1.5.1"))
     }
 
     // ---- YouTube audio search (live) --------------------------------------

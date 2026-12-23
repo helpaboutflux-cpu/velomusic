@@ -6,8 +6,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.velomusic.app.net.Http
 import java.io.IOException
 
 /**
@@ -27,7 +28,7 @@ import java.io.IOException
 @OptIn(UnstableApi::class)
 class VeloDataSource : BaseDataSource(true) {
 
-    private var upstream: DefaultHttpDataSource? = null
+    private var upstream: HttpDataSource? = null
     private var bytesRemaining: Long = 0
     private var opened = false
     private var currentUri: Uri? = null
@@ -110,11 +111,14 @@ class VeloDataSource : BaseDataSource(true) {
     @Throws(IOException::class)
     private fun openUpstream(spec: DataSpec, userAgent: String): Long {
         closeUpstream()
-        val http = DefaultHttpDataSource.Factory()
+        // v1.1.3: the audio is read through the app's shared OkHttp client instead of a
+        // fresh HttpURLConnection per open. The client keeps its connection pool alive
+        // (keep-alive, HTTP/2 reuse, DNS cache), so a retry or the next range of the same
+        // song reuses the socket instead of paying for a new DNS + TCP + TLS handshake.
+        // The data source itself is still made per open, because a googlevideo url is
+        // bound to the User-Agent of the client profile that issued it.
+        val http = OkHttpDataSource.Factory(Http.mediaClient)
             .setUserAgent(userAgent)
-            .setConnectTimeoutMs(20_000)
-            .setReadTimeoutMs(30_000)
-            .setAllowCrossProtocolRedirects(true)
             .createDataSource()
         upstream = http
         return http.open(spec)

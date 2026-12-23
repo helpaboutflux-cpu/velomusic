@@ -1857,7 +1857,7 @@ object PlaybackManager {
                 _state.value = st.copy(buffering = true)
                 scope.launch {
                     val data = runCatching {
-                        kotlinx.coroutines.withContext(Dispatchers.IO) { StreamResolver.player(track.id) }
+                        kotlinx.coroutines.withContext(Dispatchers.IO) { StreamResolver.player(track.id, needVideo = true) }
                     }.getOrNull()
                     applyVideoMode(context, track, on, data != null && StreamResolver.canPlayVideo(data))
                 }

@@ -35,17 +35,19 @@ data class ResolvedStream(
 object StreamUrlCache {
     private class Item(val stream: ResolvedStream, val at: Long)
 
-    private const val TTL_MS = 22L * 60 * 1000
+    /** A worked-out url is trusted for this long; googlevideo links last hours, but they are
+     *  bound to the address and the agent that asked for them. */
+    const val TTL_MS = 22L * 60 * 1000
     private val map = java.util.concurrent.ConcurrentHashMap<String, Item>()
 
-    fun get(kind: String, id: String): ResolvedStream? {
+    fun get(kind: String, id: String, now: Long = System.currentTimeMillis()): ResolvedStream? {
         val hit = map["$kind:$id"] ?: return null
-        if (System.currentTimeMillis() - hit.at >= TTL_MS) return null
+        if (now - hit.at >= TTL_MS) return null
         return hit.stream
     }
 
-    fun put(kind: String, id: String, stream: ResolvedStream) {
-        map["$kind:$id"] = Item(stream, System.currentTimeMillis())
+    fun put(kind: String, id: String, stream: ResolvedStream, at: Long = System.currentTimeMillis()) {
+        map["$kind:$id"] = Item(stream, at)
     }
 
     fun remove(kind: String, id: String) {
@@ -158,12 +160,20 @@ object StreamResolver {
 
     fun isVelo(uri: Uri): Boolean = uri.scheme == SCHEME
 
-    fun player(videoId: String, force: Boolean = false): PlayerData {
+    fun player(
+        videoId: String,
+        force: Boolean = false,
+        /** A picture item needs a video-capable answer; an audio item stops at the first audio url. */
+        needVideo: Boolean = false,
+        /** A tap's own lookup goes at once; a background warm-up keeps the player-call gap. */
+        interactive: Boolean = true
+    ): PlayerData {
         val skip = skippedAgents(videoId)
         val hit = cache[videoId]
         if (!force && hit != null &&
             System.currentTimeMillis() - hit.at < TTL_MS &&
-            skip.none { it == hit.data.userAgent }
+            skip.none { it == hit.data.userAgent } &&
+            (!needVideo || InnerTube.videoReady(hit.data))
         ) return hit.data
         val lock = locks.getOrPut(videoId) { Any() }
         synchronized(lock) {
@@ -171,10 +181,21 @@ object StreamResolver {
             val again = cache[videoId]
             if (!force && again != null &&
                 System.currentTimeMillis() - again.at < TTL_MS &&
-                skipNow.none { it == again.data.userAgent }
+                skipNow.none { it == again.data.userAgent } &&
+                (!needVideo || InnerTube.videoReady(again.data))
             ) return again.data
-            val data = InnerTube.playerBlocking(videoId, skipNow, demotedAgents())
-            if (data.playable) cache[videoId] = Cached(data, System.currentTimeMillis())
+            val data = InnerTube.playerBlocking(
+                videoId,
+                skipNow,
+                demotedAgents(),
+                needVideo = needVideo,
+                interactive = interactive
+            )
+            // An audio-only answer for a video item stays out of the cache so the picture
+            // lookup asks again with the video chain rather than reusing half an answer.
+            if (data.playable && (!needVideo || InnerTube.videoReady(data))) {
+                cache[videoId] = Cached(data, System.currentTimeMillis())
+            }
             return data
         }
     }
@@ -239,7 +260,13 @@ object StreamResolver {
 
         if (coolingDown()) throw IllegalStateException(REFUSED_MESSAGE)
 
-        val data = player(id)
+        // A tap's loading thread asks at once; a background warm-up keeps the gap between
+        // player calls so a warming list never looks like a burst (v1.1.3).
+        val data = player(
+            id,
+            needVideo = wantVideo,
+            interactive = !InnerTube.isBackgroundWarmThread()
+        )
         val picked = pick(data, wantVideo, kind)
         if (picked != null && picked.url != null) {
             clearRefusal()
@@ -394,9 +421,35 @@ object StreamResolver {
     fun canPlayVideo(data: PlayerData): Boolean =
         chooseVideo(data) != null || (chooseVideoOnly(data) != null && chooseAudio(data) != null)
 
-    fun prefetch(videoId: String) {
-        runCatching { player(videoId) }
-    }
+    /**
+     * Works out the playable stream of one song ahead of time (v1.1.3).
+     *
+     * This is what the next-song warm-up asks for: the player answer is fetched once and
+     * the picked stream is kept in [StreamUrlCache], so the ExoPlayer loading thread finds
+     * the ready url on its first look instead of paying for the InnerTube round trip at
+     * the moment the song is due. Audio-only by default (Lite plays sound only), so the
+     * chain stops at the first client that returns a direct audio url. Failures are
+     * swallowed: a warm-up must never surface anywhere.
+     */
+    fun prefetch(videoId: String, wantVideo: Boolean = false): ResolvedStream? = runCatching {
+        val cacheKind = if (wantVideo) "video" else "audio"
+        StreamUrlCache.get(cacheKind, videoId)?.let { return@runCatching it }
+        val data = player(
+            videoId,
+            needVideo = wantVideo,
+            interactive = !InnerTube.isBackgroundWarmThread()
+        )
+        if (!data.playable) return@runCatching null
+        val kind = if (wantVideo) HOST_VIDEO else HOST_AUDIO
+        val picked = pick(data, wantVideo, kind) ?: return@runCatching null
+        val url = picked.url ?: return@runCatching null
+        val agent = data.userAgent.takeIf { it.isNotBlank() } ?: Http.USER_AGENT
+        // A client whose urls were just refused is left out: its url would only 403 again.
+        if (isDemoted(agent)) return@runCatching null
+        val resolved = ResolvedStream(url, picked.mime, picked.itag, picked.height, agent)
+        StreamUrlCache.put(cacheKind, videoId, resolved)
+        resolved
+    }.getOrNull()
 
     /** "OPUS" / "AAC" / "M4A" for the badge next to the title, when it is known. */
     fun codecLabel(videoId: String): String? {

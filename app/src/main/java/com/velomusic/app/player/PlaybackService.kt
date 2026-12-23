@@ -7,7 +7,6 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -91,9 +90,9 @@ class PlaybackService : MediaSessionService() {
         // no sound, no heads-up, and One UI keeps it while the song plays (v2.9.3).
         runCatching { ensurePlaybackChannel() }
 
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(30_000, 120_000, 1_500, 3_000)
-            .build()
+        // v1.1.3: fast start (750ms to first sound, 1.5s after a rebuffer) with a still
+        // generous 15s/60s window - see PlaybackTuning.
+        val loadControl = PlaybackTuning.newLoadControl()
 
         val exo = ExoPlayer.Builder(this)
             // Video items that YouTube only serves as a picture stream plus a sound stream
