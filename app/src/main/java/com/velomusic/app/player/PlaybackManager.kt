@@ -1378,6 +1378,13 @@ object PlaybackManager {
                 _state.value = st.copy(notice = "이미 다음 순서에 있습니다")
             }
             is QueueNext.Action.Insert -> {
+                // Nothing playing yet: this song is the first one, so it starts now.
+                if (st.current == null || st.queue.isEmpty()) {
+                    appContext?.let { ctx ->
+                        play(ctx, listOf(track), 0, "", source = ListenSource.Other)
+                    }
+                    return
+                }
                 tracksById[track.id] = track
                 pinnedNextId = track.id
                 _state.value = st.copy(queue = action.queue, notice = "다음 순서로 재생합니다")

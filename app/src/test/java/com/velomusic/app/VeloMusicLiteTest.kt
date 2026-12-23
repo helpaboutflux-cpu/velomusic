@@ -1994,6 +1994,10 @@ class VeloMusicLiteTest {
         // Such a catalogue row is resolved first instead of being refused.
         assertEquals(QueueNext.Action.NotPlayable, QueueNext.plan(listOf(a, b), a.id, 0, pendingRow))
         assertEquals(QueueNext.Action.AlreadyPlaying, QueueNext.plan(listOf(a, b), a.id, 0, a))
+        // With nothing playing yet the song is the first row and is started right away.
+        val first = QueueNext.plan(emptyList(), null, 0, x) as QueueNext.Action.Insert
+        assertEquals(listOf(x.id), first.queue.map { it.id })
+        assertEquals(0, first.row)
 
         val pm = source("player/PlaybackManager.kt")
         assertTrue(pm.contains("QueueNext.plan(st.queue, st.current?.id, st.index, track)"))
@@ -2002,6 +2006,7 @@ class VeloMusicLiteTest {
         assertTrue(pm.contains("pinnedNextId = track.id"))
         assertTrue(pm.contains("c.addMediaItem(position, buildItem(track, video = st.videoMode && !track.isLocal))"))
         assertTrue(pm.contains("prefetchAround(action.queue,"))
+        assertTrue(pm.contains("play(ctx, listOf(track), 0, \"\", source = ListenSource.Other)"))
         assertTrue(pm.contains("val pin = pinnedNextId"))
         assertTrue(pm.contains("reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO"))
         assertTrue(source("ui/App.kt").contains("SheetAction(VeloIcons.Next, \"다음 순서로 재생\", Velo.Text) {\n                    PlaybackManager.playNext(track)"))
