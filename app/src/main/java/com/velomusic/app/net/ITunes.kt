@@ -6,6 +6,7 @@ import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
 import com.velomusic.app.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
@@ -401,13 +402,19 @@ object ITunes {
     /** One store's answer: the rows, and whether the request came back at all. */
     data class StoreAnswer(val rows: List<Track>, val ok: Boolean, val error: Throwable? = null)
 
-    private fun fetch(term: String, limit: Int, country: String): StoreAnswer = runCatching {
-        Http.get(searchUrl(term, limit, country)).use { resp ->
+    private suspend fun fetch(term: String, limit: Int, country: String): StoreAnswer = runCatching {
+        // Cancellable (v2.15.10): a search that times out or is replaced by a newer query
+        // cancels its HTTP call on the socket instead of leaving it running for 20s.
+        Http.getCancellable(searchUrl(term, limit, country)).use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IllegalStateException("iTunes 검색 ${resp.code}")
             StoreAnswer(parse(body), true)
         }
-    }.getOrElse { error -> StoreAnswer(emptyList(), false, error) }
+    }.getOrElse { error ->
+        // A cancellation of the coroutine is not a store failure; let it end the search.
+        if (error is kotlinx.coroutines.CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
+        StoreAnswer(emptyList(), false, error)
+    }
 
     // ------------------------------------------------------------------
     // Charts (home screen without a VPN)
@@ -976,7 +983,7 @@ object ITunes {
     fun normalize(value: String): String =
         value.lowercase()
             .replace(noise, " ")
-            .replace(Regex("[\\[\\](){}'\"`,.!~·-]"), " ")
+            .replace(Regex("[\\[\\](){}'\"`,.!~·?/:;×‘’“”…&-]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
 
@@ -1209,6 +1216,7 @@ object ITunes {
             val candidates = ArrayList<Track>()
             var best: Track? = null
             for (phrase in matchPhrases(song)) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 candidates += find(phrase)
                 best = pick(song, candidates)
                 // A confident answer ends the search: no second request for the same song. A

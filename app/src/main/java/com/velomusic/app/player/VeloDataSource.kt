@@ -29,6 +29,7 @@ import java.io.IOException
 class VeloDataSource : BaseDataSource(true) {
 
     private var upstream: HttpDataSource? = null
+    private var chunked: ChunkedStreamDataSource? = null
     private var bytesRemaining: Long = 0
     private var opened = false
     private var currentUri: Uri? = null
@@ -111,6 +112,23 @@ class VeloDataSource : BaseDataSource(true) {
     @Throws(IOException::class)
     private fun openUpstream(spec: DataSpec, userAgent: String): Long {
         closeUpstream()
+        // v2.15.10 (Mochy Music pipeline): a googlevideo url whose total length is known
+        // (`clen`) is read in sequential 1 MiB Range requests. A chunk boundary is not the
+        // end of the stream, and a dropped long response cannot "end" the song early.
+        val total = ChunkedRange.totalFromUrl(spec.uri.toString())
+        if (ChunkedRange.useChunking(total, spec.position)) {
+            val cs = ChunkedStreamDataSource(Http.mediaClient, userAgent, spec, total)
+            chunked = cs
+            return try {
+                cs.open(spec)
+            } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                chunked = null
+                throw e
+            } catch (e: IOException) {
+                chunked = null
+                throw e
+            }
+        }
         // v2.15.9 (from Lite v1.1.3): the audio is read through the app's shared OkHttp
         // client instead of a fresh HttpURLConnection per open. The client keeps its
         // connection pool alive (keep-alive, HTTP/2 reuse, DNS cache), so a retry or the
@@ -127,6 +145,13 @@ class VeloDataSource : BaseDataSource(true) {
 
     private fun closeUpstream() {
         try {
+            chunked?.close()
+        } catch (_: IOException) {
+            // The next open replaces it anyway.
+        } finally {
+            chunked = null
+        }
+        try {
             upstream?.close()
         } catch (_: IOException) {
             // The next open replaces it anyway.
@@ -138,6 +163,15 @@ class VeloDataSource : BaseDataSource(true) {
     @Throws(IOException::class)
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
+        chunked?.let { cs ->
+            if (bytesRemaining == 0L) return -1
+            val want = if (bytesRemaining == -1L) length else minOf(bytesRemaining, length.toLong()).toInt()
+            val read = cs.read(buffer, offset, want)
+            if (read == -1) return -1
+            if (bytesRemaining != -1L) bytesRemaining -= read
+            bytesTransferred(read)
+            return read
+        }
         if (bytesRemaining == 0L) return -1
         val upstream = this.upstream ?: return -1
         val toRead = if (bytesRemaining == -1L) length else minOf(bytesRemaining, length.toLong()).toInt()
@@ -150,7 +184,8 @@ class VeloDataSource : BaseDataSource(true) {
 
     override fun getUri(): Uri? = currentUri
 
-    override fun getResponseHeaders(): Map<String, List<String>> = upstream?.responseHeaders ?: emptyMap()
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        chunked?.responseHeaders ?: upstream?.responseHeaders ?: emptyMap()
 
     @Throws(IOException::class)
     override fun close() {

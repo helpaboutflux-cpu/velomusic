@@ -81,6 +81,7 @@ import com.velomusic.app.ui.theme.Velo
 import com.velomusic.app.util.formatDuration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** Bumped when the search key is tapped again while search is already open. */
 object SearchFocus {
@@ -120,6 +121,13 @@ fun SearchScreen(
     val mode by vm.mode.collectAsStateWithLifecycle()
     val ytFilter by vm.ytFilter.collectAsStateWithLifecycle()
     val state by vm.search.collectAsStateWithLifecycle()
+    val searchFor by vm.searchForQuery.collectAsStateWithLifecycle()
+        // v2.15.10: the stale-UI guard - an answer that belongs to an older query is not
+        // drawn over the current query's screen (Loading stays until its own answer lands).
+    val visibleState: UiState<SearchPayload> =
+        if (state is UiState.Ready && searchFor.isNotBlank() &&
+            !com.velomusic.app.data.SearchQueryGate.isCurrent(searchFor, query)
+        ) UiState.Loading else state
     val lyricResultResult by vm.lyricsResult.collectAsStateWithLifecycle()
     val lyricResult = lyricResultResult
     val recent by vm.recentSearches.collectAsStateWithLifecycle()
@@ -272,6 +280,18 @@ fun SearchScreen(
     }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // v2.15.10: early pagination prefetch - when the last 4 items come into view the next
+    // YouTube Music page is asked for, so the bottom of the list never waits on a spinner.
+    LaunchedEffect(submitted, mode, query) {
+        if (!submitted || mode != SearchMode.MUSIC) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            com.velomusic.app.data.PaginationPrefetch.shouldPrefetch(last, info.totalItemsCount)
+        }
+            .distinctUntilChanged()
+            .collect { near -> if (near) vm.prefetchNextPage() }
+    }
     val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!heard.isNullOrBlank()) {
@@ -541,7 +561,7 @@ fun SearchScreen(
                     onMore = onTrackMore
                 )
             } else {
-                when (val s = state) {
+                when (val s = visibleState) {
                     UiState.Idle, UiState.Loading -> item { LoadingBox() }
 
                     is UiState.Failed -> {

@@ -424,8 +424,8 @@ class V2159Test {
         assertTrue(search.contains("if (q != _query.value.trim() || mode != _mode.value ||"))
         assertTrue(search.contains("val cacheMethod = if (mode == SearchMode.YOUTUBE) _ytFilter.value.name else method.name"))
         // 3. debounce and tightened timeouts (no 14s -> 10s -> 7s -> 15s chain left)
-        assertTrue(vm.contains("private const val SEARCH_DEBOUNCE_MS = 220L"))
-        assertTrue(vm.contains("delay(SEARCH_DEBOUNCE_MS)"))
+        assertTrue(vm.contains("private const val SEARCH_DEBOUNCE_API_MS = 180L"))
+        assertTrue(vm.contains("if (waitMs > 0L) delay(waitMs)"))
         assertFalse(vm.contains("delay(420)"))
         assertTrue(vm.contains("private const val MUSIC_CATALOGUE_TIMEOUT_MS = 5_000L"))
         assertTrue(vm.contains("private const val MUSIC_CATALOGUE_RETRY_MS = 4_000L"))
@@ -452,12 +452,12 @@ class V2159Test {
     fun thisBuildIs2159() {
         val text = File("app/build.gradle.kts").takeIf { it.isFile }?.readText()
             ?: File("build.gradle.kts").readText()
-        assertTrue(text.contains("versionCode = 64"))
-        assertTrue(text.contains("versionName = \"2.15.9\""))
+        assertTrue(text.contains("versionCode = 65"))
+        assertTrue(text.contains("versionName = \"2.15.10\""))
         assertTrue(
-            File("release-notes-2.15.9.md").isFile ||
-                File("app/release-notes-2.15.9.md").isFile ||
-                File("../release-notes-2.15.9.md").isFile
+            File("release-notes-2.15.10.md").isFile ||
+                File("app/release-notes-2.15.10.md").isFile ||
+                File("../release-notes-2.15.10.md").isFile
         )
     }
 }

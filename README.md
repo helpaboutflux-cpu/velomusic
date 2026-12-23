@@ -4,9 +4,23 @@
 백그라운드로 재생하며, 단어 단위로 흐르는 가사를 보여줍니다.
 
 - 패키지: `com.velomusic.app`
-- 버전: 2.15.9 (versionCode 64)
+- 버전: 2.15.10 (versionCode 65)
 - minSdk 26 / targetSdk 35 / compileSdk 35
 - 서명: `signing/velomusic-release.jks` (alias `velomusic`)
+
+## 2.15.10 — Mochy 파이프라인·검색 최적화 + 검색 누락·연속 검색 지연·"What Is Love" 공식 음원 수정
+
+민중님 제보("검색 속도 개선 및 일부 곡을 찾지 못하는 문제", "첫 검색만 빠르고 그 이후 다시 느려짐", "What Is Love가 공식 음원이 아닌 현상", "VPN 없이 검색")에 따라
+재생 파이프라인·검색을 다듬고 세 버그를 고쳤습니다.
+- **재생 파이프라인**: `ChunkedStreamDataSource`(1 MiB 순차 Range 읽기, 청크 경계 ≠ EOS, `clen` 없으면 pass-through 폴백),
+  `PlaybackCache.holdsWhole`/`dropStaleCachedBytes` + `CacheIntegrity`(잘린 캐시 삭제·itag/포맷 섞임 방지), `PlaybackRecovery`
+  (HTTP 416/403·410 구분, `MAX_RETRY_PER_SONG = 3`, 1초 지연, `performAggressiveCacheClear`).
+- **검색 UX**: 디바운스 분리(로컬 0ms / 자동완성 120ms / API 180ms), 이전 요청 즉시 취소, `forQuery` stale-UI 가드,
+  `viewStateMap`(탭·쿼리별 0ms 복원), 하단 4개에서 다음 페이지 프리페치(`prefetchNextPage`), 리스트 썸네일 RGB_565.
+- **버그 수정**: 문장부호 키·필터 정규화(일부 곡 누락), 취소 가능한 OkHttp(`postJsonCancellable`/`getCancellable`)·
+  `Dispatcher(maxRequestsPerHost = 16)`·배경 매칭 취소(연속 검색 지연), `music.youtube.com` 대신 `www.youtube.com` WEB_REMIX 검색 우선
+  (한국에서 VPN 없이 공식 Art Track → "What Is Love" Official Audio 선택).
+- 테스트: `V21510Test` 추가, 버전 단언 갱신. 릴리스 노트 `release-notes-2.15.10.md`.
 
 ## 2.15.9 — 곡 로딩 속도·가사 점프·트랙 바뀜·검색 속도
 

@@ -218,7 +218,7 @@ class V2145Test {
     @Test
     fun thePictureFadeIsAThirdOfWhatItWas() {
         val components = source("ui/Components.kt")
-        assertTrue(components.contains("fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90)"))
+        assertTrue(components.contains("fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90, lightweight: Boolean = false): ImageRequest"))
         assertFalse(components.contains("crossfadeMs: Int = 220"))
     }
 
@@ -228,8 +228,8 @@ class V2145Test {
     fun theReleaseCarriesItsOwnBaselineProfile() {
         val gradle = sequenceOf(File("build.gradle.kts"), File("app/build.gradle.kts"))
             .firstOrNull { it.isFile }?.readText() ?: error("build.gradle.kts not found")
-        assertTrue(gradle.contains("versionCode = 64"))
-        assertTrue(gradle.contains("versionName = \"2.15.9\""))
+        assertTrue(gradle.contains("versionCode = 65"))
+        assertTrue(gradle.contains("versionName = \"2.15.10\""))
         // v2.14.6 is the first build with R8 on (V2146Test holds the keep-rule invariants);
         // the profile still has to ride along in the release.
         assertTrue(gradle.contains("isMinifyEnabled = true"))

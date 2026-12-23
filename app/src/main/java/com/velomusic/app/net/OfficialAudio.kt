@@ -762,6 +762,21 @@ object OfficialAudio {
         isSearchableSong(track.title, track.sourceChannel ?: track.artist, songTitle)
 
     /**
+     * A row from the general YouTube search that is plainly the label's audio upload: an
+     * artist's `- Topic` channel, or an upload whose own title says "Official Audio" / "Audio
+     * Only" (v2.15.10). The general search rarely carries a Topic/Art Track row, so when the
+     * YouTube Music catalogue cannot be reached this is what keeps the audio ahead of the M/V.
+     */
+    fun isOfficialAudioUpload(track: Track): Boolean {
+        val channel = track.sourceChannel ?: track.artist
+        if (isTopicChannel(channel)) return true
+        if (isStage(track.title, channel)) return false
+        if (isInstrumental(track.title, channel)) return false
+        if (isRework(track.title, channel)) return false
+        return isOfficialAudio(track.title, channel)
+    }
+
+    /**
      * The recording itself, for a row that carries its uploader in [Track.sourceChannel].
      *
      * v1.1.4: the artist passed to the gate is empty (unknown). A general YouTube row has

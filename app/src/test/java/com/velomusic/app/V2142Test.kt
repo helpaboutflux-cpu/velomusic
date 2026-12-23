@@ -188,8 +188,8 @@ class V2142Test {
         val components = source("ui/Components.kt")
         // 90ms since v2.14.5: a quick scroll asks for a few dozen pictures at once, and 220ms
         // of fade on each of them was work on frames the list was already paying for.
-        assertTrue(components.contains("fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90)"))
-        assertTrue(components.contains("model = rememberImageRequest(model)"))
+        assertTrue(components.contains("fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90, lightweight: Boolean = false): ImageRequest"))
+        assertTrue(components.contains("model = rememberImageRequest(model, lightweight = lightweight)"))
         // The player's own covers and the fanned tiles use the same remembered request.
         assertTrue(source("ui/PlayerScreen.kt").contains("rememberImageRequest(art, 220)"))
         assertTrue(source("ui/PlaylistCover.kt").contains("rememberImageRequest(url, 180)"))

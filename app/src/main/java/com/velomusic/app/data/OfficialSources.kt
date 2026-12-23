@@ -147,7 +147,11 @@ object SongIdentity {
         t = releaseTail.replace(t, " ")
         t = noise.replace(t, " ")
         t = t.lowercase()
-            .replace(Regex("[\\[\\](){}'\"`,.!~·\\-–—:/+]"), " ")
+            // v2.15.10: "?" and the other sentence punctuation are dropped too. "What Is Love?"
+            // and "What Is Love" were two different songs to every key here (the store titles
+            // it with the question mark, the catalogue without it), so the remembered
+            // official recording of one never matched the row of the other.
+            .replace(Regex("[\\[\\](){}'\"`,.!~·\\-–—:/+?&×‘’“”…]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         return t

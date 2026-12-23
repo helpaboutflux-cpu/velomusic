@@ -242,6 +242,20 @@ object StreamResolver {
         blockedUntil = 0L
     }
 
+    /**
+     * v2.15.10: told every stream that was just resolved (kind, video id, itag, content
+     * length), so the disk cache can drop bytes of another format before they are mixed.
+     * Registered by [PlaybackCache].
+     */
+    @Volatile var onResolved: ((kind: String, videoId: String, itag: Int, contentLength: Long) -> Unit)? = null
+
+    private fun noteResolved(kind: String, videoId: String, resolved: ResolvedStream) {
+        runCatching {
+            val length = ChunkedRange.totalFromUrl(resolved.url) ?: 0L
+            onResolved?.invoke(kind, videoId, resolved.itag, length)
+        }
+    }
+
     /** Blocking on purpose: called from ExoPlayer's loading thread. */
     fun resolveBlocking(uri: Uri, retry: Boolean = true): ResolvedStream {
         val kind = uri.host ?: HOST_AUDIO
@@ -275,6 +289,7 @@ object StreamResolver {
             demoted.remove(agent)
             val resolved = ResolvedStream(picked.url, picked.mime, picked.itag, picked.height, agent)
             StreamUrlCache.put(cacheKind, id, resolved)
+            noteResolved(kind, id, resolved)
             return resolved
         }
 
@@ -283,13 +298,19 @@ object StreamResolver {
         if (npe != null) {
             if (wantVideo) {
                 npe.video.maxByOrNull { it.height }?.let {
-                    return ResolvedStream(it.url, it.mime, 0, it.height, YouTubeSource.NPE_USER_AGENT)
+                    val r = ResolvedStream(it.url, it.mime, 0, it.height, YouTubeSource.NPE_USER_AGENT)
+                    noteResolved(kind, id, r)
+                    return r
                 }
             } else {
                 npe.audio.filter { it.mime.contains("mp4") }.maxByOrNull { it.bitrate }?.let {
-                    return ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
+                    val r = ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
+                    noteResolved(kind, id, r)
+                    return r
                 } ?: npe.audio.maxByOrNull { it.bitrate }?.let {
-                    return ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
+                    val r = ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
+                    noteResolved(kind, id, r)
+                    return r
                 }
             }
         }

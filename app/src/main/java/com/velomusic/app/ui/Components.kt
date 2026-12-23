@@ -93,10 +93,16 @@ import com.velomusic.app.util.formatDuration
  * already the ones the list needed. 90ms is still a soft arrival and a third of the cost.
  */
 @Composable
-fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90): ImageRequest {
+fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90, lightweight: Boolean = false): ImageRequest {
     val context = LocalContext.current
-    return remember(context, model, crossfadeMs) {
-        ImageRequest.Builder(context).data(model).crossfade(crossfadeMs).build()
+    return remember(context, model, crossfadeMs, lightweight) {
+        ImageRequest.Builder(context).data(model).crossfade(crossfadeMs).apply {
+            // v2.15.10: a list thumbnail needs no alpha channel - RGB_565 halves the decoded
+            // bitmap's memory on a long scroll. The disk cache is Coil's own 128MB one
+            // (VeloApp.newImageLoader) and stays on for every cover. Heroes ask for full
+            // colour (lightweight = false), so their quality is untouched.
+            if (lightweight) bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
+        }.build()
     }
 }
 
@@ -110,7 +116,9 @@ fun ArtImage(
     url: String?,
     modifier: Modifier = Modifier,
     corner: Dp = 12.dp,
-    iconSize: Dp = 26.dp
+    iconSize: Dp = 26.dp,
+    /** List thumbnails decode as RGB_565 (half the bitmap memory); big heroes pass false. */
+    lightweight: Boolean = true
 ) {
     val sources = remember(url) { Thumbs.ladder(url) }
     var attempt by remember(url) { mutableIntStateOf(0) }
@@ -123,7 +131,7 @@ fun ArtImage(
     ) {
         if (model != null) {
             AsyncImage(
-                model = rememberImageRequest(model),
+                model = rememberImageRequest(model, lightweight = lightweight),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onError = {

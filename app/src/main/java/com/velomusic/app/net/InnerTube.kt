@@ -381,6 +381,34 @@ object InnerTube {
         }
     }
 
+    /**
+     * The same request for the search paths (v2.15.10): the socket itself is cancelled when
+     * the coroutine is cancelled or its `withTimeout` expires, so a slow or blocked endpoint
+     * leaves nothing behind to hold a connection slot for the next search.
+     */
+    private suspend fun postCancellable(
+        host: String,
+        path: String,
+        body: JSONObject,
+        headers: Map<String, String>,
+        userAgent: String = Http.USER_AGENT,
+        withAuth: Boolean = false,
+        proxy: String? = null
+    ): JSONObject {
+        warmUp()
+        val url = endpoint(host, path, proxy)
+        val origin = if (host.startsWith("music.")) YouTubeAuth.MUSIC_ORIGIN else YouTubeAuth.ORIGIN
+        val finalHeaders = if (withAuth) authHeaders(origin, headers) else headers
+        Http.postJsonCancellable(url, body.toString(), finalHeaders, userAgent, useAuthClient = withAuth).use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IllegalStateException("InnerTube $path ${resp.code}")
+            val json = JSONObject(text)
+            json.optJSONObject("responseContext")?.optString("visitorData")
+                ?.takeIf { it.isNotEmpty() }?.let { visitorData = it }
+            return json
+        }
+    }
+
     private fun endpoint(host: String, path: String, proxy: String? = null): String =
         if (!proxy.isNullOrBlank()) {
             proxy.trimEnd('/') + "/youtubei/v1/$path?key=$KEY&prettyPrint=false"
@@ -701,16 +729,66 @@ object InnerTube {
     // YouTube Music
     // ------------------------------------------------------------------
 
-    private fun musicPost(path: String, body: JSONObject, auth: Boolean = false): JSONObject =
-        post(
-            "music.youtube.com",
-            path,
-            body,
-            remixHeaders,
-            Http.USER_AGENT,
-            withAuth = auth,
-            proxy = musicProxyBase
-        )
+    /**
+     * The hosts the YouTube Music (WEB_REMIX) endpoints are asked on, in order (v2.15.10).
+     *
+     * In Korea YouTube Music's own site is restricted for free/guest listening, so
+     * `music.youtube.com` search can answer empty or hang. The same InnerTube endpoint is
+     * served by `www.youtube.com` with the WEB_REMIX client (verified live 2026-12-24: the
+     * same Art Track rows, 0.45s), and `www.youtube.com` works from a Korean connection with
+     * no VPN or proxy. So `www.youtube.com` is asked FIRST and `music.youtube.com` is kept
+     * only as a fallback; the search never depends on the restricted host.
+     */
+    fun musicHosts(): List<String> = listOf("www.youtube.com", "music.youtube.com")
+
+    private fun musicPost(path: String, body: JSONObject, auth: Boolean = false): JSONObject {
+        // A relay (if one is set in the settings) speaks for every Music call.
+        musicProxyBase?.takeIf { it.isNotBlank() }?.let { proxy ->
+            return post(
+                "music.youtube.com",
+                path,
+                body,
+                remixHeaders,
+                Http.USER_AGENT,
+                withAuth = auth,
+                proxy = proxy
+            )
+        }
+        var last: Throwable? = null
+        for (host in musicHosts()) {
+            try {
+                return post(host, path, body, remixHeaders, Http.USER_AGENT, withAuth = auth)
+            } catch (t: Throwable) {
+                last = t
+            }
+        }
+        throw last ?: IllegalStateException("YouTube Music 요청에 실패했습니다")
+    }
+
+    private suspend fun musicPostCancellable(path: String, body: JSONObject, auth: Boolean = false): JSONObject {
+        musicProxyBase?.takeIf { it.isNotBlank() }?.let { proxy ->
+            return postCancellable(
+                "music.youtube.com",
+                path,
+                body,
+                remixHeaders,
+                Http.USER_AGENT,
+                withAuth = auth,
+                proxy = proxy
+            )
+        }
+        var last: Throwable? = null
+        for (host in musicHosts()) {
+            try {
+                return postCancellable(host, path, body, remixHeaders, Http.USER_AGENT, withAuth = auth)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                last = t
+            }
+        }
+        throw last ?: IllegalStateException("YouTube Music 요청에 실패했습니다")
+    }
 
     /**
      * A song search of the YouTube Music catalogue.
@@ -720,16 +798,41 @@ object InnerTube {
      * catalogue holds live albums too, and a search is not the place to be surprised by
      * one (v2.0.2).
      */
-    suspend fun musicSearch(query: String, filter: String = SONGS): List<Track> = withContext(Dispatchers.IO) {
+    data class MusicSearchPage(val tracks: List<Track>, val continuation: String?)
+
+    /** The continuation of the last Music search answer per query (v2.15.10). */
+    private val lastContinuations = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun continuationFor(query: String): String? = lastContinuations[query.trim()]
+
+    suspend fun musicSearch(query: String, filter: String = SONGS): List<Track> {
+        val page = musicSearchPage(query, filter)
+        val token = page.continuation
+        if (token.isNullOrBlank()) lastContinuations.remove(query.trim())
+        else lastContinuations[query.trim()] = token
+        return page.tracks
+    }
+
+    suspend fun musicSearchPage(
+        query: String,
+        filter: String = SONGS,
+        continuation: String? = null
+    ): MusicSearchPage = withContext(Dispatchers.IO) {
         val body = JSONObject()
-            .put("query", query)
             .put("context", context(remixClient))
-            .put("params", filter)
-        val json = musicPost("search", body)
+        if (continuation.isNullOrBlank()) {
+            body.put("query", query).put("params", filter)
+        } else {
+            body.put("continuation", continuation)
+        }
+        val json = musicPostCancellable("search", body)
         val items = ArrayList<JSONObject>()
         collect(json.optJSONObject("contents"), "musicResponsiveListItemRenderer", items)
         val rows = items.mapNotNull { musicItemToTrack(it) }
-            .filter { !OfficialAudio.isStage(it.title, it.artist, query) }
+            // The uploader column is the artist for a catalogue row, never a broadcast channel:
+            // handing the artist name to the stage-channel test dropped ordinary songs whose
+            // singer happens to share a broadcaster's name (v2.15.10).
+            .filter { !OfficialAudio.isStage(it.title, it.sourceChannel.orEmpty(), query) }
         // The audio tracks first (v2.15.5): a SONGS answer can hold a music video (`OMV`)
         // beside the official audio (`ATV`), and the video is only a fallback when the
         // service holds no audio track for the song at all.
@@ -740,7 +843,8 @@ object InnerTube {
         // no audio track at all.
         val ranked = rows.sortedBy { musicVideoRank(it.videoType) }
         val audio = ranked.filter { musicVideoRank(it.videoType) < 2 }
-        if (audio.isNotEmpty()) audio else ranked
+        val out = if (audio.isNotEmpty()) audio else ranked
+        MusicSearchPage(out, continuationToken(json))
     }
 
     private const val MUSIC_VIDEO_OMV = "MUSIC_VIDEO_TYPE_OMV"
@@ -785,7 +889,22 @@ object InnerTube {
             // The positive test refused ordinary uploads of real songs here (v2.14.0).
             .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
             .distinctBy { it.id }
-        if (web.isNotEmpty()) return@withContext web.take(limit)
+        if (web.isNotEmpty()) {
+            // A label's own audio upload ("… Official Audio") from the general search comes
+            // before the music videos, and one more query asks for it when the first answer
+            // only holds the M/V (v2.15.10: some songs played their MV instead of the official
+            // audio when the Music catalogue could not be reached).
+            val official = web.filter { OfficialAudio.isOfficialAudioUpload(it) }
+            if (official.isNotEmpty()) return@withContext (official + web).distinctBy { it.id }.take(limit)
+            val audioWeb = runCatchingCancellable { webSearch("$q official audio", limit = limit) }
+                .getOrDefault(emptyList())
+                .filter { it.id.length == 11 }
+                .filter { OfficialAudio.isOfficialAudioUpload(it) }
+                .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
+                .distinctBy { it.id }
+            if (audioWeb.isNotEmpty()) return@withContext (audioWeb + web).distinctBy { it.id }.take(limit)
+            return@withContext web.take(limit)
+        }
         runCatchingCancellable { fallback() }.getOrDefault(emptyList())
             .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
             .take(limit)
@@ -1574,7 +1693,7 @@ object InnerTube {
             val body = JSONObject()
                 .put("query", query)
                 .put("context", context(webClient.json))
-            val json = post("www.youtube.com", "search", body, webHeaders, Http.USER_AGENT)
+            val json = postCancellable("www.youtube.com", "search", body, webHeaders, Http.USER_AGENT)
             val videos = ArrayList<JSONObject>()
             collect(json, "videoRenderer", videos)
             val lockups = ArrayList<JSONObject>()

@@ -95,11 +95,16 @@ data class SearchPayload(
     /** Artists that matched the same query, shown as their own row above the songs. */
     val artists: List<ArtistHit> = emptyList(),
     /** Playlists other people made on YouTube, found by the same words (v2.0.1). */
-    val playlists: List<PlaylistCard> = emptyList()
+    val playlists: List<PlaylistCard> = emptyList(),
+    /** The query this answer was produced for (v2.15.10): a late answer for an older query
+     *  never replaces the page of the query on screen. */
+    val forQuery: String = ""
 )
 
-/** Search timings (v2.15.9): a slow store must never hold the whole search page. */
-private const val SEARCH_DEBOUNCE_MS = 220L
+/** Search timings (v2.15.9, split in v2.15.10): a slow store must never hold the whole page. */
+private const val SEARCH_DEBOUNCE_LOCAL_MS = 0L
+private const val SEARCH_DEBOUNCE_SUGGEST_MS = 120L
+private const val SEARCH_DEBOUNCE_API_MS = 180L
 private const val MUSIC_CATALOGUE_TIMEOUT_MS = 5_000L
 private const val MUSIC_CATALOGUE_RETRY_MS = 4_000L
 private const val ITUNES_SEARCH_TIMEOUT_MS = 6_000L
@@ -119,6 +124,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** v2.15.9: the last twenty search answers, kept for five minutes (see SearchResultCache). */
     private val searchCache = com.velomusic.app.data.SearchResultCache<SearchPayload>()
+
+    /** v2.15.10: tab/query keyed view state - a return to a tab or query restores in 0ms. */
+    private val viewStateMap = com.velomusic.app.data.SearchViewStates<SearchPayload>()
+
+    /** The continuation of the YouTube Music page the current query loaded, for early prefetch. */
+    @Volatile private var searchContinuation: String? = null
+    private var prefetchPageJob: Job? = null
 
     /** The launch's own page load and the migration pass behind it (v2.14.1). */
     private var bootJob: Job? = null
@@ -321,6 +333,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _search = MutableStateFlow<UiState<SearchPayload>>(UiState.Idle)
     val search: StateFlow<UiState<SearchPayload>> = _search.asStateFlow()
+
+    /** The query the current search state belongs to (v2.15.10): the stale-UI guard. */
+    private val _searchForQuery = MutableStateFlow("")
+    val searchForQuery: StateFlow<String> = _searchForQuery.asStateFlow()
 
     private val _lyrics = MutableStateFlow<UiState<List<LyricHit>>>(UiState.Idle)
     val lyricsResult: StateFlow<UiState<List<LyricHit>>> = _lyrics.asStateFlow()
@@ -1227,7 +1243,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setMode(mode: SearchMode) {
         if (_mode.value == mode) return
         _mode.value = mode
-        if (_query.value.isNotBlank()) scheduleSearch(immediate = true)
+        // v2.15.10: the tab and the query were shown a moment ago - restore its rows in 0ms
+        // from the view state map while the fresh answer (if any) is asked for.
+        val q = _query.value.trim()
+        if (q.isNotBlank() && mode != SearchMode.LYRICS) {
+            val method = if (mode == SearchMode.YOUTUBE) _ytFilter.value.name else settings.musicSearch.value.name
+            viewStateMap.get(mode.name, method, q)?.let { cached ->
+                _searchForQuery.value = q
+                _search.value = UiState.Ready(cached)
+            }
+            scheduleSearch(immediate = true)
+        }
     }
 
     fun setYtFilter(filter: YouTubeSource.Filter) {
@@ -1238,12 +1264,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onQueryChange(value: String) {
         _query.value = value
+        // The local suggestions answer synchronously on the field's own query (0ms).
         if (value.isBlank()) {
             searchJob?.cancel()
+            prefetchPageJob?.cancel()
+            _searchForQuery.value = ""
             _search.value = UiState.Idle
             return
         }
-        scheduleSearch()
+        // v2.15.10: the auto-complete lookups of a typing burst are debounced at 120ms;
+        // the main search on submit uses 180ms (see submitSearch).
+        scheduleSearch(debounceMs = SEARCH_DEBOUNCE_SUGGEST_MS)
     }
 
     fun submitSearch() {
@@ -1254,7 +1285,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             searchLyrics(_query.value)
             return
         }
-        scheduleSearch(immediate = true)
+        scheduleSearch(debounceMs = SEARCH_DEBOUNCE_API_MS)
     }
 
     /**
@@ -1297,10 +1328,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // v2.15.9: reads `isCompleted` / `getCompleted()` of the artist and mood lookups so the
     // early rows can carry what is already in hand.
     @kotlin.OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private fun scheduleSearch(immediate: Boolean = false) {
+    private fun scheduleSearch(immediate: Boolean = false, debounceMs: Long = SEARCH_DEBOUNCE_API_MS) {
         searchJob?.cancel()
+        prefetchPageJob?.cancel()
         val q = _query.value.trim()
         if (q.isEmpty()) {
+            _searchForQuery.value = ""
             _search.value = UiState.Idle
             return
         }
@@ -1313,16 +1346,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }.getOrDefault(emptySet())
         matchJob?.cancel()
+        // v2.15.10: a lookup of the previous query's rows is stale from here on too.
+        localizeSearchJob?.cancel()
+        val waitMs = if (immediate) 0L else debounceMs
         searchJob = viewModelScope.launch {
-            if (!immediate) delay(SEARCH_DEBOUNCE_MS)
+            if (waitMs > 0L) delay(waitMs)
+            // A newer query already arrived while this one was waiting out its debounce.
+            if (q != _query.value.trim()) return@launch
+            _searchForQuery.value = q
             _search.value = UiState.Loading
             _searchNotice.value = null
             val mode = _mode.value
             val method = settings.musicSearch.value
             val cacheMethod = if (mode == SearchMode.YOUTUBE) _ytFilter.value.name else method.name
+            // v2.15.10: tab/query view state first - switching tabs or stepping back to a
+            // query shown a moment ago restores its rows in 0ms with no network wait.
+            viewStateMap.get(mode.name, cacheMethod, q)?.let { cached ->
+                _searchForQuery.value = q
+                _search.value = UiState.Ready(cached)
+                return@launch
+            }
             // v2.15.9: the same words asked again within five minutes answer from memory at
             // once, instead of asking every store again.
             searchCache.get(mode.name, cacheMethod, q)?.let { cached ->
+                _searchForQuery.value = q
                 _search.value = UiState.Ready(cached)
                 return@launch
             }
@@ -1408,6 +1455,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             val shownArtists = if (artists.isCompleted) {
                                 artists.getCompleted()
                             } else emptyList()
+                            _searchForQuery.value = q
                             _search.value = UiState.Ready(SearchPayload(music = shaped, artists = shownArtists))
                         }
 
@@ -1447,6 +1495,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     }
                                 }
                                 var catalogueRows = catalogue.await()
+                                // v2.15.10: the page's continuation is kept for the early
+                                // pagination prefetch near the bottom of the list.
+                                InnerTube.continuationFor(q)?.let { searchContinuation = it }
                                 // One lost request is not an outage (v2.15.5): the YouTube
                                 // Music search is asked once more on a short budget before
                                 // anything falls back to the uploaders' videos.
@@ -1562,6 +1613,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     SearchPayload(youtube = yt)
                 }
             }.onSuccess { payload ->
+                // v2.15.10: a late answer for an older query (the listener typed on) must
+                // never replace the page of the query that is on screen now.
+                if (q != _query.value.trim() || mode != _mode.value) return@launch
                 val empty = payload.music.isEmpty() && payload.artists.isEmpty() &&
                     payload.playlists.isEmpty() &&
                     payload.youtube.videos.isEmpty() &&
@@ -1570,8 +1624,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // the next time.
                 if (!empty && q == _query.value.trim() && mode == _mode.value) {
                     searchCache.put(mode.name, cacheMethod, q, payload)
+                    viewStateMap.put(mode.name, cacheMethod, q, payload.copy(forQuery = q))
                 }
-                _search.value = if (empty) UiState.Failed("결과가 없습니다") else UiState.Ready(payload)
+                _searchForQuery.value = q
+                _search.value = if (empty) UiState.Failed("결과가 없습니다") else UiState.Ready(payload.copy(forQuery = q))
                 if (mode == SearchMode.MUSIC && method == MusicSearch.ITUNES_MATCH && payload.music.isNotEmpty()) {
                     startMatching(q, payload.music)
                 }
@@ -1583,8 +1639,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }.onFailure { error ->
                 // A cancelled job (a newer search, a changed query) must not draw an error.
                 error.rethrowIfCancellation()
+                if (q != _query.value.trim() || mode != _mode.value) return@launch
+                _searchForQuery.value = q
                 _search.value = UiState.Failed(error.message ?: "검색에 실패했습니다")
             }
+        }
+    }
+
+    /**
+     * v2.15.10: asks for the next YouTube Music page of the current query when the bottom of
+     * the result list comes into view ([com.velomusic.app.data.PaginationPrefetch]).
+     */
+    fun prefetchNextPage() {
+        val q = _query.value.trim()
+        val token = searchContinuation ?: return
+        if (q.isEmpty() || _mode.value != SearchMode.MUSIC) return
+        if (prefetchPageJob?.isActive == true) return
+        val mode = _mode.value
+        prefetchPageJob = viewModelScope.launch {
+            val page = runCatchingCancellable {
+                withTimeout(MUSIC_CATALOGUE_RETRY_MS) { InnerTube.musicSearchPage(q, InnerTube.SONGS, token) }
+            }.getOrNull() ?: return@launch
+            if (q != _query.value.trim() || mode != _mode.value) return@launch
+            searchContinuation = page.continuation
+            val current = _search.value as? UiState.Ready ?: return@launch
+            val existingIds = current.data.music.mapTo(HashSet()) { it.id }
+            val existingKeys = current.data.music.mapTo(HashSet()) { com.velomusic.app.data.SongIdentity.key(it) }
+            val add = page.tracks
+                .filter { it.id.length == 11 && it.id !in existingIds }
+                .filter { com.velomusic.app.net.OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
+                .filter { com.velomusic.app.data.SongIdentity.key(it) !in existingKeys }
+                .distinctBy { it.id }
+            if (add.isEmpty()) return@launch
+            _searchForQuery.value = q
+            _search.value = UiState.Ready(current.data.copy(music = current.data.music + add, forQuery = q))
         }
     }
 

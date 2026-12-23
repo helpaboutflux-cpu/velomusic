@@ -110,6 +110,9 @@ object PlaybackManager {
     /** The error already acted on, so the two listeners never recover the same one twice. */
     @Volatile private var lastErrorKey: String? = null
 
+    /** v2.15.10: how many times one song has been retried with a fresh url (max 3). */
+    private val errorRetries = HashMap<String, Int>()
+
     /** When the end of the queue was last handled, so both listeners do not handle it twice. */
     @Volatile private var endedAt: Long = 0L
     private var endedJob: Job? = null
@@ -961,6 +964,7 @@ object PlaybackManager {
         lastPositionMs = startPositionMs
         connectAttempts = 0
         unstickTried.clear()
+        errorRetries.clear()
         bufferingSince = 0L
         // A new chain of songs starts with a clean slate: the failures counted before it are
         // about songs that are no longer playing (v2.9.2).
@@ -1443,6 +1447,7 @@ object PlaybackManager {
         runCatching { exo?.clearMediaItems() }
         lastMediaId = null
         retried.clear()
+        errorRetries.clear()
         earlyEnds.clear()
         unstickTried.clear()
         stallTries.clear()
@@ -2924,6 +2929,38 @@ object PlaybackManager {
         val key = "${id.orEmpty()}:${error.errorCode}:${error.timestampMs}"
         if (key == lastErrorKey) return
         lastErrorKey = key
+        // v2.15.10 (Mochy Music pipeline): a 416 (the range request is past the stream's
+        // end) and a 403/410 (the googlevideo url expired or was refused) are answered by
+        // clearing this song's url and its disk cache bytes first and asking for a fresh url
+        // once more - up to MAX_RETRY_PER_SONG times, 1s apart. Only then does the general
+        // skip/next/stop recovery take over.
+        val status = PlaybackRecovery.httpStatusOf(error)
+        val kind = PlaybackRecovery.classify(error.errorCode, status)
+        if (id != null && (PlaybackRecovery.wantsFreshUrl(kind) ||
+                (kind == PlaybackRecovery.Kind.RETRYABLE_NETWORK && status == null))) {
+            val tries = errorRetries[id] ?: 0
+            if (PlaybackRecovery.shouldRetry(tries)) {
+                errorRetries[id] = tries + 1
+                consecutiveFailures = 0
+                val at = runCatching { p.currentPosition }.getOrDefault(0L)
+                PlaybackLog.note(
+                    "복구",
+                    "${if (status != null) "HTTP $status" else error.errorCodeName} · " +
+                        "캐시 정리 후 새 URL (${tries + 1}/${PlaybackRecovery.MAX_RETRY_PER_SONG}) · ${at / 1000}초 지점"
+                )
+                performAggressiveCacheClear(id)
+                _state.value = _state.value.copy(buffering = true, error = null)
+                mainHandler.postDelayed({
+                    runCatching {
+                        val pos = p.currentPosition
+                        p.prepare()
+                        if (pos > 0) p.seekTo(pos)
+                        if (p.playWhenReady) p.play()
+                    }
+                }, PlaybackRecovery.RETRY_DELAY_MS)
+                return
+            }
+        }
         val retryable = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
@@ -2963,6 +3000,24 @@ object PlaybackManager {
             PlaybackGuard.Recovery.Refill -> refillAndContinue()
             PlaybackGuard.Recovery.Stop -> stopOnFailure(error)
         }
+    }
+
+    /**
+     * v2.15.10 (Mochy Music pipeline): the attack cache clear before a retry.
+     *
+     * Drops the in-memory stream url ([StreamUrlCache]), the song's disk cache entry
+     * (`media_cache`) and the resolver's cached player answer, so the next prepare asks
+     * YouTube for a brand new googlevideo url instead of handing back the expired one or
+     * reading the same truncated bytes again.
+     */
+    private fun performAggressiveCacheClear(mediaId: String) {
+        runCatching { StreamResolver.invalidate(mediaId) }
+        appContext?.let { ctx ->
+            runCatching { PlaybackCache.forget(ctx, mediaId) }
+            runCatching { PlaybackCache.clearFormatMark(PlaybackCache.cacheKeyFor("audio", mediaId)) }
+            runCatching { PlaybackCache.clearFormatMark(PlaybackCache.cacheKeyFor("video", mediaId)) }
+        }
+        PlaybackLog.note("캐시", "공격적 초기화 · URL·곡 캐시 삭제 후 재해석")
     }
 
     private fun stopOnFailure(error: PlaybackException) {
@@ -3021,6 +3076,7 @@ object PlaybackManager {
                     stallTries.remove(id)
                     stallSkips.remove(id)
                     bufferingSkips.remove(id)
+                    errorRetries.remove(id)
                 }
             }
             // With no controller attached nobody else would carry the music past the end of
@@ -3097,6 +3153,7 @@ object PlaybackManager {
                 // A fresh, working stream: allow one retry again for this item later.
                 player.currentMediaItem?.mediaId?.let { retried.remove(it) }
                 player.currentMediaItem?.mediaId?.let { earlyEnds.remove(it) }
+                player.currentMediaItem?.mediaId?.let { errorRetries.remove(it) }
                 // One song that played is not a run of failures (v2.9.2).
                 consecutiveFailures = 0
                 emptyRefills = 0
@@ -3175,22 +3232,35 @@ object PlaybackManager {
                     runCatching { player.duration }.getOrDefault(C.TIME_UNSET)
                 )
                 val itemId = player.currentMediaItem?.mediaId
-                if (endedEarly && itemId != null && earlyEnds.add(itemId)) {
-                    val at = runCatching { player.currentPosition }.getOrDefault(0L)
-                    _state.value = _state.value.copy(playing = false, buffering = true)
-                    StreamResolver.invalidate(itemId)
-                    PlaybackLog.note("복구", "일찍 끊긴 스트림 · ${at / 1000}초 지점에서 다시")
-                    mainHandler.post {
-                        runCatching {
-                            val p = player
-                            if (p != null) {
-                                p.prepare()
-                                if (at > 0) p.seekTo(at)
-                                p.play()
+                if (endedEarly && itemId != null) {
+                    // v2.15.10: a second early end used to skip straight to the next song (the
+                    // one-shot earlyEnds set). Now the same song is retried at its saved
+                    // position with a fresh url/cache up to MAX_RETRY_PER_SONG times, 1s apart;
+                    // only when that is exhausted does the queue move on.
+                    val tries = errorRetries[itemId] ?: 0
+                    if (PlaybackRecovery.shouldRetry(tries)) {
+                        errorRetries[itemId] = tries + 1
+                        val at = runCatching { player.currentPosition }.getOrDefault(0L)
+                        _state.value = _state.value.copy(playing = false, buffering = true)
+                        performAggressiveCacheClear(itemId)
+                        PlaybackLog.note(
+                            "복구",
+                            "일찍 끊긴 스트림 · ${at / 1000}초 지점에서 다시 " +
+                                "(${tries + 1}/${PlaybackRecovery.MAX_RETRY_PER_SONG})"
+                        )
+                        mainHandler.postDelayed({
+                            runCatching {
+                                val p = player
+                                if (p != null) {
+                                    p.prepare()
+                                    if (at > 0) p.seekTo(at)
+                                    p.play()
+                                }
                             }
-                        }
+                        }, PlaybackRecovery.RETRY_DELAY_MS)
+                        return@onEvents
                     }
-                    return@onEvents
+                    earlyEnds.add(itemId)
                 }
                 _state.value = _state.value.copy(playing = false)
                 // The queue reached its end. Behind it there may still be songs the player
@@ -3252,11 +3322,14 @@ object EarlyStop {
     /** A long song may lose this share of its length and still be a real ending. */
     const val MARGIN_SHARE = 0.06
 
+    /** v2.15.10: more than ten seconds still left in the song is always a cut, never an ending. */
+    const val LONG_REMAIN_MS = 10_000L
+
     fun cutShort(positionMs: Long, durationMs: Long): Boolean {
         if (durationMs <= 0L || durationMs == C.TIME_UNSET) return false
         if (positionMs <= 0L) return true
         val margin = durationMs - positionMs
         val allowed = maxOf(NEAR_END_MS, (durationMs * MARGIN_SHARE).toLong())
-        return margin > allowed
+        return margin > allowed || margin > LONG_REMAIN_MS
     }
 }

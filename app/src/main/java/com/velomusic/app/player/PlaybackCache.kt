@@ -43,17 +43,92 @@ object PlaybackCache {
     @Volatile private var database: StandaloneDatabaseProvider? = null
     private val prefetching = ConcurrentHashMap<String, Boolean>()
 
+    /** The format (itag and length) last written under a cache key (v2.15.10). */
+    private data class FormatMark(val itag: Int, val contentLength: Long)
+    private val formats = ConcurrentHashMap<String, FormatMark>()
+
     private fun cache(context: Context): SimpleCache {
         simpleCache?.let { return it }
         return synchronized(this) {
             simpleCache ?: run {
-                val dir = File(context.cacheDir, "media_cache")
+                val app = context.applicationContext
+                val dir = File(app.cacheDir, "media_cache")
                 dir.mkdirs()
-                val db = database ?: StandaloneDatabaseProvider(context.applicationContext).also { database = it }
-                SimpleCache(dir, LeastRecentlyUsedCacheEvictor(MAX_BYTES), db).also { simpleCache = it }
+                val db = database ?: StandaloneDatabaseProvider(app).also { database = it }
+                val created = SimpleCache(dir, LeastRecentlyUsedCacheEvictor(MAX_BYTES), db)
+                simpleCache = created
+                // v2.15.10: every resolved stream tells the cache its itag and length, so
+                // bytes of a different format are dropped before they can mix in one entry.
+                StreamResolver.onResolved = { kind, videoId, itag, contentLength ->
+                    runCatching {
+                        dropStaleCachedBytes(app, cacheKeyFor(kind, videoId), itag, contentLength)
+                    }
+                }
+                created
             }
         }
     }
+
+    /** The velo uri the player caches a stream under, from the resolved host name. */
+    fun cacheKeyFor(kind: String, videoId: String): String = when (kind) {
+        StreamResolver.HOST_VIDEO -> StreamResolver.videoUri(videoId)
+        StreamResolver.HOST_VIDEO_ONLY -> StreamResolver.videoOnlyUri(videoId)
+        StreamResolver.HOST_MERGED -> StreamResolver.videoUri(videoId)
+        else -> StreamResolver.audioUri(videoId)
+    }
+
+    /** The bytes the cache holds for one key, all spans together. */
+    fun cachedBytes(context: Context, key: String): Long = runCatching {
+        cache(context).getCachedSpans(key).sumOf { it.length }
+    }.getOrDefault(0L)
+
+    /**
+     * v2.15.10: whether the cache holds the *whole* stream for [key] at [contentLength].
+     *
+     * A cached span shorter than the content length is a truncated write (the app was killed,
+     * the connection dropped mid-song). It is removed here so the next play is a clean fresh
+     * read instead of a stream that stops at the truncation point.
+     */
+    fun holdsWhole(context: Context, key: String, contentLength: Long): Boolean {
+        val bytes = cachedBytes(context, key)
+        if (CacheIntegrity.isTruncated(bytes, contentLength)) {
+            runCatching { cache(context).removeResource(key) }
+            return false
+        }
+        return CacheIntegrity.holdsWhole(bytes, contentLength)
+    }
+
+    /**
+     * v2.15.10: pre-emptively drops the bytes cached under [key] when the stream for it now
+     * resolves to another itag (codec/bitrate) or content length - two YouTube formats must
+     * never be appended into one cache entry. Returns true when old bytes were dropped.
+     */
+    fun dropStaleCachedBytes(context: Context, key: String, itag: Int, contentLength: Long): Boolean {
+        val prev = formats[key]
+        val changed = CacheIntegrity.formatChanged(prev?.itag, prev?.contentLength ?: 0L, itag, contentLength)
+        formats[key] = FormatMark(itag, contentLength)
+        if (!changed) return false
+        runCatching { cache(context).removeResource(key) }
+        com.velomusic.app.player.PlaybackLog.note(
+            "캐시",
+            "포맷 변경(itag ${prev?.itag ?: -1} → $itag) · 기존 캐시 바이트 삭제"
+        )
+        return true
+    }
+
+    /** Forgets the format marks and the counters; used by tests. */
+    fun clearFormatMarksForTest() {
+        formats.clear()
+    }
+
+    /** Forgets the format mark of one cache key (used when its bytes are cleared for a retry). */
+    fun clearFormatMark(key: String) {
+        formats.remove(key)
+    }
+
+    /** The format last noted for a key, for the unit tests. */
+    fun formatMarkForTest(key: String): Pair<Int, Long>? =
+        formats[key]?.let { it.itag to it.contentLength }
 
     /** The factory the player should read through: cache first, then the network. */
     fun mediaSourceFactory(context: Context): DataSource.Factory = cacheDataSource(context)
