@@ -161,7 +161,7 @@ fun AlbumScreen(
                     .padding(horizontal = ScreenPad, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ArtImage(cover, Modifier.size(118.dp), corner = 16.dp)
+                ArtImage(cover, Modifier.size(118.dp), corner = 16.dp, tier = Thumbs.Tier.LARGE)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -401,7 +401,7 @@ fun SavedAlbumCard(
             .animateContentSize()
             .pressScale(onClick = onClick, onLongClick = onRemove)
     ) {
-        ArtImage(album.cover ?: album.tracks.firstOrNull()?.thumbnail, Modifier.size(width), corner = 16.dp)
+        ArtImage(album.cover ?: album.tracks.firstOrNull()?.thumbnail, Modifier.size(width), corner = 16.dp, tier = Thumbs.Tier.LARGE)
         Spacer(Modifier.height(8.dp))
         Text(
             album.title,

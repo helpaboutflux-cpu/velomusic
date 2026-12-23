@@ -125,6 +125,31 @@ object Profiles {
     )
 
     /**
+     * The old lavender default gradient (the nearest of the eight it was before VeloMusic
+     * Lite v1.1.4 turned the first colour mint teal).
+     *
+     * v1.0.0–v1.1.3 saved the first profile as this `start-end` pair, and v1.1.4 only
+     * changed the shelf, so an existing profile kept painting lavender: a saved pair that
+     * matched none of the new gradients was returned as a custom colour. The pair now maps
+     * to the mint teal gradient, so the avatar, ring and accent turn mint without the
+     * listener choosing the colour again (v1.1.5).
+     */
+    private val LEGACY_PAIRS = mapOf(
+        "#d9cdff-#f8d8f2" to 0,
+        "#ede9fe-#f5f3ff" to 0,
+        "#ddd6fe-#f3e8ff" to 0
+    )
+
+    /** On the colour shelf the stored colour stands for, or null when it is not a legacy one. */
+    private fun legacyIndex(raw: String): Int? {
+        val key = raw.trim().lowercase().replace(" ", "")
+        LEGACY[key]?.let { return it }
+        val parts = key.split('-').map { it.trim() }.filter { it.startsWith("#") }
+        if (parts.size >= 2) LEGACY_PAIRS[parts[0] + "-" + parts[1]]?.let { return it }
+        return null
+    }
+
+    /**
      * The two stops of a stored colour.
      *
      * A palette entry is `start-end`; a single hex (a colour from v2.15.0 or one typed in by
@@ -132,7 +157,7 @@ object Profiles {
      */
     fun stopsOf(color: String?): Pair<String, String> {
         val raw = color?.trim().orEmpty()
-        LEGACY[raw.lowercase()]?.let { i ->
+        legacyIndex(raw)?.let { i ->
             val g = GRADIENTS[i]
             return g.start to g.end
         }
@@ -145,7 +170,7 @@ object Profiles {
     /** The gradient of a stored colour. */
     fun gradientOf(color: String?): ProfileGradient {
         val raw = color?.trim().orEmpty()
-        LEGACY[raw.lowercase()]?.let { return GRADIENTS[it] }
+        legacyIndex(raw)?.let { return GRADIENTS[it] }
         val (start, end) = stopsOf(raw)
         return GRADIENTS.firstOrNull { it.start.equals(start, true) && it.end.equals(end, true) }
             ?: ProfileGradient("직접 고른 색", start, end, accentForStops(start, end))
@@ -155,13 +180,13 @@ object Profiles {
     fun accentOf(color: String?): String = gradientOf(color).accent
 
     /**
-     * A stored colour in the current shelf's spelling: an old single colour becomes the
-     * gradient it mapped to, a palette entry stays as it is.
+     * A stored colour in the current shelf's spelling: an old single colour or old default
+     * becomes the gradient it mapped to, a palette entry stays as it is.
      */
     fun canonicalColor(color: String?): String {
         val raw = color?.trim().orEmpty()
         if (raw.isEmpty()) return PALETTE.first()
-        LEGACY[raw.lowercase()]?.let { return GRADIENTS[it].spec }
+        legacyIndex(raw)?.let { return GRADIENTS[it].spec }
         val parts = raw.split('-').map { it.trim() }.filter { it.startsWith("#") }
         if (parts.size >= 2) {
             val match = GRADIENTS.firstOrNull {

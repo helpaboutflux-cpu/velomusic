@@ -1371,51 +1371,169 @@ object InnerTube {
         Regex("[?&]list=([A-Za-z0-9_-]+)").find(url)?.groupValues?.get(1).orEmpty()
 
     /**
-     * Every track of one playlist, read with the signed-in web client so private and
-     * unlisted playlists of the account are included. Follows the page continuations: a
-     * playlist longer than one page is read to [limit] songs rather than cut at the first
-     * hundred.
+     * The Music browse id of a playlist (`VL` + the plain id).
+     *
+     * Both the web and the Music endpoint want the prefixed form, and a caller that already
+     * handed in a prefixed id (a Music playlist link, or a browse answer) must never become
+     * `VLVL...` (v1.1.5): the id is stripped of its prefix once and added back once.
+     */
+    fun playlistBrowseId(playlistId: String): String {
+        val id = plainPlaylistId(playlistId)
+        return if (id.isBlank()) "" else "VL$id"
+    }
+
+    /** The plain id of a playlist: trimmed, with any `VL` prefix removed (v1.1.5). */
+    fun plainPlaylistId(playlistId: String): String =
+        playlistId.trim().removePrefix("VL").trim()
+
+    /**
+     * The rows of a www.youtube.com playlist page: `playlistVideoRenderer` rows and the
+     * newer `lockupViewModel` rows, in page order, de-duplicated. (v1.1.5 — pure, so the
+     * parser can be tested without a network.)
+     */
+    fun parseWebPlaylistPage(json: JSONObject, limit: Int = Int.MAX_VALUE): List<Track> {
+        val rows = ArrayList<JSONObject>()
+        collect(json, "playlistVideoRenderer", rows)
+        val lockups = ArrayList<JSONObject>()
+        collect(json, "lockupViewModel", lockups)
+        return (rows.mapNotNull { playlistVideoTrack(it) } + lockups.mapNotNull { lockupTrack(it, "") })
+            .filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+            .take(limit)
+    }
+
+    /**
+     * The rows of a music.youtube.com playlist page (v1.1.5): a public YouTube Music
+     * playlist answers its songs as `musicResponsiveListItemRenderer` rows inside a
+     * `musicPlaylistShelfRenderer`, which the web parser never read. When the shelf is
+     * there only its rows are taken (the page header holds other list items); otherwise
+     * every Music list row of the answer is read.
+     */
+    fun parseMusicPlaylistPage(json: JSONObject, limit: Int = Int.MAX_VALUE): List<Track> {
+        val shelves = ArrayList<JSONObject>()
+        collect(json, "musicPlaylistShelfRenderer", shelves)
+        val items = ArrayList<JSONObject>()
+        if (shelves.isEmpty()) {
+            collect(json, "musicResponsiveListItemRenderer", items)
+        } else {
+            shelves.forEach { shelf -> collect(shelf, "musicResponsiveListItemRenderer", items) }
+        }
+        return items.mapNotNull { musicItemToTrack(it) }
+            .filter { it.id.length == 11 }
+            .distinctBy { it.id }
+            .take(limit)
+    }
+
+    /**
+     * v1.1.5: the three playlist sources in the order they are tried, stopping at the first
+     * one that answers with rows: the signed-in www.youtube.com page, then YouTube Music's
+     * browse page, then the NewPipe / YouTubeSource extractor. Pure apart from the three
+     * lambdas, so a test can prove the VL normalization and the fallback order without a
+     * network.
+     */
+    internal suspend fun playlistTracksFrom(
+        playlistId: String,
+        limit: Int = 500,
+        web: suspend (String) -> List<Track>,
+        music: suspend (String) -> List<Track>,
+        extractor: suspend (String) -> List<Track>
+    ): List<Track> {
+        val id = plainPlaylistId(playlistId)
+        if (id.isBlank()) return emptyList()
+        val first = runCatching { web(id) }.getOrDefault(emptyList())
+        if (first.isNotEmpty()) return first.take(limit)
+        val second = runCatching { music(id) }.getOrDefault(emptyList())
+        if (second.isNotEmpty()) return second.take(limit)
+        return runCatching { extractor(id) }.getOrDefault(emptyList()).take(limit)
+    }
+
+    /**
+     * Every track of one playlist.
+     *
+     * The signed-in www.youtube.com page is read first so private and unlisted playlists
+     * of the account are included. A public YouTube Music playlist (an artist page's
+     * "ILLIT ON AIR" and the like) answers the web page with no playlist rows at all, so
+     * the Music browse endpoint (WEB_REMIX, authenticated when signed in) is asked next
+     * and its `musicResponsiveListItemRenderer` rows are read. If that is empty too, the
+     * extractor (YouTubeSource.playlist) is the last try (v1.1.5). Each source follows the
+     * page continuations to [limit] songs.
      */
     suspend fun playlistTracks(playlistId: String, limit: Int = 500): List<Track> =
         withContext(Dispatchers.IO) {
-            if (playlistId.isBlank()) return@withContext emptyList()
-            runCatching {
-                val out = ArrayList<Track>()
-                var json = post(
-                    "www.youtube.com",
-                    "browse",
-                    JSONObject()
-                        .put("browseId", "VL$playlistId")
-                        .put("context", context(webClient.json)),
-                    webHeaders,
-                    Http.USER_AGENT,
-                    withAuth = true
-                )
-                var pages = 0
-                while (pages < 6) {
-                    val rows = ArrayList<JSONObject>()
-                    collect(json, "playlistVideoRenderer", rows)
-                    val lockups = ArrayList<JSONObject>()
-                    collect(json, "lockupViewModel", lockups)
-                    rows.mapNotNull { playlistVideoTrack(it) }
-                        .plus(lockups.mapNotNull { lockupTrack(it, "") })
-                        .forEach { track -> if (out.size < limit && out.none { it.id == track.id }) out.add(track) }
-                    val token = continuationToken(json) ?: break
-                    json = post(
-                        "www.youtube.com",
-                        "browse",
-                        JSONObject()
-                            .put("continuation", token)
-                            .put("context", context(webClient.json)),
-                        webHeaders,
-                        Http.USER_AGENT,
-                        withAuth = true
-                    )
-                    pages++
+            playlistTracksFrom(
+                playlistId = playlistId,
+                limit = limit,
+                web = { id -> playlistTracksWeb(id, limit) },
+                music = { id -> playlistTracksMusic(id, limit) },
+                extractor = { id ->
+                    YouTubeSource.playlist("https://www.youtube.com/playlist?list=$id").tracks
                 }
-                out
-            }.getOrDefault(emptyList())
+            )
         }
+
+    /** The signed-in www.youtube.com playlist pages, to [limit] rows. */
+    private suspend fun playlistTracksWeb(playlistId: String, limit: Int): List<Track> {
+        val out = ArrayList<Track>()
+        var json = post(
+            "www.youtube.com",
+            "browse",
+            JSONObject()
+                .put("browseId", playlistBrowseId(playlistId))
+                .put("context", context(webClient.json)),
+            webHeaders,
+            Http.USER_AGENT,
+            withAuth = true
+        )
+        var pages = 0
+        while (pages < 6) {
+            parseWebPlaylistPage(json).forEach { track ->
+                if (out.size < limit && out.none { it.id == track.id }) out.add(track)
+            }
+            if (out.size >= limit) break
+            val token = continuationToken(json) ?: break
+            json = post(
+                "www.youtube.com",
+                "browse",
+                JSONObject()
+                    .put("continuation", token)
+                    .put("context", context(webClient.json)),
+                webHeaders,
+                Http.USER_AGENT,
+                withAuth = true
+            )
+            pages++
+        }
+        return out
+    }
+
+    /** The YouTube Music (WEB_REMIX) playlist pages, to [limit] rows (v1.1.5). */
+    private suspend fun playlistTracksMusic(playlistId: String, limit: Int): List<Track> {
+        val out = ArrayList<Track>()
+        var json = musicPost(
+            "browse",
+            JSONObject()
+                .put("browseId", playlistBrowseId(playlistId))
+                .put("context", context(remixClient)),
+            auth = true
+        )
+        var pages = 0
+        while (pages < 6) {
+            parseMusicPlaylistPage(json).forEach { track ->
+                if (out.size < limit && out.none { it.id == track.id }) out.add(track)
+            }
+            if (out.size >= limit) break
+            val token = continuationToken(json) ?: break
+            json = musicPost(
+                "browse",
+                JSONObject()
+                    .put("continuation", token)
+                    .put("context", context(remixClient)),
+                auth = true
+            )
+            pages++
+        }
+        return out
+    }
 
     private fun playlistVideoTrack(node: JSONObject): Track? {
         val id = node.optString("videoId").takeIf { it.length == 11 } ?: return null

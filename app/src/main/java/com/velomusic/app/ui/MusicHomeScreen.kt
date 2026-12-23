@@ -871,7 +871,7 @@ private fun HeroSquareCard(
             .spotRise(key = "hero-" + slide.id)
             .pressScale(onClick = onClick)
     ) {
-        ArtImage(slide.thumbnail, Modifier.size(size), corner = 4.dp, iconSize = 34.dp)
+        ArtImage(slide.thumbnail, Modifier.size(size), corner = 4.dp, iconSize = 34.dp, tier = Thumbs.Tier.LARGE)
         Spacer(Modifier.height(8.dp))
         Text(
             slide.title,
@@ -909,7 +909,7 @@ private fun TrackSquareCard(
             .pressScale(onClick = onClick, onLongClick = onLongClick)
     ) {
         Box {
-            ArtImage(track.thumbnail, Modifier.size(size), corner = 4.dp, iconSize = 28.dp)
+            ArtImage(track.thumbnail, Modifier.size(size), corner = 4.dp, iconSize = 28.dp, tier = Thumbs.Tier.LARGE)
             if (current) NowPlayingOverlay(true, corner = 4.dp, modifier = Modifier.size(size))
         }
         Spacer(Modifier.height(8.dp))
@@ -947,7 +947,7 @@ private fun CardSquareCard(
             .spotRise(key = "card-" + title)
             .pressScale(onClick = onClick)
     ) {
-        ArtImage(thumbnail, Modifier.size(size), corner = 4.dp, iconSize = 28.dp)
+        ArtImage(thumbnail, Modifier.size(size), corner = 4.dp, iconSize = 28.dp, tier = Thumbs.Tier.LARGE)
         Spacer(Modifier.height(8.dp))
         Text(
             title,
@@ -985,7 +985,7 @@ private fun ChartSquareCard(
             .pressScale(onClick = onClick)
     ) {
         Box {
-            ArtImage(track.thumbnail, Modifier.size(size), corner = 4.dp, iconSize = 28.dp)
+            ArtImage(track.thumbnail, Modifier.size(size), corner = 4.dp, iconSize = 28.dp, tier = Thumbs.Tier.LARGE)
             if (current) NowPlayingOverlay(true, corner = 4.dp, modifier = Modifier.size(size))
             Box(
                 Modifier
@@ -1052,7 +1052,7 @@ private fun artistRows(
     fun portrait(name: String, cover: String?): String? {
         val key = com.velomusic.app.data.ArtistPhotos.key(name)
         val known = photos[key]
-        return Thumbs.highRes(known?.takeIf { it.isNotBlank() } ?: cover)
+        return Thumbs.highRes(known?.takeIf { it.isNotBlank() } ?: cover, Thumbs.Tier.LIST)
     }
     val followed = library.followedArtists
     val fromStats = stats.topArtists.take(10)

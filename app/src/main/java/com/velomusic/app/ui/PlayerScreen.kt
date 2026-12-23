@@ -898,7 +898,8 @@ private fun PlayerCoverArt(
                         scaleY = 1f - 0.03f * fade.value
                     },
                 corner = MagazineSpec.COVER_RADIUS_DP.dp,
-                iconSize = 52.dp
+                iconSize = 52.dp,
+                tier = Thumbs.Tier.LARGE
             )
         }
         ArtImage(
@@ -912,7 +913,8 @@ private fun PlayerCoverArt(
                     scaleY = grow
                 },
             corner = MagazineSpec.COVER_RADIUS_DP.dp,
-            iconSize = 52.dp
+            iconSize = 52.dp,
+            tier = Thumbs.Tier.LARGE
         )
     }
 }
@@ -2149,9 +2151,6 @@ object LyricsSpec {
     const val SCROLL_HOLD_MS = 3_000L
     /** Words light up a touch early so the beat and the ink land together. */
     const val WORD_LEAD_MS = 120L
-
-    /** v1.1.4: how long the newly lit word fades from dim to lit (80–120ms). */
-    const val WORD_FADE_MS = 100
     /** How far a line is parked from its resting place per line between it and the active one. */
     const val LINE_DRIFT_DP = 3.5f
     /** No touch on the lyrics for this long leaves only the words on screen. */
@@ -2193,9 +2192,16 @@ private fun LyricText(
     gapScale: Float = 1f
 ) {
     val ink = Velo.PlayerInk
-    // Lite: plain text - the emphasis and offset apply immediately, with no spring.
-    val emphasis = scale
-    val lift = offsetY
+    val emphasis by animateFloatAsState(
+        targetValue = scale,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 300f),
+        label = "lyricScale"
+    )
+    val lift by animateFloatAsState(
+        targetValue = offsetY,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
+        label = "lyricLift"
+    )
     // Tap target is the whole row; only the text itself is scaled, from its left edge.
     Box(
         Modifier
@@ -2213,6 +2219,10 @@ private fun LyricText(
                     transformOrigin = TransformOrigin(0f, 0.5f)
                     clip = false
                 }
+                // A line that is almost behind the eye is smeared a little; the active line
+                // and its neighbour are sharp. The blur is a layer effect, so no text is
+                // re-measured for it.
+                .then(if (blurRadius > 0.05f) Modifier.blur(blurRadius.dp) else Modifier)
         ) {
             Text(
                 annotated ?: AnnotatedString(text),
@@ -2220,7 +2230,9 @@ private fun LyricText(
                     fontSize = (LyricsSpec.FONT_SP * textScale).sp,
                     lineHeight = (LyricsSpec.LINE_HEIGHT_SP * textScale).sp,
                     letterSpacing = (-0.85).sp,
-                    shadow = null
+                    shadow = if (active && Velo.isDark) {
+                        Shadow(color = ink.copy(alpha = 0.22f), blurRadius = 18f)
+                    } else null
                 ),
                 color = ink.copy(alpha = if (active) 1f else alpha),
                 fontWeight = FontWeight.Bold,
@@ -2350,17 +2362,54 @@ private fun SyncedLyrics(
                 val line = lyrics.lines[index]
                 val distance = abs(index - active)
                 val isActive = index == active
-                // Lite: plain text highlight. No line alpha/scale spring, no 55ms
-                // stagger wave, no arrive slide, no depth-of-field blur.
-                val lineAlpha = when {
-                    isActive -> 1f
-                    distance == 1 -> 0.44f
-                    distance <= 3 -> 0.32f
-                    else -> 0.24f
+                val lineAlpha by animateFloatAsState(
+                    targetValue = when {
+                        isActive -> 1f
+                        distance == 1 -> 0.44f
+                        distance <= 3 -> 0.32f
+                        else -> 0.24f
+                    },
+                    animationSpec = tween(420, easing = FastOutSlowInEasing),
+                    label = "lyricAlpha"
+                )
+                val scale by animateFloatAsState(
+                    // Both styles grow the line that is singing: the eye needs the same cue
+                    // in 흐름 as in 기존 (v2.4.0 - 흐름 only lifted it a hair before).
+                    targetValue = if (isActive) LyricsSpec.ACTIVE_SCALE else 1f,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
+                    label = "lyricScale"
+                )
+                // The wave: when the song moves to another line, every row below it rises
+                // into place a little later than the one above - 55ms a row, the reference's
+                // own stagger - so the words follow the music like water settling.
+                val wave = remember { Animatable(1f) }
+                // 55ms a row, in the pace the listener chose for every move.
+                val staggerPace = LocalFlowSpeed.current.coerceAtLeast(0.5f)
+                val staggered = if (flowStyle) index < active else index > active
+                LaunchedEffect(active) {
+                    if (staggered && active >= 0) {
+                        wave.snapTo(0f)
+                        // 흐름 reads from the top down - the rows above the new line leave
+                        // one after another; the classic style raises the rows below it.
+                        delay((((if (flowStyle) active - index else index - active).coerceAtMost(9) * riseStaggerMs) / staggerPace).toLong())
+                        wave.animateTo(1f, spring(dampingRatio = 1f, stiffness = 160f))
+                    } else {
+                        wave.snapTo(1f)
+                    }
                 }
-                val scale = 1f
-                val waveY = 0f
-                val arriveY = 0f
+                // 기존: the rows under the line rise into place, one after another, by the
+                // distance the listener chose; 흐름 keeps its own smaller lift.
+                val waveY = if (flowStyle) -(1f - wave.value) * 16f else (1f - wave.value) * riseDp
+                // The incoming line of 흐름 settles from a little below, the way the
+                // next card of a vertical story arrives.
+                val arrive = remember { Animatable(0f) }
+                LaunchedEffect(active) {
+                    if (flowStyle && isActive) {
+                        arrive.snapTo(1f)
+                        arrive.animateTo(0f, tween(520, easing = FastOutSlowInEasing))
+                    }
+                }
+                val arriveY = if (flowStyle) arrive.value * 34f else 0f
                 Box(
                     Modifier
                         .onGloballyPositioned { coordinates ->
@@ -2393,14 +2442,11 @@ private fun SyncedLyrics(
                         // of thirty syllables is measured and laid out thirty times a
                         // second at most, not a hundred and twenty (v2.14.5).
                         annotated = if (wordMode && isActive && Lrc.usesWordSweep(line)) {
-                            // v1.1.4: the word that just lit up fades in over 100ms (colour
-                            // + alpha only - no blur, glow, scale or stagger).
-                            val fade = rememberWordFade(line, playhead, enabled = true)
-                            buildSweep(line, playhead.sweep, Velo.PlayerInk, fade)
+                            buildSweep(line, playhead.sweep, Velo.PlayerInk)
                         } else null,
                         scale = scale,
-                        blurRadius = 0f,
-                        offsetY = waveY + arriveY,
+                        blurRadius = if (flowStyle) depth * 0.6f else depth,
+                        offsetY = lift + waveY + arriveY,
                         textScale = textScale,
                         gapScale = gapScale
                     )
@@ -2447,32 +2493,44 @@ internal fun buildSweep(
     line: LyricLine,
     position: Long,
     /** The line's ink; the player passes its palette's, a test the default. */
-    ink: Color = Color.Black,
-    /** v1.1.4: the word that just lit up, with its 0→1 fade progress (80–120ms). */
-    fade: WordFade? = null
+    ink: Color = Color.Black
 ): AnnotatedString = buildAnnotatedString {
     val base = ink.copy(alpha = 0.30f)
     val lit = ink
-    // VeloMusic Lite: plain text highlight only. Each word is either dim or fully lit by
-    // its start stamp - no per-character sweep, no soft gradient edge, no glow. v1.1.4 adds
-    // one short colour/alpha fade on the word that just lit (no blur, glow or scale).
+    // The word lights up a touch before its own start stamp so the ink lands with the
+    // beat instead of trailing it.
     val at = position + LyricsSpec.WORD_LEAD_MS
+
+    fun softEdge(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
+
+    fun appendChar(ch: Char, centerFraction: Float, widthFraction: Float, progress: Float) {
+        val edge = (widthFraction * 1.4f).coerceAtLeast(0.02f)
+        val local = softEdge((progress - centerFraction) / edge * 0.5f + 0.5f)
+        withStyle(SpanStyle(color = lerp(base, lit, local))) { append(ch) }
+    }
 
     fun appendDim(text: String) {
         if (text.isEmpty()) return
         withStyle(SpanStyle(color = base)) { append(text) }
     }
 
-    var wordIndex = -1
     fun appendWord(word: LyricWord) {
-        wordIndex += 1
-        val litNow = at >= word.startMs
-        val settling = fade != null && litNow && fade.wordIndex == wordIndex && fade.progress < 1f
-        if (settling) {
-            val color = lerp(base, lit, fade!!.progress.coerceIn(0f, 1f))
-            withStyle(SpanStyle(color = color)) { append(word.text) }
-        } else {
-            withStyle(SpanStyle(color = if (litNow) lit else base)) { append(word.text) }
+        val span = (word.endMs - word.startMs).coerceAtLeast(1)
+        val raw = ((at - word.startMs).toFloat() / span)
+        // A word that has not started yet stays fully dim: without this the first letter
+        // of every word was already glowing, which read as a glitch down the line.
+        if (raw <= 0f) {
+            appendDim(word.text)
+            return
+        }
+        val frac = raw.coerceIn(0f, 1f)
+        val count = word.text.length.coerceAtLeast(1)
+        word.text.forEachIndexed { index, ch ->
+            val center = (index + 0.5f) / count
+            appendChar(ch, center, 1f / count, frac)
         }
     }
 
@@ -2498,52 +2556,6 @@ internal fun buildSweep(
 
 /** The sweep as plain text, for the test that the spaces survive the words. */
 internal fun sweepText(line: LyricLine, position: Long): String = buildSweep(line, position).text
-
-/**
- * v1.1.4 — the fast word fade: the word that is currently being lit carries its 0→1 fade
- * progress, so [buildSweep] can colour it between the dim and the lit ink over
- * [LyricsSpec.WORD_FADE_MS] (100ms).
- */
-data class WordFade(val wordIndex: Int, val progress: Float)
-
-/**
- * The index (among the line's non-blank timed words, the same order [buildSweep] walks) of
- * the word that is lit at [position], or -1 before the first word. Pure, so a test can pin
- * when each word takes over.
- */
-internal fun activeWordIndex(line: LyricLine, position: Long): Int {
-    val at = position + LyricsSpec.WORD_LEAD_MS
-    var index = -1
-    var atWord = -1
-    for (word in line.words) {
-        if (word.text.isBlank()) continue
-        atWord += 1
-        if (at >= word.startMs) index = atWord
-    }
-    return index
-}
-
-/**
- * The 0→1 fade of the word that just lit. Restarted only when the lit word changes, over
- * 100ms on FastOutSlowIn - a light colour/alpha fade, nothing else (no blur, glow or
- * scale). Returns null while the line has not started or the fade is not wanted.
- */
-@Composable
-private fun rememberWordFade(line: LyricLine, playhead: Playhead, enabled: Boolean): WordFade? {
-    if (!enabled) return null
-    val index = activeWordIndex(line, playhead.sweep)
-    if (index < 0) return null
-    val progress = remember(line) { Animatable(1f) }
-    var shown by remember(line) { mutableIntStateOf(-1) }
-    LaunchedEffect(line, index) {
-        if (index != shown) {
-            shown = index
-            progress.snapTo(0f)
-            progress.animateTo(1f, tween(LyricsSpec.WORD_FADE_MS, easing = FastOutSlowInEasing))
-        }
-    }
-    return WordFade(index, progress.value)
-}
 
 @Composable
 private fun SyncPanel(
@@ -3393,7 +3405,7 @@ private fun FlyingCover(
                 }
             }
     ) {
-        ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 40.dp)
+        ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 40.dp, tier = Thumbs.Tier.LARGE)
     }
 }
 
@@ -3811,7 +3823,7 @@ private fun SpotifyCoverPage(
                     .size(side)
                     .clip(SpotCorners.Card)
             ) {
-                ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 10.dp, iconSize = 52.dp)
+                ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 10.dp, iconSize = 52.dp, tier = Thumbs.Tier.LARGE)
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -4206,9 +4218,7 @@ private fun LyricsHintLine(
             // The sweep when the source timed the words, the plain line otherwise. The
             // clock is read here, inside the bar's own text, at the colour's step.
             val annotated = if (line.words.size >= 2) {
-                // Same 100ms word fade as the lyrics page (v1.1.4).
-                val fade = rememberWordFade(line, playhead, enabled = true)
-                buildSweep(line, playhead.sweep, Velo.PlayerInk, fade)
+                buildSweep(line, playhead.sweep, Velo.PlayerInk)
             } else null
             Text(
                 annotated ?: androidx.compose.ui.text.AnnotatedString(line.text),

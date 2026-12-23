@@ -137,12 +137,14 @@ fun CollectionScreen(
                         signedIn = YouTubeAuth.isSignedIn()
                     )
                     is Route.YtPlaylist -> {
-                        // The account's own playlist opens with the session attached, which is
-                        // what makes a private or unlisted one play at all. The extractor is
-                        // the fallback for every other playlist and for a signed-out app.
+                        // v1.1.5: every playlist goes through InnerTube.playlistTracks first —
+                        // the signed-in web page (which opens the account's private/unlisted
+                        // lists), then the Music browse page (public YouTube Music playlists
+                        // like ILLIT ON AIR answer the web page with no rows), then the
+                        // NewPipe extractor. The same chain runs anonymously when signed out.
                         val id = InnerTube.playlistIdOf(route.url)
-                        val signed = if (id.isNotBlank() && YouTubeAuth.isSignedIn()) {
-                            val rows = InnerTube.playlistTracks(id)
+                        val browsed = if (id.isNotBlank()) {
+                            val rows = runCatching { InnerTube.playlistTracks(id) }.getOrDefault(emptyList())
                             if (rows.isEmpty()) null else {
                                 val known = (vm.ytLibrary.value as? UiState.Ready)?.data
                                     ?.playlists?.firstOrNull { InnerTube.playlistIdOf(it.url) == id }
@@ -163,7 +165,7 @@ fun CollectionScreen(
                                 )
                             }
                         } else null
-                        signed ?: YouTubeSource.playlist(route.url)
+                        browsed ?: YouTubeSource.playlist(route.url)
                     }
                     is Route.YtChannel -> YouTubeSource.channel(route.url)
                     is Route.LocalPlaylist -> {
@@ -354,6 +356,16 @@ fun CollectionScreen(
     val profiles by profileStore.profiles.collectAsStateWithLifecycle()
     val activeProfileId by profileStore.activeId.collectAsStateWithLifecycle()
     val ownerProfile = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+    // v1.1.5: a public YouTube playlist is not the listener's own list, so its creator row
+    // names the uploader when the page knows one (or "YouTube"), never the local profile "나".
+    val externalCreator = local == null && (route is Route.YtPlaylist || route is Route.MusicBrowse)
+    val creatorName = if (externalCreator) {
+        collection?.subtitle?.substringBefore(" · ")
+            ?.takeIf { it.isNotBlank() && !it.trim().endsWith("곡") }
+            ?: "YouTube"
+    } else {
+        ownerProfile?.name ?: com.velomusic.app.data.Profiles.DEFAULT_NAME
+    }
 
     var query by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
@@ -526,14 +538,16 @@ fun CollectionScreen(
                                 playlist = local,
                                 modifier = Modifier.fillMaxSize(),
                                 corner = SpotCorners.CARD_DP.dp,
-                                iconSize = 34.dp
+                                iconSize = 34.dp,
+                                tier = Thumbs.Tier.LARGE
                             )
                         } else {
                             ArtImage(
                                 thumbnail,
                                 Modifier.fillMaxSize(),
                                 corner = SpotCorners.CARD_DP.dp,
-                                iconSize = 40.dp
+                                iconSize = 40.dp,
+                                tier = Thumbs.Tier.LARGE
                             )
                         }
                     }
@@ -587,7 +601,36 @@ fun CollectionScreen(
                             .padding(horizontal = 20.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (ownerProfile != null) {
+                        if (externalCreator) {
+                            // The YouTube mark of the playlist's own service, in the app's mint
+                            // teal, with the uploader's name or "YouTube" beside it.
+                            Box(
+                                Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(Spot.green),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    VeloIcons.Play,
+                                    contentDescription = null,
+                                    tint = Spot.bg,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                creatorName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Spot.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        } else if (ownerProfile != null) {
                             ProfileAvatar(ownerProfile, size = 24.dp)
                             Spacer(Modifier.width(8.dp))
                             Text(

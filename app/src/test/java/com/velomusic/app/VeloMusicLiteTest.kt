@@ -15,16 +15,17 @@ import com.velomusic.app.player.ResolvedStream
 import com.velomusic.app.player.StreamResolver
 import com.velomusic.app.player.StreamUrlCache
 import com.velomusic.app.data.ThemeMode
+import com.velomusic.app.data.Profiles
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
+import org.json.JSONArray
+import org.json.JSONObject
 import com.velomusic.app.net.ITunes
 import com.velomusic.app.net.OfficialAudio
 import com.velomusic.app.player.CachePolicy
 import com.velomusic.app.player.PrefetchPolicy
 import com.velomusic.app.ui.HOME_FILTERS
 import com.velomusic.app.ui.LyricsSpec
-import com.velomusic.app.ui.WordFade
-import com.velomusic.app.ui.activeWordIndex
 import androidx.compose.ui.graphics.lerp
 import com.velomusic.app.ui.MagazineColors
 import com.velomusic.app.ui.MagazineSpec
@@ -76,12 +77,12 @@ class VeloMusicLiteTest {
     @Test
     fun packageAndVersionAreTheLiteOnes() {
         assertTrue(BuildConfig.APPLICATION_ID.startsWith("com.velomusic.lite"))
-        assertEquals("1.1.4", BuildConfig.VERSION_NAME)
-        assertEquals(6, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.5", BuildConfig.VERSION_NAME)
+        assertEquals(7, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.velomusic.lite\""))
-        assertTrue(gradle.contains("versionName = \"1.1.4\""))
-        assertTrue(gradle.contains("versionCode = 6"))
+        assertTrue(gradle.contains("versionName = \"1.1.5\""))
+        assertTrue(gradle.contains("versionCode = 7"))
         val strings = File(main, "res/values/strings.xml").readText()
         assertTrue(strings.contains("<string name=\"app_name\">VeloMusic Lite</string>"))
     }
@@ -305,30 +306,130 @@ class VeloMusicLiteTest {
     // ---- data & battery savings ------------------------------------------
 
     @Test
-    fun thumbnailsAreTheCompactStill() {
+    fun artworkTierPicksHighResolutionForBigCoversAndLightStillsForRows() {
+        // Large artwork (hero, playlist/album cover, player cover): the 1280x720 master first,
+        // stepping down to sddefault (640x480) then hqdefault only when the server refuses it.
         assertEquals(
-            "https://i.ytimg.com/vi/abc/mqdefault.jpg",
-            Thumbs.highRes("https://i.ytimg.com/vi/abc/maxresdefault.jpg")
+            "https://i.ytimg.com/vi/abc/maxresdefault.jpg",
+            Thumbs.highRes("https://i.ytimg.com/vi/abc/hqdefault.jpg")
+        )
+        assertEquals(
+            "https://i.ytimg.com/vi/abc/maxresdefault.jpg",
+            Thumbs.highRes("https://i.ytimg.com/vi/abc/hqdefault.jpg", Thumbs.Tier.LARGE)
         )
         assertEquals(
             listOf(
-                "https://i.ytimg.com/vi/abc/mqdefault.jpg",
-                "https://i.ytimg.com/vi/abc/default.jpg",
+                "https://i.ytimg.com/vi/abc/maxresdefault.jpg",
+                "https://i.ytimg.com/vi/abc/sddefault.jpg",
                 "https://i.ytimg.com/vi/abc/hqdefault.jpg"
             ),
-            Thumbs.ladder("https://i.ytimg.com/vi/abc/hqdefault.jpg")
+            Thumbs.ladder("https://i.ytimg.com/vi/abc/mqdefault.jpg", Thumbs.Tier.LARGE)
         )
-        val ladder = Thumbs.ladder("https://i.ytimg.com/vi/abc/maxresdefault.jpg")
-        assertFalse(ladder.any { it.contains("maxresdefault") })
-        assertFalse(ladder.any { it.contains("sddefault") })
+        // Google's photo CDN: a 1080 square for a cover (1080 -> 512 -> 240 fallback).
         assertEquals(
-            "https://yt3.ggpht.com/x=s160-c-k-c0x00ffffff-no-rj",
-            Thumbs.highRes("https://yt3.ggpht.com/x=s88-c-k-c0x00ffffff-no-rj")
+            "https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj",
+            Thumbs.highRes("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", Thumbs.Tier.LARGE)
         )
         assertEquals(
-            "https://lh3.googleusercontent.com/abc=w320-h320-l80-rj",
-            Thumbs.highRes("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj")
+            "https://yt3.ggpht.com/x=s1080-c-k-c0x00ffffff-no-rj",
+            Thumbs.highRes("https://yt3.ggpht.com/x=s88-c-k-c0x00ffffff-no-rj", Thumbs.Tier.LARGE)
         )
+        val avatarLadder = Thumbs.ladder("https://yt3.ggpht.com/x=s88-c-k-c0x00ffffff-no-rj", Thumbs.Tier.LARGE)
+        assertEquals("https://yt3.ggpht.com/x=s1080-c-k-c0x00ffffff-no-rj", avatarLadder.first())
+        assertEquals("https://yt3.ggpht.com/x=s512-c-k-c0x00ffffff-no-rj", avatarLadder[1])
+        assertEquals("https://yt3.ggpht.com/x=s240-c-k-c0x00ffffff-no-rj", avatarLadder[2])
+
+        // Small rows (44-58dp): the light 480px still and a 240px avatar - sharp, not wasteful.
+        assertEquals(
+            "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+            Thumbs.highRes("https://i.ytimg.com/vi/abc/maxresdefault.jpg", Thumbs.Tier.LIST)
+        )
+        assertEquals(
+            listOf(
+                "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+                "https://i.ytimg.com/vi/abc/mqdefault.jpg"
+            ),
+            Thumbs.ladder("https://i.ytimg.com/vi/abc/maxresdefault.jpg", Thumbs.Tier.LIST)
+        )
+        assertEquals(
+            "https://yt3.ggpht.com/x=s240-c-k-c0x00ffffff-no-rj",
+            Thumbs.highRes("https://yt3.ggpht.com/x=s88-c-k-c0x00ffffff-no-rj", Thumbs.Tier.LIST)
+        )
+        assertEquals(
+            "https://lh3.googleusercontent.com/abc=w240-h240-l90-rj",
+            Thumbs.highRes("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", Thumbs.Tier.LIST)
+        )
+        // An untouched foreign url (a gallery cover, a news photo) is left as it is.
+        assertEquals("https://example.com/a.jpg", Thumbs.highRes("https://example.com/a.jpg", Thumbs.Tier.LARGE))
+
+        val thumbs = source("ui/Thumbs.kt")
+        assertTrue(thumbs.contains("Tier.LARGE -> \"maxresdefault\""))
+        assertTrue(thumbs.contains("Tier.LIST -> \"hqdefault\""))
+        assertTrue(thumbs.contains("Tier.LARGE -> \"=s1080-c-k-c0x00ffffff-no-rj\""))
+        assertTrue(thumbs.contains("Tier.LARGE -> \"=w1080-h1080-l90-rj\""))
+    }
+
+    @Test
+    fun coverCacheKeysKeepTheSmallStillOutOfTheLargeCoverSlot() {
+        val still = "https://i.ytimg.com/vi/abc/hqdefault.jpg"
+        val largeKey = Thumbs.cacheKey(still, Thumbs.Tier.LARGE)
+        val listKey = Thumbs.cacheKey(still, Thumbs.Tier.LIST)
+        assertEquals("https://i.ytimg.com/vi/abc/maxresdefault.jpg", largeKey)
+        assertEquals("https://i.ytimg.com/vi/abc/hqdefault.jpg", listKey)
+        assertFalse("the two tiers must not share a cache key", largeKey == listKey)
+        // No v1.1.4 low-resolution url (mqdefault / =s160 / =w320) is asked for by a large cover.
+        val large = Thumbs.ladder(still, Thumbs.Tier.LARGE)
+        assertFalse(large.any { it.contains("mqdefault") })
+        val small = Thumbs.ladder(still, Thumbs.Tier.LIST)
+        assertFalse(small.any { it.contains("maxresdefault") || it.contains("sddefault") })
+        assertEquals(
+            "https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj",
+            Thumbs.cacheKey("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", Thumbs.Tier.LARGE)
+        )
+        assertEquals(
+            "https://lh3.googleusercontent.com/abc=w240-h240-l90-rj",
+            Thumbs.cacheKey("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", Thumbs.Tier.LIST)
+        )
+
+        // ArtImage hands the tier's own address to Coil as both memory and disk key.
+        val components = source("ui/Components.kt")
+        assertTrue(components.contains("fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90, cacheKey: String? = null): ImageRequest"))
+        assertTrue(components.contains("memoryCacheKey(cacheKey)"))
+        assertTrue(components.contains("diskCacheKey(cacheKey)"))
+        assertTrue(components.contains("tier: Thumbs.Tier = Thumbs.Tier.LIST"))
+        assertTrue(components.contains("remember(url, tier) { Thumbs.ladder(url, tier) }"))
+        assertTrue(components.contains("rememberImageRequest(model, cacheKey = Thumbs.cacheKey(url, tier))"))
+        assertTrue(components.contains("contentScale = ContentScale.Crop"))
+        // The collage tiles of a big playlist cover go through the same ladder.
+        val cover = source("ui/PlaylistCover.kt")
+        assertTrue(cover.contains("ArtImage(url, modifier, corner = 0.dp, iconSize = 18.dp, tier = tier)"))
+    }
+
+    @Test
+    fun artistHeroAndBigCoversRequestTheLargeArtwork() {
+        val artist = source("ui/ArtistScreen.kt")
+        assertTrue(artist.contains("ArtImage(art ?: page?.avatar, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 56.dp, tier = Thumbs.Tier.LARGE)"))
+        assertTrue(artist.contains("ArtImage(track.thumbnail, Modifier.size(150.dp), corner = 16.dp, tier = Thumbs.Tier.LARGE)"))
+        assertTrue(artist.contains("ArtImage(album.thumbnail, Modifier.size(146.dp), corner = 6.dp, tier = Thumbs.Tier.LARGE)"))
+        assertTrue(artist.contains("iconSize = 26.dp,\n            tier = Thumbs.Tier.LARGE"))
+        val collection = source("ui/CollectionScreen.kt")
+        assertTrue(collection.contains("iconSize = 40.dp,\n                                tier = Thumbs.Tier.LARGE"))
+        assertTrue(collection.contains("iconSize = 34.dp,\n                                tier = Thumbs.Tier.LARGE"))
+        val player = source("ui/PlayerScreen.kt")
+        assertTrue(player.contains("corner = MagazineSpec.COVER_RADIUS_DP.dp,\n                iconSize = 52.dp,\n                tier = Thumbs.Tier.LARGE"))
+        assertTrue(player.contains("ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 10.dp, iconSize = 52.dp, tier = Thumbs.Tier.LARGE)"))
+        val home = source("ui/MusicHomeScreen.kt")
+        assertTrue(home.contains("ArtImage(slide.thumbnail, Modifier.size(size), corner = 4.dp, iconSize = 34.dp, tier = Thumbs.Tier.LARGE)"))
+        assertTrue(home.contains("Thumbs.highRes(known?.takeIf { it.isNotBlank() } ?: cover, Thumbs.Tier.LIST)"))
+        // Rows keep the default light tier (no tier argument on 44-58dp thumbnails).
+        assertTrue(collection.contains("ArtImage(track.thumbnail, Modifier.size(48.dp), corner = SpotCorners.THUMB_DP.dp)"))
+        assertTrue(player.contains("ArtImage(track?.thumbnail, Modifier.size(48.dp), corner = 12.dp, iconSize = 20.dp)"))
+        // The media-session / notification artwork still walks the large ladder.
+        val artwork = source("player/ArtworkCache.kt")
+        assertTrue(artwork.contains("fun highRes(url: String?): String? = Thumbs.highRes(url)"))
+        assertTrue(artwork.contains("val candidates = Thumbs.ladder(url).ifEmpty { listOf(url) }"))
+        val playback = source("player/PlaybackManager.kt")
+        assertTrue(playback.contains("val highRes = ArtworkCache.highRes(track.thumbnail)"))
     }
 
     @Test
@@ -748,7 +849,7 @@ class VeloMusicLiteTest {
     }
 
     @Test
-    fun wordByWordHighlightIsWholeWordPlainText() {
+    fun wordByWordSweepColoursCharactersAsTheWordIsSung() {
         val line = LyricLine(
             text = "hello world",
             startMs = 10_000L,
@@ -761,43 +862,95 @@ class VeloMusicLiteTest {
         val ink = Color(0xFF101010)
         val dim = ink.copy(alpha = 0.30f)
 
+        // Before the first word starts every letter stays dim.
         val early = buildSweep(line, 10_000L, ink)
         assertEquals("hello world", early.text)
-        assertTrue("no word lit yet", early.spanStyles.none { it.item.color == ink })
+        assertTrue("no word lit yet", early.spanStyles.all { it.item.color == dim })
 
-        val mid = buildSweep(line, 10_600L, ink)
+        // Mid-word the first letter is part-way between dim and lit (smooth soft-edge sweep),
+        // the last letter is still dim - not a whole word switching on at its start stamp.
+        val mid = buildSweep(line, 10_560L, ink)
         assertEquals("hello world", mid.text)
-        val hello = mid.spanStyles.firstOrNull { it.start == 0 }
-        assertNotNull(hello)
-        assertEquals(ink, hello!!.item.color)
-        assertEquals(5, hello.end)
-        val world = mid.spanStyles.firstOrNull { it.end == "hello world".length }
-        assertNotNull(world)
-        assertEquals(dim, world!!.item.color)
+        val firstChar = mid.spanStyles.firstOrNull { it.start == 0 && it.end == 1 }
+        assertNotNull(firstChar)
+        assertTrue("first letter is partway lit", firstChar!!.item.color != dim && firstChar.item.color != ink)
+        val lastChar = mid.spanStyles.firstOrNull { it.start == 4 && it.end == 5 }
+        assertNotNull(lastChar)
+        assertEquals(dim, lastChar!!.item.color)
+        // The space between the words stays dim.
+        val gap = mid.spanStyles.firstOrNull { it.start == 5 && it.end == 6 }
+        assertNotNull(gap)
+        assertEquals(dim, gap!!.item.color)
 
-        val late = buildSweep(line, 11_500L, ink)
+        // Once the word's span has passed every letter is lit: the first letters at full ink
+        // and the last one brightening on main's soft edge, none of them dim any more.
+        val late = buildSweep(line, 12_300L, ink)
         assertEquals("hello world", late.text)
-        // every word is lit; the gap between words may stay dim
-        val lateWords = late.spanStyles.filter { late.text.substring(it.start, it.end).isNotBlank() }
-        assertTrue(lateWords.isNotEmpty())
-        assertTrue(lateWords.all { it.item.color == ink })
+        val lateHello = late.spanStyles.filter { it.end <= 5 }
+        assertTrue(lateHello.isNotEmpty())
+        assertEquals(ink, lateHello.first { it.start == 0 }.item.color)
+        assertTrue(lateHello.none { it.item.color == dim })
+        // The space between the words is never lit.
+        val lateGap = late.spanStyles.firstOrNull { it.start == 5 && it.end == 6 }
+        assertNotNull(lateGap)
+        assertEquals(dim, lateGap!!.item.color)
 
-        assertEquals("hello world", sweepText(line, 10_600L))
+        assertEquals("hello world", sweepText(line, 10_560L))
     }
 
     @Test
-    fun lyricsHaveNoStaggerBlurOrGlow() {
+    fun wordLyricsUseTheMainVeloMusicFormat() {
         val player = source("ui/PlayerScreen.kt")
-        assertFalse(player.contains("riseStaggerMs) / staggerPace"))
-        assertFalse(player.contains("arrive.animateTo"))
-        assertFalse(player.contains("wave.animateTo"))
-        assertFalse(player.contains("blurRadius.dp"))
-        assertFalse(player.contains("Shadow(color = ink.copy(alpha = 0.22f)"))
-        val sweep = player.substringAfter("internal fun buildSweep(").substringBefore("    val full = line.text")
-        assertFalse(sweep.contains("softEdge"))
-        assertFalse(sweep.contains("appendChar"))
-        assertTrue(sweep.contains("SpanStyle(color = if (litNow) lit else base)"))
-        assertTrue(player.contains("blurRadius = 0f"))
+        // The general VeloMusic word sweep: each character fades in with a smooth edge.
+        val sweep = player.substringAfter("internal fun buildSweep(").substringBefore("val full = line.text")
+        assertTrue(sweep.contains("fun softEdge(t: Float): Float"))
+        assertTrue(sweep.contains("fun appendChar(ch: Char, centerFraction: Float, widthFraction: Float, progress: Float)"))
+        assertTrue(sweep.contains("withStyle(SpanStyle(color = lerp(base, lit, local))) { append(ch) }"))
+        assertTrue(sweep.contains("val span = (word.endMs - word.startMs).coerceAtLeast(1)"))
+        assertTrue(sweep.contains("val raw = ((at - word.startMs).toFloat() / span)"))
+        assertTrue(sweep.contains("if (raw <= 0f) {"))
+        assertTrue(sweep.contains("appendChar(ch, center, 1f / count, frac)"))
+        assertFalse(sweep.contains("fade"))
+
+        // Current-line emphasis (spring 1.15x), line alpha tween, 55ms stagger wave, 흐름
+        // arrive slide, depth-of-field blur and the active line's shadow - all as in VeloMusic.
+        assertTrue(player.contains("animationSpec = spring(dampingRatio = 0.72f, stiffness = 300f)"))
+        assertTrue(player.contains("animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f)"))
+        assertTrue(player.contains(".then(if (blurRadius > 0.05f) Modifier.blur(blurRadius.dp) else Modifier)"))
+        assertTrue(player.contains("Shadow(color = ink.copy(alpha = 0.22f), blurRadius = 18f)"))
+        assertTrue(player.contains("targetValue = if (isActive) LyricsSpec.ACTIVE_SCALE else 1f"))
+        assertTrue(player.contains("animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f)"))
+        assertTrue(player.contains("animationSpec = tween(420, easing = FastOutSlowInEasing)"))
+        assertTrue(player.contains("val wave = remember { Animatable(1f) }"))
+        assertTrue(player.contains("wave.animateTo(1f, spring(dampingRatio = 1f, stiffness = 160f))"))
+        assertTrue(player.contains("val arrive = remember { Animatable(0f) }"))
+        assertTrue(player.contains("arrive.animateTo(0f, tween(520, easing = FastOutSlowInEasing))"))
+        assertTrue(player.contains("val arriveY = if (flowStyle) arrive.value * 34f else 0f"))
+        assertTrue(player.contains("blurRadius = if (flowStyle) depth * 0.6f else depth"))
+        assertTrue(player.contains("offsetY = lift + waveY + arriveY"))
+        assertTrue(player.contains("buildSweep(line, playhead.sweep, Velo.PlayerInk)"))
+        assertTrue(player.contains("const val ACTIVE_SCALE = 1.15f"))
+        // The hint bar uses the same sweep.
+        val hint = player.substringAfter("private fun LyricsHintLine(").substringBefore("private fun LyricsView(")
+        assertTrue(hint.contains("buildSweep(line, playhead.sweep, Velo.PlayerInk)"))
+
+        // v1.1.4's whole-word 100ms fade helper is gone; main's per-character sweep replaces it.
+        assertFalse(player.contains("WordFade"))
+        assertFalse(player.contains("WORD_FADE_MS"))
+        assertFalse(player.contains("rememberWordFade"))
+        assertFalse(player.contains("activeWordIndex"))
+
+        // The box stays gone and the mint teal single theme is kept (no purple/green back).
+        val lyricsView = player.substringAfter("private fun LyricsView(").substringBefore("private fun SwipeToRemove(")
+        assertFalse(lyricsView.contains("background(Velo.Surface)"))
+        assertTrue(lyricsView.contains("단어별"))
+        assertFalse(player.contains("7C3AED"))
+        assertFalse(player.contains("1DB954"))
+        assertFalse(player.contains("8465EC"))
+        // No forbidden module came back with the lyric restore.
+        for (token in listOf("dev.chrisbanes.haze", "hazeChild", "androidx.work.", "com.google.android.gms.cast")) {
+            assertFalse("forbidden module: $token", player.contains(token))
+        }
     }
 
     // ---- v1.1.3: song loading speed --------------------------------------
@@ -1205,51 +1358,6 @@ class VeloMusicLiteTest {
     }
 
     @Test
-    fun wordHighlightFadesInWithA100msColourFade() {
-        assertTrue(LyricsSpec.WORD_FADE_MS in 80..120)
-        assertEquals(100, LyricsSpec.WORD_FADE_MS)
-        val line = LyricLine(
-            text = "hello world",
-            startMs = 10_000L,
-            endMs = 12_000L,
-            words = listOf(
-                LyricWord("hello", 10_500L, 11_200L),
-                LyricWord("world", 11_200L, 12_000L)
-            )
-        )
-        assertEquals(-1, activeWordIndex(line, 10_000L))
-        assertEquals(0, activeWordIndex(line, 10_600L))
-        assertEquals(1, activeWordIndex(line, 11_500L))
-        val ink = Color(0xFF101010)
-        val dim = ink.copy(alpha = 0.30f)
-        // Mid-fade: the new word sits between the dim and lit ink; the next word stays dim.
-        val half = buildSweep(line, 10_600L, ink, WordFade(0, 0.5f))
-        val hello = half.spanStyles.firstOrNull { it.end == 5 }!!
-        assertEquals(lerp(dim, ink, 0.5f), hello.item.color)
-        val world = half.spanStyles.firstOrNull { it.end == "hello world".length }!!
-        assertEquals(dim, world.item.color)
-        // Full progress and no fade argument behave exactly as v1.1.3 (fully lit).
-        assertEquals(ink, buildSweep(line, 10_600L, ink, WordFade(0, 1f)).spanStyles.first { it.end == 5 }.item.color)
-        assertEquals(ink, buildSweep(line, 10_600L, ink).spanStyles.first { it.end == 5 }.item.color)
-        // The previous word stays fully lit when the next one starts fading.
-        val next = buildSweep(line, 11_500L, ink, WordFade(1, 0.25f))
-        assertEquals(ink, next.spanStyles.first { it.end == 5 }.item.color)
-        assertEquals(lerp(dim, ink, 0.25f), next.spanStyles.first { it.end == "hello world".length }.item.color)
-
-        val player = source("ui/PlayerScreen.kt")
-        assertTrue(player.contains("private fun rememberWordFade(line: LyricLine, playhead: Playhead, enabled: Boolean): WordFade?"))
-        assertTrue(player.contains("progress.animateTo(1f, tween(LyricsSpec.WORD_FADE_MS, easing = FastOutSlowInEasing))"))
-        assertTrue(player.contains("const val WORD_FADE_MS = 100"))
-        assertTrue(player.contains("buildSweep(line, playhead.sweep, Velo.PlayerInk, fade)"))
-        // Light only: no blur/glow/scale/stagger was added to the word fade.
-        val fadeFn = player.substringAfter("private fun rememberWordFade(").substringBefore("private fun SyncPanel(")
-        assertFalse(fadeFn.contains("blur"))
-        assertFalse(fadeFn.contains("glow"))
-        assertFalse(fadeFn.contains("scale"))
-        assertFalse(fadeFn.contains("spring"))
-    }
-
-    @Test
     fun officialArtTrackOutranksMusicVideoAndUnofficialUploads() {
         // Video types speak first: ATV / MUSIC_AUDIO is the released audio, OMV is the video.
         assertTrue(OfficialAudio.isArtTrackType("MUSIC_VIDEO_TYPE_ATV"))
@@ -1329,6 +1437,211 @@ class VeloMusicLiteTest {
         assertTrue(official.contains("if (farApart(songDurationSec, candidateDurationSec)) return true"))
         assertTrue(official.contains("val who = uploaderArtist(candidate)"))
         assertFalse(official.contains("score += 999"))
+    }
+
+    // ---- v1.1.5: playlist loading fix (ILLIT ON AIR) + lavender profile colour ----
+
+    private fun testTrack(id: String, title: String = "t") = Track(id = id, title = title, artist = "a")
+
+    private fun musicPlaylistRow(videoId: String, title: String, artist: String, duration: String = "3:05"): JSONObject {
+        fun run(text: String) = JSONArray().put(JSONObject().put("text", text))
+        fun column(text: String) = JSONObject().put(
+            "musicResponsiveListItemFlexColumnRenderer",
+            JSONObject().put("text", JSONObject().put("runs", run(text)))
+        )
+        return JSONObject()
+            .put("flexColumns", JSONArray().put(column(title)).put(column(artist)))
+            .put(
+                "fixedColumns",
+                JSONArray().put(
+                    JSONObject().put(
+                        "musicResponsiveListItemFixedColumnRenderer",
+                        JSONObject().put("text", JSONObject().put("runs", run(duration)))
+                    )
+                )
+            )
+            .put("navigationEndpoint", JSONObject().put("watchEndpoint", JSONObject().put("videoId", videoId)))
+            .put(
+                "thumbnail",
+                JSONObject().put(
+                    "musicThumbnailRenderer",
+                    JSONObject().put(
+                        "thumbnail",
+                        JSONObject().put(
+                            "thumbnails",
+                            JSONArray().put(
+                                JSONObject()
+                                    .put("url", "https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
+                                    .put("width", 480)
+                                    .put("height", 360)
+                            )
+                        )
+                    )
+                )
+            )
+    }
+
+    @Test
+    fun playlistBrowseIdNeverDoublesTheVlPrefix() {
+        assertEquals("VLPLabc123", InnerTube.playlistBrowseId("PLabc123"))
+        assertEquals("VLPLabc123", InnerTube.playlistBrowseId("VLPLabc123"))
+        assertEquals("VLPLabc123", InnerTube.playlistBrowseId("  VLPLabc123  "))
+        assertEquals("PLabc123", InnerTube.plainPlaylistId("VLPLabc123"))
+        assertEquals("PLabc123", InnerTube.plainPlaylistId("PLabc123"))
+        assertFalse(InnerTube.playlistBrowseId("VLPLabc123").startsWith("VLVL"))
+        assertEquals("", InnerTube.playlistBrowseId("  "))
+        val tube = source("net/InnerTube.kt")
+        // Both browse pages get the single-prefix id.
+        assertTrue(tube.contains("fun playlistBrowseId(playlistId: String): String"))
+        assertTrue(tube.contains("playlistId.trim().removePrefix(\"VL\").trim()"))
+        assertTrue(tube.contains(".put(\"browseId\", playlistBrowseId(playlistId))"))
+        assertFalse(tube.contains("\"VL\$playlistId\""))
+    }
+
+    @Test
+    fun musicPlaylistParserReadsMusicResponsiveListItems() {
+        // A www.youtube.com page: playlistVideoRenderer rows.
+        val webRow = JSONObject()
+            .put("videoId", "dQw4w9WgXcQ")
+            .put("title", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "첫 곡"))))
+            .put("shortBylineText", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "아일릿"))))
+            .put("lengthText", JSONObject().put("simpleText", "3:05"))
+            .put("thumbnail", JSONObject().put("thumbnails", JSONArray().put(JSONObject().put("url", "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"))))
+        val web = JSONObject().put("contents", JSONObject().put("items", JSONArray().put(JSONObject().put("playlistVideoRenderer", webRow))))
+        val webRows = InnerTube.parseWebPlaylistPage(web)
+        assertEquals(1, webRows.size)
+        assertEquals("dQw4w9WgXcQ", webRows[0].id)
+        assertEquals("첫 곡", webRows[0].title)
+        assertEquals(185L, webRows[0].durationSec)
+
+        // A music.youtube.com page: musicResponsiveListItemRenderer rows inside musicPlaylistShelfRenderer.
+        val shelf = JSONObject().put(
+            "musicPlaylistShelfRenderer",
+            JSONObject().put(
+                "contents",
+                JSONArray()
+                    .put(JSONObject().put("musicResponsiveListItemRenderer", musicPlaylistRow("dQw4w9WgXcQ", "첫 곡", "아일릿")))
+                    .put(JSONObject().put("musicResponsiveListItemRenderer", musicPlaylistRow("9bZkp7q19f0", "둘째 곡", "아일릿", "4:12")))
+                    .put(JSONObject().put("musicResponsiveListItemRenderer", musicPlaylistRow("dQw4w9WgXcQ", "중복", "아일릿")))
+            )
+        )
+        // A header row outside the shelf (no shelf match) must not be mistaken for a song.
+        val headerRow = JSONObject().put("musicResponsiveListItemRenderer", musicPlaylistRow("aaaaaaaaaaa", "머리말", "아일릿"))
+        val music = JSONObject().put(
+            "contents",
+            JSONObject().put("items", JSONArray().put(headerRow).put(shelf))
+        )
+        val musicRows = InnerTube.parseMusicPlaylistPage(music)
+        assertEquals(listOf("dQw4w9WgXcQ", "9bZkp7q19f0"), musicRows.map { it.id })
+        assertEquals("첫 곡", musicRows[0].title)
+        assertEquals("아일릿", musicRows[0].artist)
+        assertEquals(185L, musicRows[0].durationSec)
+        assertEquals(252L, musicRows[1].durationSec)
+    }
+
+    @Test
+    fun playlistTracksFallsBackFromWebToMusicToTheExtractor() {
+        runBlocking {
+            // 1. Web page answers: the Music page and the extractor are never asked, and the
+            //    VL prefix handed in is removed before the id reaches the sources.
+            val calls = ArrayList<String>()
+            val webRows = InnerTube.playlistTracksFrom(
+                playlistId = "VLPLabc123",
+                limit = 50,
+                web = { calls += "web:$it"; listOf(testTrack("vid00000001")) },
+                music = { calls += "music:$it"; listOf(testTrack("vid00000002")) },
+                extractor = { calls += "extractor:$it"; listOf(testTrack("vid00000003")) }
+            )
+            assertEquals(listOf("web:PLabc123"), calls)
+            assertEquals("vid00000001", webRows[0].id)
+
+            // 2. The web page is empty (a public YouTube Music playlist such as ILLIT ON AIR):
+            //    the Music browse page is tried with the plain id and its rows win.
+            calls.clear()
+            val musicRows = InnerTube.playlistTracksFrom(
+                playlistId = "PLabc123",
+                limit = 50,
+                web = { calls += "web:$it"; emptyList() },
+                music = { calls += "music:$it"; listOf(testTrack("vid00000002"), testTrack("vid00000004")) },
+                extractor = { calls += "extractor:$it"; listOf(testTrack("vid00000003")) }
+            )
+            assertEquals(listOf("web:PLabc123", "music:PLabc123"), calls)
+            assertEquals(listOf("vid00000002", "vid00000004"), musicRows.map { it.id })
+
+            // 3. Both browse pages fail: the NewPipe / YouTubeSource extractor is the last try.
+            calls.clear()
+            val extracted = InnerTube.playlistTracksFrom(
+                playlistId = "PLabc123",
+                limit = 50,
+                web = { calls += "web:$it"; throw IllegalStateException("InnerTube browse 400") },
+                music = { calls += "music:$it"; emptyList() },
+                extractor = { calls += "extractor:$it"; listOf(testTrack("vid00000003")) }
+            )
+            assertEquals(listOf("web:PLabc123", "music:PLabc123", "extractor:PLabc123"), calls)
+            assertEquals("vid00000003", extracted[0].id)
+
+            // 4. The limit is respected and a blank id asks nobody.
+            calls.clear()
+            val limited = InnerTube.playlistTracksFrom(
+                playlistId = "PLabc123",
+                limit = 1,
+                web = { calls += "web:$it"; listOf(testTrack("vid00000001"), testTrack("vid00000002")) },
+                music = { emptyList() },
+                extractor = { emptyList() }
+            )
+            assertEquals(1, limited.size)
+            calls.clear()
+            val blank = InnerTube.playlistTracksFrom("  ", 50, { calls += "web"; emptyList() }, { calls += "music"; emptyList() }, { calls += "extractor"; emptyList() })
+            assertTrue(blank.isEmpty())
+            assertTrue(calls.isEmpty())
+        }
+
+        // The wiring: web -> music (musicPost browse, WEB_REMIX context) -> extractor.
+        val tube = source("net/InnerTube.kt")
+        val fn = tube.substringAfter("suspend fun playlistTracks(playlistId: String, limit: Int = 500): List<Track> =").substringBefore("private suspend fun playlistTracksWeb")
+        assertTrue(fn.contains("web = { id -> playlistTracksWeb(id, limit) }"))
+        assertTrue(fn.contains("music = { id -> playlistTracksMusic(id, limit) }"))
+        assertTrue(fn.contains("YouTubeSource.playlist(\"https://www.youtube.com/playlist?list=\$id\").tracks"))
+        val musicFn = tube.substringAfter("private suspend fun playlistTracksMusic(").substringBefore("private fun playlistVideoTrack")
+        assertTrue(musicFn.contains("musicPost("))
+        assertTrue(musicFn.contains("context(remixClient)"))
+        assertTrue(musicFn.contains("parseMusicPlaylistPage(json)"))
+        assertTrue(musicFn.contains("continuationToken(json)"))
+        assertTrue(tube.contains("fun parseMusicPlaylistPage(json: JSONObject, limit: Int = Int.MAX_VALUE): List<Track>"))
+        assertTrue(tube.contains("collect(json, \"musicResponsiveListItemRenderer\", items)"))
+    }
+
+    @Test
+    fun publicPlaylistHeaderNamesTheUploaderInsteadOfMe() {
+        val collection = source("ui/CollectionScreen.kt")
+        // A public YouTube playlist (YtPlaylist / MusicBrowse) is not the listener's own list.
+        assertTrue(collection.contains("val externalCreator = local == null && (route is Route.YtPlaylist || route is Route.MusicBrowse)"))
+        assertTrue(collection.contains("?: \"YouTube\""))
+        assertTrue(collection.contains("if (externalCreator) {"))
+        // Its own local playlists keep the local profile row.
+        assertTrue(collection.contains("} else if (ownerProfile != null) {"))
+        assertTrue(collection.contains("ProfileAvatar(ownerProfile, size = 24.dp)"))
+    }
+
+    @Test
+    fun oldLavenderProfileColourBecomesMintTeal() {
+        val mint = Profiles.GRADIENTS[0]
+        assertEquals("민트 틸", mint.name)
+        assertEquals("#CCFBF1-#F0FDFA", mint.spec)
+        assertEquals("#14B8A6", mint.accent)
+        // v1.0.0-v1.1.3 saved the first profile as the old lavender pair (the main app's first
+        // gradient); it now reads as the mint teal gradient - avatar, brush, ring and accent.
+        val old = "#D9CDFF-#F8D8F2"
+        assertEquals(mint.spec, Profiles.canonicalColor(old))
+        assertEquals(mint.spec, Profiles.canonicalColor(old.lowercase()))
+        assertEquals(mint.accent, Profiles.accentOf(old))
+        assertEquals(mint.start to mint.end, Profiles.stopsOf(old))
+        assertEquals(mint, Profiles.gradientOf(old))
+        assertFalse(Profiles.canonicalColor(old).lowercase().contains("d9cdff"))
+        // A single old violet still maps to the first shelf colour, the current palette stays.
+        assertEquals(mint.spec, Profiles.canonicalColor("#7c3aed"))
+        assertEquals("#C9E2FF-#E2F1FF", Profiles.canonicalColor("#C9E2FF-#E2F1FF"))
+        assertEquals("#FFD4CB-#FFE9DA", Profiles.stopsOf("#FFD4CB-#FFE9DA").let { it.first + "-" + it.second })
     }
 
     /** Minimal 8-bit RGB/RGBA PNG decoder (java.util.zip only - the unit-test JVM has no java.desktop). */

@@ -210,7 +210,7 @@ private fun MoodBigCard(
             .clip(SpotCorners.Card)
             .background(Velo.Surface2)
     ) {
-        ArtImage(art, Modifier.fillMaxSize(), corner = 18.dp, iconSize = 26.dp)
+        ArtImage(art, Modifier.fillMaxSize(), corner = 18.dp, iconSize = 26.dp, tier = Thumbs.Tier.LARGE)
         Box(Modifier.fillMaxSize().background(moodScrim()))
         Column(
             Modifier

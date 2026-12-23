@@ -93,10 +93,21 @@ import com.velomusic.app.util.formatDuration
  * already the ones the list needed. 90ms is still a soft arrival and a third of the cost.
  */
 @Composable
-fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90): ImageRequest {
+fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90, cacheKey: String? = null): ImageRequest {
     val context = LocalContext.current
-    return remember(context, model, crossfadeMs) {
-        ImageRequest.Builder(context).data(model).crossfade(crossfadeMs).build()
+    return remember(context, model, crossfadeMs, cacheKey) {
+        ImageRequest.Builder(context)
+            .data(model)
+            .apply {
+                // v1.1.5: the key is the tier's own address, so a small row still and a
+                // large cover never share a cache slot (memory or disk).
+                if (!cacheKey.isNullOrBlank()) {
+                    memoryCacheKey(cacheKey)
+                    diskCacheKey(cacheKey)
+                }
+            }
+            .crossfade(crossfadeMs)
+            .build()
     }
 }
 
@@ -104,16 +115,22 @@ fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90): ImageRequest {
  * Artwork, at the sharpest still YouTube has for it. A still that the server refuses steps
  * down a size instead of leaving the card empty, and the refusal is remembered so the next
  * row that shows the same video starts at the level that works.
+ *
+ * v1.1.5: [tier] picks the resolution — [Thumbs.Tier.LARGE] for the artist hero, playlist /
+ * album covers and the player cover (1280px stills, 1080px avatars), [Thumbs.Tier.LIST] for
+ * rows and small cards (480px stills, 240px avatars). The image is centre-cropped
+ * ([ContentScale.Crop]) at every size, so the hero fills its band without stretching.
  */
 @Composable
 fun ArtImage(
     url: String?,
     modifier: Modifier = Modifier,
     corner: Dp = SpotCorners.THUMB_DP.dp,
-    iconSize: Dp = 26.dp
+    iconSize: Dp = 26.dp,
+    tier: Thumbs.Tier = Thumbs.Tier.LIST
 ) {
-    val sources = remember(url) { Thumbs.ladder(url) }
-    var attempt by remember(url) { mutableIntStateOf(0) }
+    val sources = remember(url, tier) { Thumbs.ladder(url, tier) }
+    var attempt by remember(url, tier) { mutableIntStateOf(0) }
     val model = sources.getOrNull(attempt)
     Box(
         modifier = modifier
@@ -123,7 +140,7 @@ fun ArtImage(
     ) {
         if (model != null) {
             AsyncImage(
-                model = rememberImageRequest(model),
+                model = rememberImageRequest(model, cacheKey = Thumbs.cacheKey(url, tier)),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onError = {
@@ -147,24 +164,26 @@ fun ArtStack(
     thumbs: List<String?>,
     size: Dp = 58.dp,
     corner: Dp = SpotCorners.THUMB_DP.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tier: Thumbs.Tier = Thumbs.Tier.LIST
 ) {
     Box(modifier.size(size * 1.75f, size)) {
         val items = thumbs.filterNotNull().take(3)
         when (items.size) {
             0 -> {}
-            1 -> ArtImage(items[0], Modifier.size(size).align(Alignment.CenterEnd), corner = corner)
+            1 -> ArtImage(items[0], Modifier.size(size).align(Alignment.CenterEnd), corner = corner, tier = tier)
             2 -> {
-                ArtImage(items[0], Modifier.size(size).align(Alignment.CenterStart).rotate(-8f), corner = corner)
-                ArtImage(items[1], Modifier.size(size * 0.84f).align(Alignment.CenterEnd).rotate(7f), corner = corner)
+                ArtImage(items[0], Modifier.size(size).align(Alignment.CenterStart).rotate(-8f), corner = corner, tier = tier)
+                ArtImage(items[1], Modifier.size(size * 0.84f).align(Alignment.CenterEnd).rotate(7f), corner = corner, tier = tier)
             }
             else -> {
-                ArtImage(items[0], Modifier.size(size * 0.9f).align(Alignment.CenterStart).rotate(-9f), corner = corner)
-                ArtImage(items[1], Modifier.size(size * 0.82f).align(Alignment.CenterEnd).rotate(8f), corner = corner)
+                ArtImage(items[0], Modifier.size(size * 0.9f).align(Alignment.CenterStart).rotate(-9f), corner = corner, tier = tier)
+                ArtImage(items[1], Modifier.size(size * 0.82f).align(Alignment.CenterEnd).rotate(8f), corner = corner, tier = tier)
                 ArtImage(
                     items[2],
                     Modifier.size(size * 0.5f).align(Alignment.BottomEnd).rotate(-4f),
-                    corner = (corner.value - 3f).dp
+                    corner = (corner.value - 3f).dp,
+                    tier = tier
                 )
             }
         }
@@ -372,7 +391,7 @@ fun TrackCard(
             .pressScale(onClick = onClick)
     ) {
         Box {
-            ArtImage(track.thumbnail, Modifier.size(width), corner = 16.dp)
+            ArtImage(track.thumbnail, Modifier.size(width), corner = 16.dp, tier = Thumbs.Tier.LARGE)
             if (current) {
                 NowPlayingOverlay(playing, corner = 16.dp, modifier = Modifier.size(width))
             }
@@ -419,7 +438,7 @@ fun AlbumCard(card: BrowseCard, onClick: () -> Unit, size: Dp = 150.dp) {
             .width(size)
             .pressScale(onClick = onClick)
     ) {
-        ArtImage(card.thumbnail, Modifier.size(size), corner = 16.dp)
+        ArtImage(card.thumbnail, Modifier.size(size), corner = 16.dp, tier = Thumbs.Tier.LARGE)
         Spacer(Modifier.height(9.dp))
         Text(
             card.title,
@@ -553,7 +572,7 @@ fun VideoRowOld(track: Track, onClick: () -> Unit, onMore: (() -> Unit)? = null)
             .padding(horizontal = ScreenPad, vertical = 9.dp)
     ) {
         Box {
-            ArtImage(track.thumbnail, Modifier.fillMaxWidth().height(190.dp), corner = 16.dp, iconSize = 34.dp)
+            ArtImage(track.thumbnail, Modifier.fillMaxWidth().height(190.dp), corner = 16.dp, iconSize = 34.dp, tier = Thumbs.Tier.LARGE)
             if (track.durationSec > 0) {
                 Text(
                     formatDuration(track.durationSec),

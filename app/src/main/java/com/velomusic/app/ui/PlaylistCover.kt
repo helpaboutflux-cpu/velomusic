@@ -14,12 +14,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.velomusic.app.data.Playlist
 import com.velomusic.app.data.Track
 import com.velomusic.app.ui.theme.Velo
@@ -59,18 +55,21 @@ fun PlaylistCover(
     playlist: Playlist,
     modifier: Modifier = Modifier,
     corner: Dp = SpotCorners.THUMB_DP.dp,
-    iconSize: Dp = 18.dp
+    iconSize: Dp = 18.dp,
+    /** v1.1.5: LARGE for the playlist's own big cover, LIST for small list covers. */
+    tier: Thumbs.Tier = Thumbs.Tier.LIST
 ) {
     val cover = playlist.cover
     if (!cover.isNullOrBlank()) {
-        ArtImage(cover, modifier, corner = corner, iconSize = iconSize)
+        ArtImage(cover, modifier, corner = corner, iconSize = iconSize, tier = tier)
         return
     }
     PlaylistCollage(
         thumbs = playlistCoverThumbs(playlist.tracks, playlistCoverTileCount(playlist.tracks)),
         modifier = modifier,
         corner = corner,
-        iconSize = iconSize
+        iconSize = iconSize,
+        tier = tier
     )
 }
 
@@ -80,7 +79,8 @@ fun PlaylistCollage(
     thumbs: List<String?>,
     modifier: Modifier = Modifier,
     corner: Dp = SpotCorners.THUMB_DP.dp,
-    iconSize: Dp = 18.dp
+    iconSize: Dp = 18.dp,
+    tier: Thumbs.Tier = Thumbs.Tier.LIST
 ) {
     val filled = thumbs.filterNotNull()
     Box(
@@ -95,31 +95,27 @@ fun PlaylistCollage(
                 tint = Velo.Muted2,
                 modifier = Modifier.align(Alignment.Center).size(iconSize)
             )
-            filled.size == 1 -> Tile(filled[0], Modifier.fillMaxSize())
+            filled.size == 1 -> Tile(filled[0], Modifier.fillMaxSize(), tier)
             filled.size == 2 -> Row(Modifier.fillMaxSize()) {
-                Tile(filled[0], Modifier.weight(1f).fillMaxSize())
-                Tile(filled[1], Modifier.weight(1f).fillMaxSize())
+                Tile(filled[0], Modifier.weight(1f).fillMaxSize(), tier)
+                Tile(filled[1], Modifier.weight(1f).fillMaxSize(), tier)
             }
             else -> Column(Modifier.fillMaxSize()) {
                 Row(Modifier.weight(1f).fillMaxWidth()) {
-                    Tile(filled[0], Modifier.weight(1f).fillMaxSize())
-                    Tile(filled[1], Modifier.weight(1f).fillMaxSize())
+                    Tile(filled[0], Modifier.weight(1f).fillMaxSize(), tier)
+                    Tile(filled[1], Modifier.weight(1f).fillMaxSize(), tier)
                 }
                 Row(Modifier.weight(1f).fillMaxWidth()) {
-                    Tile(filled[2], Modifier.weight(1f).fillMaxSize())
-                    Tile(filled.getOrNull(3) ?: filled[2], Modifier.weight(1f).fillMaxSize())
+                    Tile(filled[2], Modifier.weight(1f).fillMaxSize(), tier)
+                    Tile(filled.getOrNull(3) ?: filled[2], Modifier.weight(1f).fillMaxSize(), tier)
                 }
             }
         }
     }
 }
 
+/** One tile of the collage, through the same tiered ladder and cache key as every cover. */
 @Composable
-private fun Tile(url: String, modifier: Modifier) {
-    AsyncImage(
-        model = rememberImageRequest(url, 180),
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = modifier
-    )
+private fun Tile(url: String, modifier: Modifier, tier: Thumbs.Tier) {
+    ArtImage(url, modifier, corner = 0.dp, iconSize = 18.dp, tier = tier)
 }

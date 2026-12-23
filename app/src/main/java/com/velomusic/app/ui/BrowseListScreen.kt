@@ -174,7 +174,7 @@ fun BrowseListScreen(
                                         )
                                     })
                             ) {
-                                ArtImage(card.thumbnail, Modifier.size(132.dp), corner = 14.dp)
+                                ArtImage(card.thumbnail, Modifier.size(132.dp), corner = 14.dp, tier = Thumbs.Tier.LARGE)
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     card.title,
@@ -266,7 +266,7 @@ fun BrowseListScreen(
 private fun MagazineAlbumCardPublic(card: BrowseCard, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().pressScale(onClick = onClick)) {
         Box {
-            ArtImage(card.thumbnail, Modifier.fillMaxWidth().height(150.dp), corner = 16.dp)
+            ArtImage(card.thumbnail, Modifier.fillMaxWidth().height(150.dp), corner = 16.dp, tier = Thumbs.Tier.LARGE)
         }
         Spacer(Modifier.height(7.dp))
         Text(

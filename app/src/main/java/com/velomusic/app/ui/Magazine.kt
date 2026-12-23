@@ -310,7 +310,8 @@ fun CuratedCard(
             card.thumbnail,
             Modifier.fillMaxSize(),
             corner = MagazineSpec.CARD_RADIUS_DP.dp,
-            iconSize = 40.dp
+            iconSize = 40.dp,
+            tier = Thumbs.Tier.LARGE
         )
         Box(
             Modifier
@@ -710,7 +711,8 @@ fun RecapMagazineCard(
                     .width(190.dp)
                     .align(Alignment.CenterEnd),
                 corner = 24.dp,
-                iconSize = 30.dp
+                iconSize = 30.dp,
+                tier = Thumbs.Tier.LARGE
             )
             Box(
                 Modifier

@@ -190,7 +190,7 @@ fun ArtistScreen(
             item {
                 Column(Modifier.fillMaxWidth()) {
                     Box(Modifier.fillMaxWidth().height(290.dp)) {
-                        ArtImage(art ?: page?.avatar, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 56.dp)
+                        ArtImage(art ?: page?.avatar, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 56.dp, tier = Thumbs.Tier.LARGE)
                         Box(
                             Modifier
                                 .fillMaxSize()
@@ -340,7 +340,7 @@ fun ArtistScreen(
                                     })
                             ) {
                                 Box {
-                                    ArtImage(track.thumbnail, Modifier.size(150.dp), corner = 16.dp)
+                                    ArtImage(track.thumbnail, Modifier.size(150.dp), corner = 16.dp, tier = Thumbs.Tier.LARGE)
                                     if (track.id == player.current?.id) {
                                         NowPlayingOverlay(
                                             player.playing,
@@ -559,7 +559,7 @@ fun ArtistScreen(
                                     .width(146.dp)
                                     .pressScale(onClick = { onOpenAlbum(artistName, album.title) })
                             ) {
-                                ArtImage(album.thumbnail, Modifier.size(146.dp), corner = 6.dp)
+                                ArtImage(album.thumbnail, Modifier.size(146.dp), corner = 6.dp, tier = Thumbs.Tier.LARGE)
                                 Spacer(Modifier.height(8.dp))
                                 Text(
                                     album.title,
@@ -644,7 +644,8 @@ fun ArtistScreen(
                                     ArtImage(
                                         video.thumbnail,
                                         Modifier.fillMaxWidth().height(118.dp),
-                                        corner = 14.dp
+                                        corner = 14.dp,
+                                        tier = Thumbs.Tier.LARGE
                                     )
                                     Box(
                                         Modifier
@@ -879,7 +880,7 @@ private fun PublicPlaylistCard(
     onClick: () -> Unit
 ) {
     Column(Modifier.width(140.dp).clickable(onClick = onClick)) {
-        ArtImage(card.thumbnail, Modifier.size(140.dp), corner = 14.dp, iconSize = 26.dp)
+        ArtImage(card.thumbnail, Modifier.size(140.dp), corner = 14.dp, iconSize = 26.dp, tier = Thumbs.Tier.LARGE)
         Spacer(Modifier.height(8.dp))
         Text(
             card.title,
@@ -910,7 +911,8 @@ private fun PlaylistWithCard(playlist: Playlist, onClick: () -> Unit) {
             playlist = playlist,
             modifier = Modifier.size(140.dp),
             corner = 14.dp,
-            iconSize = 26.dp
+            iconSize = 26.dp,
+            tier = Thumbs.Tier.LARGE
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -1151,7 +1153,7 @@ private fun ArtistNewsCard(
             .clickable(onClick = onOpen)
     ) {
         Box {
-            ArtImage(item.thumbnail, Modifier.fillMaxWidth().height(108.dp), corner = 14.dp)
+            ArtImage(item.thumbnail, Modifier.fillMaxWidth().height(108.dp), corner = 14.dp, tier = Thumbs.Tier.LARGE)
             Text(
                 item.kind,
                 style = MaterialTheme.typography.labelSmall,

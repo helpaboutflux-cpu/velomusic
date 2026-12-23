@@ -188,7 +188,7 @@ fun Top100Screen(
                                 spotColor = Color.Black.copy(alpha = 0.22f)
                             )
                     ) {
-                        ArtImage(first?.thumbnail, Modifier.fillMaxSize(), corner = 22.dp, iconSize = 40.dp)
+                        ArtImage(first?.thumbnail, Modifier.fillMaxSize(), corner = 22.dp, iconSize = 40.dp, tier = Thumbs.Tier.LARGE)
                     }
                     Spacer(Modifier.height(20.dp))
                     Text(

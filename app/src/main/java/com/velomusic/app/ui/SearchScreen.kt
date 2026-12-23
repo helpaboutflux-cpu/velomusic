@@ -1036,7 +1036,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
                             .width(146.dp)
                     ) {
                         Column(Modifier.pressScale(onClick = { onOpenPlaylist(card) })) {
-                            ArtImage(card.thumbnail, Modifier.size(146.dp), corner = 16.dp, iconSize = 34.dp)
+                            ArtImage(card.thumbnail, Modifier.size(146.dp), corner = 16.dp, iconSize = 34.dp, tier = Thumbs.Tier.LARGE)
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 card.title,
@@ -1502,7 +1502,7 @@ private fun MoodImageCard(
             .clip(SpotCorners.Card)
             .background(Velo.Surface2)
     ) {
-        ArtImage(art, Modifier.fillMaxSize(), corner = 18.dp, iconSize = 26.dp)
+        ArtImage(art, Modifier.fillMaxSize(), corner = 18.dp, iconSize = 26.dp, tier = Thumbs.Tier.LARGE)
         Box(Modifier.fillMaxSize().background(moodScrim()))
         Column(
             Modifier
