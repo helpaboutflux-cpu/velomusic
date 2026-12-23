@@ -416,10 +416,9 @@ fun CollectionScreen(
                     .offset(y = -bleed)
                     .clipToBounds()
             ) {
-                if (backdrop == PlaylistBackdrop.MonoGradient) {
-                    // 단색 그라데이션: one colour of the artwork, no picture. The field is
-                    // a single-hue wash that ends in the page's own colour, so nothing of
-                    // the cover is recognisable below it (v2.2.0).
+                // VeloMusic Lite: the page backdrop is always the still single-hue gradient.
+                // The blurred artwork layers (70dp .blur) are gone.
+                run {
                     val tint = if (Velo.isDark) 0.58f else 0.34f
                     Box(
                         Modifier
@@ -428,57 +427,6 @@ fun CollectionScreen(
                                 Brush.verticalGradient(
                                     0f to lerp(pageBg, palette.accent, tint),
                                     0.55f to lerp(pageBg, palette.accent, tint * 0.44f),
-                                    1f to pageBg
-                                )
-                            )
-                    )
-                } else {
-                    if (local != null) {
-                        PlaylistCover(
-                            playlist = local,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = 1.35f
-                                    scaleY = 1.35f
-                                    translationY = -size.height * 0.06f
-                                    alpha = if (Velo.isDark) 0.62f else 0.78f
-                                }
-                                .then(
-                                    if (Build.VERSION.SDK_INT >= 31) {
-                                        Modifier.blur(70.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
-                                    } else Modifier
-                                ),
-                            corner = 0.dp,
-                            iconSize = 40.dp
-                        )
-                    } else {
-                        ArtImage(
-                            thumbnail,
-                            Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = 1.3f
-                                    scaleY = 1.3f
-                                    alpha = if (Velo.isDark) 0.62f else 0.78f
-                                }
-                                .then(
-                                    if (Build.VERSION.SDK_INT >= 31) {
-                                        Modifier.blur(70.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
-                                    } else Modifier
-                                ),
-                            corner = 0.dp,
-                            iconSize = 40.dp
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to pageBg.copy(alpha = 0.08f),
-                                    0.42f to pageBg.copy(alpha = 0.30f),
-                                    0.72f to pageBg.copy(alpha = 0.86f),
                                     1f to pageBg
                                 )
                             )
@@ -1164,13 +1112,6 @@ fun CollectionScreen(
             dragHandle = { SheetHandle() }
         ) {
             Box {
-                val cover = allTracks.firstOrNull()?.thumbnail
-                if (cover != null) {
-                    ArtImage(
-                        cover,
-                        Modifier.matchParentSize().blur(64.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
-                    )
-                }
                 Box(
                     Modifier
                         .matchParentSize()

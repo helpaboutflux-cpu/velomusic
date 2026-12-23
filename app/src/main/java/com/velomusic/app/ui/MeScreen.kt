@@ -81,13 +81,10 @@ fun MeScreen(
     val library by vm.library.state.collectAsStateWithLifecycle()
     val sync by VeloSync.state.collectAsStateWithLifecycle()
     val lk by LkAuth.session.collectAsStateWithLifecycle()
-    val connect by com.velomusic.app.data.RemoteControl.state.collectAsStateWithLifecycle()
     // The numbers are summed once per history, off the main thread: this page used to walk
     // 925 listens inside its own composition (v2.13.0).
     val stats = rememberStats(library.playEvents)
     val month = rememberMonth(library)
-    var connectOpen by remember { mutableStateOf(false) }
-    var castOpen by remember { mutableStateOf(false) }
 
     // One scroll, like every other tab: the account, the Moment banner, the numbers, then
     // Velo Connect and settings, all the way to the bottom of the page. The two keys used
@@ -138,25 +135,6 @@ fun MeScreen(
             }
         }
 
-        // ② Moment 배너: the listener's own covers flow through it (v2.6.0).
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                MomentFlowBanner(
-                    plays = stats.plays,
-                    artists = stats.topArtists.size,
-                    hours = String.format(Locale.KOREA, "%.1f", stats.totalMs / 3_600_000.0),
-                    period = month.label + " · 올해의 기록",
-                    covers = remember(library) {
-                        (library.recent.mapNotNull { it.thumbnail } + library.favorites.mapNotNull { it.thumbnail })
-                            .distinct()
-                            .take(6)
-                    },
-                    onOpen = onOpenRecap,
-                    onOpenStats = onOpenStats
-                )
-            }
-        }
-
         // ③ 청취 통계
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
@@ -165,7 +143,6 @@ fun MeScreen(
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         MePill("상세 통계", filled = true) { onOpenStats() }
-                        MePill("Moment 보기", filled = false) { onOpenRecap() }
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -212,61 +189,6 @@ fun MeScreen(
             )
         }
 
-        // ④ Velo Connect: another device of the account, and the sheet that explains it.
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Velo.Surface)
-                        .border(0.8.dp, Velo.Line, RoundedCornerShape(20.dp))
-                        .clickable { connectOpen = true }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Velo.Accent.copy(alpha = 0.10f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(VeloIcons.Wave, "Velo Connect", tint = Velo.Text, modifier = Modifier.size(19.dp))
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "Velo Connect",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Velo.Text,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                        // Only what is actually true is written under the name: another
-                        // device's song, or that the link is off. A line explaining what the
-                        // card is for was decoration (v2.9.2).
-                        val connectLine = when {
-                            connect.peer?.hasTrack == true ->
-                                "${connect.peer?.deviceName.orEmpty()} · ${connect.peer?.title.orEmpty()}"
-                            connect.enabled -> null
-                            else -> "꺼져 있음"
-                        }
-                        if (connectLine != null) {
-                            Text(
-                                connectLine,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Velo.Muted2,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-
         // ⑤ 설정: the last row of the page, one tap and no gear in any corner of the app.
         item {
             Box(Modifier.padding(horizontal = ScreenPad).padding(top = 4.dp, bottom = 10.dp)) {
@@ -291,89 +213,6 @@ fun MeScreen(
                     )
                 }
             }
-        }
-    }
-
-    if (connectOpen) {
-        com.velomusic.app.ui.VeloConnectSheet(
-            remote = connect,
-            onClose = { connectOpen = false },
-            onOpenSettings = {
-                connectOpen = false
-                onOpenSettings()
-            },
-            onOpenAudio = {
-                connectOpen = false
-                castOpen = true
-            }
-        )
-    }
-
-    if (castOpen) {
-        CastSheet(onDismiss = { castOpen = false })
-    }
-}
-
-/** Velo Connect in its own sheet, from the foot of the 나 tab. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-fun VeloConnectSheet(
-    remote: com.velomusic.app.data.RemoteView,
-    onClose: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenAudio: () -> Unit = {}
-) {
-    androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = onClose,
-        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Velo.Bg,
-        contentColor = Velo.Text,
-        dragHandle = { SheetHandle() }
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 26.dp)
-                .navigationBarsPadding()
-        ) {
-            Text(
-                "Velo Connect",
-                style = MaterialTheme.typography.headlineSmall,
-                color = Velo.Text,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                "LK 계정의 다른 기기에서 재생 중인 곡을 이어 듣고, 재생을 제어합니다.",
-                style = MaterialTheme.typography.labelMedium,
-                color = Velo.Muted2
-            )
-            Spacer(Modifier.height(14.dp))
-            if (remote.peer?.hasTrack == true) {
-                VeloConnectCard(remote = remote, withLabel = false)
-                Spacer(Modifier.height(12.dp))
-            } else {
-                Text(
-                    if (remote.enabled) {
-                        "지금은 다른 기기에서 재생 중인 곡이 없습니다. 그 기기에서 곡을 재생하면 이 카드가 채워집니다."
-                    } else {
-                        "Velo Connect가 꺼져 있습니다. 설정에서 켜면 다른 기기의 재생을 이어받을 수 있습니다."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Velo.Muted,
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "기기 연결과 홈 카드 표시는 설정에서 바꿀 수 있습니다.",
-                style = MaterialTheme.typography.labelMedium,
-                color = Velo.Muted2
-            )
-            Spacer(Modifier.height(10.dp))
-            MePill("오디오 기기 · 블루투스", filled = false) { onOpenAudio() }
-            Spacer(Modifier.height(8.dp))
-            MePill("Velo Connect 설정 열기", filled = true) { onOpenSettings() }
         }
     }
 }

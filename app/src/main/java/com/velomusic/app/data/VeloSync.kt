@@ -73,7 +73,7 @@ object SyncMerge {
         put("hiddenAlbums", JSONArray().apply { state.hiddenAlbums.forEach { put(it) } })
         if (taste != null) put("taste", taste.toJson())
         put("queue", JSONArray().apply {
-            queue.take(RemoteControl.MAX_QUEUE_ROWS).forEach { track ->
+            queue.take(30).forEach { track ->
                 put(
                     JSONObject()
                         .put("id", track.id)
@@ -94,16 +94,6 @@ object SyncMerge {
     /** The account's bans, read back from its document. */
     fun remoteBlocks(payload: JSONObject?): Blocklist =
         Blocklist.fromJson(payload?.optJSONObject("blocks"))
-
-    /** The queue rows the account's document carries back, for a device that has none. */
-    fun queueOf(payload: JSONObject?): List<RemoteQueueEntry> {
-        val arr = payload?.optJSONArray("queue") ?: return emptyList()
-        val out = ArrayList<RemoteQueueEntry>(arr.length())
-        for (i in 0 until arr.length()) {
-            RemoteQueueEntry.fromJson(arr.optJSONObject(i))?.let { out.add(it) }
-        }
-        return out
-    }
 
     fun remoteEvents(payload: JSONObject?): Int =
         payload?.optJSONArray("events")?.length() ?: 0

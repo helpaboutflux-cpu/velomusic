@@ -23,11 +23,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.velomusic.app"
+        applicationId = "com.velomusic.lite"
         minSdk = 26
         targetSdk = 35
-        versionCode = 63
-        versionName = "2.15.8"
+        versionCode = 1
+        versionName = "1.0.0"
     }
 
     signingConfigs {
@@ -148,22 +148,11 @@ dependencies {
 
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
-    implementation("androidx.media3:media3-ui:1.5.1")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.palette:palette-ktx:1.0.0")
-    // Real backdrop blur for the floating glass bars (API 31+; older versions get the scrim).
-    implementation("dev.chrisbanes.haze:haze:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-
-    // Chromecast (v2.15.4). Until this release the app had no Cast SDK and could not see or
-    // open a cast session at all; CastOptionsProvider + the manifest meta-data + the R8 keep
-    // rules below are what let Google Play services offer Chromecast routes to the app.
-    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
-
-    // The 15-minute look for a newer release, and its notification (v2.4.0).
-    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
 

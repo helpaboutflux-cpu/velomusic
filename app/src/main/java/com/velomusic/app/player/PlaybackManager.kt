@@ -359,9 +359,6 @@ object PlaybackManager {
         }
         // --- session writer ---
         maybeStartSessionTicker()
-        // v2.15.8: a play/pause in the background also reconciles Velo Connect's poll, even
-        // when no UI controller is attached to see the event.
-        runCatching { com.velomusic.app.data.RemoteControl.onPlaybackChanged() }
     }
 
     /** Writes the heard milliseconds gathered so far; nothing is written when none. */
@@ -624,11 +621,6 @@ object PlaybackManager {
     }
 
     private fun refresh(p: Player) {
-        // The home-screen widgets read the player, so every change redraws them (the
-        // updater collapses a burst of changes into one pass).
-        runCatching { appContext?.let { com.velomusic.app.widget.VeloWidgets.request(it) } }
-        // A device that is playing is what the account's other devices see.
-        runCatching { com.velomusic.app.data.RemoteControl.publishNow() }
         val st = _state.value
         val item = p.currentMediaItem
         val id = item?.mediaId

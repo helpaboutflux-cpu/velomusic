@@ -22,8 +22,10 @@ data class UpdateInfo(
 object UpdateChecker {
 
     const val REPO = "helpaboutflux-cpu/velomusic"
-    private const val LATEST = "https://api.github.com/repos/$REPO/releases/latest"
-    private const val UA = "VeloMusic/" + BuildConfig.VERSION_NAME
+    /** Lite releases live in the same repository under the `lite-v*` tag. */
+    const val LITE_TAG_PREFIX = "lite-v"
+    private const val RELEASES = "https://api.github.com/repos/$REPO/releases?per_page=30"
+    private const val UA = "VeloMusic Lite/" + BuildConfig.VERSION_NAME
 
     fun currentVersion(): String = BuildConfig.VERSION_NAME
 
@@ -52,8 +54,10 @@ object UpdateChecker {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
         if (root.optBoolean("draft") || root.optBoolean("prerelease")) return null
         val tag = root.optString("tag_name").takeIf { it.isNotBlank() } ?: return null
+        // Only the Lite line's own releases count for this app.
+        if (!tag.startsWith(LITE_TAG_PREFIX)) return null
         val name = root.optString("name").ifBlank { tag }
-        val version = tag.removePrefix("v").removePrefix("V")
+        val version = tag.removePrefix(LITE_TAG_PREFIX).removePrefix("v").removePrefix("V")
         val assets = root.optJSONArray("assets")
         var url: String? = null
         var size = 0L
@@ -81,7 +85,7 @@ object UpdateChecker {
     suspend fun latest(): Result<UpdateInfo?> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching {
             Http.get(
-                LATEST,
+                RELEASES,
                 mapOf(
                     "Accept" to "application/vnd.github+json",
                     "User-Agent" to UA
@@ -91,7 +95,17 @@ object UpdateChecker {
                 if (!resp.isSuccessful) {
                     throw IllegalStateException("업데이트 서버 응답 ${resp.code}")
                 }
-                parseRelease(resp.body?.string().orEmpty())
+                val list = org.json.JSONArray(resp.body?.string().orEmpty())
+                var found: UpdateInfo? = null
+                for (i in 0 until list.length()) {
+                    val one = list.optJSONObject(i) ?: continue
+                    if (one.optBoolean("draft") || one.optBoolean("prerelease")) continue
+                    val tag = one.optString("tag_name")
+                    if (!tag.startsWith(LITE_TAG_PREFIX)) continue
+                    found = parseRelease(one.toString())
+                    if (found != null) break
+                }
+                found
             }
         }
     }

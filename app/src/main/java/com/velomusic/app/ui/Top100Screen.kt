@@ -120,23 +120,7 @@ fun Top100Screen(
                     .offset(y = -bleed)
                     .clipToBounds()
             ) {
-                ArtImage(
-                    first.thumbnail,
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = 1.3f
-                            scaleY = 1.3f
-                            alpha = if (Velo.isDark) 0.62f else 0.78f
-                        }
-                        .then(
-                            if (Build.VERSION.SDK_INT >= 31) {
-                                Modifier.blur(70.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
-                            } else Modifier
-                        ),
-                    corner = 0.dp,
-                    iconSize = 40.dp
-                )
+                // VeloMusic Lite: no blurred cover layer; the gradient below is the field.
                 Box(
                     Modifier
                         .fillMaxSize()

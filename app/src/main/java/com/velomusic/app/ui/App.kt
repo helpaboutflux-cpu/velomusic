@@ -91,7 +91,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.DeferredStart
-import com.velomusic.app.moment.MomentScreen
 import com.velomusic.app.SearchMode
 import com.velomusic.app.AppIntents
 import com.velomusic.app.data.LibraryStore
@@ -103,7 +102,6 @@ import com.velomusic.app.data.MoodPages
 import com.velomusic.app.data.VeloSync
 import com.velomusic.app.data.Playlist
 import com.velomusic.app.data.Track
-import com.velomusic.app.net.YouTubeAuth
 import com.velomusic.app.player.LyricsSync
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.player.QueuePlan
@@ -114,18 +112,12 @@ import com.velomusic.app.util.ExportFormat
 import com.velomusic.app.util.ExportState
 import com.velomusic.app.util.formatTime
 import com.velomusic.app.util.runCatchingCancellable
-import com.velomusic.app.util.UpdateWatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.haze
-import dev.chrisbanes.haze.hazeChild
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 
@@ -160,7 +152,6 @@ internal fun routeForCard(card: com.velomusic.app.data.BrowseCard): Route = when
 private fun previousOf(route: Route): Route? = when (route) {
     is Route.ArtistSongs -> Route.Artist(route.name)
     is Route.Album -> Route.Artist(route.artist)
-    is Route.MomentShelfPage -> Route.MomentHome
     else -> null
 }
 
@@ -183,15 +174,14 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     Music("홈", VeloIcons.Home),
     Search("탐색", VeloIcons.Search),
     Library("보관함", VeloIcons.Library),
-    YouTube("유튜브", VeloIcons.YouTube),
     /** Settings, account and statistics in one place. */
     Me("나", VeloIcons.Person)
 }
 
 /** The shell's fixed numbers, kept here so the tests can check them without a screen. */
 object NavSpec {
-    /** Five destinations, icons only. */
-    const val TAB_COUNT = 5
+    /** Four destinations in Lite (유튜브 removed), icons only. */
+    const val TAB_COUNT = 4
     const val SHOW_LABELS = false
     const val BAR_HEIGHT_DP = 64f
 }
@@ -264,31 +254,16 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     // How far the full player has been pulled up. Shared with the mini player so a finger
     // dragging up on the bar grows the player itself, and a collapse lands back on the bar.
     val playerExpand = remember { androidx.compose.animation.core.Animatable(0f) }
-    var videoOpen by remember { mutableStateOf(false) }
     var actionTrack by remember { mutableStateOf<Track?>(null) }
     // Which page the track sheet opens on: the menu, or the playlist picker behind it.
     var actionPage by remember { mutableStateOf(0) }
     var createPlaylistOpen by remember { mutableStateOf(false) }
-    var commentsTrack by remember { mutableStateOf<Track?>(null) }
     // A report about a song or its lyrics, opened by the lyrics panel or a song's menu.
     var reportTrack by remember { mutableStateOf<Pair<Track, String>?>(null) }
-    // The speakers sheet, from a song's menu or the Connect sheet (v2.7.0).
-    var castOpen by remember { mutableStateOf(false) }
     var actionContext by remember { mutableStateOf<SheetContext>(SheetContext.Shelf) }
-    // Shorts open as their own full-screen pager, outside the detail stack.
-    var shorts by remember { mutableStateOf<Pair<List<Track>, Int>?>(null) }
-    // Loop is a full screen of its own as well: a feed cannot live under a tab bar.
-    var loopOpen by remember { mutableStateOf(false) }
-    // The song the feed interrupted: Loop has its own queue, and the listen it replaced is
-    // put back when the feed closes (v2.10.0).
-    var loopBack by remember { mutableStateOf<PlaybackManager.ListeningSnapshot?>(null) }
     // Every tap that starts a song takes a number; a slower lookup from an earlier tap sees
     // that a newer one owns the player and stops instead of starting its own song over it.
     val playSeq = remember { java.util.concurrent.atomic.AtomicInteger(0) }
-    // The same for the feed: Loop opened twice quickly must not start its first song twice.
-    val loopSeq = remember { java.util.concurrent.atomic.AtomicInteger(0) }
-    // The sign-in screen returns to settings when it was opened from there.
-    var loginFromSettings by remember { mutableStateOf(false) }
     // The first-run tour (v2.7.0): shown once, after the opening has landed, and brought
     // back by 설정 > 앱 정보 > 온보딩 다시 보기.
     val settingsStore = remember { com.velomusic.app.data.SettingsStore.get(context) }
@@ -339,9 +314,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     val exportState by ExportCenter.state.collectAsStateWithLifecycle()
     val exportHidden by ExportCenter.hidden.collectAsStateWithLifecycle()
     val exportVisible = !exportHidden && exportState !is ExportState.Idle
-    val hazeState = remember { HazeState() }
 
-    PipFlags.videoVisible = videoOpen
+    PipFlags.videoVisible = false
 
     LaunchedEffect(Unit) {
         // The home's own first fetch - the caches, the chart, the covers - no longer waits for
@@ -378,31 +352,17 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         runCatching { LyricsSync.start(context) }
         runCatching { VeloSync.start(context) }
     }
-    LaunchedEffect(Unit) {
-        // A newer build is looked for as soon as the opening has landed: the network call,
-        // the JSON and the notification never compete with the flight (v2.4.0).
-        IntroState.awaitLanded()
-        runCatching { UpdateWatcher.checkNow(context) }
-    }
     // Saved rows that are still in their English spelling are corrected in the background,
     // once per launch, so the library reads in Korean before a song is played.
     LaunchedEffect(Unit) {
         IntroState.awaitLanded()
         runCatching { vm.localizeSavedTitles() }
     }
-    LaunchedEffect(Unit) {
-        IntroState.awaitLanded()
-        runCatching {
-            YouTubeAuth.init(context)
-            if (YouTubeAuth.isSignedIn()) vm.loadYouTubeLibrary()
-        }
-    }
 
     val openSettingsSignal by AppIntents.openSettings.collectAsStateWithLifecycle()
     LaunchedEffect(openSettingsSignal) {
         if (openSettingsSignal > 0) {
             playerOpen = false
-            videoOpen = false
             detail = Route.Settings
             // Taken in hand: cleared so a recreated Activity does not open 설정 again (v2.14.9).
             AppIntents.consumeOpenSettings(openSettingsSignal)
@@ -456,7 +416,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             val playlist = runCatching { vm.importCream(request.payload) }.getOrNull()
             if (playlist != null) {
                 playerOpen = false
-                videoOpen = false
                 tab = Tab.Library
                 detail = Route.LocalPlaylist(playlist.id)
             }
@@ -470,16 +429,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         val request = reportRequest ?: return@LaunchedEffect
         reportTrack = request.track to request.kind
         AppIntents.consumeReport(request)
-    }
-
-    val momentRequest by AppIntents.openMoment.collectAsStateWithLifecycle()
-    LaunchedEffect(momentRequest) {
-        if (momentRequest > 0) {
-            playerOpen = false
-            videoOpen = false
-            detail = Route.MomentHome
-            AppIntents.consumeOpenMoment(momentRequest)
-        }
     }
 
     // `velomusic://play` from Velo Maps navigation (v2.15.6): bring up the last song and play it.
@@ -499,7 +448,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         AppIntents.consumeAlbum(request)
         playerOpen = false
         queueOnOpen = false
-        videoOpen = false
         detail = Route.AlbumView(request.artist, request.album)
     }
 
@@ -514,7 +462,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         when (link) {
             is com.velomusic.app.data.MusicLink.Song -> {
                 playerOpen = false
-                videoOpen = false
                 PlaybackManager.setNotice("YouTube Music 링크의 곡을 여는 중…")
                 scope.launch {
                     // The link names the video, not its title: the player's own answer has
@@ -548,19 +495,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             }
             is com.velomusic.app.data.MusicLink.Playlist -> {
                 playerOpen = false
-                videoOpen = false
                 detail = Route.YtPlaylist(
                     "https://music.youtube.com/playlist?list=${link.listId}"
                 )
             }
-            is com.velomusic.app.data.MusicLink.Channel -> {
-                playerOpen = false
-                videoOpen = false
-                detail = Route.YtChannel(link.url, link.name)
-            }
+            is com.velomusic.app.data.MusicLink.Channel ->
+                PlaybackManager.setNotice("채널 페이지는 VeloMusic Lite에서 지원하지 않습니다")
             is com.velomusic.app.data.MusicLink.Browse -> {
                 playerOpen = false
-                videoOpen = false
                 scope.launch {
                     val collection = runCatching { InnerTube.musicBrowse(link.browseId) }.getOrNull()
                     detail = when {
@@ -622,12 +564,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
-                androidx.lifecycle.Lifecycle.Event.ON_START ->
-                    // While the app is on screen the other device's card is polled quickly;
-                    // in the background the account is left alone.
-                    runCatching { com.velomusic.app.data.RemoteControl.setForeground(true) }
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
-                    runCatching { com.velomusic.app.data.RemoteControl.setForeground(false) }
                     // v2.15.8: the app is no longer on the glass. Anything that only ran for a
                     // visible screen (the session writer, the other-device poll) stops now
                     // unless a song is still playing in the background.
@@ -645,14 +582,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     // Every entry into the app re-reads the shelf that changes on the
                     // outside; a cached home from the last visit is not the same home.
                     runCatching { vm.onForeground() }
-                    // A release that went up while the app was in the background is found
-                    // the moment the listener comes back, not on the next 15-minute tick
-                    // (v2.4.0; the watcher's own rate limit keeps this quiet).
-                    scope.launch { runCatching { UpdateWatcher.checkNow(context) } }
-                    // A followed artist's new release is looked for when the listener comes
-                    // back, not only on the slow loop (v2.7.0; its own rate limit keeps this
-                    // to one check every few hours).
-                    scope.launch { runCatching { com.velomusic.app.data.FollowNews.checkNow(context) } }
                 }
                 else -> Unit
             }
@@ -681,21 +610,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
-    LaunchedEffect(shellPlayer.videoMode) {
-        // While the feed is open the picture belongs to Loop's own page: opening the watch
-        // screen over it was the "Loop를 누르면 유튜브 플레이어로 튀는" report (v2.10.0).
-        if (loopOpen) {
-            videoOpen = false
-            return@LaunchedEffect
-        }
-        if (shellPlayer.videoMode && !videoOpen) {
-            playerOpen = false
-            videoOpen = true
-        } else if (!shellPlayer.videoMode && videoOpen) {
-            videoOpen = false
-        }
-    }
-
     // A playlist or an album page goes back into the card it grew out of: the page stays
     // composed through its own exit and shrinks on the reference's 560ms cubic-bezier while
     // the home is already drawing underneath the moving window.
@@ -713,47 +627,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
-    /**
-     * Closes Loop and hands back the listen it interrupted.
-     *
-     * Loop plays its own queue, so the song that was playing is set aside when the feed
-     * opens; closing the feed puts it back at the second it left, paused if it was paused
-     * (v2.10.0).
-     */
-    val closeLoop: () -> Unit = {
-        loopOpen = false
-        PlaybackManager.loopFeed = false
-        runCatching { PlaybackManager.setVideoMode(context, false) }
-        val back = loopBack
-        loopBack = null
-        if (back != null) {
-            runCatching { PlaybackManager.resume(context, back) }
-        } else {
-            // Nothing was playing before the feed: its own sound ends with it.
-            runCatching { PlaybackManager.controller()?.pause() }
-        }
-    }
-
     BackHandler(
-        enabled = videoOpen || playerOpen || detail != null || shorts != null || loopOpen || onboardingOpen
+        enabled = playerOpen || detail != null || onboardingOpen
     ) {
         when {
             // The first-run tour closes before anything else, and never takes the app with it.
             onboardingOpen -> onboardingOpen = false
-            // Loop is a full screen of its own, outside the detail stack, so the system back
-            // gesture has to close it here: without this it fell through to the activity and
-            // took the app down (the listener's v2.6.0 report). Closing it hands the listen it
-            // interrupted back (v2.10.0).
-            loopOpen -> closeLoop()
-            shorts != null -> shorts = null
-            videoOpen -> {
-                PlaybackManager.setVideoMode(context, false)
-                videoOpen = false
-            }
             playerOpen -> playerOpen = false
             // A page opened from another page goes back to that page, not to the home: the
-            // artist's songs belong to the artist, an album to its artist, the shelf's list
-            // to Moment (v2.10.0).
+            // artist's songs belong to the artist, an album to its artist (v2.10.0).
             else -> {
                 val parent = detail?.let { previousOf(it) }
                 if (parent != null) detail = parent else closeDetail()
@@ -780,48 +662,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
-    /**
-     * Opens Loop: the feed is built from the listener's own taste, and it plays on its own.
-     *
-     * The feed used to be laid into the main queue and switched to video, which opened the
-     * watch screen over it - the listener tapped Loop and landed in a YouTube player while
-     * the feed stayed black underneath. Now the listen that is playing is set aside, the feed
-     * builds its own queue of pictures, and closing it puts the song back (v2.10.0).
-     */
-    fun openLoop() {
-        val rows = vm.loopQueue()
-        if (rows.isEmpty()) {
-            PlaybackManager.setNotice("Loop에 채울 곡이 아직 없습니다")
-            return
-        }
-        if (!loopOpen) loopBack = runCatching { PlaybackManager.snapshot() }.getOrNull()
-        loopOpen = true
-        videoOpen = false
-        playerOpen = false
-        PlaybackManager.loopFeed = true
-        // The feed's first song is looked up for its music video before the feed starts: the
-        // cache answers at once, and a search is given a short budget so the audio row is
-        // played rather than a spinner (v2.13.0). A second tap on Loop while this runs owns
-        // the feed, and this one stands down.
-        val seq = loopSeq.incrementAndGet()
-        scope.launch {
-            val first = kotlinx.coroutines.withTimeoutOrNull(2_800L) {
-                runCatching { com.velomusic.app.data.LoopVideos.resolve(rows.first()) }.getOrNull()
-            } ?: rows.first()
-            if (!loopOpen || seq != loopSeq.get()) return@launch
-            PlaybackManager.play(
-                context,
-                listOf(first) + rows.drop(1),
-                0,
-                "Loop",
-                videoItemIndex = 0,
-                radio = true,
-                source = ListenSource.Home,
-                musicVideo = true
-            )
-        }
-    }
-
     fun playTracks(
         list: List<Track>,
         index: Int,
@@ -834,7 +674,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // This tap is the newest one; a lookup still running for an earlier tap is not
         // allowed to start its song on top of this one (v2.10.0).
         val seq = playSeq.incrementAndGet()
-        videoOpen = false
         queueOnOpen = false
         playerOpen = true
         // A single song tapped in a search or on the home screen starts its own queue: the
@@ -896,32 +735,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         if (!single) resolveQueue(queue, selected)
     }
 
+    /**
+     * VeloMusic Lite has no video player. A row from a YouTube result or a saved video row
+     * plays its audio through the ordinary music path instead.
+     */
     fun playVideos(list: List<Track>, index: Int, source: ListenSource = ListenSource.YouTube) {
-        if (list.isEmpty()) return
-        val start = index.coerceIn(0, list.size - 1)
-        val track = list[start]
-        // Only the tapped video starts the queue: the watch screen asks YouTube for the
-        // related videos and appends those, so the list under the player is what YouTube
-        // recommends for this video instead of the search results that led here.
-        val queue = listOf(track)
-        // Put the tap on screen at once (buffering) and open the video screen, so the
-        // player lookup below never looks like a tap that did nothing.
-        PlaybackManager.showPending(queue, 0, "YouTube", video = true, source = source)
-        playerOpen = false
-        videoOpen = true
-        scope.launch {
-            val hasVideo = withContext(Dispatchers.IO) {
-                runCatching {
-                    StreamResolver.canPlayVideo(StreamResolver.player(track.id))
-                }.getOrDefault(false)
-            }
-            PlaybackManager.play(context, queue, 0, "YouTube", if (hasVideo) 0 else null, source = source)
-            if (!hasVideo) {
-                PlaybackManager.setNotice("이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다")
-                videoOpen = false
-                playerOpen = true
-            }
-        }
+        playTracks(list, index, "YouTube", single = true, source = source)
     }
 
     /**
@@ -990,7 +809,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         when (request.action) {
             AppShortcut.Action.Profile -> {
                 playerOpen = false
-                videoOpen = false
                 detail = null
                 // The picker the shortcut asked for is a question to answer, not a required
                 // one: it can be put away like the one from 설정 > 프로필 전환.
@@ -998,18 +816,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 profilePickerOpen = true
             }
             AppShortcut.Action.TodayMix -> {
-                videoOpen = false
-                shorts = null
-                if (loopOpen) closeLoop()
                 detail = null
                 tab = Tab.Music
                 playTodayMix()
             }
             AppShortcut.Action.Search -> {
                 playerOpen = false
-                videoOpen = false
-                shorts = null
-                if (loopOpen) closeLoop()
                 detail = null
                 vm.setMode(SearchMode.MUSIC)
                 tab = Tab.Search
@@ -1018,14 +830,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 SearchFocus.bump()
             }
         }
-    }
-
-    // The story is its own screen. While it is open the whole shell - the rail, the content
-    // column, the mini player, the tab bar, the blur band and every overlay - is out of the
-    // composition, so no device, inset or leftover state can ever draw a bar over it.
-    if (detail is Route.Moment) {
-        MomentScreen(vm = vm, onBack = { detail = null })
-        return
     }
 
     // The shell is put away, not thrown away: what its screens hold in `rememberSaveable` -
@@ -1097,7 +901,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 // The content is what the floating glass blurs. Only when a device keeps the
                 // live blur (v2.14.1: on by default again) is the source layer taken; the
                 // frosted sheet reads nothing, so it costs nothing.
-                .then(if (VeloEffects.lite) Modifier else Modifier.haze(hazeState))
                 .graphicsLayer {
                     // The home's own elements rise into place while the mark is still in the
                     // air: 80ms after the flight begins, over 520ms, on
@@ -1160,30 +963,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                                 }
                             }
                         )
-                        Tab.YouTube -> YouTubeScreen(
-                            vm = vm,
-                            onOpenSearch = { vm.setMode(SearchMode.YOUTUBE); tab = Tab.Search },
-                            onQuickSearch = { q ->
-                                vm.setMode(SearchMode.YOUTUBE)
-                                vm.onQueryChange(q)
-                                vm.submitSearch()
-                                tab = Tab.Search
-                            },
-                            onPlayVideo = { list, index -> playVideos(list, index) },
-                            onTrackMore = { actionTrack = it },
-                            onOpenLogin = {
-                                loginFromSettings = false
-                                detail = Route.YoutubeLogin
-                            },
-                            onOpenChannel = { url, name -> detail = Route.YtChannel(url, name) },
-                            onOpenPlaylist = { url -> detail = Route.YtPlaylist(url) },
-                            onOpenSubscriptions = { detail = Route.Subscriptions },
-                            onOpenShorts = { list, index ->
-                                // The shorts player has its own sound; the music queue waits.
-                                runCatching { PlaybackManager.controller()?.pause() }
-                                shorts = list to index
-                            }
-                        )
                         Tab.Search -> SearchScreen(
                             vm = vm,
                             onPlayMusic = { list, index ->
@@ -1198,19 +977,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             onOpenArtist = { name -> detail = Route.Artist(name) },
                             onOpenSettings = { detail = Route.Settings },
                             onOpenMood = { detail = Route.Mood(it) },
-                            onOpenMoods = { detail = Route.Moods },
-                            onOpenLoop = { openLoop() }
+                            onOpenMoods = { detail = Route.Moods }
                         )
                         Tab.Me -> MeScreen(
                             vm = vm,
                             onOpenStats = { detail = Route.Stats },
-                            onOpenRecap = { detail = Route.MomentHome },
+                            onOpenRecap = {},
                             onOpenSettings = { detail = Route.Settings },
-                            onOpenYouTubeLogin = {
-                                loginFromSettings = false
-                                detail = Route.YoutubeLogin
-                            },
-                            onSignOutYouTube = { vm.clearYouTubeAccount() },
+                            onOpenYouTubeLogin = {},
+                            onSignOutYouTube = {},
                             onOpenArtists = { detail = Route.Artists },
                             onOpenArtist = { name -> detail = Route.Artist(name) }
                         )
@@ -1220,16 +995,13 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
                             onCreatePlaylist = { createPlaylistOpen = true },
                             onOpenSettings = { detail = Route.Settings },
-                            onOpenLogin = {
-                                loginFromSettings = false
-                                detail = Route.YoutubeLogin
-                            },
+                            onOpenLogin = {},
                             onOpenYouTubePlaylist = { url -> detail = Route.YtPlaylist(url) },
                             onPlay = { list, index -> playTracks(list, index, "보관함", source = ListenSource.Library) },
                             onPlayVideo = { list, index -> playVideos(list, index) },
                             onTrackMore = { actionTrack = it },
                             onOpenStats = { detail = Route.Stats },
-                            onOpenRecap = { detail = Route.MomentHome },
+                            onOpenRecap = {},
                             // A history row's menu carries "재생 기록에서 삭제", a saved row's does not.
                             onTrackMoreInHistory = {
                                 actionContext = SheetContext.History
@@ -1297,11 +1069,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 when {
                     route is Route.Settings -> SettingsScreen(
                         onBack = { detail = null },
-                        onOpenLogin = {
-                            loginFromSettings = true
-                            detail = Route.YoutubeLogin
-                        },
-                        onSignOut = { vm.clearYouTubeAccount() },
+                        onOpenLogin = {},
+                        onSignOut = {},
                         onChartSourceChanged = { vm.setChartSource(it) },
                         onHotSourceChanged = { vm.setHotSource(it) },
                         onOpenStorage = { detail = Route.Storage },
@@ -1311,26 +1080,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             profilePickerOpen = true
                         },
                         onOpenProfiles = { profilePageOpen = true }
-                    )
-                    route is Route.YoutubeLogin -> YouTubeLoginScreen(
-                        onBack = { detail = if (loginFromSettings) Route.Settings else null },
-                        onSignedIn = {
-                            vm.loadHome(force = true)
-                            vm.loadYouTubeLibrary(force = true)
-                        }
-                    )
-                    route is Route.YtChannel -> ChannelScreen(
-                        url = route.url,
-                        name = route.name,
-                        onBack = { detail = null },
-                        onPlayVideo = { list, index -> playVideos(list, index) },
-                        onOpenPlaylist = { url -> detail = Route.YtPlaylist(url) },
-                        onTrackMore = { actionTrack = it }
-                    )
-                    route is Route.Subscriptions -> SubscriptionsScreen(
-                        vm = vm,
-                        onBack = { detail = null },
-                        onOpenChannel = { url, name -> detail = Route.YtChannel(url, name) }
                     )
                     route is Route.Storage -> StorageScreen(
                         vm = vm,
@@ -1348,43 +1097,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     route is Route.Stats -> StatsScreen(
                         vm = vm,
                         onBack = { detail = null },
-                        onOpenRecap = { detail = Route.MomentHome }
-                    )
-                    // Moment never reaches this screen: it is its own branch at the top of
-                    // the shell (see the early return above), so the pager, the mini player
-                    // and the tab bar are not even composed while the story is open. This
-                    // branch stays as the one thing that would open here if that changed -
-                    // an empty page, never a story under the tab bar.
-                    route is Route.Moment -> Box(Modifier.fillMaxSize())
-                    route is Route.MomentHome -> com.velomusic.app.moment.MomentHomeScreen(
-                        vm = vm,
-                        onBack = { detail = null },
-                        onOpenStory = { detail = Route.Moment },
-                        onOpenShelf = { range, sort ->
-                            detail = Route.MomentShelfPage(range.name, sort.name)
-                        },
-                        onOpenTimeMachine = { detail = Route.TimeMachine },
-                        onPlay = { list, index, title ->
-                            playTracks(list, index, title, single = false, source = ListenSource.Moment)
-                        }
-                    )
-                    route is Route.MomentShelfPage -> com.velomusic.app.moment.MomentShelfScreen(
-                        vm = vm,
-                        rangeName = route.range,
-                        sortName = route.sort,
-                        onBack = { detail = Route.MomentHome },
-                        onPlay = { list, index, title ->
-                            playTracks(list, index, title, single = false, source = ListenSource.Moment)
-                        }
-                    )
-                    route is Route.TimeMachine -> TimeMachineScreen(
-                        vm = vm,
-                        onBack = { detail = null },
-                        onPlay = { list, index, title ->
-                            playTracks(list, index, title, single = false, source = ListenSource.Library)
-                        },
-                        onTrackMore = { actionTrack = it },
-                        onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) }
+                        onOpenRecap = {}
                     )
                     route is Route.LocalFiles -> LocalFilesScreen(
                         vm = vm,
@@ -1530,7 +1243,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // body.
         if (tablet) {
             Column(Modifier.fillMaxWidth()) {
-                CompositionLocalProvider(LocalHazeState provides hazeState) {
+                run {
                     ExportBanner(
                         modifier = Modifier
                             .padding(horizontal = 14.dp)
@@ -1571,8 +1284,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // sheet has fully landed, where it could not be seen through the page anyway.
         // `derivedStateOf` keeps that a yes/no question: the row is composed and dropped
         // twice per move, not once per animation frame.
-        val floatingRowNeeded by remember(playerOpen, videoOpen, shorts) {
-            derivedStateOf { !videoOpen && shorts == null && (!playerOpen || playerExpand.value < 0.999f) }
+        val floatingRowNeeded by remember(playerOpen) {
+            derivedStateOf { !playerOpen || playerExpand.value < 0.999f }
         }
         // The player's own card carries the bar's cover, words and keys while it grows and
         // shrinks. The real mini player is kept composed for the whole move, behind the card:
@@ -1600,7 +1313,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CompositionLocalProvider(LocalHazeState provides hazeState) {
+                run {
                     ExportBanner(
                         modifier = Modifier.padding(bottom = if (shellPlayer.present || exportVisible) 9.dp else 0.dp)
                     )
@@ -1646,10 +1359,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 playerOpen = false
                 queueOnOpen = false
             },
-            onOpenVideo = {
-                playerOpen = false
-                videoOpen = true
-            },
             onTrackMore = {
                 actionPage = 0
                 actionContext = SheetContext.Queue
@@ -1680,67 +1389,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             openAtQueue = queueOnOpen
         )
 
-        // Loop plays pictures: every row the feed lands on is a video, and the surface is
-        // Loop's own. Only a row that arrived without the picture is asked for again; the
-        // item of a normal transition is already built as video (v2.10.0).
-        // The song is read when the feed opens, not on every playhead tick.
-        LaunchedEffect(loopOpen, shellPlayer.present) {
-            if (loopOpen && !PlaybackManager.state.value.videoMode) {
-                runCatching { PlaybackManager.setVideoMode(context, true) }
-            }
-        }
-        if (loopOpen) {
-            LoopScreen(
-                onClose = closeLoop,
-                onToggleFavorite = { vm.toggleFavorite(it) },
-                onTrackMore = { track ->
-                    actionPage = 0
-                    actionContext = SheetContext.Queue
-                    actionTrack = track
-                },
-                onOpenComments = { track -> commentsTrack = track },
-                onNeedMore = { PlaybackManager.ensureQueueFilled() }
-            )
-        }
-
-        AnimatedVisibility(
-            visible = videoOpen,
-            enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
-            exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(220, easing = FastOutSlowInEasing)) + fadeOut(tween(180))
-        ) {
-            VideoScreen(
-                onClose = {
-                    PlaybackManager.setVideoMode(context, false)
-                    videoOpen = false
-                },
-                onOpenPlayer = {
-                    videoOpen = false
-                    playerOpen = true
-                },
-                onTrackMore = { actionTrack = it },
-                onAddToPlaylist = { actionTrack = it },
-                onDownload = { vm.download(it) }
-            )
-        }
-
-        shorts?.let { (list, start) ->
-            ShortsPlayerScreen(
-                items = list,
-                startIndex = start,
-                onClose = { shorts = null },
-                onToggleFavorite = { vm.toggleFavorite(it) },
-                onOpenComments = { commentsTrack = it }
-            )
-        }
-
-        // Moment is not drawn here any more: it is its own screen at the top of the shell, and
-        // while it is open none of this - the pager, the mini player, the tab bar, the sheets -
-        // is composed at all.
-
-        commentsTrack?.let { track ->
-            CommentsSheet(track = track, onDismiss = { commentsTrack = null })
-        }
-
         actionTrack?.let { track ->
             TrackActionsSheet(
                 track = track,
@@ -1748,7 +1396,6 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 onDismiss = { actionTrack = null; actionPage = 0 },
                 startPage = actionPage,
                 onPlayNext = { PlaybackManager.enqueue(track) },
-                onOpenComments = { commentsTrack = it },
                 // 아티스트 정보 from the player's ⋮ used to sit behind the player, which
                 // never closed: the page was built and hidden. The sheet is the player's
                 // own, so the player folds away with it (v2.1.0).
@@ -1757,28 +1404,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     queueOnOpen = false
                     detail = Route.Artist(name)
                 },
-                onOpenVideo = { t ->
-                    val playable = !t.isLocal && QueuePlan.isPlayable(t)
-                    if (playable) {
-                        playerOpen = false
-                        videoOpen = true
-                        PlaybackManager.setVideoMode(context, true)
-                    }
-                },
                 sheetContext = actionContext,
                 onReport = { t ->
                     actionTrack = null
                     reportTrack = t to "song"
                 },
-                onOpenCast = {
-                    actionTrack = null
-                    castOpen = true
-                }
             )
-        }
-
-        if (castOpen) {
-            CastSheet(onDismiss = { castOpen = false })
         }
 
         reportTrack?.let { (track, kind) ->
@@ -1873,15 +1504,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // The first-run tour sits above every sheet and the player: it is the one screen a
         // new listener sees before anything else (v2.7.0).
         if (onboardingOpen) {
-            OnboardingScreen(
-                onDone = { onboardingOpen = false },
-                onOpenYouTubeLogin = {
-                    settingsStore.onboarded = true
-                    onboardingOpen = false
-                    loginFromSettings = false
-                    detail = Route.YoutubeLogin
-                }
-            )
+            OnboardingScreen(onDone = { onboardingOpen = false })
         }
 
         // The curtain is drawn last so it is over every sheet and bar of the first frame;
@@ -1984,18 +1607,13 @@ private fun TrackActionsSheet(
     vm: MainViewModel,
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
-    onOpenComments: (Track) -> Unit,
     onOpenArtist: (String) -> Unit,
-    /** Opens this song's video; the player's own sheet carries it too. */
-    onOpenVideo: (Track) -> Unit = {},
     /** Where the sheet was opened: a playlist row, the history, the queue, or a shelf. */
     sheetContext: SheetContext = SheetContext.Shelf,
     /** 0 is the menu; 1 is the playlist picker behind it. */
     startPage: Int = 0,
     /** Files a report about this song or its lyrics (v2.7.0). */
-    onReport: (Track) -> Unit = {},
-    /** Opens the Bluetooth/cast speakers sheet (v2.7.0). */
-    onOpenCast: () -> Unit = {}
+    onReport: (Track) -> Unit = {}
 ) {
     val context = LocalContext.current
     val library by vm.library.state.collectAsStateWithLifecycle()
@@ -2037,19 +1655,11 @@ private fun TrackActionsSheet(
         dragHandle = { SheetHandle() }
     ) {
         Box {
-            val cover = track.thumbnail
-            if (cover != null) {
-                ArtImage(
-                    cover,
-                    Modifier
-                        .matchParentSize()
-                        .blur(64.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                )
-            }
+            // VeloMusic Lite: no blurred cover behind the sheet - a crisp solid sheet.
             Box(
                 Modifier
                     .matchParentSize()
-                    .background(if (Velo.isDark) Velo.Bg.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.86f))
+                    .background(if (Velo.isDark) Velo.Bg else Color.White)
             )
         // A tall sheet on a small phone used to cut off its own last rows: there was no
         // scrolling anywhere, so "MP3로 기기 저장" and "삭제" sat below the screen edge.
@@ -2180,12 +1790,6 @@ private fun TrackActionsSheet(
                     }
                 }
                 SheetAction(VeloIcons.Plus, "재생목록에 추가", Velo.Text) { page = 1 }
-                if (track.id.length == 11 && !track.isLocal) {
-                    SheetAction(VeloIcons.Queue, "댓글 보기", Velo.Text) {
-                        onOpenComments(track)
-                        onDismiss()
-                    }
-                }
                 SheetAction(VeloIcons.Queue, "대기열에 추가", Velo.Text) {
                     onPlayNext()
                     onDismiss()
@@ -2195,25 +1799,6 @@ private fun TrackActionsSheet(
                 SheetAction(VeloIcons.Next, "다음 순서로 재생", Velo.Text) {
                     PlaybackManager.playNext(track)
                     onDismiss()
-                }
-                // Sending the song to the account's other device (v2.7.0). The key says
-                // which device it went to, because "전송했습니다" alone leaves the listener
-                // wondering where it went.
-                if (!track.isLocal) {
-                    SheetAction(VeloIcons.Wave, "다른 기기로 전송", Velo.Text) {
-                        val peer = com.velomusic.app.data.RemoteControl.peerName()
-                        if (peer == null) {
-                            PlaybackManager.setNotice("다른 기기에서 재생 중인 곡이 없습니다")
-                        } else if (com.velomusic.app.data.RemoteControl.transfer(track)) {
-                            PlaybackManager.setNotice("$peer(으)로 전송했습니다")
-                        } else {
-                            PlaybackManager.setNotice("다른 기기에 보내지 못했습니다")
-                        }
-                        onDismiss()
-                    }
-                }
-                SheetAction(VeloIcons.Volume, "오디오 기기 · 블루투스", Velo.Text) {
-                    onOpenCast()
                 }
                 SheetAction(VeloIcons.Info, "이상한 곡 · 싱크 오류 보고", Velo.Text) {
                     onReport(track)
@@ -2228,18 +1813,6 @@ private fun TrackActionsSheet(
                     ) {
                         if (saved) vm.removeDownload(track.id) else vm.download(track)
                         if (!saved) onDismiss()
-                    }
-                }
-                if (track.kind != com.velomusic.app.data.TrackKind.MUSIC) {
-                    SheetAction(VeloIcons.Video, "MP4로 기기 저장", Velo.Text) {
-                        exportTo(ExportFormat.MP4)
-                        onDismiss()
-                    }
-                }
-                if (track.id.length == 11 && !track.isLocal && track.kind == com.velomusic.app.data.TrackKind.MUSIC) {
-                    SheetAction(VeloIcons.Video, "영상으로 보기", Velo.Text) {
-                        onOpenVideo(track)
-                        onDismiss()
                     }
                 }
                 if (!track.isLocal) {
@@ -2686,7 +2259,7 @@ private fun TabletRail(
             }
             Spacer(Modifier.width(10.dp))
             Text(
-                "VeloMusic",
+                "VeloMusic Lite",
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
                 fontWeight = FontWeight.Bold,
                 color = Velo.Text,
@@ -2698,7 +2271,6 @@ private fun TabletRail(
             Triple(Tab.Music, VeloIcons.Home, "홈"),
             Triple(Tab.Search, VeloIcons.Search, "검색"),
             Triple(Tab.Library, VeloIcons.Library, "보관함"),
-            Triple(Tab.YouTube, VeloIcons.YouTube, "유튜브"),
             Triple(Tab.Me, VeloIcons.Person, "나")
         )
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {

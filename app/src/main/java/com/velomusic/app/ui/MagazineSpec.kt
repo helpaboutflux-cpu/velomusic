@@ -18,7 +18,7 @@ object MagazineColors {
     const val LIGHT_INK = 0xFF0D0D12
     const val LIGHT_MUTED = 0xFF5F5F6A
     const val LIGHT_MUTED_2 = 0xFF9494A0
-    const val LIGHT_ACCENT = 0xFF111116
+    const val LIGHT_ACCENT = 0xFF7C3AED
     const val LIGHT_SHADOW = 0x14000000
 
     // Dark: the same structure, with a near-black canvas and dark surface cards.
@@ -31,7 +31,7 @@ object MagazineColors {
     const val DARK_INK = 0xFFF5F5F7
     const val DARK_MUTED = 0xFF9B9BA6
     const val DARK_MUTED_2 = 0xFF6E6E7A
-    const val DARK_ACCENT = 0xFFF2F2F5
+    const val DARK_ACCENT = 0xFF8B5CF6
     const val DARK_SHADOW = 0x66000000
 
     const val TEAL_LIGHT = 0xFF0E7C72

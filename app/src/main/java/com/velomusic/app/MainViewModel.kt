@@ -10,7 +10,6 @@ import com.velomusic.app.data.CreamDecode
 import com.velomusic.app.data.CreamImport
 import com.velomusic.app.data.LocalAudio
 import com.velomusic.app.data.LocalAudioState
-import com.velomusic.app.data.TimeMachine
 import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.ArtistHit
 import com.velomusic.app.data.HomeCache
@@ -1088,7 +1087,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _top100.value = UiState.Idle
         _recommendations.value = UiState.Idle
         _shorts.value = UiState.Idle
-        _timeMachine.value = emptyList()
         _artist.value = UiState.Idle
         _artistPlaylists.value = emptyMap()
         _playlistSuggestions.value = emptyMap()
@@ -2486,23 +2484,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _localAudio.value = if (denied) LocalAudioState.Permission else _localAudio.value
     }
 
-    // ------------------------------------------------------------------
-    // Time machine (v2.3.0)
-    // ------------------------------------------------------------------
-
-    private val _timeMachine = MutableStateFlow<List<TimeMachine.Memory>>(emptyList())
-    val timeMachine: StateFlow<List<TimeMachine.Memory>> = _timeMachine.asStateFlow()
-
-    /** Re-reads the memories from the history; cheap, and always about what was played last. */
-    fun refreshTimeMachine() {
-        val state = library.state.value
-        _timeMachine.value = TimeMachine.memories(
-            events = state.playEvents,
-            known = knownRows(state),
-            now = System.currentTimeMillis()
-        )
-    }
-
     /** Every row the library holds by id, so a memory plays the copy the rest of the app shows. */
     private fun knownRows(state: com.velomusic.app.data.LibraryState): Map<String, Track> {
         val out = HashMap<String, Track>()
@@ -2532,18 +2513,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         library.addTracksToPlaylist(playlist.id, rows.drop(1))
         if (cover != null && cover.startsWith("https://")) library.setPlaylistCover(playlist.id, cover)
         return library.state.value.playlists.firstOrNull { it.id == playlist.id } ?: playlist
-    }
-
-    /** The time machine's own list, kept as a playlist named after the month it was saved. */
-    fun saveTimeMachine(): com.velomusic.app.data.Playlist? {
-        val rows = _timeMachine.value.map { it.track }
-        val playlist = saveAsPlaylist(TimeMachine.saveName(), rows)
-        _libraryNotice.value = if (playlist == null) {
-            "저장할 곡이 없습니다"
-        } else {
-            "'${playlist.name}' 재생목록으로 저장했습니다 · ${rows.size}곡"
-        }
-        return playlist
     }
 
     private val _yearChart = MutableStateFlow<YearChartState>(YearChartState.Idle)
@@ -2585,7 +2554,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _libraryNotice.value = "'${existing.name}'을(를) 지금 목록으로 갱신했습니다 · ${ready.tracks.size}곡"
             return existing
         }
-        val playlist = saveAsPlaylist(TimeMachine.chartName(ready.year), ready.tracks)
+        val playlist = saveAsPlaylist("${ready.year}년 차트", ready.tracks)
         if (playlist != null) {
             library.markSource(playlist.id, source)
             library.stampSaved(playlist.id)

@@ -172,7 +172,7 @@ object Velo {
 }
 
 private val darkColors = darkColorScheme(
-    primary = Color(0xFFF2F2F5),
+    primary = Color(0xFF8B5CF6),
     onPrimary = Color(0xFF0A0A0E),
     primaryContainer = Color(0xFF24242B),
     onPrimaryContainer = Color(0xFFF5F5F7),

@@ -130,25 +130,7 @@ fun MoodScreen(
                 .offset(y = -bleed)
                 .clipToBounds()
         ) {
-            if (cover != null) {
-                ArtImage(
-                    cover,
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = 1.25f
-                            scaleY = 1.25f
-                            alpha = if (Velo.isDark) 0.55f else 0.7f
-                        }
-                        .then(
-                            if (Build.VERSION.SDK_INT >= 31) {
-                                Modifier.blur(60.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
-                            } else Modifier
-                        ),
-                    corner = 0.dp,
-                    iconSize = 40.dp
-                )
-            }
+            // VeloMusic Lite: no blurred cover layer; the gradient below is the field.
             Box(
                 Modifier
                     .fillMaxSize()

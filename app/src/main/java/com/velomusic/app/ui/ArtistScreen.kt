@@ -192,21 +192,7 @@ fun ArtistScreen(
         val top by animateColorAsState(lerp(Velo.Bg, palette.top, deep), tween(700), label = "artistTop")
         val mid by animateColorAsState(lerp(Velo.Bg, palette.mid, deep * 0.82f), tween(700), label = "artistMid")
         val low by animateColorAsState(lerp(Velo.Bg, palette.accent, deep * 0.55f), tween(700), label = "artistLow")
-        if (art != null) {
-            AsyncImage(
-                model = rememberImageRequest(art, 220),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = 1.32f
-                        scaleY = 1.32f
-                        alpha = if (Velo.isDark) 0.46f else 0.60f
-                    }
-                    .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(70.dp) else Modifier)
-            )
-        }
+        // VeloMusic Lite: no blurred artwork backdrop - the static gradient above stands alone.
         Box(
             Modifier
                 .fillMaxSize()
@@ -760,8 +746,6 @@ fun ArtistScreen(
             onToast = { toast = it }
         )
 
-        // The follow's papers, over the page and under nothing else.
-        ConfettiBurst(trigger = celebrations)
     }
 
     if (menuOpen) {
@@ -1297,5 +1281,45 @@ private fun SeriesSelectionOverlay(
             onCreate = { onPicker(false) },
             onDismiss = { onPicker(false) }
         )
+    }
+}
+
+
+/** A static follow-days bar (VeloMusic Lite: the confetti burst was removed). */
+@Composable
+fun FanDaysBar(days: Int, modifier: Modifier = Modifier) {
+    val inHundred = if (days <= 0) 0 else if (days % 100 == 0) 100 else days % 100
+    val progress = (inHundred / 100f).coerceIn(0.04f, 1f)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = ScreenPad)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Velo.Surface.copy(alpha = 0.72f))
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            followDaysLabel(days),
+            style = MaterialTheme.typography.labelLarge,
+            color = Velo.Text,
+            maxLines = 1
+        )
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .weight(1f)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(Velo.wash(0.10f))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(progress)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Velo.Accent)
+            )
+        }
     }
 }

@@ -46,11 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.haze
-import dev.chrisbanes.haze.hazeChild
 import coil.compose.AsyncImage
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -411,11 +406,7 @@ fun ArtPlayButton(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(
-                        if (android.os.Build.VERSION.SDK_INT >= 31) {
-                            Modifier.blur(12.dp, edgeTreatment = androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
-                        } else Modifier
-                    )
+
             )
             // A dark breath first, so a white key still reads on a pale cover.
             Box(
@@ -433,58 +424,6 @@ fun ArtPlayButton(
     }
 }
 
-
-/**
- * The play key that sits on a cover, in frosted glass.
- *
- * The cover itself is the blur source, so the key shows the artwork's own colours through
- * a soft blur instead of a flat white circle: the picture stays the subject and the key
- * still reads at a glance. The thin light border keeps its edge on a bright cover.
- */
-@Composable
-fun CoverPlayButton(
-    hazeState: HazeState,
-    onClick: () -> Unit,
-    size: Dp = 40.dp
-) {
-    Box(
-        Modifier
-            .size(size)
-            .then(
-                // A live blur of the cover for a 40dp key, on every card of every row: the
-                // sheet draws only when the listener turned the real blur on (v2.14.0).
-                if (VeloEffects.lite) {
-                    Modifier
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .border(0.7.dp, Color.White.copy(alpha = 0.26f), CircleShape)
-                } else {
-                    Modifier.hazeChild(
-                        state = hazeState,
-                        shape = CircleShape,
-                        style = HazeStyle(
-                            backgroundColor = Color.Transparent,
-                            tints = listOf(HazeTint(Color.White.copy(alpha = 0.16f))),
-                            blurRadius = 18.dp,
-                            noiseFactor = 0.03f
-                        )
-                    )
-                }
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            VeloIcons.Play,
-            "재생",
-            tint = Color.White,
-            modifier = Modifier.size(size * 0.40f)
-        )
-    }
-}
-
-/** Marks a cover as the source its own play key blurs. */
-fun Modifier.coverHazeSource(state: HazeState): Modifier = this.haze(state)
 
 /** A playlist tile of the 2/3/4-column grid: artwork first, then name and length. */
 @OptIn(ExperimentalFoundationApi::class)

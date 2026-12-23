@@ -217,15 +217,6 @@ fun SettingsScreen(
         // ---- 계정 ----------------------------------------------------------
         if (show(0)) {
         item { SettingsCategoryHeader(SettingsSpec.categories[0], Modifier.padding(horizontal = ScreenPad), expanded = !isCollapsed(0), onClick = { toggleCat(0) }) }
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
-                SettingGroup(
-                    title = "유튜브 계정"
-                ) {
-                    YouTubeAccountCard(onOpenLogin = onOpenLogin, onSignOut = onSignOut)
-                }
-            }
-        }
 
         }
 
@@ -251,13 +242,6 @@ fun SettingsScreen(
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "백그라운드 재생") {
                     BackgroundPlaySection()
-                }
-            }
-        }
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
-                SettingGroup(title = "Velo Connect") {
-                    RemotePlaybackSection()
                 }
             }
         }
@@ -372,17 +356,6 @@ fun SettingsScreen(
                     Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
                     Spacer(Modifier.height(14.dp))
                     LibraryStartSection()
-                }
-            }
-        }
-        item {
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
-                SettingGroup(title = "움직이는 재생 화면") {
-                    CanvasMotionSection()
-                    Spacer(Modifier.height(16.dp))
-                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
-                    Spacer(Modifier.height(14.dp))
-                    CanvasVideoSection()
                 }
             }
         }

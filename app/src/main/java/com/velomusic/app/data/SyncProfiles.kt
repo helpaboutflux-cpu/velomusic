@@ -57,7 +57,7 @@ object SyncProfiles {
         if (taste != null) put("taste", taste.toJson())
         if (!blocks.isEmpty) put("blocks", blocks.toJson())
         put("queue", JSONArray().apply {
-            queue.take(RemoteControl.MAX_QUEUE_ROWS).forEach { track ->
+            queue.take(30).forEach { track ->
                 put(
                     JSONObject()
                         .put("id", track.id)

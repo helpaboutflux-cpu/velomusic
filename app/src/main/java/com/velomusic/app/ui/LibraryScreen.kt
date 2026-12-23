@@ -65,8 +65,7 @@ import com.velomusic.app.util.formatDuration
  */
 private enum class LibraryView(val label: String) {
     All("전체"),
-    Music("음악"),
-    YouTube("유튜브")
+    Music("음악")
 }
 
 @Composable
@@ -108,7 +107,6 @@ fun LibraryScreen(
     val importingId by vm.importingId.collectAsStateWithLifecycle()
     val syncing by vm.ytSync.collectAsStateWithLifecycle()
     val notice by vm.libraryNotice.collectAsStateWithLifecycle()
-    val signedIn by YouTubeAuth.signedIn.collectAsStateWithLifecycle()
     // The shelf the listener was on survives a playlist page: the library leaves the
     // composition while a detail page is open, so a plain `remember` dropped the choice and
     // every back returned to 전체 (v2.0.0). Saved state also keeps the scroll position.
@@ -406,80 +404,6 @@ fun LibraryScreen(
                     )
                 }
 
-                LibraryView.YouTube -> {
-                    playlistGrid(
-                        title = "내 재생목록",
-                        playlists = youtubeLists,
-                        columns = columns,
-                        pad = pad,
-                        all = allPlaylists,
-                        selecting = selecting,
-                        selectedIds = selectedIds,
-                        onToggleAll = { allPlaylists = !allPlaylists },
-                        onCreatePlaylist = onCreatePlaylist,
-                        onOpenAllPlaylists = onOpenAllPlaylists,
-                        onOpenPlaylist = onOpenPlaylist,
-                        onSelect = { id, on ->
-                            if (on) {
-                                selecting = true
-                                selectedIds = selectedIds + id
-                            } else {
-                                selectedIds = selectedIds - id
-                            }
-                        },
-                        onSelection = { selecting = it; if (!it) selectedIds = emptySet() },
-                        onDeleteSelected = { ids ->
-                            ids.forEach { vm.library.deletePlaylist(it) }
-                            selecting = false
-                            selectedIds = emptySet()
-                        },
-                        onDownloadSelected = { ids ->
-                            playlists.filter { it.id in ids }.forEach { p -> p.tracks.forEach { vm.download(it) } }
-                            selecting = false
-                            selectedIds = emptySet()
-                        },
-                        onOpenDownloads = { downloadsOpen = true },
-                        downloadCount = library.downloads.count { it.status == "done" }
-                    )
-                    likedSection(
-                        title = "좋아요한 동영상",
-                        subtitle = "${videoFavorites.size}개",
-                        tracks = videoFavorites,
-                        pad = pad,
-                        currentId = currentId,
-                        playing = player.playing,
-                        preview = 5,
-                        onPlay = onPlay,
-                        onMore = onTrackMore,
-                        onOpen = { onOpenSaved("liked", "video") },
-                        video = true,
-                        onPlayVideo = onPlayVideo
-                    )
-                    if (videoFavorites.isEmpty()) {
-                        item {
-                            EmptyBox(
-                                icon = VeloIcons.YouTube,
-                                title = "좋아요한 동영상이 없어요",
-                                body = "동영상에서 하트를 누르면 여기에 모입니다."
-                            )
-                        }
-                    }
-                    historySection(
-                        title = "최근 본 동영상",
-                        subtitle = "${recentVideos.size}개",
-                        tracks = recentVideos,
-                        pad = pad,
-                        currentId = currentId,
-                        playing = player.playing,
-                        preview = 5,
-                        onPlay = onPlay,
-                        onPlayVideo = onPlayVideo,
-                        onMore = onTrackMoreInHistory,
-                        onRemove = { vm.library.removeHistory(it) },
-                        video = true,
-                        onOpen = { onOpenSaved("history", "video") }
-                    )
-                }
             }
 
             item { Spacer(Modifier.height(10.dp)) }

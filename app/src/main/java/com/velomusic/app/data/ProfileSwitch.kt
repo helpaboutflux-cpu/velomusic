@@ -50,7 +50,6 @@ object ProfileSwitch {
             runCatching { library.useProfile(target, wait = true) }
             runCatching { BlockStore.get(app).useProfile(target) }
             runCatching { HomeCache.useProfile(target) }
-            runCatching { DiaryStore.get(app).useProfile(target) }
             HomeSession.forget()
             // Everything the process was holding in memory for the profile that left - the
             // taste, the sharper recommendation signals, the session's flow, the statistics

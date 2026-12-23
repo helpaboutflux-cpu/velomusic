@@ -153,29 +153,11 @@ fun rememberIntro(): Animatable<Float, AnimationVector1D> {
         }.getOrDefault(com.velomusic.app.data.FlowPace.INTRO_DEFAULT)
     }
     LaunchedEffect(Unit) {
-        if (IntroState.played) {
-            IntroState.landed.value = true
-            return@LaunchedEffect
-        }
-        // A beat of the mark alone, then the flight. Both are the reference recording's own
-        // clock: the mark rests for five of its frames (~150ms) and then crosses to the
-        // header in 277ms on the curve the video draws, not on a spring.
-        //
-        // The beat is not a wait for the page (v2.14.4): it ends as soon as the page under
-        // the curtain has its first real row, and never before the mark has been still long
-        // enough to be seen doing it. On a launch that has nothing cached the beat is the
-        // whole clock, exactly as before.
-        val startedAt = android.os.SystemClock.elapsedRealtime()
-        val hold = WaterFlow.openingHoldMs(speed).toLong()
-        val least = WaterFlow.openingMinHoldMs(speed).toLong()
-        kotlinx.coroutines.withTimeoutOrNull(hold) {
-            IntroState.pageReady.first { it }
-        }
-        val still = android.os.SystemClock.elapsedRealtime() - startedAt
-        if (still < least) delay(least - still)
-        anim.animateTo(1f, tween(WaterFlow.openingFlightMs(speed), easing = FlowLogoEase))
+        // VeloMusic Lite (v1.0.0): no launch flight. The app opens straight on the home —
+        // no hold, no 660ms water-flow hop to the header — so the first frame is the page.
+        anim.snapTo(1f)
         IntroState.played = true
-        // Only now does the home's own loading start (see IntroState.landed).
+        IntroState.pageReady.value = true
         IntroState.landed.value = true
     }
     return anim

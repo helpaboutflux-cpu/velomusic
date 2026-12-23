@@ -104,16 +104,6 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
                 Column(Modifier.weight(1f)) {
                     Text("청취 통계", style = MaterialTheme.typography.headlineLarge, color = Velo.Text)
                 }
-                Text(
-                    "Moment",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Velo.Bg,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Velo.Text)
-                        .clickable(onClick = onOpenRecap)
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                )
             }
         }
 
@@ -352,23 +342,6 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
         }
 
         item { Spacer(Modifier.height(16.dp)) }
-        item {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = ScreenPad)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Velo.wash(0.06f))
-                    .clickable(onClick = onOpenRecap)
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Moment 보기", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
-                }
-                Text("열기", style = MaterialTheme.typography.labelLarge, color = Velo.AccentSoft)
-            }
-        }
     }
 
     if (calendarOpen) {

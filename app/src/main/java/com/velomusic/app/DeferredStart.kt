@@ -3,15 +3,12 @@ package com.velomusic.app
 import android.content.Context
 import com.velomusic.app.audio.AudioEffects
 import com.velomusic.app.data.BlockStore
-import com.velomusic.app.data.FollowNews
 import com.velomusic.app.data.LkAuth
-import com.velomusic.app.data.RemoteControl
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.VeloSync
 import com.velomusic.app.net.Translate
 import com.velomusic.app.player.LyricsSync
 import com.velomusic.app.util.UpdateNotifier
-import com.velomusic.app.util.UpdateWatcher
 
 /**
  * The rest of the process start, once the first screen is on the glass.
@@ -63,21 +60,14 @@ object DeferredStart {
             com.velomusic.app.audio.SpatialLab.probe(app)
         }
         step("translate") { Translate.init(app) }
-        // The release watch: a 15-minute periodic job and its notification channel.
-        step("update") {
-            UpdateNotifier.ensureChannel(app)
-            UpdateWatcher.schedule(app)
-        }
+        // Lite: no periodic update watch. The notification channel is kept for the
+        // playback notification; updates are only checked by hand in Settings.
+        step("update") { UpdateNotifier.ensureChannel(app) }
         // The account, its background sync, the other device's state, the followed artists'
         // news and the lyric finder all live in the process, not in a screen.
         step("account") { LkAuth.init(app) }
         step("sync") { VeloSync.start(app) }
         step("blocks") { BlockStore.get(app) }
-        // Loop's remembered music videos (v2.13.0): read once, in the background, so the
-        // first swipe of the feed does not parse the file on the main thread.
-        step("loopVideos") { com.velomusic.app.data.LoopVideos.attach(app) }
-        step("remote") { RemoteControl.start(app) }
-        step("followNews") { FollowNews.start(app) }
         step("lyrics") { LyricsSync.start(app) }
         steps = done
         runs += 1

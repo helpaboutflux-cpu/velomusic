@@ -363,18 +363,6 @@ class SettingsStore private constructor(context: Context) {
         _bannerAutoSec.value = value
     }
 
-    // ---- v2.12.0: the Moment shelf's own look ---------------------------------
-
-    private val _shelfStyle = MutableStateFlow(ShelfStyle.of(prefs.getString("shelf_style", null)))
-
-    /** CD판 (the default) or 커버 이미지: how the Moment shelf draws each record. */
-    val shelfStyle: StateFlow<ShelfStyle> = _shelfStyle.asStateFlow()
-
-    fun setShelfStyle(style: ShelfStyle) {
-        prefs.edit().putString("shelf_style", style.name).apply()
-        _shelfStyle.value = style
-    }
-
     // ---- v2.2.0: playlist pages and the library's opening shelf ------
 
     private val _playlistBackdrop = MutableStateFlow(

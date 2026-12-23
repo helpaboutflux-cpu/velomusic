@@ -259,9 +259,9 @@ object StreamResolver {
                     return ResolvedStream(it.url, it.mime, 0, it.height, YouTubeSource.NPE_USER_AGENT)
                 }
             } else {
-                npe.audio.filter { it.mime.contains("mp4") }.maxByOrNull { it.bitrate }?.let {
+                npe.audio.filter { it.mime.contains("mp4") }.minByOrNull { it.bitrate }?.let {
                     return ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
-                } ?: npe.audio.maxByOrNull { it.bitrate }?.let {
+                } ?: npe.audio.minByOrNull { it.bitrate }?.let {
                     return ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
                 }
             }
@@ -293,14 +293,16 @@ object StreamResolver {
         // or for the lighter stream that costs less data. The pick is read from the one
         // setting, so every path - a tap, a prefetch, a restored session - follows it.
         return when (AudioQuality.current) {
-            AudioQuality.Saver -> pool.minByOrNull { it.bitrate }
-            else -> pool.maxByOrNull { it.bitrate }
+            // VeloMusic Lite: the compact stream is the default, the best only when chosen.
+            AudioQuality.Auto, AudioQuality.Saver -> pool.minByOrNull { it.bitrate }
+            AudioQuality.Best -> pool.maxByOrNull { it.bitrate }
         }
     }
 
     /** The listener's 음질 choice, kept where the resolver can read it without a Context. */
     enum class AudioQuality(val label: String, val detail: String) {
-        Auto("자동 (최고 음질)", "그 곡이 가진 가장 좋은 음원"),
+        Auto("데이터 절약 (Lite 기본)", "가장 가벼운 음원으로 재생"),
+        Best("최고 음질", "그 곡이 가진 가장 좋은 음원"),
         Saver("데이터 절약", "더 가벼운 음원으로 재생");
 
         companion object {

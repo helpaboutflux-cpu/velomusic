@@ -1,11 +1,6 @@
 package com.velomusic.app
 
 import android.app.Application
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import androidx.core.content.ContextCompat
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -125,24 +120,6 @@ class VeloApp : Application(), ImageLoaderFactory {
         // start from the background, and the player needs to know which side of that line
         // it is on before it starts one.
         runCatching { AppForeground.install(this) }
-        // v2.15.8: the widgets are not redrawn while the screen is off in the background (see
-        // VeloWidgets.request). The system cannot deliver ACTION_SCREEN_ON to a manifest
-        // receiver on Android 8+, so it is registered here and repaints them the moment the
-        // screen comes back on.
-        runCatching {
-            ContextCompat.registerReceiver(
-                this,
-                object : BroadcastReceiver() {
-                    override fun onReceive(context: Context?, intent: Intent?) {
-                        if (intent?.action == Intent.ACTION_SCREEN_ON) {
-                            runCatching { com.velomusic.app.widget.VeloWidgets.request(this@VeloApp) }
-                        }
-                    }
-                },
-                IntentFilter(Intent.ACTION_SCREEN_ON),
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
-        }
         runCatching { com.velomusic.app.LaunchTrace.mark("화면 감지") }
         // The effects budget of this device is read once, before any bar is drawn: a low-RAM
         // phone keeps the same glass as a translucent sheet rather than a live backdrop blur

@@ -190,7 +190,6 @@ private val Velo: PlayerPalette
 fun PlayerOverlay(
     open: Boolean,
     onClose: () -> Unit,
-    onOpenVideo: () -> Unit,
     onTrackMore: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onDownload: (Track) -> Unit,
@@ -251,9 +250,10 @@ fun PlayerOverlay(
         )
         if (open) {
             alive = true
-            animated.animateTo(1f, playerSpring)
+            // VeloMusic Lite: the player appears at once - no water-flow flight.
+            animated.snapTo(1f)
         } else {
-            animated.animateTo(0f, playerSpring)
+            animated.snapTo(0f)
             // The card is exactly the bar again: a drag or an interrupted close must not
             // leave the player half-grown over the home with the bar hidden (v2.4.0).
             runCatching { animated.snapTo(0f) }
@@ -548,7 +548,6 @@ fun PlayerOverlay(
                     track = track,
                     favorite = track != null && library.isFavorite(track.id),
                     onToggleFavorite = onToggleFavorite,
-                    onOpenVideo = onOpenVideo,
                     playhead = playhead,
                     duration = duration,
                     onSeek = { PlaybackManager.seekToPosition(it) },
@@ -568,14 +567,7 @@ fun PlayerOverlay(
                     onQueue = { mode = PlayerMode.Queue },
                     onTrackMore = { t -> onTrackMore(t) },
                     onAddToPlaylist = onAddToPlaylist,
-                    onDownload = onDownload,
-                    onVideo = {
-                        val t = track
-                        if (t != null && !t.isLocal && QueuePlan.isPlayable(t)) {
-                            onOpenVideo()
-                            PlaybackManager.setVideoMode(context, true)
-                        }
-                    }
+                    onDownload = onDownload
                 )
                 // The tablet keeps its own single pane of song facts; the phone's four
                 // sections are the phone's, and both read the same song.
@@ -590,14 +582,7 @@ fun PlayerOverlay(
                     onQueue = { mode = PlayerMode.Queue },
                     onTrackMore = { t -> onTrackMore(t) },
                     onAddToPlaylist = onAddToPlaylist,
-                    onDownload = onDownload,
-                    onVideo = {
-                        val t = track
-                        if (t != null && !t.isLocal && QueuePlan.isPlayable(t)) {
-                            onOpenVideo()
-                            PlaybackManager.setVideoMode(context, true)
-                        }
-                    }
+                    onDownload = onDownload
                 )
                 PlayerMode.Recommended -> RecommendedPane(
                     track = track,
@@ -627,7 +612,6 @@ fun PlayerOverlay(
                     onMoreSheet = onMoreSheet,
                     onAddToPlaylist = onAddToPlaylist,
                     onDownload = onDownload,
-                    onOpenVideo = onOpenVideo,
                     onChooseSource = { LyricsSync.choose(it) },
                     onChooseAuto = { LyricsSync.chooseAuto() },
                     onTranslateChanged = { },
@@ -746,7 +730,6 @@ private fun PlayerPillTutorial(art: String?, onDone: () -> Unit) {
                         scaleX = 1.35f
                         scaleY = 1.35f
                     }
-                    .blur(30.dp)
             )
         }
         Box(
@@ -832,7 +815,8 @@ private fun AlbumBackdrop(track: Track?, palette: ArtworkPalette, playing: Boole
     // The phases are accumulated from frame time, so a pause holds the picture where it was
     // instead of snapping it back when the song resumes.
     val screenActive = rememberScreenActive()
-    val animate = playing && moving && screenActive
+    // VeloMusic Lite: the backdrop is a still picture; no drift/breathe/light-sweep loop.
+    val animate = false
     val drift = remember { androidx.compose.runtime.mutableFloatStateOf(0.42f) }
     val breathe = remember { androidx.compose.runtime.mutableFloatStateOf(0.5f) }
     val slow = remember { androidx.compose.runtime.mutableFloatStateOf(0.30f) }
@@ -1161,15 +1145,6 @@ private fun PlayerCoverArt(
                 },
             corner = MagazineSpec.COVER_RADIUS_DP.dp,
             iconSize = 52.dp
-        )
-        // The song's moving picture fills the cover itself (v2.11.0): cropped to the square,
-        // at full strength, over the still artwork it replaces. A slow network simply leaves
-        // the cover as it was until the first frame is ready.
-        CanvasVideoLoop(
-            track = track,
-            playing = playing,
-            dim = 1f,
-            modifier = Modifier.fillMaxSize()
         )
     }
 }
@@ -2443,16 +2418,9 @@ private fun LyricText(
     gapScale: Float = 1f
 ) {
     val ink = Velo.PlayerInk
-    val emphasis by animateFloatAsState(
-        targetValue = scale,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 300f),
-        label = "lyricScale"
-    )
-    val lift by animateFloatAsState(
-        targetValue = offsetY,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
-        label = "lyricLift"
-    )
+    // Lite: plain text - the emphasis and offset apply immediately, with no spring.
+    val emphasis = scale
+    val lift = offsetY
     // Tap target is the whole row; only the text itself is scaled, from its left edge.
     Box(
         Modifier
@@ -2470,10 +2438,6 @@ private fun LyricText(
                     transformOrigin = TransformOrigin(0f, 0.5f)
                     clip = false
                 }
-                // A line that is almost behind the eye is smeared a little; the active line
-                // and its neighbour are sharp. The blur is a layer effect, so no text is
-                // re-measured for it.
-                .then(if (blurRadius > 0.05f) Modifier.blur(blurRadius.dp) else Modifier)
         ) {
             Text(
                 annotated ?: AnnotatedString(text),
@@ -2481,9 +2445,7 @@ private fun LyricText(
                     fontSize = (LyricsSpec.FONT_SP * textScale).sp,
                     lineHeight = (LyricsSpec.LINE_HEIGHT_SP * textScale).sp,
                     letterSpacing = (-0.85).sp,
-                    shadow = if (active && Velo.isDark) {
-                        Shadow(color = ink.copy(alpha = 0.22f), blurRadius = 18f)
-                    } else null
+                    shadow = null
                 ),
                 color = ink.copy(alpha = if (active) 1f else alpha),
                 fontWeight = FontWeight.Bold,
@@ -2613,54 +2575,17 @@ private fun SyncedLyrics(
                 val line = lyrics.lines[index]
                 val distance = abs(index - active)
                 val isActive = index == active
-                val lineAlpha by animateFloatAsState(
-                    targetValue = when {
-                        isActive -> 1f
-                        distance == 1 -> 0.44f
-                        distance <= 3 -> 0.32f
-                        else -> 0.24f
-                    },
-                    animationSpec = tween(420, easing = FastOutSlowInEasing),
-                    label = "lyricAlpha"
-                )
-                val scale by animateFloatAsState(
-                    // Both styles grow the line that is singing: the eye needs the same cue
-                    // in 흐름 as in 기존 (v2.4.0 - 흐름 only lifted it a hair before).
-                    targetValue = if (isActive) LyricsSpec.ACTIVE_SCALE else 1f,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
-                    label = "lyricScale"
-                )
-                // The wave: when the song moves to another line, every row below it rises
-                // into place a little later than the one above - 55ms a row, the reference's
-                // own stagger - so the words follow the music like water settling.
-                val wave = remember { Animatable(1f) }
-                // 55ms a row, in the pace the listener chose for every move.
-                val staggerPace = LocalFlowSpeed.current.coerceAtLeast(0.5f)
-                val staggered = if (flowStyle) index < active else index > active
-                LaunchedEffect(active) {
-                    if (staggered && active >= 0) {
-                        wave.snapTo(0f)
-                        // 흐름 reads from the top down - the rows above the new line leave
-                        // one after another; the classic style raises the rows below it.
-                        delay((((if (flowStyle) active - index else index - active).coerceAtMost(9) * riseStaggerMs) / staggerPace).toLong())
-                        wave.animateTo(1f, spring(dampingRatio = 1f, stiffness = 160f))
-                    } else {
-                        wave.snapTo(1f)
-                    }
+                // Lite: plain text highlight. No line alpha/scale spring, no 55ms
+                // stagger wave, no arrive slide, no depth-of-field blur.
+                val lineAlpha = when {
+                    isActive -> 1f
+                    distance == 1 -> 0.44f
+                    distance <= 3 -> 0.32f
+                    else -> 0.24f
                 }
-                // 기존: the rows under the line rise into place, one after another, by the
-                // distance the listener chose; 흐름 keeps its own smaller lift.
-                val waveY = if (flowStyle) -(1f - wave.value) * 16f else (1f - wave.value) * riseDp
-                // The incoming line of 흐름 settles from a little below, the way the
-                // next card of a vertical story arrives.
-                val arrive = remember { Animatable(0f) }
-                LaunchedEffect(active) {
-                    if (flowStyle && isActive) {
-                        arrive.snapTo(1f)
-                        arrive.animateTo(0f, tween(520, easing = FastOutSlowInEasing))
-                    }
-                }
-                val arriveY = if (flowStyle) arrive.value * 34f else 0f
+                val scale = 1f
+                val waveY = 0f
+                val arriveY = 0f
                 Box(
                     Modifier
                         .onGloballyPositioned { coordinates ->
@@ -2696,8 +2621,8 @@ private fun SyncedLyrics(
                             buildSweep(line, playhead.sweep, Velo.PlayerInk)
                         } else null,
                         scale = scale,
-                        blurRadius = if (flowStyle) depth * 0.6f else depth,
-                        offsetY = lift + waveY + arriveY,
+                        blurRadius = 0f,
+                        offsetY = waveY + arriveY,
                         textScale = textScale,
                         gapScale = gapScale
                     )
@@ -2748,20 +2673,9 @@ internal fun buildSweep(
 ): AnnotatedString = buildAnnotatedString {
     val base = ink.copy(alpha = 0.30f)
     val lit = ink
-    // The word lights up a touch before its own start stamp so the ink lands with the
-    // beat instead of trailing it.
+    // VeloMusic Lite: plain text highlight only. Each word is either dim or fully lit by
+    // its start stamp - no per-character sweep, no soft gradient edge, no glow.
     val at = position + LyricsSpec.WORD_LEAD_MS
-
-    fun softEdge(t: Float): Float {
-        val x = t.coerceIn(0f, 1f)
-        return x * x * (3f - 2f * x)
-    }
-
-    fun appendChar(ch: Char, centerFraction: Float, widthFraction: Float, progress: Float) {
-        val edge = (widthFraction * 1.4f).coerceAtLeast(0.02f)
-        val local = softEdge((progress - centerFraction) / edge * 0.5f + 0.5f)
-        withStyle(SpanStyle(color = lerp(base, lit, local))) { append(ch) }
-    }
 
     fun appendDim(text: String) {
         if (text.isEmpty()) return
@@ -2769,20 +2683,8 @@ internal fun buildSweep(
     }
 
     fun appendWord(word: LyricWord) {
-        val span = (word.endMs - word.startMs).coerceAtLeast(1)
-        val raw = ((at - word.startMs).toFloat() / span)
-        // A word that has not started yet stays fully dim: without this the first letter
-        // of every word was already glowing, which read as a glitch down the line.
-        if (raw <= 0f) {
-            appendDim(word.text)
-            return
-        }
-        val frac = raw.coerceIn(0f, 1f)
-        val count = word.text.length.coerceAtLeast(1)
-        word.text.forEachIndexed { index, ch ->
-            val center = (index + 0.5f) / count
-            appendChar(ch, center, 1f / count, frac)
-        }
+        val litNow = at >= word.startMs
+        withStyle(SpanStyle(color = if (litNow) lit else base)) { append(word.text) }
     }
 
     val full = line.text
@@ -2936,7 +2838,6 @@ private fun QueuePane(
     track: Track?,
     favorite: Boolean,
     onToggleFavorite: (Track) -> Unit,
-    onOpenVideo: () -> Unit,
     playhead: Playhead,
     duration: Long,
     onSeek: (Long) -> Unit,
@@ -3078,8 +2979,7 @@ private fun PlayerMorePane(
     onQueue: () -> Unit,
     onTrackMore: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
-    onDownload: (Track) -> Unit,
-    onVideo: () -> Unit
+    onDownload: (Track) -> Unit
 ) {
     val context = LocalContext.current
     val store = remember { LibraryStore.get(context) }
@@ -3165,15 +3065,6 @@ private fun PlayerMorePane(
                             null,
                             onClick = { onTrackMore(track) }
                         )
-                        if (!track.isLocal && QueuePlan.isPlayable(track)) {
-                            RowDivider()
-                            MoreActionRow(
-                                VeloIcons.Video,
-                                "영상으로 보기",
-                                null,
-                                onClick = onVideo
-                            )
-                        }
                     } else {
                         MoreActionRow(VeloIcons.More, "곡 정보 없음", "다시 재생해 주세요", onClick = {})
                     }
@@ -3526,7 +3417,6 @@ private class PhoneCallbacks(
     val onMoreSheet: (Track) -> Unit,
     val onAddToPlaylist: (Track) -> Unit,
     val onDownload: (Track) -> Unit,
-    val onOpenVideo: () -> Unit,
     val onChooseSource: (String) -> Unit,
     val onChooseAuto: () -> Unit,
     val onTranslateChanged: (Boolean) -> Unit,
@@ -4177,7 +4067,6 @@ private fun PhonePlayer(
                                     onTrackMore = callbacks.onMoreSheet,
                                     onAddToPlaylist = callbacks.onAddToPlaylist,
                                     onDownload = callbacks.onDownload,
-                                    onOpenVideo = callbacks.onOpenVideo,
                                     onOpenArtist = callbacks.onOpenArtist,
                                     onToggleFavorite = callbacks.onToggleFavorite,
                                     onPlay = { list, index ->
@@ -4195,7 +4084,6 @@ private fun PhonePlayer(
                                     onTrackMore = callbacks.onMoreSheet,
                                     onAddToPlaylist = callbacks.onAddToPlaylist,
                                     onDownload = callbacks.onDownload,
-                                    onOpenVideo = callbacks.onOpenVideo,
                                     onOpenArtist = callbacks.onOpenArtist,
                                     onToggleFavorite = callbacks.onToggleFavorite,
                                     onPlay = { list, index ->
@@ -5032,7 +4920,6 @@ private fun ExploreView(
     onTrackMore: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onDownload: (Track) -> Unit,
-    onOpenVideo: () -> Unit,
     onOpenArtist: (String) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
@@ -5041,7 +4928,7 @@ private fun ExploreView(
     vm: com.velomusic.app.MainViewModel? = null
 ) {
     var section by remember(track?.id, initialSection) { mutableIntStateOf(initialSection) }
-    val titles = listOf("노래 정보", "아티스트", "추천", "커버·영상")
+    val titles = listOf("노래 정보", "아티스트", "추천")
     Column(Modifier.fillMaxSize()) {
         if (showTabs) {
             // Words and a hairline, no filled pill: the page is the blurred artwork, and a
@@ -5079,10 +4966,9 @@ private fun ExploreView(
         Spacer(Modifier.height(12.dp))
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (section) {
-                0 -> SongInfoSection(track, state, favorite, library, onTrackMore, onAddToPlaylist, onDownload, onToggleFavorite, onOpenVideo)
+                0 -> SongInfoSection(track, state, favorite, library, onTrackMore, onAddToPlaylist, onDownload, onToggleFavorite)
                 1 -> ArtistSection(track, library, onOpenArtist, onPlay, onTrackMore, vm)
-                2 -> RecommendationsSection(track, library, onPlay, onTrackMore)
-                else -> CoversSection(track, onOpenVideo, onTrackMore)
+                else -> RecommendationsSection(track, library, onPlay, onTrackMore)
             }
         }
     }
@@ -5139,8 +5025,7 @@ private fun SongInfoSection(
     onTrackMore: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onDownload: (Track) -> Unit,
-    onToggleFavorite: (Track) -> Unit,
-    onOpenVideo: () -> Unit
+    onToggleFavorite: (Track) -> Unit
 ) {
     var codec by remember(track?.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(track?.id) { codec = track?.id?.let { runCatching { StreamResolver.codecLabel(it) }.getOrNull() } }
@@ -5211,10 +5096,6 @@ private fun SongInfoSection(
             if (track?.isLocal != true) {
                 SectionAction(VeloIcons.Download, "오프라인 저장") { track?.let(onDownload) }
                 RowDivider()
-            }
-            if (track != null && !track.isLocal && QueuePlan.isPlayable(track)) {
-                RowDivider()
-                SectionAction(VeloIcons.Video, "영상으로 보기") { onOpenVideo() }
             }
             RowDivider()
             SectionAction(VeloIcons.More, "곡 더보기") { track?.let(onTrackMore) }
@@ -5380,68 +5261,60 @@ private fun RecommendationsSection(
 }
 
 @Composable
-private fun CoversSection(
-    track: Track?,
-    onOpenVideo: () -> Unit,
-    onTrackMore: (Track) -> Unit
+private fun AudioSectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = Velo.Muted2,
+        modifier = Modifier.padding(bottom = 7.dp)
+    )
+}
+
+/** One switch of the audio sheet: a quiet row with its state on the right. */
+@Composable
+private fun AudioToggleRow(
+    title: String,
+    detail: String,
+    on: Boolean,
+    showState: Boolean = true,
+    onToggle: (Boolean) -> Unit
 ) {
-    val seed = track ?: return
-    var rows by remember(seed.id) { mutableStateOf<List<Track>>(emptyList()) }
-    var loading by remember(seed.id) { mutableStateOf(true) }
-    LaunchedEffect(seed.id) {
-        loading = true
-        rows = runCatching { YouTubeSource.related(seed.id, limit = 12) }.getOrDefault(emptyList())
-        loading = false
-    }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        if (!seed.isLocal && QueuePlan.isPlayable(seed)) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Velo.PlayerInk.copy(alpha = 0.06f))
-                    .clickable(onClick = onOpenVideo)
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(VeloIcons.Video, null, tint = Velo.PlayerInk, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("이 곡의 뮤직비디오 보기", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp), color = Velo.PlayerInk)
-            }
-            Spacer(Modifier.height(12.dp))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onToggle(!on) }
+            .padding(vertical = 10.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+            Text(detail, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2, maxLines = 2)
         }
-        Text(
-            "커버 · 라이브 · 영상",
-            style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
-            color = Velo.PlayerInk,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(Modifier.height(6.dp))
-        if (loading) {
-            Box(Modifier.fillMaxWidth().height(90.dp), contentAlignment = Alignment.Center) { LyricDots() }
-        }
-        rows.forEach { t ->
-            Row(
+        if (showState) {
+            Spacer(Modifier.width(10.dp))
+            Box(
                 Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { onTrackMore(t) }
-                    .padding(vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .clip(CircleShape)
+                    .background(if (on) Velo.Text else Velo.Surface2)
+                    .padding(horizontal = 11.dp, vertical = 5.dp)
             ) {
-                ArtImage(t.thumbnail, Modifier.size(46.dp), corner = 10.dp)
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(t.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp), color = Velo.PlayerInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(t.artist, style = MaterialTheme.typography.labelSmall, color = Velo.PlayerInk.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                Text(
+                    if (on) "켜짐" else "꺼짐",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (on) Velo.Bg else Velo.Muted2
+                )
             }
+        } else {
+            Icon(
+                if (on) VeloIcons.ChevronUp else VeloIcons.ChevronDown,
+                null,
+                tint = Velo.Muted2,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// The audio sheet
 // ---------------------------------------------------------------------------
 
 /**
@@ -5582,62 +5455,6 @@ internal fun PlayerAudioSheet(onDismiss: () -> Unit) {
             androidx.compose.animation.AnimatedVisibility(visible = eqOpen) {
                 Column(Modifier.padding(top = 6.dp, bottom = 4.dp)) { EqualizerPanel() }
             }
-        }
-    }
-}
-
-@Composable
-private fun AudioSectionTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelMedium,
-        color = Velo.Muted2,
-        modifier = Modifier.padding(bottom = 7.dp)
-    )
-}
-
-/** One switch of the audio sheet: a quiet row with its state on the right. */
-@Composable
-private fun AudioToggleRow(
-    title: String,
-    detail: String,
-    on: Boolean,
-    showState: Boolean = true,
-    onToggle: (Boolean) -> Unit
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { onToggle(!on) }
-            .padding(vertical = 10.dp, horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Velo.Text)
-            Text(detail, style = MaterialTheme.typography.labelSmall, color = Velo.Muted2, maxLines = 2)
-        }
-        if (showState) {
-            Spacer(Modifier.width(10.dp))
-            Box(
-                Modifier
-                    .clip(CircleShape)
-                    .background(if (on) Velo.Text else Velo.Surface2)
-                    .padding(horizontal = 11.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    if (on) "켜짐" else "꺼짐",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (on) Velo.Bg else Velo.Muted2
-                )
-            }
-        } else {
-            Icon(
-                if (on) VeloIcons.ChevronUp else VeloIcons.ChevronDown,
-                null,
-                tint = Velo.Muted2,
-                modifier = Modifier.size(18.dp)
-            )
         }
     }
 }

@@ -78,7 +78,6 @@ import com.velomusic.app.ui.theme.Velo
 @Composable
 fun OnboardingScreen(
     onDone: () -> Unit,
-    onOpenYouTubeLogin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -187,12 +186,11 @@ fun OnboardingScreen(
                             message = sync.message,
                             remoteEvents = sync.remoteEvents
                         )
-                        2 -> YoutubePage(onOpen = onOpenYouTubeLogin)
-                        3 -> ThemePage(selected = theme) {
+                        2 -> ThemePage(selected = theme) {
                             theme = it
                             settings.setTheme(it)
                         }
-                        4 -> GesturePage()
+                        3 -> GesturePage()
                         else -> BatteryPage()
                     }
                     Spacer(Modifier.height(20.dp))
@@ -336,40 +334,6 @@ private fun LkPage(
 }
 
 @Composable
-private fun YoutubePage(onOpen: () -> Unit) {
-    PageHeader(
-        title = "유튜브 계정 연결",
-        body = "구독 채널·내 재생목록·좋아요 표시한 곡을 앱으로 가져옵니다. 로그인은 구글의 실제 로그인 화면에서 이루어지고, 쿠키는 이 기기의 암호화된 저장소에만 보관됩니다."
-    )
-    Spacer(Modifier.height(18.dp))
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(CircleShape)
-            .background(Velo.Text)
-            .clickable(onClick = onOpen),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(VeloIcons.YouTube, null, tint = Velo.Bg, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(
-            "YouTube 계정 연결",
-            style = MaterialTheme.typography.titleMedium,
-            color = Velo.Bg,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-    Spacer(Modifier.height(10.dp))
-    Text(
-        "지금 연결하지 않으면 홈 탭의 YouTube 계정 카드에서 언제든 할 수 있습니다.",
-        style = MaterialTheme.typography.labelSmall,
-        color = Velo.Muted2
-    )
-}
-
-@Composable
 private fun ThemePage(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
     PageHeader(
         title = "화면 테마",
@@ -432,7 +396,7 @@ private fun ThemePage(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
  * setting without composing the screen.
  */
 object OnboardingSpec {
-    const val PAGES = 6
+    const val PAGES = 5
     const val WELCOME = 0
     const val ACCOUNT = 1
     const val YOUTUBE = 2

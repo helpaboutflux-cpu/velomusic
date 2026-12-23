@@ -176,7 +176,7 @@ fun CanvasMotionSection(modifier: Modifier = Modifier) {
  */
 @Composable
 fun RemotePlaybackSection(modifier: Modifier = Modifier) {
-    VeloConnectSection(modifier)
+    // Velo Connect was removed in VeloMusic Lite.
 }
 
 /**

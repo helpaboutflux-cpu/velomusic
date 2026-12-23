@@ -22,13 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.velomusic.app.ui.theme.Velo
-import dev.chrisbanes.haze.ExperimentalHazeApi
-import dev.chrisbanes.haze.HazeInputScale
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.haze
-import dev.chrisbanes.haze.hazeChild
 
 // ---------------------------------------------------------------------------
 // One set of design tokens for every screen
@@ -57,111 +50,40 @@ object VeloShapes {
     val Pill = CircleShape
 }
 
-/**
- * The Haze state of the screen that is currently being blurred. Floating glass is drawn
- * on top of a source node marked with [haze]; the local is how each bar finds that source
- * without every call site threading it through.
- */
-val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
+/** Lite keeps the signature; no blur scale is used any more. */
+const val GlassBlurScale: Float = 1f
 
 /**
- * How much of the backdrop a glass bar's blur pass samples (v2.14.8).
+ * A crisp solid bar surface for VeloMusic Lite (v1.0.0).
  *
- * The bar keeps its real backdrop blur; what changes is the resolution it is worked out at.
- * Haze draws the strip of content behind the bar into its own effect layer, blurs that layer
- * with a RenderEffect and scales it back up. That layer was built at the screen's own
- * resolution, so a 36dp-radius blur (about 99px at 2.75x) was run over the bar's full pixel
- * count on every frame the page moved - twice per frame with the bar and the tab capsule.
- *
- * A blur is scale invariant: halving the layer's resolution and the radius together leaves
- * the same picture, only worked out on a quarter of the pixels. 0.6 keeps 36% of them, and
- * the 28-36dp radii the bars use are far above the point where sampling starts to show
- * (Haze picks 1/3 by itself for anything over 7dp). What is left is a bar that looks the
- * same and costs about a third of the blur work per frame.
+ * The full app drew a real backdrop blur (Haze + RenderEffect) behind each floating bar.
+ * Lite drops the blur entirely: every bar is the same opaque frost, so there is no blur
+ * pass per bar per frame and no Haze dependency in the APK.
  */
-const val GlassBlurScale: Float = 0.6f
-
-/**
- * Frosted glass over the content behind it.
- *
- * On a screen that provides a [HazeState] this is a real backdrop blur: the pixels behind
- * the shape are blurred with a RenderEffect (API 31+) and tinted, so text scrolling under
- * the bar melts away instead of showing through. On older devices, or where no source is
- * registered, it falls back to the translucent gradient that still reads as a sheet.
- *
- * The fill stays fairly transparent on purpose: the bar has to let the blurred backdrop
- * through, otherwise the blur is covered by an almost opaque scrim and never reads.
- */
-@OptIn(ExperimentalHazeApi::class)
 @Composable
 fun Modifier.glass(
     shape: Shape = VeloShapes.Bar,
     fill: Color = Velo.Glass,
     borderAlpha: Float = 0.14f,
     borderWidth: Dp = 0.7.dp,
-    blurRadius: Dp = 28.dp,
-    blurScale: Float = GlassBlurScale
+    @Suppress("UNUSED_PARAMETER") blurRadius: Dp = 28.dp,
+    @Suppress("UNUSED_PARAMETER") blurScale: Float = 1f
 ): Modifier {
-    val state = LocalHazeState.current
-    // The bar is a frosted panel, not a see-through one: the backdrop blur melts what is
-    // behind it, and the fill stays a bright, almost opaque frost on top (0.85-0.92 white
-    // in light mode). Lowering the alpha instead let artwork and text show through
-    // unblurred wherever the blur was thin, which is what made light mode look messy.
-    val frost = if (Velo.isDark) {
-        fill.copy(alpha = fill.alpha.coerceIn(0.32f, 0.62f))
-    } else {
-        Color.White.copy(alpha = 0.92f)
-    }
-    // A live backdrop blur is a full-frame texture and a blur pass per bar per frame. A
-    // low-RAM device, a build without RenderEffect, or the listener's "효과 줄이기" keeps
-    // the same bar as an opaque frost instead (v2.13.0).
-    val blur = state != null && !VeloEffects.lite
-    val radius = if (VeloEffects.lite) blurRadius * 0.5f else blurRadius
-    val base = if (blur) {
-        // One clip, then the child: the block overload of `hazeChild` (the one that can set
-        // `inputScale`) does not clip to the shape on its own, and the deprecated shape
-        // overload this replaces was only `clip(shape).hazeChild(state, style)` anyway.
-        this
-            .clip(shape)
-            .hazeChild(
-                state = state!!,
-                style = HazeStyle(
-                    backgroundColor = if (Velo.isDark) Velo.Bg else Color.White,
-                    tints = listOf(HazeTint(frost)),
-                    blurRadius = radius,
-                    // No grain shader on top of the blur: it is a second pass over the same
-                    // pixels for a texture nobody can see while the list moves (v2.13.0).
-                    noiseFactor = 0f
-                )
-            ) {
-                // The bar's own layer at [blurScale] (v2.14.8). Haze scales the blur radius
-                // by the same factor, so the picture it produces is the same one, worked out
-                // on a fraction of the pixels.
-                inputScale = HazeInputScale.Fixed(blurScale.coerceIn(0.1f, 1f))
-            }
-    } else {
-        this
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        frost.copy(alpha = (frost.alpha + 0.05f).coerceAtMost(1f)),
-                        frost
-                    )
-                )
-            )
-    }
-    // A soft glass highlight: the top edge catches white light on the dark canvas and a
-    // faint dark rim on the light canvas, so the bar keeps its edge in both themes.
+    // VeloMusic Lite (v1.0.0): the bars stay crisp solid surfaces. No backdrop blur pass,
+    // no RenderEffect and no Haze: the same panels as an opaque frost on every device.
+    val solid = if (Velo.isDark) Color(0xFF17171C) else Color(0xFFFFFFFF)
     val rim = if (Velo.isDark) Color.White else Color.Black
     val rimAlpha = if (Velo.isDark) borderAlpha else borderAlpha * 0.7f
-    return base.border(
-        width = borderWidth,
-        brush = Brush.verticalGradient(
-            listOf(rim.copy(alpha = rimAlpha), rim.copy(alpha = 0.02f))
-        ),
-        shape = shape
-    )
+    return this
+        .clip(shape)
+        .background(solid)
+        .border(
+            width = borderWidth,
+            brush = Brush.verticalGradient(
+                listOf(rim.copy(alpha = rimAlpha), rim.copy(alpha = 0.02f))
+            ),
+            shape = shape
+        )
 }
 
 /**
@@ -173,9 +95,6 @@ fun Modifier.blockTaps(): Modifier = this.clickable(
     interactionSource = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
     indication = null
 ) {}
-
-/** Marks a container as the thing floating glass blurs. */
-fun Modifier.hazeSource(state: HazeState): Modifier = this.haze(state)
 
 
 /**

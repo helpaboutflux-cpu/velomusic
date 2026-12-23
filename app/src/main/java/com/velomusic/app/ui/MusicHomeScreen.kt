@@ -333,8 +333,8 @@ fun MusicHomeScreen(
     val currentId = player.current?.id
     // The account's other devices, read once per home frame: the card behind the pull
     // only exists while another device is really playing.
-    val connect by com.velomusic.app.data.RemoteControl.state.collectAsStateWithLifecycle()
-    val connectAllowed = connectVisible && settings.connectHomeCard && connect.enabled && connect.active
+    // Velo Connect is removed in VeloMusic Lite: the pull card never opens.
+    val connectAllowed = false
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // A downward pull at the very top of the page is read here, in the Initial pass and
     // without consuming anything, so the list still scrolls exactly as it did. Only when
@@ -495,45 +495,6 @@ fun MusicHomeScreen(
             modifier = Modifier.fillMaxSize().then(pullGesture),
             contentPadding = PaddingValues(bottom = MagazineListInset)
         ) {
-            // Velo Connect sits behind the page's own pull (v2.6.0): the account's other
-            // device, its song and its keys, only while it is actually playing something,
-            // and only after the listener has pulled the home down for it. The switch that
-            // allows it lives in the settings beside the one that turns the feature off.
-            val connectAllowed = connectVisible && settings.connectHomeCard && connect.enabled && connect.active
-            if (connectAllowed) {
-                item(key = "velo-connect") {
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = pull.revealed,
-                        enter = androidx.compose.animation.expandVertically(
-                            animationSpec = androidx.compose.animation.core.spring(
-                                dampingRatio = 0.86f,
-                                stiffness = 320f
-                            )
-                        ) + androidx.compose.animation.fadeIn(
-                            androidx.compose.animation.core.tween(220)
-                        ),
-                        exit = androidx.compose.animation.shrinkVertically(
-                            animationSpec = androidx.compose.animation.core.tween(200)
-                        ) + androidx.compose.animation.fadeOut(
-                            androidx.compose.animation.core.tween(160)
-                        )
-                    ) {
-                        SwipeAway(onDismiss = {
-                            pull.hide()
-                            connectVisible = false
-                            settings.connectHomeCard = false
-                        }) {
-                            Box(Modifier.padding(start = pad.dp, end = pad.dp, top = 10.dp, bottom = 2.dp)) {
-                                VeloConnectCard(
-                                    remote = connect,
-                                    onOpenSettings = onOpenSettings
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             item {
                 // The gear that used to sit here is gone: the 홈 배치 수정 key lives at
                 // the foot of the page now, where the home ends and the listener is done
@@ -929,7 +890,7 @@ fun MusicHomeScreen(
 
         // While the home is being pulled down, a small capsule says what is behind it, so
         // the gesture is discovered instead of guessed (v2.6.0).
-        if (connectAllowed && !pull.revealed && pull.progress > 0.02f) {
+        if (false && connectAllowed && !pull.revealed && pull.progress > 0.02f) {
             Row(
                 Modifier
                     .align(Alignment.TopCenter)

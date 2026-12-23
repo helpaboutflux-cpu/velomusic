@@ -22,14 +22,14 @@ object Thumbs {
     fun highRes(url: String?): String? {
         if (url.isNullOrBlank()) return null
         val yt = ytImage.find(url)
-        if (yt != null) return ytStill(yt.groupValues[1], "maxresdefault")
-        // Channel avatars live on yt3: they are circles at 44–58dp, so a 512 square is
-        // sharp without asking for a poster-sized version of a face.
+        // VeloMusic Lite (v1.0.0): every cover is the compact 320x180 still, not the
+        // 1280x720 master. Roughly a tenth of the bytes per row for the same picture.
+        if (yt != null) return ytStill(yt.groupValues[1], "mqdefault")
         if (url.contains("yt3.ggpht.com") || url.contains("yt3.googleusercontent.com")) {
-            return googleSize.replace(url, "=s512-c-k-c0x00ffffff-no-rj")
+            return googleSize.replace(url, "=s160-c-k-c0x00ffffff-no-rj")
         }
         if (url.contains("googleusercontent.com") || url.contains("ggpht.com")) {
-            return googleSize.replace(url, "=w1200-h1200-l90-rj")
+            return googleSize.replace(url, "=w320-h320-l80-rj")
         }
         return url
     }
@@ -45,8 +45,8 @@ object Thumbs {
         val all = if (yt != null) {
             val id = yt.groupValues[1]
             listOf(
-                ytStill(id, "maxresdefault"),
-                ytStill(id, "sddefault"),
+                ytStill(id, "mqdefault"),
+                ytStill(id, "default"),
                 ytStill(id, "hqdefault")
             )
         } else {

@@ -313,7 +313,7 @@ fun SearchScreen(
                         SearchMode.MUSIC -> "아티스트, 노래, 앨범, 플레이리스트 검색"
                         SearchMode.LYRICS -> "기억나는 가사 한 줄로 찾기"
                         SearchMode.PLAYLISTS -> "플레이리스트 검색"
-                        else -> "영상, 채널, 쇼츠 검색"
+                        else -> "아티스트, 노래, 앨범, 플레이리스트 검색"
                     },
                     onValueChange = { vm.onQueryChange(it) },
                     onSubmit = { vm.submitSearch(); markSubmitted() },
@@ -352,13 +352,12 @@ fun SearchScreen(
                     // category to the next (320ms on the Water Flow curve) instead of four
                     // independent chips repainting.
                     VeloSlidingTabs(
-                        items = listOf(SearchMode.MUSIC, SearchMode.YOUTUBE, SearchMode.LYRICS, SearchMode.PLAYLISTS),
+                        items = listOf(SearchMode.MUSIC, SearchMode.LYRICS, SearchMode.PLAYLISTS),
                         selected = mode,
                         onSelect = { vm.setMode(it) },
                         label = {
                             when (it) {
                                 SearchMode.MUSIC -> "음악"
-                                SearchMode.YOUTUBE -> "유튜브"
                                 SearchMode.LYRICS -> "가사"
                                 else -> "플레이리스트"
                             }
@@ -439,41 +438,6 @@ fun SearchScreen(
                 item {
                     Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
                         NoticeBar(searchNotice.orEmpty()) { vm.dismissSearchNotice() }
-                    }
-                }
-            }
-
-            if (mode == SearchMode.YOUTUBE) {
-                item {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(start = pad.dp, end = pad.dp, bottom = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        YouTubeSource.Filter.entries.forEach { option ->
-                            ModeChip(option.label, option == ytFilter) { vm.setYtFilter(option) }
-                        }
-                    }
-                }
-                // 길이 and 순서: the two things YouTube's own search offers beyond the
-                // content type, answered on the rows the search already brought (v2.7.0).
-                item {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(start = pad.dp, end = pad.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf("길이 전체", "짧게 · 4분 이하", "길게 · 20분 이상").forEachIndexed { index, label ->
-                            ModeChip(label, ytLength == index) { ytLength = index }
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        listOf("관련도", "인기", "최신").forEachIndexed { index, label ->
-                            ModeChip(label, ytSort == index) { ytSort = index }
-                        }
                     }
                 }
             }
@@ -584,10 +548,8 @@ fun SearchScreen(
                                         "'${track.title.take(24)}' 보관함에서 뺏습니다"
                                     }
                                 },
-                                onSavePlaylist = { card ->
-                                    vm.savePlaylistNow(card)
-                                    toast = "'${card.title.take(24)}' 보관함에 저장했습니다"
-                                }
+                                // Lite: YouTube playlist saving is removed.
+                                onSavePlaylist = {}
                             )
                         } else if (mode == SearchMode.PLAYLISTS) {
                             if (payload.playlists.isEmpty()) {
@@ -595,32 +557,11 @@ fun SearchScreen(
                             } else {
                                 item { SectionBar("플레이리스트") }
                                 items(payload.playlists, key = { "pl-" + it.url }) { card ->
-                                    val saved = com.velomusic.app.data.PlaylistSources.keyOf(card.url) in savedPlaylistKeys
-                                    PlaylistResultRow(
-                                        card = card,
-                                        pad = pad,
-                                        saved = saved,
-                                        onSave = {
-                                            vm.savePlaylistNow(card)
-                                            toast = "'${card.title.take(24)}' 보관함에 저장했습니다"
-                                        }
-                                    ) { onOpenPlaylist(card) }
+                                    PlaylistResultRow(card = card, pad = pad) { onOpenPlaylist(card) }
                                 }
                             }
                         } else {
-                            youtubeResults(
-                                results = payload.youtube,
-                                filter = ytFilter,
-                                currentId = player.current?.id,
-                                playing = player.playing,
-                                onPlayVideo = playVideo,
-                                onOpenChannel = onOpenChannel,
-                                onOpenPlaylist = onOpenPlaylist,
-                                onTrackMore = onTrackMore,
-                                selection = selection,
-                                length = ytLength,
-                                sort = ytSort
-                            )
+                            // VeloMusic Lite has no YouTube video search tab: 음악 검색만 남는다.
                         }
                     }
                 }
@@ -734,13 +675,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.explore(
         }
     }
 
-    // Loop: the entrance to the swipe-through music videos.
-    item {
-        Box(Modifier.padding(horizontal = pad.dp, vertical = 10.dp)) {
-            LoopEntryCard(onClick = onOpenLoop)
-        }
-    }
-
     if (terms.isNotEmpty()) {
         item { SectionBar("인기 검색어") }
         items(terms.chunked(2)) { row ->
@@ -821,54 +755,6 @@ private fun GenreCard(label: String, modifier: Modifier = Modifier, onClick: () 
             color = Velo.Text,
             maxLines = 1
         )
-    }
-}
-
-@Composable
-private fun LoopEntryCard(onClick: () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(96.dp)
-            .pressScale(onClick = onClick, scale = 0.99f)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.horizontalGradient(
-                    listOf(Color(0xFF3B2A6B), Color(0xFF1B1530), Color(0xFF0E0C16))
-                )
-            )
-            .border(0.8.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(VeloIcons.Play, null, tint = Color.White, modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "Loop",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "위로 넘겨 계속 듣는 뮤직비디오 · 내 취향으로",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Icon(VeloIcons.ChevronRight, null, tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
-        }
     }
 }
 
@@ -1171,24 +1057,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        // Saving the list is its own key on the card, so it takes one tap
-                        // and no page in between (v2.9.3).
-                        Row(
-                            Modifier
-                                .padding(top = 4.dp)
-                                .clip(androidx.compose.foundation.shape.CircleShape)
-                                .background(if (saved) Velo.Teal.copy(alpha = 0.16f) else Velo.Surface2)
-                                .clickable(enabled = !saved) { onSavePlaylist(card) }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                if (saved) "보관함에 있음" else "보관함에 저장",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (saved) Velo.Teal else Velo.Text,
-                                maxLines = 1
-                            )
-                        }
                     }
                 }
             }
@@ -1404,19 +1272,6 @@ private fun PlaylistResultRow(
                 maxLines = 1
             )
         }
-        Spacer(Modifier.width(8.dp))
-        // One tap saves the list, without opening its page first (v2.9.3).
-        Text(
-            if (saved) "저장됨" else "저장",
-            style = MaterialTheme.typography.labelLarge,
-            color = if (saved) Velo.Teal else Velo.Text,
-            maxLines = 1,
-            modifier = Modifier
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(if (saved) Velo.Teal.copy(alpha = 0.16f) else Velo.Surface2)
-                .clickable(enabled = !saved) { onSave() }
-                .padding(horizontal = 12.dp, vertical = 7.dp)
-        )
     }
 }
 
@@ -1674,199 +1529,3 @@ private fun MoodImageCard(
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.youtubeResults(
-    results: SearchResults,
-    filter: YouTubeSource.Filter,
-    currentId: String?,
-    playing: Boolean,
-    onPlayVideo: (List<Track>, Int) -> Unit,
-    onOpenChannel: (ChannelCard) -> Unit,
-    onOpenPlaylist: (PlaylistCard) -> Unit,
-    onTrackMore: (Track) -> Unit,
-    selection: SelectionState = SelectionState(),
-    /** 0 all, 1 four minutes or shorter, 2 twenty minutes or longer. */
-    length: Int = 0,
-    /** 0 relevance (the search's order), 1 views, 2 upload time. */
-    sort: Int = 0
-) {
-    fun narrowed(rows: List<Track>): List<Track> {
-        val byLength = when (length) {
-            1 -> rows.filter { it.durationSec in 1..240 }
-            2 -> rows.filter { it.durationSec >= 1_200 }
-            else -> rows
-        }
-        return when (sort) {
-            1 -> byLength.sortedByDescending { it.views }
-            2 -> byLength.sortedByDescending { it.uploadedAt }
-            else -> byLength
-        }
-    }
-    val shorts = narrowed(results.videos.filter { it.kind == TrackKind.SHORT })
-    val videos = narrowed(results.videos.filter { it.kind != TrackKind.SHORT })
-    val showVideos = filter == YouTubeSource.Filter.ALL || filter == YouTubeSource.Filter.VIDEOS
-    val showShorts = filter == YouTubeSource.Filter.ALL || filter == YouTubeSource.Filter.SHORTS
-    val showChannels = filter == YouTubeSource.Filter.ALL || filter == YouTubeSource.Filter.CHANNELS
-    val showPlaylists = filter == YouTubeSource.Filter.ALL || filter == YouTubeSource.Filter.PLAYLISTS
-
-    if (showVideos && videos.isNotEmpty()) {
-        if (filter == YouTubeSource.Filter.ALL) item { CountLabel("영상 ${videos.size}개") }
-        items(videos.distinctBy { it.id }, key = { it.id }) { track ->
-            Box(Modifier.padding(horizontal = ScreenPad, vertical = 4.dp)) {
-                VideoCard(
-                    track = track,
-                    onClick = {
-                        if (selection.active) selection.toggle(track)
-                        else onPlayVideo(videos, videos.indexOf(track).coerceAtLeast(0))
-                    },
-                    onMore = { onTrackMore(track) },
-                    onLongPress = { selection.toggle(track) },
-                    selected = if (selection.active) selection.holds(track) else null
-                )
-            }
-        }
-    }
-
-    if (showShorts && shorts.isNotEmpty()) {
-        item { SectionBar(if (shorts.size == 1) "쇼츠" else "쇼츠 ${shorts.size}개") }
-        item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = ScreenPad),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(shorts.distinctBy { it.id }, key = { it.id }) { track ->
-                    Column(
-                        Modifier
-                            .width(128.dp)
-                            .pressScale(
-                                onClick = {
-                                    if (selection.active) selection.toggle(track)
-                                    else onPlayVideo(shorts, shorts.indexOf(track).coerceAtLeast(0))
-                                },
-                                onLongClick = { selection.toggle(track) }
-                            )
-                    ) {
-                        Box {
-                            ArtImage(track.thumbnail, Modifier.size(128.dp, 178.dp), corner = 16.dp)
-                            if (selection.active) {
-                                Box(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(Color.Black.copy(alpha = if (selection.holds(track)) 0.36f else 0.14f))
-                                )
-                            }
-                            if (track.durationSec > 0) {
-                                Text(
-                                    formatDuration(track.durationSec),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(6.dp)
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(Color(0xAA000000))
-                                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(7.dp))
-                        Text(
-                            track.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Velo.Text,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            track.artist,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Velo.Muted2,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (showChannels && results.channels.isNotEmpty()) {
-        if (filter == YouTubeSource.Filter.ALL) item { SectionBar("채널") }
-        items(results.channels.distinctBy { it.url }, key = { it.url }) { channel ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .pressScale(onClick = { onOpenChannel(channel) }, scale = 0.988f)
-                    .padding(horizontal = ScreenPad, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ArtImage(channel.thumbnail, Modifier.size(46.dp), corner = 23.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        channel.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Velo.Text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val subs = channel.subscribersText
-                        ?: if (channel.subscribers > 0) {
-                            com.velomusic.app.net.YouTubeSource.formatCount(channel.subscribers) + " 구독자"
-                        } else null
-                    if (subs != null) {
-                        Text(subs, style = MaterialTheme.typography.bodyMedium, color = Velo.Muted2)
-                    }
-                }
-                Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(18.dp))
-            }
-        }
-    }
-
-    if (showPlaylists && results.playlists.isNotEmpty()) {
-        if (filter == YouTubeSource.Filter.ALL) item { SectionBar("재생목록") }
-        items(results.playlists.distinctBy { it.url }, key = { it.url }) { playlist ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .pressScale(onClick = { onOpenPlaylist(playlist) }, scale = 0.988f)
-                    .padding(horizontal = ScreenPad, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ArtImage(playlist.thumbnail, Modifier.size(52.dp), corner = 12.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        playlist.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Velo.Text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val sub = listOfNotNull(
-                        playlist.uploader,
-                        if (playlist.streamCount > 0) "${playlist.streamCount}곡" else null
-                    ).joinToString(" · ")
-                    if (sub.isNotEmpty()) {
-                        Text(sub, style = MaterialTheme.typography.bodyMedium, color = Velo.Muted2)
-                    }
-                }
-            }
-        }
-    }
-
-    if (results.videos.isEmpty() && results.channels.isEmpty() && results.playlists.isEmpty()) {
-        when (filter) {
-            YouTubeSource.Filter.SHORTS -> item {
-                EmptyBox(VeloIcons.Video, "쇼츠를 찾지 못했어요", "다른 검색어로 쇼츠를 찾아보세요.")
-            }
-            YouTubeSource.Filter.CHANNELS -> item {
-                EmptyBox(VeloIcons.YouTube, "채널을 찾지 못했어요", "다른 검색어로 채널을 찾아보세요.")
-            }
-            YouTubeSource.Filter.PLAYLISTS -> item {
-                EmptyBox(VeloIcons.Queue, "재생목록을 찾지 못했어요", "다른 검색어로 재생목록을 찾아보세요.")
-            }
-            else -> item { ErrorBox("결과가 없습니다") }
-        }
-    }
-}
