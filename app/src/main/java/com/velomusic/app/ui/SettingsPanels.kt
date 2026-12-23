@@ -228,7 +228,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(34.dp).clip(CircleShape).background(Velo.Surface2),
+            Modifier.size(34.dp).clip(SpotCorners.Thumb).background(Velo.Surface2),
             contentAlignment = Alignment.Center
         ) {
             Icon(VeloIcons.Download, null, tint = Velo.Text, modifier = Modifier.size(17.dp))

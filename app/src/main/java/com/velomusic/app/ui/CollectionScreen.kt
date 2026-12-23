@@ -348,6 +348,12 @@ fun CollectionScreen(
         }
     }
     val coverColors = rememberCoverColors(if (local != null) heroThumbs else emptyList())
+    // v1.1.2: the creator row under a playlist title - the active profile's avatar and
+    // name, the way Spotify prints the owner above the song count and length.
+    val profileStore = remember(context) { com.velomusic.app.data.ProfileStore.get(context) }
+    val profiles by profileStore.profiles.collectAsStateWithLifecycle()
+    val activeProfileId by profileStore.activeId.collectAsStateWithLifecycle()
+    val ownerProfile = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
 
     var query by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
@@ -387,6 +393,19 @@ fun CollectionScreen(
     // dropped after two weeks, so it can be kept as a playlist of the listener's own.
     val mix = local?.takeIf { DailyMix.isMix(it.id) }
     val savedMix = mix?.let { library.playlists.firstOrNull { p -> p.sourceId == it.id } }
+    // One-line description under the title when the page has one to say (v1.1.2).
+    val summaryLine = when {
+        route is Route.MusicBrowse && route.subtitle.isNotBlank() -> route.subtitle
+        mix != null -> "매일 내 취향으로 새로 만드는 믹스"
+        local != null && com.velomusic.app.data.PlaylistStamp.isChart(local) -> "차트에서 저장한 목록"
+        local != null -> "내가 만든 플레이리스트"
+        curatedId.isNotBlank() -> "YouTube 플레이리스트"
+        route is Route.ArtistSongs -> "아티스트 전체 노래"
+        route is Route.Album -> "앨범"
+        savedRoute != null && historyShelf -> "최근 재생한 곡"
+        savedRoute != null -> "좋아하는 곡"
+        else -> ""
+    }
 
     val bleed = statusBarBleed()
     // Spotify-style page (v1.1.0): flat #121212 canvas with one static vertical gradient from
@@ -483,41 +502,37 @@ fun CollectionScreen(
                                     .padding(horizontal = 10.dp, vertical = 7.dp)
                             )
                         }
-                        if (local != null && !selecting) {
-                            // The one key at the top right is 더보기 now (v2.12.0): the pencil
-                            // was the only way in, and a playlist has more than an edit.
-                            Box(
-                                Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .clickable { menuOpen = true },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(VeloIcons.More, "더보기", tint = ink, modifier = Modifier.size(22.dp))
-                            }
-                        }
+                        // v1.1.2: a playlist's ⋮ lives in the action bar beside the other
+                        // icon keys (Spotify detail layout), so the top bar keeps only back.
                     }
 
                     Spacer(Modifier.height(4.dp))
 
-                    // The cover: one large square with a small radius, Spotify style.
+                    // The cover: one large centred square, Spotify style — the shared 12dp
+                    // SpotCorners.Card radius and a soft shadow lifting it off the gradient.
                     Box(
                         Modifier
                             .size(coverSize)
+                            .shadow(
+                                elevation = 14.dp,
+                                shape = SpotCorners.Card,
+                                ambientColor = Color.Black.copy(alpha = 0.38f),
+                                spotColor = Color.Black.copy(alpha = 0.46f)
+                            )
                             .clip(SpotCorners.Card)
                     ) {
                         if (local != null) {
                             PlaylistCover(
                                 playlist = local,
                                 modifier = Modifier.fillMaxSize(),
-                                corner = 8.dp,
+                                corner = SpotCorners.CARD_DP.dp,
                                 iconSize = 34.dp
                             )
                         } else {
                             ArtImage(
                                 thumbnail,
                                 Modifier.fillMaxSize(),
-                                corner = 8.dp,
+                                corner = SpotCorners.CARD_DP.dp,
                                 iconSize = 40.dp
                             )
                         }
@@ -551,17 +566,54 @@ fun CollectionScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text(
-                        listOfNotNull(
-                            if (allTracks.isNotEmpty()) "${allTracks.size}곡" else "비어 있음",
-                            durationText(totalSec).takeIf { it.isNotBlank() }
-                        ).joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontSize = 13.sp,
-                        color = Spot.muted,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
-                    )
+                    // 설명/한 줄 요약 (v1.1.2): only the pages that have something to say.
+                    if (summaryLine.isNotBlank()) {
+                        Text(
+                            summaryLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 13.sp,
+                            color = Spot.muted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    // Profil/제작자 row + 곡 수·총 재생 시간 (v1.1.2 Spotify detail layout).
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (ownerProfile != null) {
+                            ProfileAvatar(ownerProfile, size = 24.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                ownerProfile.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Spot.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            listOfNotNull(
+                                if (allTracks.isNotEmpty()) "${allTracks.size}곡" else "비어 있음",
+                                durationText(totalSec).takeIf { it.isNotBlank() }
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 13.sp,
+                            color = Spot.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     // A kept chart says when it was saved, small under its name: the
                     // version on the shelf is the one pressed on that day (v2.12.0).
                     val savedNote = local?.let { com.velomusic.app.data.PlaylistStamp.chartNote(it, library.playEvents) }.orEmpty()
@@ -641,26 +693,54 @@ fun CollectionScreen(
                         }
                         Spacer(Modifier.height(12.dp))
                     } else {
-                        // Spotify action bar (v1.1.0): concise icon keys on the left (offline
-                        // save, shuffle, search-in-playlist) and the big round #1DB954 play.
+                        // Spotify action bar (v1.1.2): save-to-library for a curated list,
+                        // offline save and search-in-playlist on the left, the playlist's own
+                        // ⋮ menu for a local list, then shuffle and the big round #1DB954
+                        // play on the right.
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (curated) {
+                                SpotIconKey(
+                                    VeloIcons.Library,
+                                    if (alreadySaved) "보관함에 있음" else "보관함에 추가",
+                                    {
+                                        if (!alreadySaved && allTracks.isNotEmpty()) {
+                                            val name = title.ifBlank { "재생목록" }
+                                            val first = allTracks.firstOrNull()
+                                            if (first != null) {
+                                                val created = vm.library.createPlaylist(name, first)
+                                                vm.library.addTracksToPlaylist(created.id, allTracks.drop(1))
+                                                if (curatedId.isNotBlank()) vm.library.markSource(created.id, curatedId)
+                                                addedNotice = "'$name'을(를) 보관함에 추가했습니다 · ${allTracks.size}곡"
+                                            }
+                                        }
+                                    },
+                                    tint = if (alreadySaved) Spot.green else Spot.muted,
+                                    size = 44.dp,
+                                    iconSize = 21.dp
+                                )
+                            }
                             SpotIconKey(VeloIcons.Download, "오프라인 저장", {
                                 if (allTracks.isNotEmpty()) {
                                     allTracks.forEach { vm.download(it) }
                                     addedNotice = "오프라인 저장을 시작했습니다"
                                 }
                             }, tint = Spot.muted, size = 44.dp, iconSize = 21.dp)
+                            SpotIconKey(VeloIcons.Search, "검색", { searchOpen = !searchOpen },
+                                tint = if (searchOpen) Spot.green else Spot.muted, size = 44.dp, iconSize = 21.dp)
+                            if (local != null) {
+                                SpotIconKey(VeloIcons.More, "더보기", { menuOpen = true },
+                                    tint = Spot.muted, size = 44.dp, iconSize = 21.dp)
+                            }
+                            Spacer(Modifier.weight(1f))
                             SpotIconKey(VeloIcons.Shuffle, "셔플", {
                                 if (allTracks.isNotEmpty()) playHere(allTracks.shuffled(), 0)
                             }, tint = Spot.muted, size = 44.dp, iconSize = 21.dp)
-                            SpotIconKey(VeloIcons.Search, "검색", { searchOpen = !searchOpen },
-                                tint = if (searchOpen) Spot.green else Spot.muted, size = 44.dp, iconSize = 21.dp)
-                            Spacer(Modifier.weight(1f))
+                            Spacer(Modifier.width(4.dp))
                             SpotPlayButton(
                                 playing = playingHere,
                                 onClick = {
@@ -708,39 +788,6 @@ fun CollectionScreen(
                                 color = if (savedMix != null) Velo.Teal else ink,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    if (curated) {
-                        Spacer(Modifier.height(14.dp))
-                        Row(
-                            Modifier
-                                .clip(SpotCorners.Thumb)
-                                .background(if (alreadySaved) Velo.Teal.copy(alpha = 0.16f) else Velo.Surface.copy(alpha = if (Velo.isDark) 0.18f else 0.86f))
-                                .border(0.8.dp, if (alreadySaved) Velo.Teal.copy(alpha = 0.5f) else Velo.Line, SpotCorners.Thumb)
-                                .clickable(enabled = !alreadySaved && allTracks.isNotEmpty()) {
-                                    val name = title.ifBlank { "재생목록" }
-                                    val first = allTracks.firstOrNull() ?: return@clickable
-                                    val created = vm.library.createPlaylist(name, first)
-                                    vm.library.addTracksToPlaylist(created.id, allTracks.drop(1))
-                                    if (curatedId.isNotBlank()) vm.library.markSource(created.id, curatedId)
-                                    addedNotice = "'$name'을(를) 보관함에 추가했습니다 · ${allTracks.size}곡"
-                                }
-                                .padding(horizontal = 18.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                if (alreadySaved) VeloIcons.Check else VeloIcons.Plus,
-                                contentDescription = null,
-                                tint = if (alreadySaved) Velo.Teal else ink,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                if (alreadySaved) "보관함에 있음" else "보관함에 추가",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (alreadySaved) Velo.Teal else ink
                             )
                         }
                     }
@@ -852,11 +899,11 @@ fun CollectionScreen(
                                     Spacer(Modifier.width(10.dp))
                                 }
                                 Box {
-                                    ArtImage(track.thumbnail, Modifier.size(48.dp), corner = 4.dp)
+                                    ArtImage(track.thumbnail, Modifier.size(48.dp), corner = SpotCorners.THUMB_DP.dp)
                                     if (isCurrent) {
                                         NowPlayingOverlay(
                                             player.playing,
-                                            corner = 4.dp,
+                                            corner = SpotCorners.THUMB_DP.dp,
                                             modifier = Modifier.size(48.dp)
                                         )
                                     }

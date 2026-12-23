@@ -69,9 +69,10 @@ fun Modifier.magazineCard(
     radius: Dp = MagazineSpec.CARD_RADIUS_DP.dp,
     fill: Color = Velo.Surface,
     line: Color = Velo.Line,
-    elevation: Dp = 0.dp
+    elevation: Dp = 0.dp,
+    /** A caller that owns a bigger container (the tablet mini bar) passes SpotCorners.Panel. */
+    shape: androidx.compose.ui.graphics.Shape = SpotCorners.of(radius)
 ): Modifier {
-    val shape = SpotCorners.of(radius)
     return this
         .clip(shape)
         .background(fill)

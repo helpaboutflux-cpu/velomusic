@@ -23,6 +23,7 @@ import com.velomusic.app.ui.homeGreeting
 import com.velomusic.app.ui.homeSectionMatchesFilter
 import com.velomusic.app.ui.playerSourceLabel
 import com.velomusic.app.ui.sweepText
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,12 +60,12 @@ class VeloMusicLiteTest {
     @Test
     fun packageAndVersionAreTheLiteOnes() {
         assertTrue(BuildConfig.APPLICATION_ID.startsWith("com.velomusic.lite"))
-        assertEquals("1.1.1", BuildConfig.VERSION_NAME)
-        assertEquals(3, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.2", BuildConfig.VERSION_NAME)
+        assertEquals(4, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.velomusic.lite\""))
-        assertTrue(gradle.contains("versionName = \"1.1.1\""))
-        assertTrue(gradle.contains("versionCode = 3"))
+        assertTrue(gradle.contains("versionName = \"1.1.2\""))
+        assertTrue(gradle.contains("versionCode = 4"))
         val strings = File(main, "res/values/strings.xml").readText()
         assertTrue(strings.contains("<string name=\"app_name\">VeloMusic Lite</string>"))
     }
@@ -481,31 +482,41 @@ class VeloMusicLiteTest {
         assertEquals("아이유", playerSourceLabel("아이유"))
     }
 
-    // ---- v1.1.1: low corners, light rise motion, lyrics box removed ---------
+    // ---- v1.1.2: medium-round corners, unified bottom bars, Spotify playlist page ---
 
     @Test
-    fun lowCornerTokensUnifyEveryShapeInTheApp() {
-        // One sharp scale: chips/thumbs 4dp, cards/tiles/inputs 6dp, biggest containers 8dp.
-        assertEquals(4f, SpotCorners.THUMB_DP)
-        assertEquals(6f, SpotCorners.CARD_DP)
-        assertEquals(8f, SpotCorners.PANEL_DP)
-        assertTrue(SpotCorners.PANEL_DP <= 8f)
+    fun mediumCornerTokensUnifyEveryShapeInTheApp() {
+        // v1.1.2: one medium-round scale — chips/thumbs 8dp, cards/tiles/inputs/covers 12dp,
+        // biggest containers (sheets, panels, bottom bars) 16dp.
+        assertEquals(8f, SpotCorners.THUMB_DP)
+        assertEquals(12f, SpotCorners.CARD_DP)
+        assertEquals(16f, SpotCorners.PANEL_DP)
+        assertTrue(SpotCorners.PANEL_DP <= 16f)
+        // Caller radii snap onto the scale: 0 square, up to 8dp thumb, larger card.
+        assertEquals(0.dp, SpotCorners.snap(0.dp))
+        assertEquals(8.dp, SpotCorners.snap(4.dp))
+        assertEquals(8.dp, SpotCorners.snap(6.dp))
+        assertEquals(8.dp, SpotCorners.snap(8.dp))
+        assertEquals(12.dp, SpotCorners.snap(10.dp))
+        assertEquals(12.dp, SpotCorners.snap(14.dp))
+        assertEquals(12.dp, SpotCorners.snap(26.dp))
         val ui = source("ui/SpotifyUi.kt")
         assertTrue(ui.contains("object SpotCorners"))
         assertTrue(ui.contains("val Sheet: RoundedCornerShape = RoundedCornerShape(topStart = PANEL_DP.dp, topEnd = PANEL_DP.dp)"))
-        assertTrue(ui.contains("fun of(radius: Dp): RoundedCornerShape = RoundedCornerShape(radius.coerceIn(0.dp, CARD_DP.dp))"))
+        assertTrue(ui.contains("fun snap(radius: Dp): Dp = when {"))
+        assertTrue(ui.contains("fun of(radius: Dp): RoundedCornerShape = RoundedCornerShape(snap(radius))"))
 
-        // No rounded corner above the 8dp ceiling survives anywhere in the main sources.
+        // No rounded corner above the 16dp ceiling survives anywhere in the main sources.
         val literal = Regex("""RoundedCornerShape\(\s*(\d+(?:\.\d+)?)\.dp\s*\)""")
         val offenders = ArrayList<String>()
         for (file in allMainKotlin()) {
             for (m in literal.findAll(file.readText())) {
-                if (m.groupValues[1].toFloat() > 8f) offenders += "${file.name}: ${m.value}"
+                if (m.groupValues[1].toFloat() > 16f) offenders += "${file.name}: ${m.value}"
             }
         }
-        assertTrue("rounded corners above 8dp remain: $offenders", offenders.isEmpty())
+        assertTrue("rounded corners above 16dp remain: $offenders", offenders.isEmpty())
 
-        // Every ModalBottomSheet uses the 8dp top-corner sheet shape.
+        // Every ModalBottomSheet uses the 16dp top-corner sheet shape.
         var sheets = 0
         var sheetShapes = 0
         for (file in allMainKotlin()) {
@@ -516,22 +527,22 @@ class VeloMusicLiteTest {
         assertTrue("modal sheets found: $sheets", sheets >= 15)
         assertEquals(sheets, sheetShapes)
 
-        // The radius constants behind cards, covers and the player card are low too.
-        assertTrue(MagazineSpec.CARD_RADIUS_DP <= 6f)
-        assertTrue(MagazineSpec.TILE_RADIUS_DP <= 6f)
-        assertTrue(MagazineSpec.COVER_RADIUS_DP <= 6f)
-        assertTrue(WaterFlow.CARD_RADIUS_DP <= 8f)
-        assertTrue(WaterFlow.COVER_RADIUS_DP <= 6f)
-        assertTrue(WaterFlow.PLAYER_COVER_RADIUS_DP <= 6f)
+        // The radius constants behind cards, covers and the player card share the scale.
+        assertEquals(12f, MagazineSpec.CARD_RADIUS_DP)
+        assertEquals(12f, MagazineSpec.TILE_RADIUS_DP)
+        assertEquals(12f, MagazineSpec.COVER_RADIUS_DP)
+        assertEquals(16f, WaterFlow.CARD_RADIUS_DP)
+        assertEquals(8f, WaterFlow.COVER_RADIUS_DP)
+        assertEquals(12f, WaterFlow.PLAYER_COVER_RADIUS_DP)
 
         // The main screens and artwork route every radius through the token scale.
         assertTrue(source("ui/Components.kt").contains("SpotCorners.of(corner)"))
         assertTrue(source("ui/PlaylistCover.kt").contains("SpotCorners.of(corner)"))
-        assertTrue(source("ui/Magazine.kt").contains("SpotCorners.of(radius)"))
+        assertTrue(source("ui/Magazine.kt").contains("shape: androidx.compose.ui.graphics.Shape = SpotCorners.of(radius)"))
         assertTrue(source("ui/Glass.kt").contains("val Card = SpotCorners.Card"))
         assertTrue(source("ui/Glass.kt").contains("val Bar = SpotCorners.Panel"))
 
-        // Pill-shaped text buttons (chips, follow/save, toggles) became 4dp chips.
+        // Pill-shaped text buttons (chips, follow/save, toggles) are 8dp chips now.
         val home = source("ui/MusicHomeScreen.kt")
         assertTrue(home.contains("SpotCorners.Thumb"))
         val artist = source("ui/ArtistScreen.kt")
@@ -544,6 +555,63 @@ class VeloMusicLiteTest {
         val transport = player.substringAfter("private fun PlayerTransport(").substringBefore("private fun TransportKey(")
         assertTrue(transport.contains("CircleShape"))
     }
+
+    @Test
+    fun bottomBarsUseTheSameCornerTokens() {
+        // Bottom navigation bar: the pill capsule is gone; the bar is SpotCorners.Panel
+        // (16dp), its selected highlight and tab hit-areas are SpotCorners.Card (12dp).
+        val app = source("ui/App.kt")
+        val navBar = app.substringAfter("private fun FloatingNavBar(").substringBefore("private fun TrackActionsSheet(")
+        assertTrue(navBar.contains(".glass(shape = SpotCorners.Panel, fill = Velo.Glass"))
+        assertEquals(2, navBar.split(".clip(SpotCorners.Card)").size - 1)
+        assertFalse("the bottom navigation bar is no longer a CircleShape capsule", navBar.contains("CircleShape"))
+        // Mini player bar (phone + tablet): the same 16dp Panel token as the nav bar.
+        assertTrue(source("ui/Glass.kt").contains("val Bar = SpotCorners.Panel"))
+        val mini = source("ui/Components.kt")
+        assertTrue(mini.contains("shape = VeloShapes.Bar"))
+        assertTrue(app.contains(".magazineCard(fill = Velo.GlassStrong, shape = SpotCorners.Panel)"))
+        // The banners that sit right above the bottom bar share the bar shape too.
+        assertTrue(app.contains(".glass(shape = VeloShapes.Bar, fill = Velo.GlassStrong"))
+        assertTrue(source("ui/SettingsPanels.kt").contains(".glass(shape = VeloShapes.Bar, fill = Velo.GlassStrong"))
+        // The player's growing card starts from the same bar radius.
+        assertEquals(16f, WaterFlow.CARD_RADIUS_DP)
+    }
+
+    @Test
+    fun playlistScreensFollowTheSpotifyDetailLayout() {
+        val collection = source("ui/CollectionScreen.kt")
+        // Header: static gradient stays; the large cover is the 12dp card with a soft shadow.
+        assertTrue(collection.contains("shadow("))
+        assertTrue(collection.contains("elevation = 14.dp"))
+        assertTrue(collection.contains("corner = SpotCorners.CARD_DP.dp"))
+        assertFalse(collection.contains("animateContentSize("))
+        // Title area: one-line summary, creator row from the active profile, count + length.
+        assertTrue(collection.contains("val summaryLine = when"))
+        assertTrue(collection.contains("ProfileAvatar(ownerProfile, size = 24.dp)"))
+        assertTrue(collection.contains("ownerProfile.name"))
+        assertTrue(collection.contains("\"\${allTracks.size}곡\""))
+        assertTrue(collection.contains("durationText(totalSec)"))
+        // Action bar: save-to-library + offline + search + ⋮ on the left; shuffle + big green play on the right.
+        val bar = collection.substringAfter("Spotify action bar (v1.1.2)").substringBefore("SpotPlayButton(")
+        assertTrue(bar.contains("SpotIconKey(\n                                    VeloIcons.Library"))
+        assertTrue(bar.contains("SpotIconKey(VeloIcons.Download"))
+        assertTrue(bar.contains("SpotIconKey(VeloIcons.Search"))
+        assertTrue(bar.contains("SpotIconKey(VeloIcons.More, \"더보기\", { menuOpen = true }"))
+        assertTrue(bar.contains("SpotIconKey(VeloIcons.Shuffle"))
+        assertTrue(collection.contains("SpotPlayButton("))
+        // Track rows: 8dp thumbnails and the green current title.
+        assertTrue(collection.contains("ArtImage(track.thumbnail, Modifier.size(48.dp), corner = SpotCorners.THUMB_DP.dp)"))
+        assertTrue(collection.contains("if (isCurrent) Spot.green else Spot.text"))
+        // The old oversized save pill for curated lists was replaced by the action-bar key.
+        assertFalse(collection.contains("clickable(enabled = !alreadySaved && allTracks.isNotEmpty())"))
+        assertTrue(collection.contains("if (alreadySaved) \"보관함에 있음\" else \"보관함에 추가\""))
+        // The playlist list page's back key uses the card token instead of a circle.
+        val playlists = source("ui/PlaylistsScreen.kt")
+        assertTrue(playlists.contains("SpotCorners.Card"))
+        assertFalse(playlists.contains(".clip(CircleShape)"))
+    }
+
+    // ---- v1.1.1: low corners, light rise motion, lyrics box removed ---------
 
     @Test
     fun fadeAndRiseMotionIsShortAndShared() {

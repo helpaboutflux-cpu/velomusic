@@ -1519,7 +1519,9 @@ private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
         Modifier
             .fillMaxWidth()
             .height(NavSpec.BAR_HEIGHT_DP.dp)
-            .glass(shape = CircleShape, fill = Velo.Glass, borderAlpha = 0.16f, blurRadius = 34.dp)
+            // v1.1.2: the bottom navigation bar uses the same 16dp SpotCorners.Panel token as
+            // the mini player bar above it - no pill capsule any more.
+            .glass(shape = SpotCorners.Panel, fill = Velo.Glass, borderAlpha = 0.16f, blurRadius = 34.dp)
             .padding(7.dp)
     ) {
         val itemWidth = maxWidth / tabs.size
@@ -1535,7 +1537,7 @@ private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
                 .offset(x = itemWidth * position)
                 .width(itemWidth)
                 .fillMaxHeight()
-                .clip(CircleShape)
+                .clip(SpotCorners.Card)
                 .background(Velo.wash(0.12f))
         )
 
@@ -1549,7 +1551,7 @@ private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(CircleShape)
+                        .clip(SpotCorners.Card)
                         .clickable {
                             taps[t]?.tap()
                             onSelect(t)
@@ -2015,7 +2017,7 @@ private fun ExportBanner(modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(34.dp).clip(CircleShape).background(Velo.Accent.copy(alpha = 0.18f)),
+            Modifier.size(34.dp).clip(SpotCorners.Thumb).background(Velo.Accent.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(VeloIcons.Download, null, tint = Velo.AccentSoft, modifier = Modifier.size(17.dp))
@@ -2444,7 +2446,7 @@ private fun TabletNowPlayingBar(
                     val bounds = coordinates.boundsInRoot()
                     FlowBounds.miniCard = WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
                 }
-                .magazineCard(radius = 26.dp, fill = Velo.GlassStrong)
+                .magazineCard(fill = Velo.GlassStrong, shape = SpotCorners.Panel)
                 .clickable(onClick = onOpen)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically

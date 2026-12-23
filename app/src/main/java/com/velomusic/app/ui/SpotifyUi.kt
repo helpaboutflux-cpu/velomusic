@@ -118,34 +118,44 @@ fun SpotIconKey(
 }
 
 /**
- * VeloMusic Lite v1.1.1 — one low-corner scale for the whole app ("곡률을 좀 각지게 한 저
- * 곡률에 통일").
+ * VeloMusic Lite v1.1.2 — one medium-round corner scale for the whole app ("좀 더 둥글게").
  *
- * Every tile, card, button, input, chip and cover draws 4–6dp: [Thumb] for chips and
- * thumbnails, [Card] for tiles, cards, inputs and covers. Only the largest containers (a
- * sheet's top corners, a dialog, a panel) reach 8dp through [Panel] / [Sheet]. The
- * controls that were always round (the play/pause disc, round icon keys) keep [CircleShape]
- * and do not use this scale.
+ * One step rounder than v1.1.1's low corners: [Thumb] 8dp for chips and thumbnails, [Card]
+ * 12dp for tiles, cards, buttons, inputs and covers, and [Panel] / [Sheet] 16dp for the
+ * largest containers - bottom sheets, dialogs, banners and the bottom bars (the bottom
+ * navigation bar and the mini player bar use the same [Panel] token). It stops at the
+ * middle ground: no hard pill capsules, the bottom bars included. Only the controls that
+ * were always round (the play/pause disc, round icon keys) keep [CircleShape] and do not
+ * use this scale.
  */
 object SpotCorners {
-    /** Chips, thumbnails, small keys: 4dp. */
-    const val THUMB_DP = 4f
+    /** Chips, thumbnails, small keys: 8dp. */
+    const val THUMB_DP = 8f
 
-    /** Tiles, cards, buttons, inputs, covers: 6dp. */
-    const val CARD_DP = 6f
+    /** Tiles, cards, buttons, inputs, covers: 12dp. */
+    const val CARD_DP = 12f
 
-    /** The largest containers (sheet tops, dialogs, panels): 8dp — the ceiling. */
-    const val PANEL_DP = 8f
+    /** The largest containers (sheet tops, dialogs, panels, bottom bars): 16dp — the ceiling. */
+    const val PANEL_DP = 16f
 
     val Thumb: RoundedCornerShape = RoundedCornerShape(THUMB_DP.dp)
     val Card: RoundedCornerShape = RoundedCornerShape(CARD_DP.dp)
     val Panel: RoundedCornerShape = RoundedCornerShape(PANEL_DP.dp)
 
-    /** The top corners of a modal sheet: 8dp, square at the bottom. */
+    /** The top corners of a modal sheet: 16dp, square at the bottom. */
     val Sheet: RoundedCornerShape = RoundedCornerShape(topStart = PANEL_DP.dp, topEnd = PANEL_DP.dp)
 
-    /** A radius a caller hands in is folded onto the low-corner scale (0dp stays square). */
-    fun of(radius: Dp): RoundedCornerShape = RoundedCornerShape(radius.coerceIn(0.dp, CARD_DP.dp))
+    /**
+     * A radius a caller hands in snaps onto the scale: 0dp stays square, up to [THUMB_DP]
+     * (the old 4–8dp thumb corners included) is [Thumb], anything larger is [Card].
+     */
+    fun snap(radius: Dp): Dp = when {
+        radius <= 0.dp -> 0.dp
+        radius <= THUMB_DP.dp -> THUMB_DP.dp
+        else -> CARD_DP.dp
+    }
+
+    fun of(radius: Dp): RoundedCornerShape = RoundedCornerShape(snap(radius))
 }
 
 /**

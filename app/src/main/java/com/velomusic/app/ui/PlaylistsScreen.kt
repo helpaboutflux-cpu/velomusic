@@ -88,9 +88,9 @@ fun PlaylistsScreen(
                     Box(
                         Modifier
                             .size(42.dp)
-                            .clip(CircleShape)
+                            .clip(SpotCorners.Card)
                             .background(Velo.Surface)
-                            .border(0.8.dp, Velo.Line, CircleShape)
+                            .border(0.8.dp, Velo.Line, SpotCorners.Card)
                             .clickable(onClick = onBack),
                         contentAlignment = Alignment.Center
                     ) {

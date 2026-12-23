@@ -56,15 +56,15 @@ data class WfRect(
  */
 object WaterFlow {
 
-    /** The mini player's card radius, which is what the sheet starts as (VeloShapes.Bar). */
-    const val CARD_RADIUS_DP = 8f
+    /** The mini player's card radius, which is what the sheet starts as (VeloShapes.Bar, 16dp). */
+    const val CARD_RADIUS_DP = 16f
 
     /** The full player has square corners: the card melts into the page. */
     const val PLAYER_RADIUS_DP = 0f
 
-    /** The mini cover's corner, and the big square's (MagazineSpec.COVER_RADIUS_DP). */
-    const val COVER_RADIUS_DP = 4f
-    const val PLAYER_COVER_RADIUS_DP = 6f
+    /** The mini cover's corner (8dp, SpotCorners.Thumb), and the big square's (12dp, SpotCorners.Card). */
+    const val COVER_RADIUS_DP = 8f
+    const val PLAYER_COVER_RADIUS_DP = 12f
 
     // ------------------------------------------------------------------------------------
     // The clock, and the shape of the two moves
