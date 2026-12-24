@@ -143,6 +143,7 @@ class V21510Test {
         assertTrue(cache.contains("getCachedSpans(key)"))
         assertTrue(cache.contains("StreamResolver.onResolved = "))
         assertTrue(cache.contains("if (CacheIntegrity.isTruncated(bytes, contentLength))"))
+        assertTrue(cache.contains("if (contentLength > 0L) holdsWhole(app, key, contentLength)"))
         val resolver = source("player/StreamResolver.kt")
         assertTrue(resolver.contains("var onResolved: ((kind: String, videoId: String, itag: Int, contentLength: Long) -> Unit)?"))
         assertTrue(resolver.contains("noteResolved(kind, id, resolved)"))

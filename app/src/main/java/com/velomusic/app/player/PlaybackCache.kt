@@ -61,7 +61,11 @@ object PlaybackCache {
                 // bytes of a different format are dropped before they can mix in one entry.
                 StreamResolver.onResolved = { kind, videoId, itag, contentLength ->
                     runCatching {
-                        dropStaleCachedBytes(app, cacheKeyFor(kind, videoId), itag, contentLength)
+                        val key = cacheKeyFor(kind, videoId)
+                        dropStaleCachedBytes(app, key, itag, contentLength)
+                        // A truncated entry for this stream is dropped now, before the player
+                        // reads it (v2.15.10).
+                        if (contentLength > 0L) holdsWhole(app, key, contentLength)
                     }
                 }
                 created
