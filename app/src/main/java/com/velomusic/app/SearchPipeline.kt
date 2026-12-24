@@ -259,11 +259,26 @@ object CatalogueMerge {
     }
 
     /**
+     * v1.1.8: the `www.youtube.com` search rows that may stand as a song answer on their own:
+     * the official pure audio (tier 0), a lyric video (tier 1) or an audio-only upload
+     * (tier 2). A music video, a stage, a fancam, a cover or an unvouched re-upload is not
+     * one. When the YouTube Music catalogue answers nothing from a Korean address, these rows
+     * are the search's primary source.
+     */
+    fun webCatalogue(q: String, web: List<Track>): List<Track> {
+        if (web.isEmpty()) return emptyList()
+        return web.filter { row ->
+            val channel = row.sourceChannel ?: row.artist
+            OfficialAudio.playbackTier(row, channel, "", q, 0L) <= 2
+        }
+    }
+
+    /**
      * Songs only www.youtube.com carries for the typed words (not in the store's answer).
      *
      * A row is added when it is about the words typed, is not a song a store row already holds
-     * (its title, or a title with the artist name in front of it), and is an official upload
-     * the gate can vouch for. At most 8, in YouTube's own order.
+     * (its title, or a title with the artist name in front of it), and is an official audio or
+     * a lyric/audio upload ([webCatalogue]). At most [WEB_EXTRAS], in YouTube's own order.
      */
     fun webExtras(q: String, store: List<Track>, web: List<Track>): List<Track> {
         if (web.isEmpty()) return emptyList()
@@ -289,10 +304,11 @@ object CatalogueMerge {
             val extras = keys + keys.map { it.replace(" ", "") }
             Triple(key, keys, extras)
         }
+        val candidates = webCatalogue(q, web)
         val seen = HashSet<String>()
         val out = ArrayList<Track>()
-        for (row in web) {
-            if (out.size >= 8) break
+        for (row in candidates) {
+            if (out.size >= WEB_EXTRAS) break
             val key = SongIdentity.rawTitleKey(row.title)
             if (key.isEmpty()) continue
             if (words.none { word -> key.split(' ').contains(word) || key.contains(word) }) continue
@@ -320,10 +336,11 @@ object CatalogueMerge {
             }
             if (sameSong) continue
             if (!seen.add(key)) continue
-            val channel = row.sourceChannel ?: row.artist
-            if (!OfficialAudio.isOfficialMusic(row.title, channel, "", "")) continue
             out.add(row.copy(kind = TrackKind.VIDEO, match = null))
         }
         return out
     }
+
+    /** How many YouTube-only rows one search may add beside the store answer. */
+    const val WEB_EXTRAS = 12
 }

@@ -356,13 +356,16 @@ object OfficialSources {
         // looked up again instead of being played for ever. A channel that only ever posts
         // stages is a performance too, whatever the title says.
         (OfficialAudio.isTopicChannel(entry.artist) ||
-            (!OfficialAudio.isStage(entry.title, entry.artist) &&
-                !OfficialAudio.isStageChannel(entry.artist) &&
-                !OfficialAudio.isInstrumental(entry.title, entry.artist))) &&
-            // A translation is not the recording of the song behind this key: the key of
-            // "BAD (Japanese Ver.)" and of "BAD" is the same, so a remembered Japanese
-            // upload would make every Korean BAD play in Japanese (v2.8.0).
-            !OfficialAudio.isLocalized(entry.title)
+            (// v1.1.8: a lyric/audio upload is the listener's second rank and stays remembered.
+                (OfficialAudio.isLyricAudioVideo(entry.title, entry.artist, "", entry.durationSec) ||
+                    (!OfficialAudio.isStage(entry.title, entry.artist) &&
+                        !OfficialAudio.isStageChannel(entry.artist) &&
+                        !OfficialAudio.isInstrumental(entry.title, entry.artist))) &&
+                    // A translation is not the recording of the song behind this key: the key of
+                    // "BAD (Japanese Ver.)" and of "BAD" is the same, so a remembered Japanese
+                    // upload would make every Korean BAD play in Japanese (v2.8.0).
+                    !OfficialAudio.isLocalized(entry.title))
+        )
     }
 
     /**
@@ -465,6 +468,10 @@ object OfficialSources {
         // does not carry one is judged by its own title and channel-shaped artist name.
         val channel = track.sourceChannel ?: track.artist
         if (OfficialAudio.isTopicChannel(channel)) return true
+        // v1.1.8: a lyric/audio upload is accepted as the row's own answer (second rank).
+        if (OfficialAudio.isLyricAudioVideo(track.uploadTitle ?: track.title, channel, track.title, track.durationSec)) {
+            return true
+        }
         // The uploader's own words when the row was renamed to the song's (v2.14.4).
         if (OfficialAudio.isStage(track.uploadTitle ?: track.title, channel)) return false
         if (OfficialAudio.isInstrumental(track.title, channel)) return false
@@ -504,13 +511,9 @@ object OfficialSources {
             .filterNot { OfficialAudio.contradictedBy(song, it) }
             // The recording itself, or nothing: a stage, a cover, an instrumental and a
             // re-upload the app cannot vouch for are never the answer (v2.0.2).
+            // v1.1.8: a lyric/audio upload is the listener's second rank, ahead of a music video.
             .filter {
-                OfficialAudio.isOfficialMusic(
-                    it.title,
-                    channelOf(it),
-                    song.artist,
-                    song.title
-                )
+                OfficialAudio.playbackTier(it, channelOf(it), song.artist, song.title, song.durationSec) <= 3
             }
             // The original recording, not its Japanese or English release. The same filter
             // [ITunes.pick] applies: this path asks YouTube Music directly, and a catalogue
@@ -525,19 +528,21 @@ object OfficialSources {
             // a real upload whose title is a shorter form of the song's ("무인도" for
             // "웃소의 무인도": about 34) and left the song unplayable anywhere (v2.4.0).
             .filter { it.second >= 26 }
-            // What can be vouched for as the recording comes first (v2.14.4): the
-            // catalogue's row, a Topic channel, the label's audio - and only then the
-            // label's or the artist's own video of it. An artist-channel upload named after
-            // the song passes every gate, and it used to win on score.
+            // v1.1.8: official pure audio (0) > lyric video (1) > audio upload (2) > the
+            // label's own video (3); a stage/cover/re-upload is never chosen.
             .sortedWith(
                 compareBy<Pair<Track, Int>> { (row, _) ->
-                    OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)
+                    OfficialAudio.playbackTier(row, channelOf(row), song.artist, song.title, song.durationSec)
                 }
                     // v1.1.4: an Art Track (MUSIC_VIDEO_TYPE_ATV / MUSIC_AUDIO) leads its tier.
                     .thenByDescending { (row, _) -> OfficialAudio.isArtTrackRow(row) }
                     .thenByDescending {
                         // v2.15.7: only an uploader that may claim the recording earns the audio tie-break.
                         OfficialAudio.ownedAudio(it.first.title, channelOf(it.first), song.artist)
+                    }
+                    .thenByDescending { (row, _) ->
+                        song.durationSec > 0L && row.durationSec > 0L &&
+                            kotlin.math.abs(song.durationSec - row.durationSec) <= OfficialAudio.LYRIC_DURATION_TOLERANCE_SEC
                     }
                     // A music video (by its own OMV type or its title) never outranks the
                     // audio at the same tier (v2.15.5, video type added v1.1.4).
@@ -557,12 +562,7 @@ object OfficialSources {
                         OfficialAudio.isLocalized(song.title)
                 }
                 .filter {
-                    OfficialAudio.isOfficialMusic(
-                        it.title,
-                        channelOf(it),
-                        song.artist,
-                        song.title
-                    )
+                    OfficialAudio.playbackTier(it, channelOf(it), song.artist, song.title, song.durationSec) <= 3
                 }
                 .map { it to ITunes.matchScore(song, it) }
                 .filter { it.second >= 14 }

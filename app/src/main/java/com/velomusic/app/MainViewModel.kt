@@ -1511,6 +1511,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .distinctBy { it.id }
                 // The store rows with their official upload id worked out in memory, and the
                 // songs only www.youtube.com carries. No extra request for either.
+                // v1.1.8: the www.youtube.com rows that are a song answer on their own - the
+                // official audio, a lyric video or an audio upload (never a music video or a
+                // stage). They are fed to the merge too, so when the YouTube Music catalogue
+                // answers nothing from a Korean address the lyric/official rows of the plain
+                // WEB search still stand at the top of the page.
+                val webCatalogue = CatalogueMerge.webCatalogue(q, webRows)
                 val base: List<Track> =
                     if (fromStore.isNotEmpty()) CatalogueMerge.matchStoreRows(fromStore, webRows) + CatalogueMerge.webExtras(q, fromStore, webRows)
                     else webRows.sortedByDescending { YouTubeSource.musicScore(it) }
@@ -1528,11 +1534,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
                         .filter { com.velomusic.app.net.OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
                     val exact = fillExact(q, base, extra)
-                    val withOptional = if (musicRows.isEmpty() && tasteRows.isEmpty()) base else {
+                    val catalogue = musicRows + webCatalogue + extra
+                    val withOptional = if (catalogue.isEmpty()) base else {
                         com.velomusic.app.data.SearchFill.mergeCatalogue(
                             q,
                             store = base + exact,
-                            catalogue = musicRows + extra
+                            catalogue = catalogue
                         )
                     }
                     SearchPayload(music = withOptional)
@@ -1627,10 +1634,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         rows
             // A store's own live album ("… (Live)") is a real release, but it is not what
             // the listener typed unless they typed "live" too: a search is answered with
-            // the studio recording (v2.0.2).
+            // the studio recording (v2.0.2). v1.1.8: a lyric/audio upload stays even when its
+            // title names the show it was released on ("[고등래퍼 3]ㅣLyrics/가사").
             .filter {
-                !com.velomusic.app.net.OfficialAudio.isStage(it.title, it.artist, q) &&
-                    !com.velomusic.app.net.OfficialAudio.isInstrumental(it.title, it.artist, q)
+                com.velomusic.app.net.OfficialAudio.isLyricAudioVideo(
+                    it.title, it.sourceChannel ?: it.artist, q, it.durationSec
+                ) ||
+                    (!com.velomusic.app.net.OfficialAudio.isStage(it.title, it.artist, q) &&
+                        !com.velomusic.app.net.OfficialAudio.isInstrumental(it.title, it.artist, q))
             }
             // The Korean original before a Japanese or English release of the same song
             // (v2.8.0).

@@ -1029,6 +1029,9 @@ object ITunes {
                 uploader.contains(artist) || artist.contains(uploader) -> score += 22
                 OfficialAudio.sameArtistCredit(song.artist, candidate.artist) -> score += 22
                 artist.split(' ').any { part -> part.length > 2 && uploader.contains(part) } -> score += 10
+                // v1.1.8: a fan's lyric/audio upload names the artist in its title, not its
+                // channel ("Zion.T(자이언티) - 눈 ... [가사/Lyrics]" on 웅키).
+                OfficialAudio.titleNamesArtist(song.artist, candidate.title) -> score += 22
                 else -> score -= 8
             }
         }
@@ -1040,7 +1043,9 @@ object ITunes {
             candidate.title,
             uploaderOf(candidate),
             song.title,
-            song.artist
+            song.artist,
+            candidate.durationSec,
+            song.durationSec
         )
         // v1.1.4: the YouTube Music catalogue's own video type — an Art Track (ATV /
         // MUSIC_AUDIO) is the released audio and beats everything at the same title match;
@@ -1051,9 +1056,14 @@ object ITunes {
         // exact match and played instead of it ("Monster", v2.10.0). An upload that names
         // somebody else is pushed below every answer rather than ranked below them.
         if (OfficialAudio.contradictedBy(song, candidate)) score -= 140
-        // A lyric video, a cover or a reaction is the same song but not the recording the
-        // catalogue row describes; they were winning on a title match alone.
-        if (candidate.title.contains("가사", true) || candidate.title.contains("lyrics", true)) score -= 18
+        // A lyric video, a cover or a reaction is the same song. v1.1.8: the listener ranks
+        // a lyric/audio upload above a music video, so it earns a small plus instead of the
+        // old penalty; only a lyric-looking title that failed the gate keeps the penalty.
+        if (OfficialAudio.isLyricAudioVideo(candidate.title, uploaderOf(candidate), song.title, candidate.durationSec, song.durationSec)) {
+            score += 2
+        } else if (candidate.title.contains("가사", true) || candidate.title.contains("lyrics", true)) {
+            score -= 18
+        }
         if (candidate.title.contains("커버", true) || candidate.title.contains("cover", true)) score -= 14
         if (candidate.title.contains("리액션", true) || candidate.title.contains("reaction", true)) score -= 30
         if (candidate.title.contains("1시간", true) || candidate.title.contains("hour", true)) score -= 30
@@ -1114,20 +1124,12 @@ object ITunes {
             // eldon's "Monster", however exactly its title and its official audio match
             // (v2.10.0).
             .filterNot { OfficialAudio.contradictedBy(song, it) }
-            // A stage recording is never the song: when the only uploads of it are stages,
-            // the row is left unmatched and the queue moves on rather than playing a fan
-            // recording of the song. The same goes for a backing track and, since 2.0.2,
-            // for anything the app cannot vouch for at all - a cover, a re-upload, a clip
-            // about the song. "유튜브에서 공식 음원만" is a filter, not a ranking: a live
-            // stage used to be the fallback whenever the official audio was missing or
-            // second in the list.
+            // v1.1.8 - the listener's order: the official audio itself (tier 0), a lyric
+            // video (tier 1) or the artist's own audio upload (tier 2), then another official
+            // upload such as the label's music video (tier 3). A live stage, a fancam, a
+            // cover, a backing track and an unvouched re-upload (tier 4) are never the answer.
             .filter {
-                OfficialAudio.isOfficialMusic(
-                    it.title,
-                    channelOf(it),
-                    song.artist,
-                    song.title
-                )
+                OfficialAudio.playbackTier(it, channelOf(it), song.artist, song.title, song.durationSec) <= 3
             }
             // The original recording of the song, not its Japanese or English release: a
             // translation is only the answer when the row itself is one (v2.8.0). The album
@@ -1139,15 +1141,12 @@ object ITunes {
             }
             .map { it to matchScore(song, it) }
             .filter { it.second >= 26 }
-            // What can be vouched for as the recording first: the catalogue's own row, a
-            // `- Topic` channel, an upload that says it is the audio, a distributor's
-            // channel; then the label's or the artist's own video of it (v2.14.4). Only
-            // then does the score decide. Passing the gate used to be enough, and an
-            // artist-channel upload named after the song - a live clip, a performance cut -
-            // passed it and scored above the plain audio of another upload.
+            // v1.1.8: the official pure audio first, then a lyric video, an audio upload, the
+            // label's own video last. A music video never outranks a lyric/audio upload, and a
+            // lyric upload closest to the song's own length (+-15s) comes first.
             .sortedWith(
                 compareBy<Pair<Track, Int>> { (row, _) ->
-                    OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)
+                    OfficialAudio.playbackTier(row, channelOf(row), song.artist, song.title, song.durationSec)
                 }
                     // v1.1.4: an Art Track (MUSIC_VIDEO_TYPE_ATV / MUSIC_AUDIO) leads its tier.
                     .thenByDescending { (row, _) -> OfficialAudio.isArtTrackRow(row) }
@@ -1155,6 +1154,10 @@ object ITunes {
                         // v2.15.7: only an uploader that may claim the recording (the artist's own
                         // channel, a Topic channel, a label) earns the audio word tie-break.
                         OfficialAudio.ownedAudio(it.first.title, channelOf(it.first), song.artist)
+                    }
+                    .thenByDescending { (row, _) ->
+                        song.durationSec > 0L && row.durationSec > 0L &&
+                            abs(song.durationSec - row.durationSec) <= OfficialAudio.LYRIC_DURATION_TOLERANCE_SEC
                     }
                     // A music video (its own OMV type or its title) never outranks the audio
                     // at the same tier (v2.15.5, video type added v1.1.4).

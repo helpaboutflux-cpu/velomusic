@@ -725,16 +725,48 @@ object InnerTube {
     // YouTube Music
     // ------------------------------------------------------------------
 
-    private suspend fun musicPost(path: String, body: JSONObject, auth: Boolean = false): JSONObject =
-        post(
-            "music.youtube.com",
-            path,
-            body,
-            remixHeaders,
-            Http.USER_AGENT,
-            withAuth = auth,
-            proxy = musicProxyBase
-        )
+    /**
+     * The hosts the YouTube Music (WEB_REMIX) endpoints are asked on, in order (v1.1.8).
+     *
+     * In Korea YouTube Music's own site is restricted for free/guest listening, so
+     * `music.youtube.com` search can answer empty or hang. The same InnerTube endpoint is
+     * served by `www.youtube.com` with the WEB_REMIX client (verified live 2026-12-24: the
+     * same Art Track rows for "눈" (25) and "거리에서" (20), 0.4s), and `www.youtube.com`
+     * works from a Korean connection with no VPN or proxy. So `www.youtube.com` is asked
+     * FIRST and `music.youtube.com` is kept only as a fallback; the search never depends on
+     * the restricted host.
+     */
+    fun musicHosts(): List<String> = listOf("www.youtube.com", "music.youtube.com")
+
+    /**
+     * One YouTube Music InnerTube call: `www.youtube.com` first, `music.youtube.com` only when
+     * the first host failed. An optional relay (settings) speaks for every Music call. The
+     * breaker of [musicSearch] therefore opens only when BOTH hosts failed (v1.1.8).
+     */
+    private suspend fun musicPost(path: String, body: JSONObject, auth: Boolean = false): JSONObject {
+        musicProxyBase?.takeIf { it.isNotBlank() }?.let { proxy ->
+            return post(
+                "music.youtube.com",
+                path,
+                body,
+                remixHeaders,
+                Http.USER_AGENT,
+                withAuth = auth,
+                proxy = proxy
+            )
+        }
+        var last: Throwable? = null
+        for (host in musicHosts()) {
+            try {
+                return post(host, path, body, remixHeaders, Http.USER_AGENT, withAuth = auth)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                last = t
+            }
+        }
+        throw last ?: IllegalStateException("YouTube Music 요청에 실패했습니다")
+    }
 
     /**
      * v1.1.7: YouTube Music is restricted in Korea, so it is an optional extra, never a
@@ -785,6 +817,16 @@ object InnerTube {
             noteMusicFailure()
             throw e
         }
+        parseMusicSearch(json, query)
+    }
+
+    /**
+     * The `SONGS` search answer as rows (v1.1.8, internal so the live "눈"/"거리에서" JSON is
+     * checked by the unit tests): every `musicResponsiveListItemRenderer` parsed by
+     * [musicItemToTrack], a stage clipped out, the Art Tracks first (audio before the music
+     * video of the same answer).
+     */
+    internal fun parseMusicSearch(json: JSONObject, query: String): List<Track> {
         val items = ArrayList<JSONObject>()
         collect(json.optJSONObject("contents"), "musicResponsiveListItemRenderer", items)
         val rows = items.mapNotNull { musicItemToTrack(it) }
@@ -795,7 +837,7 @@ object InnerTube {
         // music video is only a fallback when the service holds no audio track at all.
         val ranked = rows.sortedBy { musicVideoRank(it.videoType) }
         val audio = ranked.filter { musicVideoRank(it.videoType) < 2 }
-        if (audio.isNotEmpty()) audio else ranked
+        return if (audio.isNotEmpty()) audio else ranked
     }
 
     private const val MUSIC_VIDEO_OMV = "MUSIC_VIDEO_TYPE_OMV"
@@ -1264,7 +1306,7 @@ object InnerTube {
         return BrowseCard(id, title, subtitle, thumb, pageType)
     }
 
-    private fun musicItemToTrack(item: JSONObject): Track? {
+    internal fun musicItemToTrack(item: JSONObject): Track? {
         val videoId = item.optJSONObject("overlay")
             ?.optJSONObject("musicItemThumbnailOverlayRenderer")
             ?.optJSONObject("content")

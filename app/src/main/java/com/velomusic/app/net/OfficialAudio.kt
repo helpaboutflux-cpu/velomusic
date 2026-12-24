@@ -1,6 +1,7 @@
 package com.velomusic.app.net
 
 import com.velomusic.app.data.Track
+import com.velomusic.app.data.TrackKind
 
 /**
  * The official recording of a song, as opposed to a recording of somebody performing it.
@@ -37,6 +38,11 @@ object OfficialAudio {
         "컴백무대", "데뷔무대", "특집무대", "풀캠", "세로직캠", "4k직캠", "공연", "앵콜",
         "열창", "현장", "생방송", "무대풀버전", "라이브영상", "라이브버전", "라이브 무대",
         "리무진서비스", "더 시즌즈", "유희열", "이무진", "딘딘", "밴드라이브",
+        // v1.1.8: the audition / music-show clips that are a broadcast stage, and the words
+        // of a cover ("원곡"). A lyric upload titled with one of these show names is exempted
+        // in [isLyricAudioVideo] - the listener asked for "[고등래퍼 3]ㅣLyrics/가사".
+        "스테이지", "쇼미더머니", "고등래퍼", "불후의 명곡", "콘서트7080", "콘서트 7080",
+        "팀대항전", "본선", "원곡",
         // 2.14.4: the shows that publish a performance as their whole channel, and the
         // Korean spellings of the ones the app only knew in English. A cover of "체포하겠어"
         // from one of these is the performance the listener did not ask for.
@@ -57,6 +63,9 @@ object OfficialAudio {
         "choreography", "band live", "acoustic live", "live ver", "live version",
         "live at", "live from", "live in", "encore", "on stage", "mr removed",
         "tiny desk", "the seasons", "npr", "1thek live", "live session", "session",
+        // v1.1.8: show names (English) that mark a broadcast stage clip.
+        "smtm", "show me the money", "schoolrapper", "school rapper", "immortal songs",
+        "kcon", "korea on stage",
         // v1.1.7: the choreography clips an artist channel uploads beside the song ("Dance
         // Video", "Dance Practice", "Mirrored", "for ONCE Ver."). They are not the recording
         // and must not win the official-source pick over the label's own M/V (What Is Love).
@@ -755,6 +764,9 @@ object OfficialAudio {
      * is *not* is refused; the positive test still ranks what is left ([score]).
      */
     fun isSearchableSong(title: String, channel: String = "", songTitle: String = ""): Boolean {
+        // v1.1.8: a lyric/audio upload is a song result even when its title names a show
+        // ("[고등래퍼 3]ㅣLyrics/가사"): the listener asked for exactly that upload.
+        if (isLyricAudioVideo(title, channel, songTitle)) return true
         if (isStage(title, channel, songTitle)) return false
         if (isInstrumental(title, channel, songTitle)) return false
         if (isRework(title, channel, songTitle)) return false
@@ -782,6 +794,193 @@ object OfficialAudio {
         return isOfficialMusic(track.title, channel, "", songTitle)
     }
 
+    // ------------------------------------------------------------------
+    // v1.1.8: the listener's order - official audio > lyric/audio uploads > nothing else
+    // ------------------------------------------------------------------
+
+    /**
+     * Words that name a lyric upload: the song with its words on screen ("[가사/Lyrics]",
+     * "Color Coded Lyrics", "Lyrics/가사", "번역"). The listener's second rank, actively
+     * allowed and always ahead of a music video or a live stage.
+     */
+    val lyricVideoWords = listOf(
+        "lyrics", "lyric", "가사", "color coded", "han/rom/eng", "han rom eng", "번역", "자막", "lrc"
+    )
+
+    /** Words that name an upload of the audio alone ("(Audio)", "[MP3 Audio]"). */
+    val audioVideoWords = listOf("audio", "audio only", "mp3 audio", "mp3")
+
+    /**
+     * Words that disqualify an upload from the lyric rank and the audio rank even when its
+     * title says "Lyrics"/"가사": a live stage, a broadcast, a fancam, a cover, a backing
+     * track, a rework or a music video. Kept apart from [stageWords] because a show name in
+     * a lyric upload's title ("[고등래퍼 3]ㅣLyrics/가사", "[쇼미더머니 11]ㅣLyrics/가사") does
+     * not make it a stage - the listener asked for exactly that upload.
+     */
+    val lyricBlockWords = listOf(
+        // Korean
+        "라이브", "무대", "스테이지", "직캠", "콘서트", "페스티벌", "음악방송", "엠카운트다운",
+        "뮤직뱅크", "인기가요", "음악중심", "열린음악회", "불후의 명곡",
+        "교차편집", "무대영상", "라이브클립", "본방", "컴백무대", "데뷔무대",
+        "풀캠", "안무", "댄스커버", "커버", "노래방", "반주", "리믹스", "열창", "현장", "생방송",
+        "릴레이댄스", "잇츠라이브", "퍼포먼스", "쇼케이스", "버스킹", "원곡",
+        // English
+        "live", "live stage", "live clip", "live performance", "stage", "stages", "fancam",
+        "fan cam", "full cam", "concert", "in concert", "performance", "m countdown",
+        "music bank", "inkigayo", "music core", "show music core", "studio choom",
+        "killing voice", "killing verse", "it's live", "its live", "sketchbook", "festival",
+        "tour", "world tour", "rehearsal", "soundcheck", "comeback stage", "special stage",
+        "stage mix", "dance practice", "dance video", "dance performance", "dance cover",
+        "dance ver", "dance version", "dance guide", "choreography", "choreography video",
+        "band live", "acoustic live", "encore", "on stage", "mr removed", "tiny desk",
+        "the seasons", "cover", "karaoke", "instrumental",
+        "inst", "inst.", "remix", "slowed", "sped up", "speed up", "nightcore", "8d",
+        "bass boosted", "1 hour", "1hour", "loop", "reaction", "teaser", "unboxing",
+        "m/v", "mv", "music video", "official video", "official mv", "official m/v",
+        "뮤직비디오", "mirrored"
+    )
+
+    /** A normal studio recording's length: a clip or an hour loop is not one. */
+    const val LYRIC_MIN_SEC = 60L
+    const val LYRIC_MAX_SEC = 600L
+
+    /** How close the upload's length has to be to the song's own when that is known. */
+    const val LYRIC_DURATION_TOLERANCE_SEC = 15L
+    const val LYRIC_DURATION_MAX_TOLERANCE_SEC = 20L
+
+    private fun isLyricOrAudioUpload(
+        title: String,
+        channel: String,
+        songTitle: String,
+        durationSec: Long,
+        targetDurationSec: Long,
+        markers: List<String>
+    ): Boolean {
+        if (title.isBlank()) return false
+        val t = title.lowercase()
+        val own = songTitle.lowercase()
+        if (isStageChannel(channel)) return false
+        if (isMusicVideo(title, songTitle)) return false
+        if (isInstrumental(title, channel, songTitle)) return false
+        if (isRework(title, channel, songTitle)) return false
+        if (isNonMusic(title, songTitle)) return false
+        if (lyricBlockWords.any { countWord(t, it) > countWord(own, it) }) return false
+        if (!markers.any { countWord(t, it) > countWord(own, it) }) return false
+        if (durationSec > 0L && (durationSec < LYRIC_MIN_SEC || durationSec > LYRIC_MAX_SEC)) return false
+        if (targetDurationSec > 0L && durationSec > 0L &&
+            kotlin.math.abs(targetDurationSec - durationSec) > LYRIC_DURATION_MAX_TOLERANCE_SEC
+        ) return false
+        return true
+    }
+
+    /**
+     * v1.1.8: a lyric upload - the song with its lyrics on screen ("[가사/Lyrics]",
+     * "Color Coded Lyrics", "Lyrics/가사"). Never a stage, a fancam, a cover, a backing
+     * track, a music video, a clip or a loop - and, when the song's own length is known,
+     * the upload has to be that recording (+-15s, at most +-20s; seconds [LYRIC_DURATION_MAX_TOLERANCE_SEC]).
+     */
+    fun isLyricVideo(
+        title: String,
+        channel: String = "",
+        songTitle: String = "",
+        durationSec: Long = 0L,
+        targetDurationSec: Long = 0L
+    ): Boolean = isLyricOrAudioUpload(title, channel, songTitle, durationSec, targetDurationSec, lyricVideoWords)
+
+    /**
+     * v1.1.8: an upload of the audio alone ("(Audio)", "[MP3 Audio]"), without lyrics on
+     * screen. The "Official Audio" title is handled by [officialAudioTitle] / [ownedAudio].
+     */
+    fun isAudioVideo(
+        title: String,
+        channel: String = "",
+        songTitle: String = "",
+        durationSec: Long = 0L,
+        targetDurationSec: Long = 0L
+    ): Boolean {
+        if (officialAudioTitle(title)) return false
+        return isLyricOrAudioUpload(title, channel, songTitle, durationSec, targetDurationSec, audioVideoWords)
+    }
+
+    /** v1.1.8: a lyric upload or an audio-only upload (the listener's second rank). */
+    fun isLyricAudioVideo(
+        title: String,
+        channel: String = "",
+        songTitle: String = "",
+        durationSec: Long = 0L,
+        targetDurationSec: Long = 0L
+    ): Boolean = isLyricVideo(title, channel, songTitle, durationSec, targetDurationSec) ||
+        isAudioVideo(title, channel, songTitle, durationSec, targetDurationSec)
+
+    /** True when the title claims the official audio ("Official Audio", "Audio Only", "Official Music"). */
+    fun officialAudioTitle(title: String): Boolean {
+        val t = title.lowercase()
+        return hasWord(t, "official audio") || hasWord(t, "audio only") || hasWord(t, "official music")
+    }
+
+    /**
+     * v1.1.8: does the upload's title name the song's artist?
+     *
+     * A fan's lyric/audio upload carries the artist in its title ("Zion.T(자이언티) - 눈
+     * (Feat. 이문세) [가사/Lyrics]") while its channel is the fan's own name (웅키). The
+     * gate checks the title there instead of the channel, so a same-named song by another
+     * artist is still refused.
+     */
+    fun titleNamesArtist(artist: String, title: String): Boolean {
+        val parts = creditParts(artist)
+        if (parts.isEmpty() || title.isBlank()) return false
+        val raw = title.lowercase()
+        val shaped = titleShape(title)
+        return parts.any { part ->
+            val p = part.lowercase().trim()
+            if (p.length >= 2 && raw.contains(p)) return@any true
+            val shape = titleShape(part)
+            shape.length >= 3 && shaped.contains(shape)
+        }
+    }
+
+    /**
+     * v1.1.8 - the listener's order for the upload a tap plays:
+     *
+     *  0 the official pure audio itself: Art Track (ATV), `- Topic`, the artist's or the
+     *    label's "Official Audio", a YouTube Music catalogue row;
+     *  1 a lyric video ("[가사/Lyrics]", "Color Coded Lyrics", "Lyrics/가사");
+     *  2 an audio-only upload ("(Audio)", "[MP3 Audio]");
+     *  3 another official upload - the label's or the artist's music video or video;
+     *  4 everything else (a stage, a fancam, a cover, a backing track, a re-upload).
+     *
+     * A music video is never ahead of a lyric or audio upload, even on the label's own
+     * channel; a live stage or a cover is never chosen while any of the above exists.
+     */
+    fun playbackTier(
+        track: Track,
+        channel: String,
+        artist: String = "",
+        songTitle: String = "",
+        targetDurationSec: Long = 0L
+    ): Int {
+        if (isArtTrackRow(track)) return 0
+        if (isTopicChannel(channel)) return 0
+        if (channel.isBlank() && track.kind == TrackKind.MUSIC) return 0
+        if (ownedAudio(track.title, channel, artist)) return 0
+        if (officialAudioTitle(track.title) &&
+            (artist.isBlank() || isLabelChannel(channel) || titleNamesArtist(artist, track.title))
+        ) return 0
+        if (isLyricVideo(track.title, channel, songTitle, track.durationSec, targetDurationSec)) return 1
+        // An audio-only upload is trusted only from the artist's or the label's own channel:
+        // any re-upload can put "(Audio)"/"[MP3 Audio]" on its title (TWICE [MP3 Audio] on a
+        // fan channel). It is never an official row on the strength of the word "audio".
+        if (isAudioVideo(track.title, channel, songTitle, track.durationSec, targetDurationSec)) {
+            return if (channelIsArtist(channel, artist) || isLabelChannel(channel)) 2 else 4
+        }
+        if (isStage(track.title, channel, songTitle)) return 4
+        if (isInstrumental(track.title, channel, songTitle)) return 4
+        if (isRework(track.title, channel, songTitle)) return 4
+        if (isNonMusic(track.title, songTitle)) return 4
+        if (isOfficialMusic(track.title, channel, artist, songTitle)) return 3
+        return 4
+    }
+
     /** The strictest answer: the label's audio itself, not a music video. */
     fun isOfficialAudio(title: String, channel: String, songTitle: String = ""): Boolean {
         if (isTopicChannel(channel)) return true
@@ -803,10 +1002,17 @@ object OfficialAudio {
         title: String,
         channel: String = "",
         songTitle: String = "",
-        artist: String = ""
+        artist: String = "",
+        durationSec: Long = 0L,
+        targetDurationSec: Long = 0L
     ): Int {
-        if (isStage(title, channel, songTitle)) return -90
-        if (isInstrumental(title, channel, songTitle)) return -95
+        // v1.1.8: the lyric/audio uploads are judged first - a lyric video whose title
+        // names a show ("[고등래퍼 3]ㅣLyrics/가사") is the listener's second rank, not a stage.
+        val lyric = isLyricAudioVideo(title, channel, songTitle, durationSec, targetDurationSec)
+        if (!lyric) {
+            if (isStage(title, channel, songTitle)) return -90
+            if (isInstrumental(title, channel, songTitle)) return -95
+        }
         val t = title.lowercase()
         val c = channel.lowercase()
         var score = 0
@@ -816,18 +1022,20 @@ object OfficialAudio {
         // A remix or an acoustic version is the right song with the wrong arrangement:
         // playable, but never ahead of the recording the catalogue row describes.
         if (isRework(title, channel, songTitle)) score -= 22
-        // Nothing the app cannot vouch for is a candidate: a re-upload, a lyric clip from
-        // a fan, a video about the song. This is the penalty that used to be a small one,
-        // which let a live stage win whenever the official audio was absent (v2.0.2).
-        if (!isOfficialMusic(title, channel, artist, songTitle)) score -= 70
-        // v1.1.7: a music video is the video of the song, never ahead of the audio - unless it
-        // is the label's or the artist's own official upload, which is the official source
-        // when no Art Track exists (TWICE "What is Love?" M/V on JYP Entertainment). An
-        // uploader nobody can vouch for gets the full penalty.
+        // Nothing the app can vouch for is a candidate: a re-upload, a video about the song.
+        // This is the penalty that used to be a small one, which let a live stage win
+        // whenever the official audio was absent (v2.0.2).
+        val official = isOfficialMusic(title, channel, artist, songTitle)
+        if (!official && !lyric) score -= 70
+        // v1.1.8: the listener ranks a lyric/audio upload above a music video - it is
+        // actively allowed (second rank), not a shady upload.
+        if (lyric && !official) score += 2
+        // v1.1.8: a music video is the video of the song, never ahead of the audio or a
+        // lyric/audio upload - even on the label's or the artist's own channel.
         if (isMusicVideo(title, songTitle)) {
             val vouched = c.replace(" ", "").contains("vevo") ||
                 isLabelChannel(channel) || channelIsArtist(channel, artist)
-            if (vouched) score += 6 else score -= 12
+            if (vouched) score -= 6 else score -= 12
         }
         return score
     }
@@ -1124,6 +1332,20 @@ object OfficialAudio {
         if (channel.isNotEmpty() && !isTopicChannel(channel) && isLabelChannel(channel)) {
             return farApart(song.durationSec, candidate.durationSec)
         }
+        // v1.1.8: a fan's lyric/audio upload names the artist in its title, not its channel
+        // ("Zion.T(자이언티) - 눈 (Feat. 이문세) [가사/Lyrics]" on 웅키). Judge it by the title:
+        // the artist has to be named there, and the length has to be the song's own.
+        if (isLyricAudioVideo(candidate.title, channel, song.title, candidate.durationSec, song.durationSec)) {
+            if (farApart(song.durationSec, candidate.durationSec)) return true
+            return !titleNamesArtist(song.artist, candidate.title)
+        }
+        // v1.1.8: an "Official Audio" upload that names the artist in its title (a small label's
+        // own channel, "Leellamarz - 거리에서 [Official Audio]"): the claim and the name are
+        // the evidence, the length is the witness. Another artist's same-named claiming upload
+        // (G-DRAGON's "HOME SWEET HOME (Official Audio)" for 빌런의 앨범) still contradicts.
+        if (officialAudioTitle(candidate.title) && titleNamesArtist(song.artist, candidate.title)) {
+            return farApart(song.durationSec, candidate.durationSec)
+        }
         val who = uploaderArtist(candidate)
         if (who.isBlank()) {
             return farApart(song.durationSec, candidate.durationSec)
@@ -1147,7 +1369,9 @@ object OfficialAudio {
             track.title,
             track.sourceChannel ?: track.artist,
             song?.title.orEmpty(),
-            song?.artist.orEmpty()
+            song?.artist.orEmpty(),
+            track.durationSec,
+            song?.durationSec ?: 0L
         )
 
     /**

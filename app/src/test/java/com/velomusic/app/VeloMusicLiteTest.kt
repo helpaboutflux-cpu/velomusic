@@ -96,12 +96,12 @@ class VeloMusicLiteTest {
     @Test
     fun packageAndVersionAreTheLiteOnes() {
         assertTrue(BuildConfig.APPLICATION_ID.startsWith("com.velomusic.lite"))
-        assertEquals("1.1.7", BuildConfig.VERSION_NAME)
-        assertEquals(9, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.8", BuildConfig.VERSION_NAME)
+        assertEquals(10, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.velomusic.lite\""))
-        assertTrue(gradle.contains("versionName = \"1.1.7\""))
-        assertTrue(gradle.contains("versionCode = 9"))
+        assertTrue(gradle.contains("versionName = \"1.1.8\""))
+        assertTrue(gradle.contains("versionCode = 10"))
         val strings = File(main, "res/values/strings.xml").readText()
         assertTrue(strings.contains("<string name=\"app_name\">VeloMusic Lite</string>"))
     }
@@ -1441,16 +1441,17 @@ class VeloMusicLiteTest {
         // The matching pickers rank Art Tracks first and MVs never ahead of the audio.
         val source = source("data/OfficialSources.kt")
         assertTrue(source.contains("if (OfficialAudio.isArtTrackRow(track)) return true"))
-        assertTrue(source.contains("OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)"))
+        assertTrue(source.contains("OfficialAudio.playbackTier(row, channelOf(row), song.artist, song.title, song.durationSec)"))
         assertTrue(source.contains("OfficialAudio.isMusicVideoRow(row, song.title)"))
         val itunes = source("net/ITunes.kt")
         assertTrue(itunes.contains("if (OfficialAudio.isArtTrackRow(candidate)) score += 30"))
-        assertTrue(itunes.contains("OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)"))
+        assertTrue(itunes.contains("OfficialAudio.playbackTier(row, channelOf(row), song.artist, song.title, song.durationSec)"))
         val tube = source("net/InnerTube.kt")
         assertTrue(tube.contains("val ranked = rows.sortedBy { musicVideoRank(it.videoType) }"))
         assertTrue(tube.contains("val audio = ranked.filter { musicVideoRank(it.videoType) < 2 }"))
         val yt = source("net/YouTubeSource.kt")
-        assertTrue(yt.contains("if (!OfficialAudio.isOfficialMusic(track.title, channel, \"\", \"\"))"))
+        assertTrue(yt.contains("val official = OfficialAudio.isOfficialMusic(track.title, channel, \"\", \"\")"))
+        assertTrue(yt.contains("if (!official && !lyric)"))
         assertTrue(yt.contains("if (OfficialAudio.isArtTrackRow(track)) score += 60"))
         // v2.15.7 artist/length gates stay in place untouched.
         val official = source("net/OfficialAudio.kt")
@@ -2614,6 +2615,9 @@ class VeloMusicLiteTest {
         assertTrue(music.contains("if (!InnerTube.musicAllowed()) emptyList()"))
         assertTrue(music.contains("withTimeoutOrNull(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }"))
         assertTrue(music.contains("CatalogueMerge.matchStoreRows(fromStore, webRows) + CatalogueMerge.webExtras(q, fromStore, webRows)"))
+        assertTrue(music.contains("val webCatalogue = CatalogueMerge.webCatalogue(q, webRows)"))
+        assertTrue(music.contains("val catalogue = musicRows + webCatalogue + extra"))
+        assertTrue(music.contains("catalogue = catalogue"))
         assertTrue(music.contains("withTimeout(SEARCH_WEB_TIMEOUT_MS) { InnerTube.webSearch(phrase, limit = 12) }"))
         assertFalse(vm.contains("musicProxy"))
         assertEquals(1_200L, SearchPipeline.MUSIC_CATALOGUE_BUDGET_MS)
@@ -2713,45 +2717,370 @@ class VeloMusicLiteTest {
         assertTrue(source("net/ITunes.kt").contains("itunes.apple.com/search"))
     }
 
+    // ---- v1.1.8: Korean song search, www.youtube.com WEB_REMIX, lyric videos over M/V ----
+
+    private fun fixtureText(name: String): String =
+        File(app, "src/test/resources/fixtures/$name").readText()
+
+    private fun webRowsFromFixture(name: String): List<Track> {
+        val arr = JSONObject(fixtureText(name)).getJSONArray("videos")
+        val out = ArrayList<Track>()
+        for (i in 0 until arr.length()) InnerTube.videoRendererTrack(arr.getJSONObject(i))?.let { out.add(it) }
+        return out
+    }
+
+    private fun remixRowsFromFixture(name: String): List<Track> {
+        val root = JSONObject(fixtureText(name))
+        val arr = root.getJSONArray("items")
+        for (i in 0 until arr.length()) {
+            assertNotNull("remix row $i parsed", InnerTube.musicItemToTrack(arr.getJSONObject(i)))
+        }
+        // Wrap the items the way the search answer carries them
+        // (contents → sectionListRenderer → contents[] → musicResponsiveListItemRenderer).
+        val items = JSONArray()
+        for (i in 0 until arr.length()) items.put(JSONObject().put("musicResponsiveListItemRenderer", arr.getJSONObject(i)))
+        val wrapped = JSONObject().put("contents", JSONObject().put("sectionListRenderer", JSONObject().put("contents", items)))
+        return InnerTube.parseMusicSearch(wrapped, root.optString("query"))
+    }
+
+    /** The live iTunes US answer for "눈" (KR storefront answers 0 rows), 2026-12-24. */
+    private fun itunesUsRowsForNun(): List<Track> = listOf(
+        Track(id = "itunes:1", title = "SNOW (feat. Lee Moon Sae)", artist = "Zion.T", durationSec = 240, kind = TrackKind.MUSIC),
+        Track(id = "itunes:2", title = "Snow", artist = "Lil tachi & HOTCHKISS", durationSec = 205, kind = TrackKind.MUSIC),
+        Track(id = "itunes:3", title = "Winter", artist = "SE SO NEON", durationSec = 232, kind = TrackKind.MUSIC),
+        Track(id = "itunes:4", title = "I Will Go To You Like the First Snow", artist = "Ailee", durationSec = 229, kind = TrackKind.MUSIC),
+        Track(id = "itunes:5", title = "EYE (feat. BIG Naughty & JUSTHIS)", artist = "DON MALIK", durationSec = 234, kind = TrackKind.MUSIC),
+        Track(id = "itunes:6", title = "The First Snow", artist = "EXO", durationSec = 207, kind = TrackKind.MUSIC),
+        Track(id = "itunes:7", title = "Snow", artist = "SURL", durationSec = 274, kind = TrackKind.MUSIC)
+    )
+
+    /** The live iTunes US answer for "거리에서" (KR storefront answers 0 rows), 2026-12-24. */
+    private fun itunesUsRowsForGeori(): List<Track> = listOf(
+        Track(id = "itunes:11", title = "거리에서", artist = "Sung Si Kyung", durationSec = 279, kind = TrackKind.MUSIC),
+        Track(id = "itunes:12", title = "On the street (feat. ASH ISLAND)", artist = "Leellamarz", durationSec = 209, kind = TrackKind.MUSIC),
+        Track(id = "itunes:13", title = "거리에서 (2012 Remastered)", artist = "Kim Kwang Seok", durationSec = 345, kind = TrackKind.MUSIC),
+        Track(id = "itunes:14", title = "On the Street", artist = "Zoo", durationSec = 297, kind = TrackKind.MUSIC),
+        Track(id = "itunes:15", title = "거리에서", artist = "Yoon Jong Shin", durationSec = 378, kind = TrackKind.MUSIC)
+    )
+
     @Test
-    fun whatIsLovePicksTheOfficialLabelUploadNotADanceVideoOrReupload() {
-        // The live www.youtube.com / iTunes rows for TWICE "What Is Love?" (2026-12-24):
-        // the label's own M/V on JYP Entertainment, the artist's dance videos, a fan lyrics
-        // upload, a random [MP3 Audio] re-upload, the Japanese version and TV stages.
+    fun musicHostsAsksWwwYoutubeFirstAndTheBreakerOpensOnlyWhenBothFail() {
+        assertEquals(listOf("www.youtube.com", "music.youtube.com"), InnerTube.musicHosts())
+        val tube = source("net/InnerTube.kt")
+        assertTrue(tube.contains("fun musicHosts(): List<String> = listOf(\"www.youtube.com\", \"music.youtube.com\")"))
+        val post = tube.substringAfter("private suspend fun musicPost(").substringBefore("const val MUSIC_COOLDOWN_MS")
+        assertTrue(post.contains("for (host in musicHosts())"))
+        assertTrue(post.contains("return post(host, path, body, remixHeaders, Http.USER_AGENT, withAuth = auth)"))
+        assertTrue(post.contains("throw last ?: IllegalStateException(\"YouTube Music 요청에 실패했습니다\")"))
+        // The music search records a failure only when musicPost threw (both hosts failed);
+        // a success from www.youtube.com closes the breaker at once.
+        val search = tube.substringAfter("suspend fun musicSearch(").substringBefore("internal fun parseMusicSearch(")
+        assertTrue(search.contains("musicPost(\"search\", body).also { noteMusicSuccess() }"))
+        assertTrue(search.contains("noteMusicFailure()"))
+        assertTrue(search.contains("if (!musicAllowed()) return@withContext emptyList()"))
+        InnerTube.clearMusicBreaker()
+        val t0 = 5_000_000L
+        try {
+            InnerTube.noteMusicFailure(t0)
+            assertFalse(InnerTube.musicAllowed(t0 + 1L))
+            assertTrue(InnerTube.musicAllowed(t0 + InnerTube.MUSIC_COOLDOWN_MS))
+            InnerTube.noteMusicSuccess()
+            assertTrue(InnerTube.musicAllowed(t0 + 2L))
+        } finally {
+            InnerTube.clearMusicBreaker()
+        }
+    }
+
+    @Test
+    fun webRemixJsonForNunAndGeoriParsesEveryKoreanSong() {
+        // Live www.youtube.com WEB_REMIX SONGS answer for "눈" (hl=ko, gl=KR): 25 rows.
+        val nun = remixRowsFromFixture("webremix_nun.json")
+        assertEquals(25, nun.size)
+        assertEquals("m4L0_kwPpso", nun[0].id)
+        assertTrue(nun[0].title.startsWith("눈 (Feat. 이문세)"))
+        assertTrue(nun[0].artist.contains("자이언티"))
+        assertEquals("MUSIC_VIDEO_TYPE_ATV", nun[0].videoType)
+        assertEquals(240L, nun[0].durationSec)
+        val nunIds = nun.map { it.id }
+        assertTrue("-ZZ90fD86ok" in nunIds)   // 눈 (Prod. by 기리보이) 강현준·김호진
+        assertTrue("Q8a1Im3LIQo" in nunIds)   // 눈이 오잖아 (feat. 헤이즈) 이무진
+        assertTrue("h0b4nw7NDhA" in nunIds)   // 첫 눈 The First Snow EXO
+        // OfficialAudio.isStage does not drop the official catalog rows for the query "눈".
+        assertTrue(nun.none { OfficialAudio.isStage(it.title, it.artist, "눈") })
+        assertTrue(nun.all { it.durationSec > 0L })
+
+        // Live www.youtube.com WEB_REMIX SONGS answer for "거리에서": 20 rows.
+        val geori = remixRowsFromFixture("webremix_geori.json")
+        assertEquals(20, geori.size)
+        val byId = geori.associateBy { it.id }
+        assertTrue(byId["oPVxdNe1hrk"]!!.title.startsWith("거리에서 (feat. ASH ISLAND)"))
+        assertTrue(byId["oPVxdNe1hrk"]!!.artist.contains("Leellamarz"))
+        assertEquals("거리에서", byId["mLwfuskNDOo"]!!.title)
+        assertTrue(byId["mLwfuskNDOo"]!!.artist.contains("성시경"))
+        assertEquals("거리에서", byId["8K8Zn8g3-Kc"]!!.title)
+        assertTrue(byId["8K8Zn8g3-Kc"]!!.artist.contains("김광석"))
+    }
+
+    @Test
+    fun koreanSearchLiftsTheCatalogueSongsAboveFiftyItunesUsRows() {
+        assertEquals(20, com.velomusic.app.data.SearchFill.MAX_EXACT_HEAD)
+        assertEquals(30, com.velomusic.app.data.SearchFill.MAX_CATALOGUE_ROWS)
+
+        // "눈": the WEB_REMIX answer (www.youtube.com) against the iTunes US rows.
+        val nunStore = itunesUsRowsForNun()
+        val nunMerge = com.velomusic.app.data.SearchFill.mergeCatalogue(
+            "눈",
+            store = nunStore,
+            catalogue = remixRowsFromFixture("webremix_nun.json")
+        )
+        assertEquals("m4L0_kwPpso", nunMerge[0].id)   // 눈 (Feat. 이문세) - 자이언티
+        assertEquals("-ZZ90fD86ok", nunMerge[1].id)  // 눈 (Prod. by 기리보이) - 강현준·김호진
+        val firstItunesNun = nunMerge.indexOfFirst { it.id.startsWith("itunes:") }
+        assertTrue("the Korean songs lead ($firstItunesNun rows)", firstItunesNun >= 10)
+        assertTrue("눈이 오잖아 - 이무진 in head", nunMerge.take(firstItunesNun).any { it.id == "Q8a1Im3LIQo" })
+        assertTrue("첫 눈 - EXO in head", nunMerge.take(firstItunesNun).any { it.id == "h0b4nw7NDhA" })
+        assertTrue("자이언티 눈 before iTunes US", nunMerge.indexOfFirst { it.id == "m4L0_kwPpso" } in 0 until firstItunesNun)
+        assertTrue("강현준 눈 before iTunes US", nunMerge.indexOfFirst { it.id == "-ZZ90fD86ok" } in 0 until firstItunesNun)
+        assertTrue("iTunes US rows stay behind them", nunMerge.drop(firstItunesNun).any { it.id == "itunes:1" })
+
+        // "거리에서": 성시경, Leellamarz, 김광석 at the top, ahead of the store's rows.
+        val georiMerge = com.velomusic.app.data.SearchFill.mergeCatalogue(
+            "거리에서",
+            store = itunesUsRowsForGeori(),
+            catalogue = remixRowsFromFixture("webremix_geori.json")
+        )
+        val firstItunesGeori = georiMerge.indexOfFirst { it.id.startsWith("itunes:") }
+        assertTrue("의 head", firstItunesGeori > 0)
+        val top = georiMerge.take(firstItunesGeori)
+        assertTrue("성시경 거리에서 in head", top.any { it.id == "mLwfuskNDOo" && it.artist.contains("성시경") })
+        assertTrue("Leellamarz 거리에서 in head", top.any { it.id == "oPVxdNe1hrk" })
+        assertTrue("김광석 거리에서 in head", top.any { it.id == "8K8Zn8g3-Kc" && it.artist.contains("김광석") })
+        assertEquals("oPVxdNe1hrk", georiMerge[0].id)  // 거리에서 (feat. ASH ISLAND) - Leellamarz
+
+        // The store row of the same song takes the catalogue's playable id instead of a copy.
+        val store = listOf(
+            Track(id = "itunes:100", title = "거리에서", artist = "성시경", durationSec = 280, kind = TrackKind.MUSIC, match = "거리에서 성시경")
+        )
+        val merged = com.velomusic.app.data.SearchFill.mergeCatalogue("거리에서", store, remixRowsFromFixture("webremix_geori.json"))
+        assertTrue("성시경's row carries the catalogue id", merged.any { it.id == "mLwfuskNDOo" && it.title == "거리에서" })
+        assertTrue("the old store id is consumed", merged.none { it.id == "itunes:100" })
+        assertEquals(1, merged.count { it.id == "mLwfuskNDOo" })
+    }
+
+    @Test
+    fun wwwYoutubeWebSearchAlonePlacesKoreanLyricVideosAboveItunesUs() {
+        // "눈": the plain www.youtube.com WEB answer - no WEB_REMIX at all (the worst case on
+        // a Korean IP where the WEB_REMIX context may be restricted).
+        val webNun = webRowsFromFixture("web_nun.json")
+        assertEquals(20, webNun.size)
+        assertTrue(webNun.any { it.id == "u9Hr8g7cKzc" })
+        assertTrue(webNun.any { it.id == "X9UTOEcO-1s" })
+        assertTrue(webNun.any { it.id == "fiGSDywrX1Y" })  // YG M/V
+        val searchableNun = webNun.filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, "눈") }
+        val keptIds = searchableNun.map { it.id }.toSet()
+        assertTrue("릴타치·호치키스 Lyrics/가사 kept", "u9Hr8g7cKzc" in keptIds)
+        assertTrue("Zion.T 가사/Lyrics kept", "X9UTOEcO-1s" in keptIds)
+        assertTrue("던말릭 Lyrics/가사 kept", "Vu0gReIaqBk" in keptIds)
+        assertTrue("SMTM broadcast clip dropped", "tC7S9REcDGE" !in keptIds)
+        assertTrue("SMTM EP.8 dropped", "67KfXKU3OAw" !in keptIds)
+        assertTrue("schoolrapper dropped", "QpP03dxjJTg" !in keptIds)
+        assertTrue("TJ karaoke dropped", "Xrbb07-89mw" !in keptIds)
+        assertTrue("TJ karaoke (던말릭) dropped", "neWuazNoF-E" !in keptIds)
+        assertTrue("Live Clip dropped", "RhV3khg_gYA" !in keptIds)
+        // The lyric videos are the accepted www.youtube.com rows; the YG M/V is not one.
+        val acceptedNun = CatalogueMerge.webCatalogue("눈", searchableNun)
+        val acceptedNunIds = acceptedNun.map { it.id }
+        assertTrue("u9Hr8g7cKzc" in acceptedNunIds)
+        assertTrue("X9UTOEcO-1s" in acceptedNunIds)
+        assertTrue("Vu0gReIaqBk" in acceptedNunIds)
+        assertTrue("YG M/V is not a lyric/audio row", "fiGSDywrX1Y" !in acceptedNunIds)
+        // Merged over the iTunes US rows, the Korean lyric videos stand on top.
+        val mergedNun = com.velomusic.app.data.SearchFill.mergeCatalogue(
+            "눈", store = itunesUsRowsForNun(), catalogue = acceptedNun
+        )
+        assertEquals("u9Hr8g7cKzc", mergedNun[0].id)   // 릴타치, 호치키스 - 눈 (Prod. 기리보이) [고등래퍼 3]ㅣLyrics/가사
+        assertEquals("X9UTOEcO-1s", mergedNun[1].id)   // Zion.T(자이언티) - 눈 (Feat. 이문세) [가사/Lyrics]
+        assertEquals("Vu0gReIaqBk", mergedNun[2].id)   // 던말릭 - 눈 (EYE) ... Lyrics/가사
+        assertEquals(3, mergedNun.indexOfFirst { it.id.startsWith("itunes:") })
+        assertEquals(206L, mergedNun[0].durationSec)
+        assertEquals("알파", mergedNun[0].artist)
+
+        // "거리에서": the official audio rows first, then the lyric uploads, then the store rows.
+        val webGeori = webRowsFromFixture("web_geori.json")
+        val searchableGeori = webGeori.filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, "거리에서") }
+        val keptGeori = searchableGeori.map { it.id }.toSet()
+        assertTrue("XEfle_XvYiw" in keptGeori)  // 릴러말즈 ... Lyrics/가사
+        assertTrue("8WYz-UEcLks" in keptGeori)  // 성시경 - 거리에서 [가사/Lyrics]
+        assertTrue("fuz2F8GGQKI" in keptGeori)  // Leellamarz [Official Audio]
+        assertTrue("oy9BSiKIY4E" in keptGeori)  // 김광석 [Official Audio]
+        for (dropped in listOf("hH2DHxxrfPA", "S_y1kP-Suu4", "7pz-sl0-OVw", "GrauOfzADlU", "MKf9CK1Y2-s", "R0DA_t_mWk8", "Deqmx6ndOn4", "bsnVLTPbNT4")) {
+            assertTrue("stage/cover/karaoke $dropped dropped", dropped !in keptGeori)
+        }
+        val acceptedGeori = CatalogueMerge.webCatalogue("거리에서", searchableGeori)
+        val acceptedGeoriIds = acceptedGeori.map { it.id }
+        assertTrue("fuz2F8GGQKI" in acceptedGeoriIds)
+        assertTrue("oy9BSiKIY4E" in acceptedGeoriIds)
+        assertTrue("XEfle_XvYiw" in acceptedGeoriIds)
+        assertTrue("8WYz-UEcLks" in acceptedGeoriIds)
+        // A fan re-upload, the artist channel's concert clip and the Soribada M/V are not accepted rows.
+        for (notAccepted in listOf("qx4xDFP2WDU", "v_K4tnMYsn4", "RUd6LLIr-Wg", "TEKkvPQlO9M", "y51bUqdbhBk")) {
+            assertTrue("not an accepted web row: $notAccepted", notAccepted !in acceptedGeoriIds)
+        }
+        val mergedGeori = com.velomusic.app.data.SearchFill.mergeCatalogue(
+            "거리에서", store = itunesUsRowsForGeori(), catalogue = acceptedGeori
+        )
+        assertEquals("fuz2F8GGQKI", mergedGeori[0].id)  // Leellamarz - 거리에서 [Official Audio]
+        assertEquals("oy9BSiKIY4E", mergedGeori[1].id)  // 김광석 - 거리에서 (Official Audio)
+        val georiTop = mergedGeori.take(6).map { it.id }.toSet()
+        assertTrue("XEfle_XvYiw" in georiTop)
+        assertTrue("8WYz-UEcLks" in georiTop)
+        assertEquals(6, mergedGeori.indexOfFirst { it.id.startsWith("itunes:") })
+    }
+
+    @Test
+    fun baseTitleKeyStripsCreditsAndKeepsAlternateTakesOutOfExact() {
+        val fill = com.velomusic.app.data.SearchFill
+        assertEquals("눈", fill.baseTitleKey("눈 (Feat. 이문세) (feat. 이문세)"))
+        assertEquals("눈", fill.baseTitleKey("눈 (Prod. by 기리보이)"))
+        assertEquals("거리에서", fill.baseTitleKey("거리에서 (feat. ASH ISLAND)"))
+        assertEquals("거리에서", fill.baseTitleKey("거리에서 (2012 Remastered)"))
+        assertEquals("거리에서", fill.baseTitleKey("거리에서 (On The Street)"))
+        assertEquals("눈이 오잖아", fill.baseTitleKey("눈이 오잖아 (feat. 헤이즈)"))
+        assertTrue(fill.baseTitleKey("Leellamarz - 거리에서 (feat. ASH ISLAND) [Official Audio]").endsWith(" 거리에서"))
+        // A tag naming another recording stays in the key, so it is never the exact title.
+        assertTrue(fill.baseTitleKey("눈의 꽃 (Inst.)").contains("inst"))
+        assertTrue(fill.baseTitleKey("눈의 꽃 (Inst.)") != "눈의 꽃")
+        assertTrue(fill.baseTitleKey("거리에서 (Instrumental)").contains("instrumental"))
+        assertTrue(fill.baseTitleKey("거리에서 (Live Version)").contains("live"))
+        assertTrue(fill.baseTitleKey("거리에서 (Live Version)") != "거리에서")
+        assertTrue(fill.baseTitleKey("너의 노래 (MR)").contains("mr"))
+        assertTrue(fill.baseTitleKey("너의 노래 (Cover)").contains("cover"))
+        assertTrue(fill.hasProtectedTag("눈의 꽃 (Inst.)"))
+        assertTrue(fill.hasProtectedTag("거리에서 (Live)"))
+        assertFalse(fill.hasProtectedTag("눈 (Feat. 이문세)"))
+        assertFalse(fill.hasProtectedTag("거리에서 (2012 Remastered)"))
+        // Title match: exact, Korean-particle prefix, whole word.
+        assertEquals(com.velomusic.app.data.SearchFill.TitleMatch.EXACT, fill.titleMatch("눈", "눈"))
+        assertEquals(com.velomusic.app.data.SearchFill.TitleMatch.PREFIX, fill.titleMatch("눈이 오잖아", "눈"))
+        assertEquals(com.velomusic.app.data.SearchFill.TitleMatch.WORD, fill.titleMatch("김광석 거리에서", "거리에서"))
+        assertEquals(com.velomusic.app.data.SearchFill.TitleMatch.WORD, fill.titleMatch("첫 눈 the first snow", "눈"))
+        assertEquals(com.velomusic.app.data.SearchFill.TitleMatch.NONE, fill.titleMatch("monster", "mon"))
+        assertTrue(fill.containsHangul("눈"))
+        assertFalse(fill.containsHangul("What Is Love"))
+    }
+
+    @Test
+    fun instLiveCoverRowsAreNeverLiftedToTheTop() {
+        val fill = com.velomusic.app.data.SearchFill
+        val store = itunesUsRowsForGeori()
+        val catalogue = listOf(
+            Track(id = "AAAAAAAAAAA", title = "거리에서 (Inst.)", artist = "박시환", durationSec = 300, kind = TrackKind.MUSIC, videoType = "MUSIC_VIDEO_TYPE_ATV"),
+            Track(id = "AAAAAAAAAAB", title = "거리에서 (Live Version)", artist = "박강성, 위일청", durationSec = 250, kind = TrackKind.MUSIC, videoType = "MUSIC_VIDEO_TYPE_ATV"),
+            Track(id = "AAAAAAAAAAC", title = "거리에서 (Cover)", artist = "어떤 가수", durationSec = 240, kind = TrackKind.MUSIC, videoType = "MUSIC_VIDEO_TYPE_ATV"),
+            Track(id = "AAAAAAAAAAD", title = "거리에서 (2012 Remastered)", artist = "김광석", durationSec = 345, kind = TrackKind.MUSIC, videoType = "MUSIC_VIDEO_TYPE_ATV")
+        )
+        val merged = fill.mergeCatalogue("거리에서", store, catalogue)
+        assertEquals("AAAAAAAAAAD", merged[0].id)   // the studio recording is the one lifted
+        val firstItunes = merged.indexOfFirst { it.id.startsWith("itunes:") }
+        assertTrue(firstItunes > 0)
+        val top = merged.take(firstItunes).map { it.id }.toSet()
+        assertTrue("(Inst.) not lifted", "AAAAAAAAAAA" !in top)
+        assertTrue("(Live Version) not lifted", "AAAAAAAAAAB" !in top)
+        assertTrue("(Cover) not lifted", "AAAAAAAAAAC" !in top)
+        assertFalse(OfficialAudio.isLyricAudioVideo("거리에서 (Live)", "어떤 가수", "거리에서", 250L, 250L))
+        assertFalse(OfficialAudio.isLyricAudioVideo("거리에서 (Inst.) [가사]", "어떤 가수", "거리에서", 250L, 250L))
+        assertFalse(OfficialAudio.isLyricAudioVideo("거리에서 (Instrumental) Lyrics", "어떤 가수", "거리에서", 250L, 250L))
+    }
+
+    @Test
+    fun webSearchSamplesPickTheRightVideoForNunAndGeori() {
+        // The same live www.youtube.com WEB samples, through the pickers a tap runs.
+        val webNun = webRowsFromFixture("web_nun.json")
+        val nunSong = Track(id = "itunes:nun", title = "눈", artist = "자이언티", durationSec = 241, kind = TrackKind.MUSIC)
+        // Zion.T's lyric video is chosen; the YG M/V (7:14, far from 4:01) and another artist's
+        // lyric video (릴타치·호치키스) are not his recording.
+        assertEquals("X9UTOEcO-1s", ITunes.pick(nunSong, webNun)?.id)
+        assertEquals("X9UTOEcO-1s", com.velomusic.app.data.OfficialSources.pick(nunSong, webNun)?.id)
+        val nunById = webNun.associateBy { it.id }
+        assertTrue(OfficialAudio.isMusicVideo(nunById["fiGSDywrX1Y"]!!.title, "눈"))
+        assertTrue(OfficialAudio.contradictedBy(nunSong, nunById["u9Hr8g7cKzc"]!!))
+        assertTrue(OfficialAudio.contradictedBy(nunSong, nunById["fiGSDywrX1Y"]!!))
+        assertFalse(OfficialAudio.isOfficialMusic(byIdOrNull(nunById, "uUt4lwddk8U")?.title.orEmpty(), "J-TWO music", "자이언티", "눈"))
+
+        val webGeori = webRowsFromFixture("web_geori.json")
+        val georiById = webGeori.associateBy { it.id }
+        val sungSong = Track(id = "itunes:sung", title = "거리에서", artist = "성시경", durationSec = 279, kind = TrackKind.MUSIC)
+        // 성시경's lyric video (4:40); the Soribada M/V (6:52) and the 6:20 concert clip are not chosen.
+        assertEquals("8WYz-UEcLks", ITunes.pick(sungSong, webGeori)?.id)
+        assertEquals("8WYz-UEcLks", com.velomusic.app.data.OfficialSources.pick(sungSong, webGeori)?.id)
+        assertTrue(OfficialAudio.isMusicVideo(georiById["qx4xDFP2WDU"]!!.title, "거리에서"))
+        assertTrue(OfficialAudio.contradictedBy(sungSong, georiById["qx4xDFP2WDU"]!!))
+        assertTrue(OfficialAudio.contradictedBy(sungSong, georiById["v_K4tnMYsn4"]!!))
+        assertTrue(OfficialAudio.contradictedBy(sungSong, georiById["XEfle_XvYiw"]!!))
+        // 김광석 has the official audio on his own channel: the official audio outranks lyrics.
+        val kimSong = Track(id = "itunes:kim", title = "거리에서", artist = "김광석", durationSec = 346, kind = TrackKind.MUSIC)
+        assertEquals("oy9BSiKIY4E", ITunes.pick(kimSong, webGeori)?.id)
+        assertEquals(0, OfficialAudio.playbackTier(georiById["oy9BSiKIY4E"]!!, "김광석", "김광석", "거리에서", 346))
+        assertTrue(OfficialAudio.contradictedBy(kimSong, georiById["8WYz-UEcLks"]!!))
+        // Leellamarz: his label's Official Audio (3:30) is chosen over the fan lyric uploads of him.
+        val leelSong = Track(id = "itunes:leel", title = "거리에서", artist = "Leellamarz", durationSec = 210, kind = TrackKind.MUSIC)
+        assertEquals("fuz2F8GGQKI", ITunes.pick(leelSong, webGeori)?.id)
+    }
+
+    private fun byIdOrNull(map: Map<String, Track>, id: String): Track? = map[id]
+
+    @Test
+    fun whatIsLovePrefersTheLyricVideoOverTheLabelMusicVideoAndBlocksStages() {
+        // The live www.youtube.com WEB answer for "What Is Love? TWICE" (2026-12-24):
+        // 0 i0p1bmr0EmE JYP M/V 3:44, 1 ipOih_lghwo Color Coded Lyrics 3:29,
+        // 2 WhHEQ-W3x5Y Dance Video, 4 KWZ-ytC9Uyk [MP3 Audio] by a fan channel,
+        // 5 Stage mix, 6 Dance Practice, 8 ZBkSqlUz4OM 가사/Lyrics, 10 Music Bank stage,
+        // 12 M COUNTDOWN, 13 직캠, 15 I2OLe8xhhsQ Lyrics 3:27, 17/18 Music Bank ...
         val song = Track(
             id = "itunes:1449079161", title = "What Is Love?", artist = "TWICE", album = "Summer Nights",
             durationSec = 228, kind = TrackKind.MUSIC, match = "What Is Love? TWICE"
         )
-        val jyp = Track(id = "i0p1bmr0EmE", title = "TWICE \"What is Love?\" M/V", artist = "JYP Entertainment", sourceChannel = "JYP Entertainment", kind = TrackKind.VIDEO, durationSec = 224)
-        val dance = Track(id = "WhHEQ-W3x5Y", title = "TWICE \"What is Love?\" Dance Video", artist = "TWICE", sourceChannel = "TWICE", kind = TrackKind.VIDEO, durationSec = 216)
-        val danceOnce = Track(id = "JPPqAw4q95A", title = "TWICE \"What is Love?\" Dance Video (for ONCE Ver.)", artist = "TWICE", sourceChannel = "TWICE", kind = TrackKind.VIDEO, durationSec = 216)
-        val dancePractice = Track(id = "_pcI1dvoL-k", title = "TWICE - 'What is Love?' Dance Practice Mirrored [4K]", artist = "BLACK CAT", sourceChannel = "BLACK CAT", kind = TrackKind.VIDEO, durationSec = 209)
-        val mp3 = Track(id = "KWZ-ytC9Uyk", title = "TWICE (트와이스) - What is Love? [MP3 Audio] [5th Mini Album]", artist = "Music On Top Channel", sourceChannel = "Music On Top Channel", kind = TrackKind.VIDEO, durationSec = 211)
-        val lyrics = Track(id = "ipOih_lghwo", title = "TWICE (트와이스) - What is Love? [HAN|ROM|ENG Color Coded Lyrics]", artist = "krystalized", sourceChannel = "krystalized", kind = TrackKind.VIDEO, durationSec = 209)
-        val jp = Track(id = "3zQXMPbK5jU", title = "TWICE「What is Love? -Japanese ver.-」Music Video", artist = "TWICE JAPAN OFFICIAL YouTube Channel", sourceChannel = "TWICE JAPAN OFFICIAL YouTube Channel", kind = TrackKind.VIDEO, durationSec = 220)
-        val mnet = Track(id = "y9DxUmPM8pQ", title = "[TWICE - What is Love?] Comeback Stage | M COUNTDOWN 180412 EP.566", artist = "Mnet K-POP", sourceChannel = "Mnet K-POP", kind = TrackKind.VIDEO, durationSec = 241)
-        val kbs = Track(id = "r0g3wa9cJPs", title = "TWICE (트와이스) - What is Love? [Music Bank HOT Stage / 2018.04.13]", artist = "KBS WORLD TV", sourceChannel = "KBS WORLD TV", kind = TrackKind.VIDEO, durationSec = 209)
-        val candidates = listOf(dance, mp3, lyrics, danceOnce, dancePractice, jp, mnet, kbs, jyp)
-
-        // A dance video is not the recording: it is caught as a performance.
-        assertTrue(OfficialAudio.isStage(dance.title, dance.sourceChannel!!, song.title))
-        assertTrue(OfficialAudio.isStage(danceOnce.title, danceOnce.sourceChannel!!, song.title))
-        assertFalse(OfficialAudio.isOfficialMusic(dance.title, dance.sourceChannel!!, song.artist, song.title))
-        // The label's own M/V is an official upload and clears the pick threshold.
-        assertTrue(OfficialAudio.isOfficialMusic(jyp.title, jyp.sourceChannel!!, song.artist, song.title))
-        assertTrue(OfficialAudio.isLabelChannel(jyp.sourceChannel!!))
-        assertTrue(ITunes.matchScore(song, jyp) >= 26)
-        assertEquals(1, OfficialAudio.sourceTierOf(jyp, jyp.sourceChannel!!, song.artist))
-        // The pickers choose the JYP M/V for both spellings of the query.
-        for (spelling in listOf("What Is Love?", "What Is Love", "What is Love TWICE")) {
+        val web = webRowsFromFixture("web_whatislove.json")
+        val byId = web.associateBy { it.id }
+        // The lyric video is the accepted second rank; the label's M/V is a music video.
+        assertTrue(
+            OfficialAudio.isLyricVideo(
+                byId["ipOih_lghwo"]!!.title, byId["ipOih_lghwo"]!!.sourceChannel!!, "What Is Love?", 209, 228
+            )
+        )
+        assertTrue(OfficialAudio.isMusicVideo(byId["i0p1bmr0EmE"]!!.title, "What Is Love?"))
+        assertEquals(1, OfficialAudio.playbackTier(byId["ipOih_lghwo"]!!, "krystalized", "TWICE", "What Is Love?", 228))
+        assertEquals(3, OfficialAudio.playbackTier(byId["i0p1bmr0EmE"]!!, "JYP Entertainment", "TWICE", "What Is Love?", 228))
+        // The pickers choose the lyric video (3:29), not the label's M/V (3:44) and not the dance/stage clips.
+        for (spelling in listOf("What Is Love?", "What Is Love", "TWICE What Is Love")) {
             val typed = song.copy(title = spelling, match = spelling)
-            assertEquals("JYP M/V for '$spelling'", "i0p1bmr0EmE", ITunes.pick(typed, candidates)?.id)
-            assertEquals("JYP M/V for '$spelling'", "i0p1bmr0EmE", com.velomusic.app.data.OfficialSources.pick(typed, candidates)?.id)
+            assertEquals("lyric video for '$spelling'", "ipOih_lghwo", ITunes.pick(typed, web)?.id)
+            assertEquals("lyric video for '$spelling'", "ipOih_lghwo", com.velomusic.app.data.OfficialSources.pick(typed, web)?.id)
         }
-        // None of the non-recordings wins.
-        for (bad in listOf(dance, danceOnce, dancePractice, mp3, lyrics, jp, mnet, kbs)) {
-            assertTrue("not chosen: ${bad.id}", ITunes.pick(song, listOf(bad)) == null)
+        // The dance video, the stage mix, the dance practice, the broadcast stages, the fancam,
+        // the Japanese version and the fan [MP3 Audio] re-upload are never chosen.
+        for (bad in listOf(
+            "WhHEQ-W3x5Y", "qY22HPfafSQ", "_pcI1dvoL-k", "r0g3wa9cJPs", "y9DxUmPM8pQ",
+            "UZRvsNXDKBk", "x8FSmn4oWiw", "8FiRcFUurNE", "M83nVWOlQ0k", "3zQXMPbK5jU", "KWZ-ytC9Uyk"
+        )) {
+            assertTrue("not chosen: $bad", ITunes.pick(song, listOf(byId[bad]!!)) == null)
         }
+        // A lyric video whose length is far from the song's own (207s vs 228s = 21s > 20s) is out.
+        assertFalse(
+            OfficialAudio.isLyricVideo(
+                byId["I2OLe8xhhsQ"]!!.title, byId["I2OLe8xhhsQ"]!!.sourceChannel!!, "What Is Love?", 207, 228
+            )
+        )
+        assertNull(ITunes.pick(song, listOf(byId["I2OLe8xhhsQ"]!!)))
+        assertNull(ITunes.pick(song, listOf(byId["Bq9MV6YoD5w"]!!)))
+        // Another artist's lyric video of the same title (Haddaway) is not TWICE's song.
+        val haddaway = Track(
+            id = "G8RY_XOqJf4", title = "Haddaway - What Is Love (lyrics)", artist = "Wind Music",
+            sourceChannel = "Wind Music", kind = TrackKind.VIDEO, durationSec = 278
+        )
+        assertNull(ITunes.pick(song, listOf(haddaway)))
+        // Without any lyric/audio upload the label's official M/V is still the last resort.
+        assertEquals("i0p1bmr0EmE", ITunes.pick(song, listOf(byId["i0p1bmr0EmE"]!!))?.id)
     }
 
     @Test
