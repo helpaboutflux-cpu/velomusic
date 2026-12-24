@@ -45,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -119,7 +120,12 @@ fun SearchScreen(
     val searchNotice by vm.searchNotice.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
     val ytFilter by vm.ytFilter.collectAsStateWithLifecycle()
-    val state by vm.search.collectAsStateWithLifecycle()
+    val rawState by vm.search.collectAsStateWithLifecycle()
+    // v1.1.7: stale UI guard - a late answer for an older word is held behind the loading
+    // skeleton instead of flashing over the results of the words now in the field.
+    val state = androidx.compose.runtime.remember(rawState, query) {
+        com.velomusic.app.SearchGuard.gate(rawState, query)
+    }
     val lyricResultResult by vm.lyricsResult.collectAsStateWithLifecycle()
     val lyricResult = lyricResultResult
     val recent by vm.recentSearches.collectAsStateWithLifecycle()
@@ -272,6 +278,40 @@ fun SearchScreen(
     }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // v1.1.7: tab/query view state memory (viewStateMap) - the scroll row of the answer is
+    // remembered per (mode, method, query) and restored when the listener comes back to it.
+    LaunchedEffect(mode, query, rawState is UiState.Ready) {
+        if (rawState is UiState.Ready) {
+            val saved = vm.savedSearchScroll(query)
+            if (saved > 0 && listState.firstVisibleItemIndex == 0) {
+                runCatching { listState.scrollToItem(saved) }
+            }
+        }
+    }
+    LaunchedEffect(listState) {
+        androidx.compose.runtime.snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { vm.rememberSearchScroll(it) }
+    }
+    // v1.1.7: early pagination prefetch - the next page of result rows is revealed when the
+    // last visible row is within 4 items of the end (PagerPrefetch), not after the floor.
+    val readyPayload = (state as? UiState.Ready)?.data
+    var shownRows by remember(query, mode, readyPayload?.forQuery) {
+        mutableIntStateOf(com.velomusic.app.SearchPipeline.PAGE_SIZE)
+    }
+    LaunchedEffect(listState, readyPayload?.forQuery) {
+        androidx.compose.runtime.snapshotFlow {
+            val info = listState.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: 0) to info.totalItemsCount
+        }.distinctUntilChanged().collect { (last, totalItems) ->
+            if (com.velomusic.app.PagerPrefetch.isNearEnd(last, totalItems)) {
+                val rows = readyPayload?.music?.size ?: 0
+                if (shownRows < rows) {
+                    shownRows = com.velomusic.app.PagerPrefetch.nextShown(shownRows, rows)
+                }
+            }
+        }
+    }
     val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!heard.isNullOrBlank()) {
@@ -526,6 +566,7 @@ fun SearchScreen(
                                 selection = selection,
                                 onToggle = { selection.toggle(it) },
                                 payload = payload,
+                                shownLimit = shownRows,
                                 player = player,
                                 correction = correction,
                                 artistFilter = artistFilter,
@@ -932,6 +973,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
     selection: SelectionState,
     onToggle: (Track) -> Unit,
     payload: SearchPayload,
+    shownLimit: Int = Int.MAX_VALUE,
     player: NowPlaying,
     correction: String?,
     artistFilter: String?,
@@ -1068,10 +1110,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
     if (filtered.isEmpty()) {
         item { ErrorBox("조건에 맞는 곡이 없습니다") }
     }
+    // v1.1.7: the rows are drawn a page at a time; the next page is revealed by the early
+    // prefetch above when the bottom rows come into view.
+    val page = filtered.take(shownLimit.coerceAtLeast(1))
     item {
         Box(Modifier.padding(horizontal = pad.dp)) {
             CardGroup {
-                filtered.forEachIndexed { index, track ->
+                page.forEachIndexed { index, track ->
                     CardSongRow(
                         track = track,
                         subtitle = listOfNotNull(
@@ -1093,7 +1138,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.musicResults(
                             onPlay(filtered, filtered.indexOf(track).coerceAtLeast(0))
                         },
                         onMore = { onMore(track) },
-                        showDivider = index != filtered.lastIndex
+                        showDivider = index != page.lastIndex
                     )
                 }
             }

@@ -73,7 +73,9 @@ object PlaybackCache {
     fun mediaSourceFactory(context: Context): DataSource.Factory = cacheDataSource(context)
 
     private fun cacheDataSource(context: Context): CacheDataSource.Factory {
-        val upstream = DefaultDataSource.Factory(context.applicationContext, VeloDataSourceFactory())
+        // v1.1.7: the factory carries the context so the stream data source can check the
+        // cache entry's integrity (itag / length / truncation) before opening it.
+        val upstream = DefaultDataSource.Factory(context.applicationContext, VeloDataSourceFactory(context.applicationContext))
         return CacheDataSource.Factory()
             .setCache(cache(context))
             .setUpstreamDataSourceFactory(upstream)
@@ -105,9 +107,23 @@ object PlaybackCache {
         out
     }.getOrDefault(emptyMap())
 
-    /** Removes one cached key (used by the smart cache sweep). */
+    /** Removes one cached key (used by the smart cache sweep and the integrity guard). */
     internal fun removeKey(context: Context, key: String) {
         runCatching { cache(context).removeResource(key) }
+    }
+
+    /** Bytes held for one song's audio stream (`velo://audio/{id}`), 0 when it is not cached. */
+    fun cachedBytes(context: Context, videoId: String): Long =
+        cachedBytesByKey(context)[CachePolicy.keyOf(videoId)] ?: 0L
+
+    /**
+     * v1.1.7: drops the cached bytes and the ledger row of one song so the next open asks for
+     * a fresh stream url (the aggressive cache clear of the error recovery, and the itag mix
+     * guard).
+     */
+    fun dropCachedBytes(context: Context, videoId: String) {
+        if (videoId.length != 11) return
+        removeKey(context, CachePolicy.keyOf(videoId))
     }
 
     /**
@@ -156,6 +172,9 @@ object PlaybackCache {
                 val spec = builder.build()
                 val source = cacheDataSource(app).createDataSource()
                 CacheWriter(source, spec, null, null).cache()
+                // A full prefetch that reached the end of the stream may have stored the
+                // whole song: mark it completed so a later cut entry is recognised as truncated.
+                if (full) runCatching { SmartCache.markCompletedIfWhole(app, videoId) }
             } catch (_: Throwable) {
                 // A warm-up is an optimisation: a failure must never surface anywhere.
             } finally {

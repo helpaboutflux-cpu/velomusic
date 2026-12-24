@@ -195,11 +195,15 @@ class LibraryStore private constructor(
             // answer is the library of a profile that is no longer on screen, and it must not
             // be published over the one that is (v2.15.0).
             if (!loaded && forProfile == profileId) {
-                var next = fromDisk
+                // v1.1.7: whatever an earlier Lite build stored locally, YouTube video/short
+                // rows and mirrored YouTube playlists (`pl_yt_…`) are dropped on load and the
+                // cleaned library is written back once.
+                val cleaned = LiteSyncFilter.clean(fromDisk)
+                var next = cleaned
                 for (op in earlyOps) {
                     next = runCatching { op(next) }.getOrDefault(next)
                 }
-                replay = earlyOps.isNotEmpty()
+                replay = earlyOps.isNotEmpty() || cleaned != fromDisk
                 earlyOps.clear()
                 _state.value = next
                 loaded = true
@@ -700,37 +704,10 @@ class LibraryStore private constructor(
      * the local playlist's row count after the sync.
      */
     fun syncYouTubePlaylist(sourceId: String, name: String, tracks: List<Track>): Int {
-        if (sourceId.isBlank()) return 0
-        val existing = _state.value.playlists.firstOrNull { it.sourceId == sourceId }
-        if (tracks.isEmpty()) return existing?.tracks?.size ?: 0
-        if (existing == null) {
-            val playlist = Playlist(
-                id = "pl_yt_" + sourceId.take(10),
-                name = name.trim().ifEmpty { "유튜브 재생목록" },
-                tracks = tracks.distinctBy { it.id },
-                sourceId = sourceId
-            )
-            // A playlist with that id can already be there from an interrupted sync.
-            mutate { st ->
-                if (st.playlists.any { it.id == playlist.id }) st
-                else st.copy(playlists = st.playlists + playlist)
-            }
-            return playlist.tracks.size
-        }
-        val merged = tracks.distinctBy { it.id }
-        mutate { st ->
-            st.copy(
-                playlists = st.playlists.map { p ->
-                    if (p.sourceId != sourceId) p
-                    else p.copy(
-                        name = name.trim().ifEmpty { p.name },
-                        tracks = merged,
-                        updatedAt = System.currentTimeMillis()
-                    )
-                }
-            )
-        }
-        return merged.size
+        // v1.1.7: Lite does not sync YouTube playlists at all - not from the account, not from
+        // the LK document. The listener asked that YouTube videos, Shorts and YouTube playlists
+        // stay out of Lite's sync entirely, so this can never create a `pl_yt_…` playlist here.
+        return 0
     }
 
     /** How many playlists this account already mirrors, for the sync progress line. */
@@ -1137,15 +1114,16 @@ class LibraryStore private constructor(
         // file, not to the one on screen (v2.15.0).
         if (!loaded) awaitLoaded()
         if (Profiles.normalize(forProfile) != profileId) return
+        val cleaned = LiteSyncFilter.clean(next)
         synchronized(stateLock) {
-            _state.value = next
+            _state.value = cleaned
             // A whole library handed over supersedes the file on disk: a read that is still
             // running must not put the old one back.
             loaded = true
             earlyOps.clear()
         }
         ready.countDown()
-        enqueue(next)
+        enqueue(cleaned)
     }
 
     fun clearListening() = mutate { it.copy(playEvents = emptyList()) }

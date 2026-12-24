@@ -15,6 +15,9 @@ import com.velomusic.app.player.ResolvedStream
 import com.velomusic.app.player.StreamResolver
 import com.velomusic.app.player.StreamUrlCache
 import com.velomusic.app.player.PlayRequestGate
+import com.velomusic.app.player.CacheIntegrity
+import com.velomusic.app.player.ChunkedStream
+import com.velomusic.app.player.PlaybackErrors
 import com.velomusic.app.player.QueueNext
 import com.velomusic.app.player.PlayerState
 import com.velomusic.app.data.LibraryOrder
@@ -28,6 +31,11 @@ import com.velomusic.app.data.ThemeMode
 import com.velomusic.app.data.Profiles
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
+import com.velomusic.app.data.PlayEvent
+import com.velomusic.app.data.SavedAlbum
+import com.velomusic.app.data.LiteSyncFilter
+import com.velomusic.app.data.Blocklist
+import com.velomusic.app.player.EarlyStop
 import org.json.JSONArray
 import org.json.JSONObject
 import com.velomusic.app.net.ITunes
@@ -51,6 +59,7 @@ import com.velomusic.app.ui.playerSourceLabel
 import com.velomusic.app.ui.sweepText
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -87,12 +96,12 @@ class VeloMusicLiteTest {
     @Test
     fun packageAndVersionAreTheLiteOnes() {
         assertTrue(BuildConfig.APPLICATION_ID.startsWith("com.velomusic.lite"))
-        assertEquals("1.1.6", BuildConfig.VERSION_NAME)
-        assertEquals(8, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.7", BuildConfig.VERSION_NAME)
+        assertEquals(9, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.velomusic.lite\""))
-        assertTrue(gradle.contains("versionName = \"1.1.6\""))
-        assertTrue(gradle.contains("versionCode = 8"))
+        assertTrue(gradle.contains("versionName = \"1.1.7\""))
+        assertTrue(gradle.contains("versionCode = 9"))
         val strings = File(main, "res/values/strings.xml").readText()
         assertTrue(strings.contains("<string name=\"app_name\">VeloMusic Lite</string>"))
     }
@@ -403,12 +412,14 @@ class VeloMusicLiteTest {
 
         // ArtImage hands the tier's own address to Coil as both memory and disk key.
         val components = source("ui/Components.kt")
-        assertTrue(components.contains("fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90, cacheKey: String? = null): ImageRequest"))
+        assertTrue(components.contains("fun rememberImageRequest("))
+        assertTrue(components.contains("lightweight: Boolean = false"))
         assertTrue(components.contains("memoryCacheKey(cacheKey)"))
         assertTrue(components.contains("diskCacheKey(cacheKey)"))
         assertTrue(components.contains("tier: Thumbs.Tier = Thumbs.Tier.LIST"))
         assertTrue(components.contains("remember(url, tier) { Thumbs.ladder(url, tier) }"))
-        assertTrue(components.contains("rememberImageRequest(model, cacheKey = Thumbs.cacheKey(url, tier))"))
+        assertTrue(components.contains("cacheKey = Thumbs.cacheKey(url, tier),"))
+        assertTrue(components.contains("lightweight = tier == Thumbs.Tier.LIST"))
         assertTrue(components.contains("contentScale = ContentScale.Crop"))
         // The collage tiles of a big playlist cover go through the same ladder.
         val cover = source("ui/PlaylistCover.kt")
@@ -1104,7 +1115,7 @@ class VeloMusicLiteTest {
         assertTrue(tube.contains("const val WARM_THREAD_PREFIX = \"velo-prefetch\""))
         assertTrue(source("player/StreamResolver.kt").contains("interactive = !InnerTube.isBackgroundWarmThread()"))
         // The cookie warm-up takes only the response headers; it does not download the page.
-        val warm = tube.substringAfter("fun warmUp()").substringBefore("private fun post(")
+        val warm = tube.substringAfter("fun warmUp()").substringBefore("private fun postBlocking(")
         assertTrue(warm.contains("Http.get(\"https://www.youtube.com/\").use { }"))
         assertFalse(warm.contains("body?.string()"))
     }
@@ -1832,125 +1843,342 @@ class VeloMusicLiteTest {
         assertNotNull(SearchCache.get("k24", t0 + 100L))
         SearchCache.clear()
 
-        // Wired into the search: debounce 220ms, parallel artists, progressive YouTube Music.
+        // Wired into the search (v1.1.7): the debounce is split (0 / 120 / 180ms) and the
+        // jobs run through SearchScheduler, which cancels the previous search on each word.
         val vm = source("MainViewModel.kt")
-        assertTrue(vm.contains("private val SEARCH_DEBOUNCE_MS = 220L"))
-        assertTrue(vm.contains("if (!immediate) delay(SEARCH_DEBOUNCE_MS)"))
+        assertTrue(vm.contains("private val SEARCH_DEBOUNCE_MS = SearchPipeline.API_DEBOUNCE_MS"))
+        assertTrue(vm.contains("private val SEARCH_SUGGEST_DEBOUNCE_MS = SearchPipeline.SUGGEST_DEBOUNCE_MS"))
+        assertTrue(vm.contains("SearchPipeline.debounceMs(surface)"))
+        assertTrue(vm.contains("private val searchScheduler = SearchScheduler()"))
+        assertTrue(vm.contains("searchScheduler.submit("))
         assertTrue(vm.contains("SearchCache.key(mode.name, method.name, q)"))
         assertTrue(vm.contains("SearchCache.get(cacheKey)?.let { cached ->"))
         assertTrue(vm.contains("SearchCache.put(cacheKey, payload)"))
         assertTrue(vm.contains("val artistsDeferred = async {"))
-        assertTrue(vm.contains("private val SEARCH_MUSIC_TIMEOUT_MS = 5_000L"))
+        assertTrue(vm.contains("private val SEARCH_MUSIC_TIMEOUT_MS = SearchPipeline.MUSIC_CATALOGUE_BUDGET_MS"))
         assertTrue(vm.contains("private val SEARCH_STORE_TIMEOUT_MS = 6_000L"))
-        assertTrue(vm.contains("private val SEARCH_ARTIST_TIMEOUT_MS = 3_500L"))
-        assertTrue(vm.contains("private val SEARCH_DEEZER_TIMEOUT_MS = 4_000L"))
+        assertTrue(vm.contains("private val SEARCH_ARTIST_TIMEOUT_MS = 2_500L"))
+        assertTrue(vm.contains("private val SEARCH_DEEZER_TIMEOUT_MS = 3_000L"))
         val artistsPos = vm.indexOf("val artistsDeferred = async {")
-        val musicPos = vm.indexOf("withTimeout(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }")
+        val musicPos = vm.indexOf("withTimeoutOrNull(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }")
         assertTrue(artistsPos in 0 until musicPos)
-        assertTrue(vm.contains("// Progressive rendering: YouTube Music's rows are on screen now"))
-        assertTrue(vm.contains("_search.value = UiState.Ready(SearchPayload(music = early))"))
+        assertTrue(vm.contains("// Progressive rendering: the primary answer is on screen now"))
+        assertTrue(vm.contains("publishSearch(q, UiState.Ready(SearchPayload(music = early, forQuery = q)))"))
         assertFalse(vm.contains("withTimeout(15_000) { ITunes.search(q, 50) }"))
         assertFalse(vm.contains("withTimeout(15_000) { YouTubeSource.musicSearch(q) }"))
     }
 
     // ---- v1.1.6: LK sync keeps regular VeloMusic's YouTube playlists ---------
 
+    // ---- v1.1.7: YouTube videos / Shorts / YouTube playlists are not synced in Lite -------
+
+    private fun trackJson(t: Track): JSONObject = t.toJson()
+
+    private fun videoTrack(id: String, title: String) =
+        Track(id = id, title = title, artist = "Some Channel", kind = TrackKind.VIDEO, durationSec = 180)
+
+    private fun shortTrack(id: String, title: String) =
+        Track(id = id, title = title, artist = "Some Channel", kind = TrackKind.SHORT, durationSec = 45)
+
     @Test
-    fun lkSyncRoundTripsRegularVeloMusicYouTubePlaylists() {
-        val yt = Playlist(
-            id = "pl_yt_PL1234567",
-            name = "Reels에서 가져옴",
-            tracks = listOf(
-                Track(
-                    id = "dQw4w9WgXcQ",
-                    title = "하얀 그리움",
-                    artist = "fromis_9",
-                    durationSec = 181,
-                    sourceChannel = "fromis_9 - Topic",
-                    videoType = "MUSIC_VIDEO_TYPE_ATV"
-                )
-            ),
-            createdAt = 1_000L,
-            sourceId = "PL1234567890",
-            updatedAt = 2_000L,
-            savedAt = 1_500L
+    fun youtubeVideosShortsAndPlaylistsAreNeverSyncedOrKeptInLite() {
+        // The cloud share regular VeloMusic wrote: music + YouTube videos + Shorts + mirrored
+        // YouTube playlist + its own music playlists that hold a video row too.
+        val music1 = testTrack("aaaaaaaaaaa", "하얀 그리움").copy(artist = "fromis_9", durationSec = 181)
+        val music2 = testTrack("bbbbbbbbbbb", "Ling Ling").copy(artist = "검정치마", durationSec = 229)
+        val music3 = testTrack("ccccccccccc", "Only").copy(artist = "이하이", durationSec = 240)
+        val video = videoTrack("ddddddddddd", "Some YouTube Video")
+        val short = shortTrack("eeeeeeeeeee", "A Short")
+        val mirror = Playlist(
+            id = "pl_yt_PL1234567", name = "YouTube 좋아요", tracks = listOf(music1, video),
+            sourceId = "PL1234567890", createdAt = 1_000L, updatedAt = 2_000L
+        )
+        val reels = Playlist(
+            id = "pl_reels", name = "Reels에서 가져옴", tracks = listOf(music2, video),
+            createdAt = 1_500L, updatedAt = 1_600L
+        )
+        val pure = Playlist(
+            id = "pl_pure", name = "Pure Audio에서 가져옴", tracks = listOf(music3),
+            createdAt = 1_700L, updatedAt = 1_800L
+        )
+        val videoEvent = PlayEvent(
+            id = "ev-video", trackId = video.id, title = video.title, artist = video.artist,
+            thumbnail = null, startedAt = 5_000L, listenedMs = 30_000L, kind = TrackKind.VIDEO.name
+        )
+        val shortEvent = PlayEvent(
+            id = "ev-short", trackId = short.id, title = short.title, artist = short.artist,
+            thumbnail = null, startedAt = 4_000L, listenedMs = 20_000L, kind = TrackKind.SHORT.name
+        )
+        val musicEvent = PlayEvent(
+            id = "ev-music", trackId = music1.id, title = music1.title, artist = music1.artist,
+            thumbnail = null, startedAt = 6_000L, listenedMs = 181_000L
         )
         val share = JSONObject()
-            .put("playlists", JSONArray().put(yt.toJson()))
-            // A field only another build knows: it must survive a Lite write untouched.
-            .put("ytPlaylists", JSONArray().put(yt.toJson()))
+            .put("favorites", JSONArray().put(music1.toJson()).put(video.toJson()).put(short.toJson()))
+            .put("playlists", JSONArray().put(mirror.toJson()).put(reels.toJson()).put(pure.toJson()))
+            .put("events", JSONArray().put(videoEvent.toJson()).put(shortEvent.toJson()).put(musicEvent.toJson()))
+            .put("queue", JSONArray().put(JSONObject().put("id", video.id).put("title", video.title)))
+            .put("albums", JSONArray().put(SavedAlbum("TWICE|Summer Nights", "Summer Nights", "TWICE", null, listOf(music1, video), 1_000L).toJson()))
+            .put("ytPlaylists", JSONArray().put(mirror.toJson()))
         val remote = JSONObject()
             .put("v", 3)
             .put("profiles", JSONArray().put(Profile("default", "기본", Profiles.PALETTE.first()).toJson()))
             .put("profileData", JSONObject().put("default", share))
-            .put("playlists", JSONArray().put(yt.toJson()))
-            .put("ytPlaylists", JSONArray().put(yt.toJson()))
+            .put("ytPlaylists", JSONArray().put(mirror.toJson()))
 
-        // Lite (empty library) reads the regular VeloMusic share: the YouTube playlist arrives
-        // whole - sourceId, the video type and the channel gate included.
-        val mine = SyncProfiles.dataFor(remote, "default")
-        assertNotNull(mine)
-        val merged = SyncMerge.merge(LibraryState(), mine)
-        val arrived = merged.playlists.firstOrNull { it.id == "pl_yt_PL1234567" }
-        assertNotNull(arrived)
-        assertEquals("Reels에서 가져옴", arrived!!.name)
-        assertEquals("PL1234567890", arrived.sourceId)
-        assertEquals(1, arrived.tracks.size)
-        assertEquals("MUSIC_VIDEO_TYPE_ATV", arrived.tracks[0].videoType)
-        assertEquals("fromis_9 - Topic", arrived.tracks[0].sourceChannel)
-        // Lite files it as a YouTube playlist, not as one of 내 재생목록.
-        assertTrue(LibraryOrder.isMirror(arrived))
-        assertFalse(LibraryOrder.own(merged.playlists).any { it.id == arrived.id })
-        assertTrue(LibraryOrder.mirrored(merged.playlists).any { it.id == arrived.id })
-        assertTrue(LibraryOrder.searchMirrored(merged.playlists, "reels").any { it.id == arrived.id })
-        assertTrue(LibraryOrder.searchMirrored(merged.playlists, "zzzz").isEmpty())
+        // Pull: Lite receives only the music. No YouTube video, Short, mirrored playlist, video
+        // listen or the YouTube-only field comes in.
+        val pulled = LiteSyncFilter.pullShare(SyncProfiles.dataFor(remote, "default"))
+        assertNotNull(pulled)
+        assertNull(pulled!!.optJSONArray("ytPlaylists"))
+        val merged = SyncMerge.merge(LibraryState(), SyncProfiles.dataFor(remote, "default"))
+        assertEquals(listOf(music1.id), merged.favorites.map { it.id })
+        assertTrue(merged.playlists.none { it.id == mirror.id })
+        val gotReels = merged.playlists.first { it.id == reels.id }
+        assertEquals("Reels에서 가져옴", gotReels.name)
+        assertEquals(listOf(music2.id), gotReels.tracks.map { it.id })
+        assertEquals(listOf(music3.id), merged.playlists.first { it.id == pure.id }.tracks.map { it.id })
+        assertEquals(listOf("ev-music"), merged.playEvents.map { it.id })
+        assertEquals(listOf(music1.id), merged.albums.first().tracks.map { it.id })
+        // Lite has nowhere at all to hold the video/short rows or the mirrored playlist.
+        assertTrue(merged.favorites.none { LiteSyncFilter.isYouTubeVideoRow(it) })
+        assertTrue(merged.playlists.flatMap { it.tracks }.none { LiteSyncFilter.isYouTubeVideoRow(it) })
+        assertTrue(merged.playEvents.none { LiteSyncFilter.isYouTubeVideoEvent(it) })
+        assertTrue(merged.playlists.none { LiteSyncFilter.isYouTubePlaylist(it) })
+        assertTrue(LiteSyncFilter.isYouTubeVideoRow(video))
+        assertTrue(LiteSyncFilter.isYouTubeVideoRow(short))
+        assertTrue(LiteSyncFilter.isYouTubePlaylist(mirror))
+        assertFalse(LiteSyncFilter.isYouTubeVideoRow(music1))
+        assertFalse(LiteSyncFilter.isYouTubePlaylist(reels))
+        assertTrue(LiteSyncFilter.isYouTubeVideoEvent(videoEvent))
+        assertTrue(LiteSyncFilter.isYouTubeVideoEvent(shortEvent))
+        assertFalse(LiteSyncFilter.isYouTubeVideoEvent(musicEvent))
 
-        // Merging is a union: a playlist Lite already had stays, nothing is dropped.
-        val localOwn = Playlist(id = "pl_local", name = "내 목록", tracks = listOf(testTrack("aaaaaaaaaaa")), createdAt = 500L)
-        val both = SyncMerge.merge(LibraryState(playlists = listOf(localOwn)), mine)
-        assertTrue(both.playlists.any { it.id == "pl_local" })
-        assertTrue(both.playlists.any { it.id == arrived.id })
-        // A second device's copy with the same sourceId but no local sourceId keeps it.
-        val twin = Playlist(id = "pl_twin", name = "Reels에서 가져옴", tracks = emptyList(), createdAt = 300L)
-        val mergedTwin = SyncMerge.merge(LibraryState(playlists = listOf(twin)), mine)
-        assertNull(mergedTwin.playlists.first { it.id == "pl_twin" }.sourceId) // different id, untouched
+        // Local migration: a library an earlier Lite build stored with YouTube rows and
+        // mirrored playlists is cleaned (and cleaning again changes nothing).
+        val dirty = LibraryState(
+            favorites = listOf(music1, video, short),
+            recent = listOf(video, music2),
+            playlists = listOf(mirror, reels.copy(tracks = listOf(music2, video)), pure),
+            playEvents = listOf(videoEvent, musicEvent),
+            albums = listOf(SavedAlbum("A|B", "B", "A", null, listOf(video, music1), 1L)),
+            downloads = emptyList()
+        )
+        val cleaned = LiteSyncFilter.clean(dirty)
+        assertEquals(listOf(music1.id), cleaned.favorites.map { it.id })
+        assertEquals(listOf(music2.id), cleaned.recent.map { it.id })
+        assertEquals(listOf(reels.id, pure.id), cleaned.playlists.map { it.id })
+        assertEquals(listOf(music2.id), cleaned.playlists.first().tracks.map { it.id })
+        assertEquals(listOf("ev-music"), cleaned.playEvents.map { it.id })
+        assertEquals(listOf(music1.id), cleaned.albums.first().tracks.map { it.id })
+        assertEquals(cleaned, LiteSyncFilter.clean(cleaned))
+        // A sync with nothing to pull (remote null) still cleans the local library.
+        assertEquals(cleaned, SyncMerge.merge(dirty, null))
 
-        // Writing back from Lite: the YouTube playlist stays in playlists, profileData and
-        // the top of the document, and the unknown ytPlaylists key is not wiped.
+        // Wired into the sync, the local store and the screens.
+        val sync = source("data/VeloSync.kt")
+        assertTrue(sync.contains("val local = LiteSyncFilter.clean(localState)"))
+        assertTrue(sync.contains("val pulled = LiteSyncFilter.pullShare(remote) ?: return local"))
+        assertTrue(sync.contains("return LiteSyncFilter.clean(mergeMusic(local, pulled))"))
+        val profiles = source("data/SyncProfiles.kt")
+        assertTrue(profiles.contains("val cleanState = LiteSyncFilter.clean(state)"))
+        assertTrue(profiles.contains("LiteSyncFilter.musicOnly(queue)"))
+        assertTrue(profiles.contains("val mergedShare = LiteSyncFilter.mergeIntoCloud(previousShare, mine, wipeMusic)"))
+        val store = source("data/LibraryStore.kt")
+        assertTrue(store.contains("val cleaned = LiteSyncFilter.clean(fromDisk)"))
+        assertTrue(store.contains("replay = earlyOps.isNotEmpty() || cleaned != fromDisk"))
+        assertTrue(store.contains("val cleaned = LiteSyncFilter.clean(next)"))
+        val addYt = store.substringAfter("fun syncYouTubePlaylist(").substringBefore("/** How many playlists")
+        assertTrue(addYt.contains("return 0"))
+        assertFalse(addYt.contains("playlists + playlist"))
+        val vm = source("MainViewModel.kt")
+        val loadYt = vm.substringAfter("fun loadYouTubeLibrary(").substringBefore("/**\n     * Copies every playlist")
+        assertTrue(loadYt.contains("_ytLibrary.value = UiState.Idle"))
+        assertFalse(loadYt.contains("syncYouTubePlaylist"))
+        val library = source("ui/LibraryScreen.kt")
+        assertFalse(library.contains("youtubePlaylistShelf"))
+        assertFalse(library.contains("유튜브 플레이리스트"))
+        assertFalse(library.contains("SavedYouTubePlaylistRow"))
+        assertFalse(library.contains("youtubeAccountSection"))
+    }
+
+    @Test
+    fun litePushPreservesRegularVeloMusicYoutubeCloudData() {
+        val music1 = testTrack("aaaaaaaaaaa", "하얀 그리움").copy(artist = "fromis_9", durationSec = 181)
+        val music2 = testTrack("bbbbbbbbbbb", "Ling Ling").copy(artist = "검정치마", durationSec = 229)
+        val music3 = testTrack("ccccccccccc", "Only").copy(artist = "이하이", durationSec = 240)
+        val music4 = testTrack("fffffffffff", "새 노래").copy(artist = "아이유", durationSec = 210)
+        val video = videoTrack("ddddddddddd", "Some YouTube Video")
+        val short = shortTrack("eeeeeeeeeee", "A Short")
+        val mirror = Playlist(
+            id = "pl_yt_PL1234567", name = "YouTube 좋아요", tracks = listOf(music1, video),
+            sourceId = "PL1234567890", createdAt = 1_000L, updatedAt = 2_000L
+        )
+        val reels = Playlist(
+            id = "pl_reels", name = "Reels에서 가져옴", tracks = listOf(music2), createdAt = 1_500L, updatedAt = 1_600L
+        )
+        val cloudReels = reels.copy(tracks = listOf(music2, video), updatedAt = 1_400L)
+        val cloudEvent = PlayEvent("ev-video", video.id, video.title, video.artist, null, 5_000L, 30_000L, kind = TrackKind.VIDEO.name)
+        val cloudMusicEvent = PlayEvent("ev-music", music1.id, music1.title, music1.artist, null, 6_000L, 181_000L)
+        val liteEvent = PlayEvent("ev-lite", music3.id, music3.title, music3.artist, null, 7_000L, 240_000L)
+        val cloudAlbum = SavedAlbum("TWICE|Summer Nights", "Summer Nights", "TWICE", null, listOf(music1, video), 1_000L)
+        val cloudShare = JSONObject()
+            .put("favorites", JSONArray().put(music1.toJson()).put(video.toJson()).put(short.toJson()))
+            .put("playlists", JSONArray().put(mirror.toJson()).put(cloudReels.toJson()))
+            .put("events", JSONArray().put(cloudEvent.toJson()).put(cloudMusicEvent.toJson()))
+            .put("albums", JSONArray().put(cloudAlbum.toJson()))
+            .put("ytPlaylists", JSONArray().put(mirror.toJson()))
+            .put("youtubeShorts", JSONArray().put(short.id))
+            .put("studioField", "keep")
+            .put("savedAt", 100L)
+        val cloud = JSONObject()
+            .put("v", 3)
+            .put("profiles", JSONArray().put(Profile("default", "기본", Profiles.PALETTE.first()).toJson()))
+            .put("profileData", JSONObject().put("default", cloudShare))
+            .put("ytPlaylists", JSONArray().put(mirror.toJson()))
+            .put("savedAt", 100L)
+            .put("studioTop", "keep-top")
+
+        // What Lite has after a sync: music only, with its own new song/playlist/listen.
+        val liteState = LibraryState(
+            favorites = listOf(music1, music4),
+            playlists = listOf(mirror, reels.copy(tracks = listOf(music2, music3, video)), Playlist("pl_pure", "Pure Audio에서 가져옴", listOf(music4), 1_700L, updatedAt = 1_800L)),
+            playEvents = listOf(cloudMusicEvent, liteEvent, cloudEvent),
+            albums = listOf(cloudAlbum)
+        )
         val payload = SyncProfiles.toPayload(
             roster = listOf(Profile("default", "기본", Profiles.PALETTE.first())),
             activeId = "default",
-            state = merged,
+            state = liteState,
             taste = null,
             device = "Android",
-            previous = remote,
+            queue = listOf(music4, video),
+            queueTitle = "재생",
+            blocks = Blocklist(),
+            previous = cloud,
             now = 5_000L
         )
-        val writtenShare = payload.optJSONObject("profileData")!!.optJSONObject("default")!!
-        assertTrue(writtenShare.optJSONArray("ytPlaylists") != null)
-        assertEquals(1, writtenShare.optJSONArray("ytPlaylists")!!.length())
-        assertEquals(1, payload.optJSONArray("ytPlaylists")!!.length())
-        fun playlistsOf(arr: JSONArray?): List<Playlist> {
-            if (arr == null) return emptyList()
-            val out = ArrayList<Playlist>(arr.length())
-            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(Playlist.fromJson(it)) }
-            return out
-        }
-        val back = playlistsOf(payload.optJSONArray("playlists"))
-        val written = back.firstOrNull { it.id == "pl_yt_PL1234567" }
-        assertNotNull(written)
-        assertEquals("PL1234567890", written!!.sourceId)
-        assertEquals("MUSIC_VIDEO_TYPE_ATV", written.tracks[0].videoType)
-        val fromShare = playlistsOf(writtenShare.optJSONArray("playlists"))
-        assertTrue(fromShare.any { it.id == "pl_yt_PL1234567" && it.sourceId == "PL1234567890" })
+        val share = payload.getJSONObject("profileData").getJSONObject("default")
+        // 1. Regular VeloMusic's YouTube originals in the cloud are untouched.
+        assertEquals(1, share.getJSONArray("ytPlaylists").length())
+        assertEquals("keep", share.getString("studioField"))
+        assertEquals(short.id, share.getJSONArray("youtubeShorts").getString(0))
+        assertEquals(1, payload.getJSONArray("ytPlaylists").length())
+        assertEquals("keep-top", payload.getString("studioTop"))
+        // 2. Mirrored YouTube playlist is still in the cloud, with its rows.
+        val cloudPlaylists = share.getJSONArray("playlists")
+        fun playlistsOf(arr: JSONArray): List<Playlist> =
+            (0 until arr.length()).map { Playlist.fromJson(arr.getJSONObject(it)) }
+        val listed = playlistsOf(cloudPlaylists)
+        val keptMirror = listed.first { it.id == mirror.id }
+        assertEquals(listOf(music1.id, video.id), keptMirror.tracks.map { it.id })
+        assertEquals("PL1234567890", keptMirror.sourceId)
+        // 3. Own music playlists merged: video rows already in the cloud stay, Lite's new songs added.
+        val mergedReels = listed.first { it.id == reels.id }
+        assertEquals(listOf(music2.id, video.id, music3.id), mergedReels.tracks.map { it.id })
+        assertEquals("Reels에서 가져옴", mergedReels.name)
+        assertTrue(listed.any { it.id == "pl_pure" && it.name == "Pure Audio에서 가져옴" && it.tracks.map { t -> t.id } == listOf(music4.id) })
+        // A playlist the cloud had that Lite does not know survives too.
+        // 4. Favorites: cloud's video/short rows preserved, Lite's likes added.
+        val favs = (0 until share.getJSONArray("favorites").length()).map { Track.fromJson(share.getJSONArray("favorites").getJSONObject(it)) }
+        assertTrue(favs.any { it.id == video.id })
+        assertTrue(favs.any { it.id == short.id })
+        assertTrue(favs.any { it.id == music4.id })
+        assertTrue(favs.any { it.id == music1.id })
+        // 5. Listens: the cloud's video listen is kept, Lite's listens are added.
+        val events = (0 until share.getJSONArray("events").length()).map { share.getJSONArray("events").getJSONObject(it).getString("id") }
+        assertTrue(events.contains("ev-video"))
+        assertTrue(events.contains("ev-lite"))
+        assertTrue(events.contains("ev-music"))
+        // 6. Albums: the cloud's album keeps its video row; Lite's rows are unioned.
+        val albumTracks = Track.fromJson(share.getJSONArray("albums").getJSONObject(0).getJSONArray("tracks").getJSONObject(1)).id
+        assertTrue(share.getJSONArray("albums").getJSONObject(0).getJSONArray("tracks").let { arr ->
+            (0 until arr.length()).any { arr.getJSONObject(it).getString("id") == video.id }
+        })
+        assertNotNull(albumTracks)
+        // 7. The live queue Lite wrote holds music only (the video row in its queue is dropped).
+        val queue = share.getJSONArray("queue")
+        assertEquals(1, queue.length())
+        assertEquals(music4.id, queue.getJSONObject(0).getString("id"))
+        // 8. The top level carries the same merged share (regular VeloMusic reads top-level).
+        val topPlaylists = playlistsOf(payload.getJSONArray("playlists"))
+        assertTrue(topPlaylists.any { it.id == mirror.id })
+        assertTrue(topPlaylists.any { it.id == "pl_pure" })
+        // 9. What a *Lite* device reads back from the pushed document is music only, again.
+        val rePulled = LiteSyncFilter.pullShare(share)!!
+        val rePlaylists = playlistsOf(rePulled.getJSONArray("playlists"))
+        assertTrue(rePlaylists.none { it.id == mirror.id })
+        assertTrue(rePlaylists.flatMap { it.tracks }.none { it.id == video.id })
+        val reFavs = (0 until rePulled.getJSONArray("favorites").length()).map { rePulled.getJSONArray("favorites").getJSONObject(it).getString("id") }
+        assertFalse(reFavs.contains(video.id))
+        assertFalse(reFavs.contains(short.id))
+        assertTrue(reFavs.contains(music4.id))
 
-        // The Lite library actually draws the YouTube playlist shelf.
-        val library = source("ui/LibraryScreen.kt")
-        assertTrue(library.contains("val youtubeLists = LibraryOrder.searchMirrored(library.playlists, q)"))
-        assertTrue(Regex("youtubePlaylistShelf\\(").findAll(library).count() >= 3)
-        assertTrue(library.contains("SectionBar(\"유튜브 플레이리스트\""))
+        // 10. Erase-library write: Lite's music lists are emptied but the cloud's YouTube
+        // originals (videos, Shorts, mirrored playlists, video listens) are still preserved.
+        val wiped = SyncProfiles.toPayload(
+            listOf(Profile("default", "기본", Profiles.PALETTE.first())),
+            "default",
+            LibraryState(),
+            null,
+            "Android",
+            emptyList(), "", Blocklist(), cloud, now = 6_000L, wipeMusic = true
+        ).getJSONObject("profileData").getJSONObject("default")
+        assertEquals(1, wiped.getJSONArray("ytPlaylists").length())
+        val wipedFavs = (0 until wiped.getJSONArray("favorites").length()).map { wiped.getJSONArray("favorites").getJSONObject(it).getString("id") }
+        assertEquals(listOf(video.id, short.id), wipedFavs)
+        val wipedPlaylists = playlistsOf(wiped.getJSONArray("playlists"))
+        assertTrue(wipedPlaylists.any { it.id == mirror.id })
+        val wipedReels = wipedPlaylists.first { it.id == reels.id }
+        assertEquals(listOf(video.id), wipedReels.tracks.map { it.id })
+        val wipedEvents = (0 until wiped.getJSONArray("events").length()).map { wiped.getJSONArray("events").getJSONObject(it).getString("id") }
+        assertEquals(listOf("ev-video"), wipedEvents)
     }
 
+    @Test
+    fun midSongEndIsTreatedAsCutStreamAndRecovered() {
+        // v1.1.7: "노래가 안 끝났는데도 다음 노래로 넘어가" - more than 10 seconds still to play
+        // when the player reports the end is a cut stream (dropped googlevideo connection or a
+        // range boundary taken as EOF), not an ending.
+        assertEquals(10_000L, EarlyStop.MIN_REMAINING_MS)
+        assertTrue(EarlyStop.cutShort(60_000L, 200_000L))     // 140s left
+        assertTrue(EarlyStop.cutShort(188_000L, 200_000L))    // 12s left > 10s
+        assertFalse(EarlyStop.cutShort(191_000L, 200_000L))   // 9s left: the real ending
+        assertFalse(EarlyStop.cutShort(196_000L, 200_000L))   // 4s left
+        assertTrue(EarlyStop.cutShort(0L, 200_000L))          // ended before it played
+        assertFalse(EarlyStop.cutShort(60_000L, 0L))
+        assertFalse(EarlyStop.cutShort(60_000L, androidx.media3.common.C.TIME_UNSET))
+        // Short clips keep the small near-end margin (not the 10s rule).
+        assertFalse(EarlyStop.cutShort(22_000L, 25_000L))     // 3s left of a 25s clip
+        assertTrue(EarlyStop.cutShort(15_000L, 25_000L))      // 10s left of a 25s clip
+
+        // The chunked reader resumes a cut connection at the current byte, up to 3 times,
+        // and throws (player retry keeps the position) rather than returning EOF.
+        assertEquals(3, ChunkedStream.MAX_RESUMES)
+        assertTrue(ChunkedStream.canResume(500_000L, 2_500_000L, 0))
+        assertTrue(ChunkedStream.canResume(500_000L, 2_500_000L, 2))
+        assertFalse(ChunkedStream.canResume(500_000L, 2_500_000L, 3))
+        assertFalse(ChunkedStream.canResume(2_500_000L, 2_500_000L, 0))
+        assertEquals(500_000L..1_548_575L, ChunkedStream.resumeRange(500_000L, 2_500_000L))
+        val reader = source("player/ChunkedStreamDataSource.kt")
+        assertTrue(reader.contains("ChunkedStream.canResume(position, totalLength, resumes)"))
+        assertTrue(reader.contains("resumes++"))
+        assertTrue(reader.contains("throw IOException(\"스트림이 중간에 끊겼습니다"))
+        assertTrue(reader.contains("if (position >= totalLength) {"))
+
+        // The player restarts the same position with a fresh url/cache (up to 3 times)
+        // instead of advancing to the next song.
+        val pm = source("player/PlaybackManager.kt")
+        val earlyBlock = pm.substringAfter("val at = runCatching { player.currentPosition }.getOrDefault(0L)").substringBefore("_state.value = _state.value.copy(playing = false)\n                // The queue reached its end.")
+        assertTrue(earlyBlock.contains("val endedEarly = EarlyStop.cutShort(at, total)"))
+        assertTrue(earlyBlock.contains("if (PlaybackErrors.shouldRetry(attempt))"))
+        assertTrue(earlyBlock.contains("performAggressiveCacheClear(itemId, PlaybackErrors.Kind.EXPIRED_URL)"))
+        assertTrue(earlyBlock.contains("p.seekTo(at)"))
+        assertTrue(earlyBlock.contains("p.prepare()"))
+        assertTrue(earlyBlock.contains("p.play()"))
+        assertTrue(earlyBlock.contains("mainHandler.postDelayed("))
+        assertTrue(earlyBlock.contains("errorRetries[itemId] = PlaybackErrors.nextAttempt(attempt)"))
+    }
 
     @Test
     fun playNextInsertsRightAfterCurrentAndNextPlaysIt() {
@@ -2088,5 +2316,478 @@ class VeloMusicLiteTest {
             System.arraycopy(cur, 0, prev, 0, stride)
         }
         return out
+    }
+
+    // ---- v1.1.7: Mochy pipeline, search speed, Korea (no VPN), What Is Love ------------
+
+    @Test
+    fun chunkedStreamReadsGoogleVideoInOneMebibyteRanges() {
+        // 1 MiB chunks, only for googlevideo urls whose length is known from `clen`.
+        assertEquals(1024L * 1024L, ChunkedStream.CHUNK_LENGTH)
+        val url = "https://rr1---sn-a5mekn7s.googlevideo.com/videoplayback?id=1&itag=139&clen=2500000&mime=audio%2Fmp4"
+        assertTrue(ChunkedStream.isGoogleVideo(url))
+        assertTrue(ChunkedStream.isGoogleVideo("https://googlevideo.com/x"))
+        assertFalse(ChunkedStream.isGoogleVideo("https://i.ytimg.com/vi/abc/hqdefault.jpg"))
+        assertFalse(ChunkedStream.isGoogleVideo("https://notgooglevideo.com.evil.example/x"))
+        assertEquals(2_500_000L, ChunkedStream.clenOf(url))
+        assertEquals(0L, ChunkedStream.clenOf("https://rr1.googlevideo.com/videoplayback?itag=139"))
+        assertEquals(2_500_000L, ChunkedStream.knownLength(url))
+        assertEquals(0L, ChunkedStream.knownLength("https://example.com/a.mp3?clen=100"))
+        // A confirmed length from the resolver is accepted too, and wins over clen.
+        assertEquals(4_000_000L, ChunkedStream.knownLength(url, confirmed = 4_000_000L))
+        // Qualifies only when the length is known and the position is inside the file.
+        assertTrue(ChunkedStream.qualifies(url, 0L))
+        assertTrue(ChunkedStream.qualifies(url, 2_500_000L))
+        assertFalse(ChunkedStream.qualifies(url, 2_500_001L))
+        assertFalse(ChunkedStream.qualifies("https://example.com/song.m4a", 0L))
+
+        // The ranges: 1 MiB each, the last one clamped to the final byte (no 416 past the end).
+        assertEquals(0L..1_048_575L, ChunkedStream.rangeFor(0L, 2_500_000L))
+        assertEquals(1_048_576L..2_097_151L, ChunkedStream.rangeFor(1_048_576L, 2_500_000L))
+        assertEquals(2_097_152L..2_499_999L, ChunkedStream.rangeFor(2_097_152L, 2_500_000L))
+        assertEquals(LongRange.EMPTY, ChunkedStream.rangeFor(2_500_000L, 2_500_000L))
+        assertEquals(LongRange.EMPTY, ChunkedStream.rangeFor(0L, 0L))
+        assertEquals(3, ChunkedStream.chunkCount(2_500_000L))
+        assertEquals(1, ChunkedStream.chunkCount(100L))
+        assertEquals(0, ChunkedStream.chunkCount(0L))
+        assertEquals(1_048_576L, ChunkedStream.nextChunkLength(0L, 2_500_000L, 2_500_000L))
+        assertEquals(402_848L, ChunkedStream.nextChunkLength(2_097_152L, 2_500_000L, 2_500_000L))
+        assertEquals(100L, ChunkedStream.nextChunkLength(0L, 2_500_000L, 100L))
+        assertEquals(500L, ChunkedStream.remainingBytes(2_499_500L, -1L, 2_500_000L))
+        assertEquals(300L, ChunkedStream.remainingBytes(2_499_700L, 300L, 2_500_000L))
+        assertEquals(0L, ChunkedStream.remainingBytes(2_500_000L, -1L, 2_500_000L))
+
+        // Wired: the stream data source asks the chunked reader first and keeps the pass-through
+        // fallback for unknown lengths; the reader opens the next chunk at a boundary.
+        val ds = source("player/VeloDataSource.kt")
+        assertTrue(ds.contains("if (ChunkedStream.qualifies(url, spec.position)) {"))
+        assertTrue(ds.contains("val reader = ChunkedStreamDataSource(spec, total) { newHttpSource(userAgent) }"))
+        assertTrue(ds.contains("val http = newHttpSource(userAgent)"))
+        val reader = source("player/ChunkedStreamDataSource.kt")
+        assertTrue(reader.contains("class ChunkedStreamDataSource("))
+        assertTrue(reader.contains("val child = rootSpec.buildUpon().setPosition(start).setLength(len).build()"))
+        assertTrue(reader.contains("// A range boundary is not the end of the stream: ask for the next 1 MiB"))
+        assertTrue(reader.contains("openChunk()"))
+    }
+
+    @Test
+    fun cacheIntegrityDropsMixedItagsAndTruncatedEntries() {
+        // Different itag (Wi-Fi best vs mobile light) is never read under the same key.
+        assertEquals(
+            CacheIntegrity.Verdict.STALE_ITAG,
+            CacheIntegrity.judge(recordedItag = 139, currentItag = 141, recordedLength = 0L, currentLength = 0L, cachedBytes = 500_000L, completed = false)
+        )
+        // Same itag but another file length is another stream too.
+        assertEquals(
+            CacheIntegrity.Verdict.STALE_LENGTH,
+            CacheIntegrity.judge(139, 139, recordedLength = 2_000_000L, currentLength = 2_400_000L, cachedBytes = 400_000L, completed = false)
+        )
+        // A completed entry with fewer bytes on disk was cut short -> drop it.
+        assertEquals(
+            CacheIntegrity.Verdict.TRUNCATED,
+            CacheIntegrity.judge(139, 139, 2_000_000L, 2_000_000L, cachedBytes = 1_200_000L, completed = true)
+        )
+        // A partial (not completed) entry of the same stream is a normal cache-in-progress.
+        assertEquals(
+            CacheIntegrity.Verdict.OK,
+            CacheIntegrity.judge(139, 139, 2_000_000L, 2_000_000L, cachedBytes = 1_200_000L, completed = false)
+        )
+        assertEquals(CacheIntegrity.Verdict.OK, CacheIntegrity.judge(0, 139, 0L, 2_000_000L, 0L, false))
+        assertTrue(CacheIntegrity.holdsWhole(2_000_000L, 2_000_000L))
+        assertFalse(CacheIntegrity.holdsWhole(2_000_000L, 1_999_999L))
+        assertTrue(CacheIntegrity.isTruncated(2_000_000L, 1_000_000L, completed = true))
+        assertFalse(CacheIntegrity.isTruncated(2_000_000L, 2_000_000L, completed = true))
+        assertTrue(CacheIntegrity.shouldDrop(CacheIntegrity.Verdict.STALE_ITAG))
+        assertFalse(CacheIntegrity.shouldDrop(CacheIntegrity.Verdict.OK))
+
+        // Ledger fields with defaults keep the old entries readable; the guard is wired into open.
+        val blank = CachePolicy.Entry("aaaaaaaaaaa", CachePolicy.Origin.AUTO, prefetchedAt = 1L)
+        assertEquals(0, blank.itag)
+        assertEquals(0L, blank.contentLength)
+        assertFalse(blank.completed)
+        val smart = source("player/SmartCache.kt")
+        assertTrue(smart.contains(".put(\"itag\", e.itag)"))
+        assertTrue(smart.contains(".put(\"contentLength\", e.contentLength)"))
+        assertTrue(smart.contains(".put(\"completed\", e.completed)"))
+        assertTrue(smart.contains("itag = o.optInt(\"itag\")"))
+        assertTrue(smart.contains("fun noteStream("))
+        assertTrue(smart.contains("CacheIntegrity.judge("))
+        assertTrue(smart.contains("fun markCompletedIfWhole("))
+        val ds = source("player/VeloDataSource.kt")
+        assertTrue(ds.contains("val verdict = SmartCache.noteStream(context, target.videoId, target.itag, target.contentLength)"))
+        assertTrue(ds.contains("PlaybackCache.removeKey(context, CachePolicy.keyOf(target.videoId))"))
+        val cache = source("player/PlaybackCache.kt")
+        assertTrue(cache.contains("VeloDataSourceFactory(context.applicationContext)"))
+        assertTrue(cache.contains("fun dropCachedBytes(context: Context, videoId: String)"))
+        assertTrue(cache.contains("SmartCache.markCompletedIfWhole(app, videoId)"))
+    }
+
+    @Test
+    fun playbackErrorsClassifyAndRetryUpToThreeTimes() {
+        assertEquals(3, PlaybackErrors.MAX_RETRY_PER_SONG)
+        assertEquals(1000L, PlaybackErrors.RETRY_DELAY_MS)
+        assertEquals(PlaybackErrors.Kind.RANGE_NOT_SATISFIABLE, PlaybackErrors.classify(416))
+        assertEquals(PlaybackErrors.Kind.EXPIRED_URL, PlaybackErrors.classify(403))
+        assertEquals(PlaybackErrors.Kind.EXPIRED_URL, PlaybackErrors.classify(410))
+        assertEquals(PlaybackErrors.Kind.OTHER, PlaybackErrors.classify(500))
+        assertTrue(PlaybackErrors.retryable(PlaybackErrors.Kind.RANGE_NOT_SATISFIABLE))
+        assertTrue(PlaybackErrors.retryable(PlaybackErrors.Kind.EXPIRED_URL))
+        assertFalse(PlaybackErrors.retryable(PlaybackErrors.Kind.OTHER))
+        assertTrue(PlaybackErrors.shouldRetry(0))
+        assertTrue(PlaybackErrors.shouldRetry(2))
+        assertFalse(PlaybackErrors.shouldRetry(3))
+        assertEquals(1, PlaybackErrors.nextAttempt(0))
+        assertEquals(3, PlaybackErrors.nextAttempt(2))
+        assertTrue(PlaybackErrors.clearsCache(PlaybackErrors.Kind.RANGE_NOT_SATISFIABLE))
+        assertFalse(PlaybackErrors.clearsCache(PlaybackErrors.Kind.EXPIRED_URL))
+        assertTrue(PlaybackErrors.forcesNewUrl(PlaybackErrors.Kind.EXPIRED_URL))
+        // The cause chain's own messages are read too (wrapped IOExceptions).
+        assertEquals(PlaybackErrors.Kind.RANGE_NOT_SATISFIABLE, PlaybackErrors.classify(RuntimeException("HTTP 416 Range Not Satisfiable")))
+        assertEquals(PlaybackErrors.Kind.EXPIRED_URL, PlaybackErrors.classify(RuntimeException("스트림 요청이 거부되었습니다 (HTTP 403)")))
+
+        // Wired into the error recovery: 3 attempts with a 1s pause, the cache clear before each.
+        val pm = source("player/PlaybackManager.kt")
+        assertTrue(pm.contains("val kind = PlaybackErrors.classify(error)"))
+        assertTrue(pm.contains("PlaybackErrors.shouldRetry(attempt)"))
+        assertTrue(pm.contains("errorRetries[id!!] = PlaybackErrors.nextAttempt(attempt)"))
+        assertTrue(pm.contains("performAggressiveCacheClear(id, kind)"))
+        assertTrue(pm.contains("PlaybackErrors.RETRY_DELAY_MS"))
+        assertTrue(pm.contains("PlaybackCache.dropCachedBytes(ctx, videoId)"))
+        assertTrue(pm.contains("SmartCache.forget(ctx, videoId)"))
+        assertTrue(pm.contains("StreamResolver.invalidate(videoId)"))
+        // 416 also drops the cached bytes and re-resolves inside the data source.
+        val ds = source("player/VeloDataSource.kt")
+        assertTrue(ds.contains("val rangeError = e.responseCode == 416"))
+        assertTrue(ds.contains("PlaybackCache.removeKey(ctx, CachePolicy.keyOf(videoId))"))
+    }
+
+    @Test
+    fun searchDebounceSplitStaleGuardAndViewStateMapWork() {
+        // 0ms local / 120ms suggestion / 180ms external API (was one 220ms).
+        assertEquals(0L, SearchPipeline.LOCAL_DEBOUNCE_MS)
+        assertEquals(120L, SearchPipeline.SUGGEST_DEBOUNCE_MS)
+        assertEquals(180L, SearchPipeline.API_DEBOUNCE_MS)
+        assertEquals(0L, SearchPipeline.debounceMs(SearchPipeline.Surface.LOCAL))
+        assertEquals(120L, SearchPipeline.debounceMs(SearchPipeline.Surface.SUGGEST))
+        assertEquals(180L, SearchPipeline.debounceMs(SearchPipeline.Surface.API))
+        assertEquals(SearchPipeline.Surface.API, SearchPipeline.surfaceFor(SearchMode.MUSIC, submitted = true))
+        assertEquals(SearchPipeline.Surface.SUGGEST, SearchPipeline.surfaceFor(SearchMode.MUSIC, submitted = false))
+        assertEquals(SearchPipeline.Surface.API, SearchPipeline.surfaceFor(SearchMode.LYRICS, submitted = false))
+
+        // Stale UI guard: a payload for an older word may not overwrite the newer screen.
+        val forIu = SearchPayload(music = listOf(testTrack("aaaaaaaaaaa", "좋은 날")), forQuery = "IU")
+        val forIua = forIu.copy(forQuery = "IUA")
+        assertTrue(SearchGuard.isCurrent("IU", " IU "))
+        assertFalse(SearchGuard.isCurrent("IU", "IUA"))
+        assertTrue(SearchGuard.gate(UiState.Ready(forIua), "IUA") is UiState.Ready)
+        assertEquals(UiState.Loading, SearchGuard.gate(UiState.Ready(forIu), "IUA"))
+        assertEquals(UiState.Loading, SearchGuard.gate(UiState.Loading, "IUA"))
+        assertEquals(UiState.Failed("x"), SearchGuard.gate(UiState.Failed("x"), "IUA"))
+
+        // Tab/query view state memory: instant restore of the answer and its scroll row.
+        SearchViewStates.clear()
+        val payload = SearchPayload(music = listOf(testTrack("bbbbbbbbbbb", "하얀 그리움")), forQuery = "하얀 그리움")
+        SearchViewStates.put("MUSIC", "ITUNES_MATCH", "하얀 그리움", payload, scrollIndex = 5, now = 1_000L)
+        val back = SearchViewStates.get("MUSIC", "ITUNES_MATCH", "  하얀   그리움 ")
+        assertNotNull(back)
+        assertEquals("하얀 그리움", back!!.payload.forQuery)
+        assertEquals(5, back.scrollIndex)
+        SearchViewStates.rememberScroll("MUSIC", "ITUNES_MATCH", "하얀 그리움", 9)
+        assertEquals(9, SearchViewStates.scrollFor("MUSIC", "ITUNES_MATCH", "하얀 그리움"))
+        assertNull(SearchViewStates.get("PLAYLISTS", "ITUNES_MATCH", "하얀 그리움"))
+        // Bounded at 24 entries (least recently used first).
+        for (i in 0 until 30) SearchViewStates.put("MUSIC", "ITUNES_MATCH", "q$i", SearchPayload(forQuery = "q$i"))
+        assertEquals(SearchViewStates.MAX_ENTRIES, SearchViewStates.size())
+        SearchViewStates.clear()
+
+        // Wired: the view model checks the memory before the cache and the network, and the
+        // screen gates on forQuery and restores the scroll row.
+        val vm = source("MainViewModel.kt")
+        assertTrue(vm.contains("SearchViewStates.get(mode.name, method.name, q)?.let { remembered ->"))
+        assertTrue(vm.contains("SearchViewStates.put(mode.name, method.name, q, payload)"))
+        assertTrue(vm.contains("if (!SearchGuard.isCurrent(query, _query.value)) return"))
+        assertTrue(vm.contains("fun savedSearchScroll(query: String): Int ="))
+        val search = source("ui/SearchScreen.kt")
+        assertTrue(search.contains("com.velomusic.app.SearchGuard.gate(rawState, query)"))
+        assertTrue(search.contains("listState.scrollToItem(saved)"))
+        assertTrue(search.contains("vm.rememberSearchScroll(it)"))
+    }
+
+    @Test
+    fun consecutiveSearchesStayFastAndConsistent() {
+        // 1st -> 2nd -> 3rd search each finish in their own budget: the scheduler cancels the
+        // previous job, nothing accumulates between searches, and an older answer arriving
+        // late is dropped instead of overwriting the newer one.
+        kotlinx.coroutines.runBlocking {
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+            try {
+                val scheduler = SearchScheduler()
+                val delivered = java.util.concurrent.CopyOnWriteArrayList<String>()
+                suspend fun timed(query: String, latencyMs: Long, debounceMs: Long = 0L): Long {
+                    val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    val started = System.nanoTime()
+                    scheduler.submit(
+                        scope, query, debounceMs,
+                        search = { kotlinx.coroutines.delay(latencyMs); query.uppercase() },
+                        onResult = { delivered.add(it); done.complete(Unit) }
+                    )
+                    kotlinx.coroutines.withTimeout(3_000L) { done.await() }
+                    return (System.nanoTime() - started) / 1_000_000L
+                }
+                val first = timed("눈", 40L)
+                val second = timed("IU 좋은 날", 40L)
+                val third = timed("What Is Love", 40L)
+                assertEquals(listOf("눈", "IU 좋은 날", "WHAT IS LOVE"), delivered)
+                assertTrue("1st search took ${first}ms", first < 900L)
+                assertTrue("2nd search took ${second}ms", second < 900L)
+                assertTrue("3rd search took ${third}ms", third < 900L)
+                // The same three again (a warm cache / breaker path must not be slower either).
+                delivered.clear()
+                val again1 = timed("눈", 30L)
+                val again2 = timed("IU 좋은 날", 30L)
+                val again3 = timed("What Is Love", 30L)
+                assertEquals(listOf("눈", "IU 좋은 날", "WHAT IS LOVE"), delivered)
+                assertTrue(again1 < 900L && again2 < 900L && again3 < 900L)
+
+                // A new word cancels the request still running for the older word.
+                delivered.clear()
+                scheduler.submit(
+                    scope, "slow", 0L,
+                    search = { kotlinx.coroutines.delay(500L); "SLOW" },
+                    onResult = { delivered.add(it) }
+                )
+                kotlinx.coroutines.delay(30L)
+                val fastDone = kotlinx.coroutines.CompletableDeferred<Unit>()
+                val fastStart = System.nanoTime()
+                scheduler.submit(
+                    scope, "fast", 0L,
+                    search = { kotlinx.coroutines.delay(20L); "FAST" },
+                    onResult = { delivered.add(it); fastDone.complete(Unit) }
+                )
+                kotlinx.coroutines.withTimeout(1_000L) { fastDone.await() }
+                val fastMs = (System.nanoTime() - fastStart) / 1_000_000L
+                kotlinx.coroutines.delay(600L)
+                assertEquals(listOf("FAST"), delivered)
+                assertTrue("cancelled search answered in ${fastMs}ms", fastMs < 400L)
+
+                // The debounce is honoured (120ms suggestion) and a cancelled one never runs.
+                delivered.clear()
+                scheduler.submit(scope, "drop", 0L, search = { kotlinx.coroutines.delay(200L); "DROP" }, onResult = { delivered.add(it) })
+                scheduler.submit(scope, "kept", 120L, search = { "KEPT" }, onResult = { delivered.add(it) })
+                kotlinx.coroutines.delay(350L)
+                assertEquals(listOf("KEPT"), delivered)
+                assertFalse(scheduler.isCurrent(0L))
+                assertEquals("kept", scheduler.latestQuery)
+            } finally {
+                scope.cancel()
+            }
+        }
+        // Wired: each new word cancels the previous search AND its background match/localise
+        // jobs, and the first search takes the same path as the tenth.
+        val vm = source("MainViewModel.kt")
+        val schedule = vm.substringAfter("private fun scheduleSearch(").substringBefore("private suspend fun musicSearch(")
+        assertTrue(schedule.contains("matchJob?.cancel()"))
+        assertTrue(schedule.contains("localizeSearchJob?.cancel()"))
+        assertTrue(schedule.contains("searchScheduler.submit("))
+        assertFalse(schedule.contains("SEARCH_MUSIC_RETRY_TIMEOUT_MS"))
+        assertTrue(vm.contains(".take(SearchPipeline.MATCH_TOP)"))
+        assertTrue(vm.contains(".chunked(SearchPipeline.MATCH_CONCURRENCY)"))
+    }
+
+    @Test
+    fun koreaSearchUsesItunesAndWwwYoutubeFirstWithoutVpn() {
+        // YouTube Music is restricted in Korea: iTunes and www.youtube.com are the primaries,
+        // music.youtube.com only an optional extra behind a short budget and a breaker.
+        val vm = source("MainViewModel.kt")
+        val music = vm.substringAfter("private suspend fun musicSearch(").substringBefore("The one order and filter every music answer")
+        val storePos = music.indexOf("val storeDeferred = async")
+        val webPos = music.indexOf("val webDeferred = async")
+        val musicPos = music.indexOf("val musicDeferred = async")
+        val storeAwait = music.indexOf("val store = storeDeferred.await()")
+        val webAwait = music.indexOf("val webRows = webDeferred.await()")
+        val musicAwait = music.indexOf("val musicRows = musicDeferred.await()")
+        assertTrue("iTunes store request", storePos in 0 until musicPos)
+        assertTrue("www.youtube.com request", webPos in 0 until musicPos)
+        assertTrue("primary answers awaited before the optional YouTube Music", storeAwait in 0 until musicAwait)
+        assertTrue(webAwait in 0 until musicAwait)
+        assertTrue(music.contains("withTimeout(SEARCH_WEB_TIMEOUT_MS) { InnerTube.webSearch(q, limit = 30) }"))
+        assertTrue(music.contains("if (!InnerTube.musicAllowed()) emptyList()"))
+        assertTrue(music.contains("withTimeoutOrNull(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }"))
+        assertTrue(music.contains("CatalogueMerge.matchStoreRows(fromStore, webRows) + CatalogueMerge.webExtras(q, fromStore, webRows)"))
+        assertTrue(music.contains("withTimeout(SEARCH_WEB_TIMEOUT_MS) { InnerTube.webSearch(phrase, limit = 12) }"))
+        assertFalse(vm.contains("musicProxy"))
+        assertEquals(1_200L, SearchPipeline.MUSIC_CATALOGUE_BUDGET_MS)
+
+        // The breaker: one failed/timed-out YouTube Music call opens it for 10 minutes, and
+        // musicSearch answers empty at once while it is open (no wait, no retry storm).
+        InnerTube.clearMusicBreaker()
+        val t0 = 1_000_000L
+        try {
+            assertTrue(InnerTube.musicAllowed(t0))
+            InnerTube.noteMusicFailure(t0)
+            assertFalse(InnerTube.musicAllowed(t0 + 1L))
+            assertFalse(InnerTube.musicAllowed(t0 + InnerTube.MUSIC_COOLDOWN_MS - 1L))
+            assertTrue(InnerTube.musicAllowed(t0 + InnerTube.MUSIC_COOLDOWN_MS))
+            InnerTube.noteMusicSuccess()
+            assertTrue(InnerTube.musicAllowed(t0 + 2L))
+        } finally {
+            InnerTube.clearMusicBreaker()
+        }
+        val tube = source("net/InnerTube.kt")
+        assertTrue(tube.contains("if (!musicAllowed()) return@withContext emptyList()"))
+        assertTrue(tube.contains("noteMusicFailure()"))
+        assertTrue(tube.contains("const val MUSIC_COOLDOWN_MS = 10L * 60 * 1000"))
+        // officialSongSearch asks www.youtube.com first and gives YouTube Music a short budget.
+        val official = tube.substringAfter("suspend fun officialSongSearch(").substringBefore("const val MUSIC_SEARCH_BUDGET_MS")
+        assertTrue(official.indexOf("webSearch(q, limit = limit * 2)") in 0 until official.indexOf("musicSearch(q, SONGS)"))
+        assertTrue(tube.contains("withTimeoutOrNull(MUSIC_SEARCH_BUDGET_MS) { musicSearch(q, SONGS) }"))
+        assertEquals(1_200L, InnerTube.MUSIC_SEARCH_BUDGET_MS)
+        // Korean region/language parameters stay on every client and the headers Korean.
+        assertTrue(tube.contains(".put(\"hl\", \"ko\")"))
+        assertTrue(tube.contains(".put(\"gl\", \"KR\")"))
+        assertTrue(tube.contains("c.put(\"hl\", \"ko\")"))
+        assertTrue(source("net/Http.kt").contains("builder.header(ACCEPT_LANGUAGE, \"ko-KR,ko;q=0.9,en;q=0.7\")"))
+        // iTunes answers from a Korean address: KR then US storefront, lang=ko_kr.
+        val itunesUrl = ITunes.searchUrl("What Is Love?", 25)
+        assertTrue(itunesUrl.startsWith("https://itunes.apple.com/search?term="))
+        assertTrue(itunesUrl.contains("country=KR"))
+        assertTrue(itunesUrl.contains("lang=ko_kr"))
+        assertTrue(itunesUrl.contains("%3F"))
+        // Requests are cancellable coroutine calls now, so a replaced search closes its socket;
+        // the shared client's per-host ceiling is raised so a burst is not queued.
+        val http = source("net/Http.kt")
+        assertTrue(http.contains("suspend fun getSuspend("))
+        assertTrue(http.contains("suspend fun postJsonSuspend("))
+        assertTrue(http.contains("invokeOnCancellation"))
+        assertTrue(http.contains("maxRequestsPerHost = 16"))
+        assertTrue(tube.contains("private fun postBlocking("))
+        assertTrue(tube.contains("Http.postJsonSuspend(url, body.toString()"))
+        assertTrue(source("net/ITunes.kt").contains("Http.getSuspend(searchUrl(term, limit, country))"))
+        assertTrue(source("net/ITunes.kt").contains("withTimeoutOrNull(MATCH_PHRASE_TIMEOUT_MS) { find(phrase) }"))
+    }
+
+    @Test
+    fun searchFillsSongsMissingFromTheStoreWithWwwYoutube() {
+        // A song the store does not carry is added from the www.youtube.com answer, and a store
+        // row gets its official upload id in memory (no second request).
+        val song = Track(
+            id = "itunes:1449079161", title = "What Is Love?", artist = "TWICE", album = "Summer Nights",
+            durationSec = 228, kind = TrackKind.MUSIC, match = "What Is Love? TWICE"
+        )
+        val store = listOf(song)
+        val web = listOf(
+            Track(id = "i0p1bmr0EmE", title = "TWICE \"What is Love?\" M/V", artist = "JYP Entertainment", sourceChannel = "JYP Entertainment", kind = TrackKind.VIDEO, durationSec = 224),
+            Track(id = "WhHEQ-W3x5Y", title = "TWICE \"What is Love?\" Dance Video", artist = "TWICE", sourceChannel = "TWICE", kind = TrackKind.VIDEO, durationSec = 216),
+            Track(id = "KWZ-ytC9Uyk", title = "TWICE (트와이스) - What is Love? [MP3 Audio] [5th Mini Album]", artist = "Music On Top Channel", sourceChannel = "Music On Top Channel", kind = TrackKind.VIDEO, durationSec = 211)
+        )
+        val matched = CatalogueMerge.matchStoreRows(store, web)
+        assertEquals(1, matched.size)
+        assertEquals("i0p1bmr0EmE", matched[0].id)
+        assertFalse(matched[0].needsMatch)
+        // Another song only YouTube carries is added for the typed words (not the same song,
+        // not a dance/unofficial upload): an Art Track by another artist of the same name.
+        val other = Track(id = "zzzzzzzzzzz", title = "What Is Love? (Unreleased)", artist = "Another Artist - Topic", sourceChannel = "Another Artist - Topic", kind = TrackKind.VIDEO, durationSec = 200)
+        val extras = CatalogueMerge.webExtras("what is love", store, web + other)
+        assertTrue(extras.none { it.id == "WhHEQ-W3x5Y" })   // dance video is not a song row
+        assertTrue(extras.none { it.id == "KWZ-ytC9Uyk" })   // random re-upload is contradicted
+        assertTrue(extras.none { it.id == "i0p1bmr0EmE" })   // already the store's song (TWICE + title)
+        assertTrue(extras.any { it.id == "zzzzzzzzzzz" })    // a new song the store lacks is added
+        // An unrelated title never joins the page.
+        val unrelated = Track(id = "yyyyyyyyyyy", title = "Other Song", artist = "TWICE - Topic", sourceChannel = "TWICE - Topic", kind = TrackKind.VIDEO, durationSec = 200)
+        assertTrue(CatalogueMerge.webExtras("what is love", store, listOf(unrelated)).isEmpty())
+        // A one-syllable Korean query ("눈") keeps the songs only YouTube has.
+        val eyeStore = listOf(Track(id = "itunes:1", title = "눈", artist = "아이유", durationSec = 200, kind = TrackKind.MUSIC))
+        val eyeWeb = listOf(
+            Track(id = "aaaaaaaaaab", title = "눈 (Prod. by 기리보이)", artist = "다른가수 - Topic", sourceChannel = "다른가수 - Topic", kind = TrackKind.VIDEO, durationSec = 190),
+            Track(id = "aaaaaaaaaac", title = "IU - 눈 Official Audio", artist = "IU - Topic", sourceChannel = "IU - Topic", kind = TrackKind.VIDEO, durationSec = 200)
+        )
+        val eyeExtras = CatalogueMerge.webExtras("눈", eyeStore, eyeWeb)
+        assertTrue(eyeExtras.any { it.id == "aaaaaaaaaab" })
+        assertTrue(eyeExtras.none { it.id == "aaaaaaaaaac" })
+
+        // Question marks and punctuation are normalised the same way everywhere.
+        assertEquals("what is love", ITunes.normalize("What Is Love?"))
+        assertEquals("what is love", ITunes.normalize("  “What   Is Love?” "))
+        assertEquals("what is love", com.velomusic.app.data.SongIdentity.rawTitleKey("What Is Love?"))
+        assertEquals("what is love", com.velomusic.app.data.SongIdentity.rawTitleKey("What Is Love"))
+        assertTrue(source("net/ITunes.kt").contains("itunes.apple.com/search"))
+    }
+
+    @Test
+    fun whatIsLovePicksTheOfficialLabelUploadNotADanceVideoOrReupload() {
+        // The live www.youtube.com / iTunes rows for TWICE "What Is Love?" (2026-12-24):
+        // the label's own M/V on JYP Entertainment, the artist's dance videos, a fan lyrics
+        // upload, a random [MP3 Audio] re-upload, the Japanese version and TV stages.
+        val song = Track(
+            id = "itunes:1449079161", title = "What Is Love?", artist = "TWICE", album = "Summer Nights",
+            durationSec = 228, kind = TrackKind.MUSIC, match = "What Is Love? TWICE"
+        )
+        val jyp = Track(id = "i0p1bmr0EmE", title = "TWICE \"What is Love?\" M/V", artist = "JYP Entertainment", sourceChannel = "JYP Entertainment", kind = TrackKind.VIDEO, durationSec = 224)
+        val dance = Track(id = "WhHEQ-W3x5Y", title = "TWICE \"What is Love?\" Dance Video", artist = "TWICE", sourceChannel = "TWICE", kind = TrackKind.VIDEO, durationSec = 216)
+        val danceOnce = Track(id = "JPPqAw4q95A", title = "TWICE \"What is Love?\" Dance Video (for ONCE Ver.)", artist = "TWICE", sourceChannel = "TWICE", kind = TrackKind.VIDEO, durationSec = 216)
+        val dancePractice = Track(id = "_pcI1dvoL-k", title = "TWICE - 'What is Love?' Dance Practice Mirrored [4K]", artist = "BLACK CAT", sourceChannel = "BLACK CAT", kind = TrackKind.VIDEO, durationSec = 209)
+        val mp3 = Track(id = "KWZ-ytC9Uyk", title = "TWICE (트와이스) - What is Love? [MP3 Audio] [5th Mini Album]", artist = "Music On Top Channel", sourceChannel = "Music On Top Channel", kind = TrackKind.VIDEO, durationSec = 211)
+        val lyrics = Track(id = "ipOih_lghwo", title = "TWICE (트와이스) - What is Love? [HAN|ROM|ENG Color Coded Lyrics]", artist = "krystalized", sourceChannel = "krystalized", kind = TrackKind.VIDEO, durationSec = 209)
+        val jp = Track(id = "3zQXMPbK5jU", title = "TWICE「What is Love? -Japanese ver.-」Music Video", artist = "TWICE JAPAN OFFICIAL YouTube Channel", sourceChannel = "TWICE JAPAN OFFICIAL YouTube Channel", kind = TrackKind.VIDEO, durationSec = 220)
+        val mnet = Track(id = "y9DxUmPM8pQ", title = "[TWICE - What is Love?] Comeback Stage | M COUNTDOWN 180412 EP.566", artist = "Mnet K-POP", sourceChannel = "Mnet K-POP", kind = TrackKind.VIDEO, durationSec = 241)
+        val kbs = Track(id = "r0g3wa9cJPs", title = "TWICE (트와이스) - What is Love? [Music Bank HOT Stage / 2018.04.13]", artist = "KBS WORLD TV", sourceChannel = "KBS WORLD TV", kind = TrackKind.VIDEO, durationSec = 209)
+        val candidates = listOf(dance, mp3, lyrics, danceOnce, dancePractice, jp, mnet, kbs, jyp)
+
+        // A dance video is not the recording: it is caught as a performance.
+        assertTrue(OfficialAudio.isStage(dance.title, dance.sourceChannel!!, song.title))
+        assertTrue(OfficialAudio.isStage(danceOnce.title, danceOnce.sourceChannel!!, song.title))
+        assertFalse(OfficialAudio.isOfficialMusic(dance.title, dance.sourceChannel!!, song.artist, song.title))
+        // The label's own M/V is an official upload and clears the pick threshold.
+        assertTrue(OfficialAudio.isOfficialMusic(jyp.title, jyp.sourceChannel!!, song.artist, song.title))
+        assertTrue(OfficialAudio.isLabelChannel(jyp.sourceChannel!!))
+        assertTrue(ITunes.matchScore(song, jyp) >= 26)
+        assertEquals(1, OfficialAudio.sourceTierOf(jyp, jyp.sourceChannel!!, song.artist))
+        // The pickers choose the JYP M/V for both spellings of the query.
+        for (spelling in listOf("What Is Love?", "What Is Love", "What is Love TWICE")) {
+            val typed = song.copy(title = spelling, match = spelling)
+            assertEquals("JYP M/V for '$spelling'", "i0p1bmr0EmE", ITunes.pick(typed, candidates)?.id)
+            assertEquals("JYP M/V for '$spelling'", "i0p1bmr0EmE", com.velomusic.app.data.OfficialSources.pick(typed, candidates)?.id)
+        }
+        // None of the non-recordings wins.
+        for (bad in listOf(dance, danceOnce, dancePractice, mp3, lyrics, jp, mnet, kbs)) {
+            assertTrue("not chosen: ${bad.id}", ITunes.pick(song, listOf(bad)) == null)
+        }
+    }
+
+    @Test
+    fun listThumbnailsDecodeAsRgb565WhileCoversKeepFullQuality() {
+        // Search guide §3.5: list rows have no alpha channel -> RGB_565; the hero/player cover
+        // and transparent icons keep ARGB_8888 and the disk cache.
+        val components = source("ui/Components.kt")
+        assertTrue(components.contains("bitmapConfig(if (lightweight) android.graphics.Bitmap.Config.RGB_565 else android.graphics.Bitmap.Config.ARGB_8888)"))
+        assertTrue(components.contains("diskCachePolicy(coil.request.CachePolicy.ENABLED)"))
+        assertTrue(components.contains("lightweight = tier == Thumbs.Tier.LIST"))
+        assertTrue(components.contains("memoryCacheKey(cacheKey)"))
+        assertTrue(components.contains("diskCacheKey(cacheKey)"))
+        val app = source("VeloApp.kt")
+        assertTrue(app.contains("DiskCache.Builder()"))
+        assertTrue(app.contains("128L * 1024 * 1024"))
+    }
+
+    @Test
+    fun earlyPaginationPrefetchStartsFourRowsBeforeTheEnd() {
+        assertEquals(4, PagerPrefetch.EARLY_ITEMS)
+        assertEquals(20, SearchPipeline.PAGE_SIZE)
+        assertFalse(PagerPrefetch.isNearEnd(10, 20))
+        assertFalse(PagerPrefetch.isNearEnd(15, 20))
+        assertTrue(PagerPrefetch.isNearEnd(16, 20))      // 4 items left
+        assertTrue(PagerPrefetch.isNearEnd(19, 20))
+        assertFalse(PagerPrefetch.isNearEnd(0, 0))
+        assertFalse(PagerPrefetch.isNearEnd(-1, 20))
+        assertEquals(20, PagerPrefetch.firstShown(45))
+        assertEquals(8, PagerPrefetch.firstShown(8))
+        assertEquals(40, PagerPrefetch.nextShown(20, 45))
+        assertEquals(45, PagerPrefetch.nextShown(40, 45))
+        assertEquals(45, PagerPrefetch.nextShown(45, 45))
+        val search = source("ui/SearchScreen.kt")
+        assertTrue(search.contains("shownLimit = shownRows"))
+        assertTrue(search.contains("com.velomusic.app.PagerPrefetch.isNearEnd(last, totalItems)"))
+        assertTrue(search.contains("com.velomusic.app.PagerPrefetch.nextShown(shownRows, rows)"))
+        assertTrue(search.contains("val page = filtered.take(shownLimit.coerceAtLeast(1))"))
     }
 }

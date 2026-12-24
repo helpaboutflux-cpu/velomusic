@@ -358,7 +358,11 @@ object InnerTube {
         }
     }
 
-    private fun post(
+    /**
+     * v1.1.7: [post] for the ExoPlayer loading thread (blocking), and [post] itself is a
+     * coroutine call so a cancelled search cancels its HTTP request for real.
+     */
+    private fun postBlocking(
         host: String,
         path: String,
         body: JSONObject,
@@ -372,6 +376,29 @@ object InnerTube {
         val origin = if (host.startsWith("music.")) YouTubeAuth.MUSIC_ORIGIN else YouTubeAuth.ORIGIN
         val finalHeaders = if (withAuth) authHeaders(origin, headers) else headers
         Http.postJson(url, body.toString(), finalHeaders, userAgent, useAuthClient = withAuth).use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IllegalStateException("InnerTube $path ${resp.code}")
+            val json = JSONObject(text)
+            json.optJSONObject("responseContext")?.optString("visitorData")
+                ?.takeIf { it.isNotEmpty() }?.let { visitorData = it }
+            return json
+        }
+    }
+
+    private suspend fun post(
+        host: String,
+        path: String,
+        body: JSONObject,
+        headers: Map<String, String>,
+        userAgent: String = Http.USER_AGENT,
+        withAuth: Boolean = false,
+        proxy: String? = null
+    ): JSONObject {
+        warmUp()
+        val url = endpoint(host, path, proxy)
+        val origin = if (host.startsWith("music.")) YouTubeAuth.MUSIC_ORIGIN else YouTubeAuth.ORIGIN
+        val finalHeaders = if (withAuth) authHeaders(origin, headers) else headers
+        Http.postJsonSuspend(url, body.toString(), finalHeaders, userAgent, useAuthClient = withAuth).use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IllegalStateException("InnerTube $path ${resp.code}")
             val json = JSONObject(text)
@@ -567,7 +594,7 @@ object InnerTube {
             LinkedHashMap(client.headers).apply { put("X-Goog-Visitor-Id", visitor) }
         }
         playerGate(interactive)
-        val json = post(
+        val json = postBlocking(
             "www.youtube.com",
             "player",
             body,
@@ -698,7 +725,7 @@ object InnerTube {
     // YouTube Music
     // ------------------------------------------------------------------
 
-    private fun musicPost(path: String, body: JSONObject, auth: Boolean = false): JSONObject =
+    private suspend fun musicPost(path: String, body: JSONObject, auth: Boolean = false): JSONObject =
         post(
             "music.youtube.com",
             path,
@@ -710,6 +737,30 @@ object InnerTube {
         )
 
     /**
+     * v1.1.7: YouTube Music is restricted in Korea, so it is an optional extra, never a
+     * dependency. When a music.youtube.com call times out or fails, the breaker opens for
+     * [MUSIC_COOLDOWN_MS] and the following searches skip it at once instead of paying the
+     * same wait again - which is what made the first search fast and every later one slow.
+     */
+    const val MUSIC_COOLDOWN_MS = 10L * 60 * 1000
+
+    @Volatile private var musicBlockedUntil = 0L
+
+    fun musicAllowed(now: Long = System.currentTimeMillis()): Boolean = now >= musicBlockedUntil
+
+    fun noteMusicFailure(now: Long = System.currentTimeMillis()) {
+        musicBlockedUntil = now + MUSIC_COOLDOWN_MS
+    }
+
+    fun noteMusicSuccess() {
+        musicBlockedUntil = 0L
+    }
+
+    fun clearMusicBreaker() {
+        musicBlockedUntil = 0L
+    }
+
+    /**
      * A song search of the YouTube Music catalogue.
      *
      * The rows are released songs, and one whose title carries a stage marker the query
@@ -718,11 +769,22 @@ object InnerTube {
      * one (v2.0.2).
      */
     suspend fun musicSearch(query: String, filter: String = SONGS): List<Track> = withContext(Dispatchers.IO) {
+        // The breaker is open (a recent timeout/block): answer at once with nothing, so a
+        // caller never waits for a restricted endpoint. The caller falls back to iTunes /
+        // www.youtube.com which answer from Korea without a VPN.
+        if (!musicAllowed()) return@withContext emptyList()
         val body = JSONObject()
             .put("query", query)
             .put("context", context(remixClient))
             .put("params", filter)
-        val json = musicPost("search", body)
+        val json = try {
+            musicPost("search", body).also { noteMusicSuccess() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            noteMusicFailure()
+            throw e
+        }
         val items = ArrayList<JSONObject>()
         collect(json.optJSONObject("contents"), "musicResponsiveListItemRenderer", items)
         val rows = items.mapNotNull { musicItemToTrack(it) }
@@ -767,22 +829,33 @@ object InnerTube {
     ): List<Track> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isEmpty()) return@withContext emptyList()
-        val songs = runCatchingCancellable { musicSearch(q, SONGS) }.getOrDefault(emptyList())
-            .filter { it.id.length == 11 }
-            .distinctBy { it.id }
-        if (songs.isNotEmpty()) return@withContext songs.take(limit)
+        // v1.1.7: www.youtube.com first. music.youtube.com is restricted in Korea (empty
+        // answers / timeouts without a VPN), so it is only an optional extra behind a short
+        // budget and the breaker. The general web search answers from a Korean address and
+        // its rows carry the label's own M/V or the artist's `- Topic` upload.
         val web = runCatchingCancellable { webSearch(q, limit = limit * 2) }.getOrDefault(emptyList())
             .filter { it.id.length == 11 }
-            // The softer search gate: a row is refused when it is a stage, a cover, a backing
-            // track or a clip about the song - not because no channel could vouch for it.
-            // The positive test refused ordinary uploads of real songs here (v2.14.0).
             .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
             .distinctBy { it.id }
-        if (web.isNotEmpty()) return@withContext web.take(limit)
+        val fromWeb = web.sortedByDescending { YouTubeSource.musicScore(it) }
+        if (fromWeb.isNotEmpty()) return@withContext fromWeb.take(limit)
+        // Only when the web search answered no song at all, and only while the breaker is
+        // closed: YouTube Music's catalogue (which needs no VPN in some networks).
+        if (musicAllowed()) {
+            val songs = runCatchingCancellable {
+                kotlinx.coroutines.withTimeoutOrNull(MUSIC_SEARCH_BUDGET_MS) { musicSearch(q, SONGS) }
+            }.getOrNull().orEmpty()
+                .filter { it.id.length == 11 }
+                .distinctBy { it.id }
+            if (songs.isNotEmpty()) return@withContext songs.take(limit)
+        }
         runCatchingCancellable { fallback() }.getOrDefault(emptyList())
             .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
             .take(limit)
     }
+
+    /** How long the optional YouTube Music catalogue may take inside a matching lookup. */
+    const val MUSIC_SEARCH_BUDGET_MS = 1_200L
 
     suspend fun musicHome(signedIn: Boolean = false): List<MusicSection> = withContext(Dispatchers.IO) {
         val body = JSONObject()
@@ -2017,7 +2090,7 @@ object InnerTube {
      * the app's own like: the app keeps its list and simply does not claim the account
      * changed.
      */
-    fun setLike(videoId: String, liked: Boolean): Boolean {
+    suspend fun setLike(videoId: String, liked: Boolean): Boolean {
         if (videoId.length != 11 || !YouTubeAuth.isSignedIn()) return false
         return runCatching {
             post("www.youtube.com", likePath(liked), likePayload(videoId), webHeaders, Http.USER_AGENT, withAuth = true)
@@ -2034,7 +2107,7 @@ object InnerTube {
         .put("target", JSONObject().put("videoId", videoId))
 
     /** Adds a video to one of the account's own playlists (a synced playlist included). */
-    fun addToPlaylist(playlistId: String, videoId: String): Boolean {
+    suspend fun addToPlaylist(playlistId: String, videoId: String): Boolean {
         if (playlistId.isBlank() || videoId.length != 11 || !YouTubeAuth.isSignedIn()) return false
         return runCatching {
             val action = JSONObject()
@@ -2051,7 +2124,7 @@ object InnerTube {
     }
 
     /** A new playlist on the account, with the given videos in order. */
-    fun createPlaylist(title: String, videoIds: List<String>): String? {
+    suspend fun createPlaylist(title: String, videoIds: List<String>): String? {
         if (title.isBlank() || !YouTubeAuth.isSignedIn()) return null
         return runCatching {
             val body = JSONObject()
@@ -2103,7 +2176,7 @@ object InnerTube {
         }
 
     /** One `next` request with a continuation token (a comment page, or the section's own). */
-    private fun requestComments(continuation: String): CommentPage {
+    private suspend fun requestComments(continuation: String): CommentPage {
         val body = JSONObject()
             .put("context", context(webClient.json))
             .put("continuation", continuation)
@@ -2112,7 +2185,7 @@ object InnerTube {
     }
 
     /** The watch page's `next` answer for one video, without a comment list in it. */
-    private fun nextBody(videoId: String): JSONObject {
+    private suspend fun nextBody(videoId: String): JSONObject {
         val body = JSONObject()
             .put("context", context(webClient.json))
             .put("videoId", videoId)

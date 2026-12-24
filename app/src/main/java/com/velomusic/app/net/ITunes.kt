@@ -401,8 +401,10 @@ object ITunes {
     /** One store's answer: the rows, and whether the request came back at all. */
     data class StoreAnswer(val rows: List<Track>, val ok: Boolean, val error: Throwable? = null)
 
-    private fun fetch(term: String, limit: Int, country: String): StoreAnswer = runCatching {
-        Http.get(searchUrl(term, limit, country)).use { resp ->
+    private suspend fun fetch(term: String, limit: Int, country: String): StoreAnswer = runCatching {
+        // v1.1.7: the store request is a coroutine call now, so a newer search cancels this
+        // one's socket instead of leaving it to run for the whole read timeout.
+        Http.getSuspend(searchUrl(term, limit, country)).use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IllegalStateException("iTunes 검색 ${resp.code}")
             StoreAnswer(parse(body), true)
@@ -553,7 +555,7 @@ object ITunes {
         val q = term.trim()
         if (q.length < 2) return@withContext emptyList()
         val songs = runCatching {
-            Http.get(artistSearchUrl(q)).use { resp ->
+            Http.getSuspend(artistSearchUrl(q)).use { resp ->
                 if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
             }
         }.getOrDefault(emptyList())
@@ -906,12 +908,12 @@ object ITunes {
     }
 
     /** The rows the store answers for these Apple ids (the US storefront's spelling). */
-    private fun storeLookup(ids: List<String>): List<Track> = runCatching {
-        Http.get("https://itunes.apple.com/lookup?id=" + ids.joinToString(",") + "&country=us&lang=ko_kr")
+    private suspend fun storeLookup(ids: List<String>): List<Track> = runCatching {
+        Http.getSuspend("https://itunes.apple.com/lookup?id=" + ids.joinToString(",") + "&country=us&lang=ko_kr")
             .use { resp -> if (resp.isSuccessful) parse(resp.body?.string().orEmpty()) else emptyList() }
     }.getOrDefault(emptyList())
 
-    private fun storeSearch(
+    private suspend fun storeSearch(
         term: String,
         country: String,
         limit: Int = 12,
@@ -925,7 +927,7 @@ object ITunes {
             if (attribute != null) append("&attribute=").append(attribute)
             append("&lang=ko_kr")
         }
-        Http.get(url).use { resp ->
+        Http.getSuspend(url).use { resp ->
             if (resp.isSuccessful) parse(resp.body?.string().orEmpty()) else emptyList()
         }
     }.getOrDefault(emptyList())
@@ -976,7 +978,8 @@ object ITunes {
     fun normalize(value: String): String =
         value.lowercase()
             .replace(noise, " ")
-            .replace(Regex("[\\[\\](){}'\"`,.!~·-]"), " ")
+            // v1.1.7: a question mark ("What Is Love?") and curly quotes are punctuation too.
+            .replace(Regex("[\\[\\](){}'\"“”‘’,.!?~·-]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
 
@@ -1186,6 +1189,9 @@ object ITunes {
      * the search is not repeated for it. [find] is the phrase lookup, so a test can drive
      * the search without the network.
      */
+    /** How long one phrase of a matching lookup may take. */
+    const val MATCH_PHRASE_TIMEOUT_MS = 2_500L
+
     suspend fun match(
         song: Track,
         /** A tap on the song itself: a previous "nothing found" is asked about again. */
@@ -1209,7 +1215,10 @@ object ITunes {
             val candidates = ArrayList<Track>()
             var best: Track? = null
             for (phrase in matchPhrases(song)) {
-                candidates += find(phrase)
+                // v1.1.7: one phrase is bounded - a restricted endpoint (YouTube Music in
+                // Korea) can no longer hold a matching row open for the whole call timeout.
+                val rows = kotlinx.coroutines.withTimeoutOrNull(MATCH_PHRASE_TIMEOUT_MS) { find(phrase) }.orEmpty()
+                candidates += rows
                 best = pick(song, candidates)
                 // A confident answer ends the search: no second request for the same song. A
                 // remix or an acoustic version is not confident even when it scores well - the

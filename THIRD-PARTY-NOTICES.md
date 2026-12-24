@@ -35,3 +35,14 @@ numbers listed in those files.
 
 Source: the reference app's repository as supplied to the author; this notice is kept so
 the licence's attribution travels with the numbers taken from it.
+
+## Mochy Music — playback pipeline & search numbers (GPL-3.0), v1.1.7 / v1.1.8
+
+VeloMusic Lite 1.1.7 (and VeloMusic 1.1.8) playback/search work — the 1 MiB sequential
+range reader (`player/ChunkedStreamDataSource.kt`), the up-to-3 retries one second apart
+with a cache clear before each (`player/PlaybackErrors.kt`), the 10-second early-end guard
+(`EarlyStop.MIN_REMAINING_MS`), the 0/120/180ms search debounce and the 5-minute view-state
+memory — was written against **Mochy Music**'s published pipeline analysis (GPL-3.0). The
+numbers and behaviour (1 MiB chunk, 3 retries, 1s delay, 10s remaining threshold, 416/403
+distinction) come from that reference; the code here is written by and for VeloMusic, not
+copied from Mochy Music.

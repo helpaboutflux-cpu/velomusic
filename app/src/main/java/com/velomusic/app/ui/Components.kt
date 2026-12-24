@@ -93,9 +93,15 @@ import com.velomusic.app.util.formatDuration
  * already the ones the list needed. 90ms is still a soft arrival and a third of the cost.
  */
 @Composable
-fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90, cacheKey: String? = null): ImageRequest {
+fun rememberImageRequest(
+    model: Any?,
+    crossfadeMs: Int = 90,
+    cacheKey: String? = null,
+    /** v1.1.7: a list-row thumbnail needs no alpha channel: RGB_565 halves its memory. */
+    lightweight: Boolean = false
+): ImageRequest {
     val context = LocalContext.current
-    return remember(context, model, crossfadeMs, cacheKey) {
+    return remember(context, model, crossfadeMs, cacheKey, lightweight) {
         ImageRequest.Builder(context)
             .data(model)
             .apply {
@@ -105,6 +111,11 @@ fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90, cacheKey: String? =
                     memoryCacheKey(cacheKey)
                     diskCacheKey(cacheKey)
                 }
+                // v1.1.7 (search guide §3.5): list thumbnails decode as RGB_565 and always use
+                // the disk cache; hero/player covers and transparent icons keep ARGB_8888 so
+                // their quality is untouched.
+                bitmapConfig(if (lightweight) android.graphics.Bitmap.Config.RGB_565 else android.graphics.Bitmap.Config.ARGB_8888)
+                diskCachePolicy(coil.request.CachePolicy.ENABLED)
             }
             .crossfade(crossfadeMs)
             .build()
@@ -140,7 +151,11 @@ fun ArtImage(
     ) {
         if (model != null) {
             AsyncImage(
-                model = rememberImageRequest(model, cacheKey = Thumbs.cacheKey(url, tier)),
+                model = rememberImageRequest(
+                    model,
+                    cacheKey = Thumbs.cacheKey(url, tier),
+                    lightweight = tier == Thumbs.Tier.LIST
+                ),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onError = {

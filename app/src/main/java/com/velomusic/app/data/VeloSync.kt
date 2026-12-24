@@ -101,9 +101,21 @@ object SyncMerge {
     fun remoteTaste(payload: JSONObject?): TasteProfile? =
         TasteProfile.fromJson(payload?.optJSONObject("taste"))
 
-    fun merge(local: LibraryState, remote: JSONObject?): LibraryState {
-        if (remote == null) return local
+    /**
+     * v1.1.7: Lite's merge of the account's share.
+     *
+     * The device's own library is cleaned first ([LiteSyncFilter.clean]: no YouTube videos,
+     * Shorts or YouTube playlists survive locally), and only the music fields of the account's
+     * share are read ([LiteSyncFilter.pullShare]) - the other build's video/short rows,
+     * mirrored YouTube playlists and `ytPlaylists` field are never merged into Lite.
+     */
+    fun merge(localState: LibraryState, remote: JSONObject?): LibraryState {
+        val local = LiteSyncFilter.clean(localState)
+        val pulled = LiteSyncFilter.pullShare(remote) ?: return local
+        return LiteSyncFilter.clean(mergeMusic(local, pulled))
+    }
 
+    private fun mergeMusic(local: LibraryState, remote: JSONObject): LibraryState {
         val remoteFavorites = tracks(remote.optJSONArray("favorites"))
         val favorites = ArrayList<Track>(local.favorites)
         val known = favorites.mapTo(HashSet()) { it.id }
@@ -469,7 +481,8 @@ object VeloSync {
                     emptyList(),
                     "",
                     blocksOf(),
-                    previous
+                    previous,
+                    wipeMusic = true
                 )
                 LkAuth.putState(payload)
             }

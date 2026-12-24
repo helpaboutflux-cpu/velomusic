@@ -147,7 +147,7 @@ object SongIdentity {
         t = releaseTail.replace(t, " ")
         t = noise.replace(t, " ")
         t = t.lowercase()
-            .replace(Regex("[\\[\\](){}'\"`,.!~·\\-–—:/+]"), " ")
+            .replace(Regex("[\\[\\](){}'\"“”‘’,.!?~·\\-–—:/+]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         return t

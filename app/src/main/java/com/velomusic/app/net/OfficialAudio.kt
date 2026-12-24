@@ -56,7 +56,12 @@ object OfficialAudio {
         "comeback stage", "special stage", "stage mix", "dance practice",
         "choreography", "band live", "acoustic live", "live ver", "live version",
         "live at", "live from", "live in", "encore", "on stage", "mr removed",
-        "tiny desk", "the seasons", "npr", "1thek live", "live session", "session"
+        "tiny desk", "the seasons", "npr", "1thek live", "live session", "session",
+        // v1.1.7: the choreography clips an artist channel uploads beside the song ("Dance
+        // Video", "Dance Practice", "Mirrored", "for ONCE Ver."). They are not the recording
+        // and must not win the official-source pick over the label's own M/V (What Is Love).
+        "dance video", "dance ver", "dance version", "dance practice", "dance performance",
+        "dance guide", "choreography video", "mirrored", "for once ver", "performance video"
     )
 
     /** Channels that only ever post stage or broadcast footage. */
@@ -815,9 +820,15 @@ object OfficialAudio {
         // a fan, a video about the song. This is the penalty that used to be a small one,
         // which let a live stage win whenever the official audio was absent (v2.0.2).
         if (!isOfficialMusic(title, channel, artist, songTitle)) score -= 70
-        // v1.1.4: the audio ranks above the music video of the same song (v2.15.5 rule,
-        // applied to the scoring too so an audio upload is not pushed down by an MV).
-        if (isMusicVideo(title, songTitle)) score -= 12
+        // v1.1.7: a music video is the video of the song, never ahead of the audio - unless it
+        // is the label's or the artist's own official upload, which is the official source
+        // when no Art Track exists (TWICE "What is Love?" M/V on JYP Entertainment). An
+        // uploader nobody can vouch for gets the full penalty.
+        if (isMusicVideo(title, songTitle)) {
+            val vouched = c.replace(" ", "").contains("vevo") ||
+                isLabelChannel(channel) || channelIsArtist(channel, artist)
+            if (vouched) score += 6 else score -= 12
+        }
         return score
     }
 

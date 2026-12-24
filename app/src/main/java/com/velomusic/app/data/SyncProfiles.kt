@@ -87,21 +87,26 @@ object SyncProfiles {
         queueTitle: String = "",
         blocks: Blocklist = Blocklist(),
         previous: JSONObject? = null,
-        now: Long = System.currentTimeMillis()
+        now: Long = System.currentTimeMillis(),
+        /** v1.1.7: the "erase library" write - Lite's music lists are emptied. */
+        wipeMusic: Boolean = false
     ): JSONObject {
         val active = Profiles.normalize(activeId)
-        val mine = buildData(state, taste, queue, queueTitle, blocks, now)
+        // v1.1.7: Lite only ever writes its music library. YouTube videos, Shorts and YouTube
+        // playlists are stripped from what it sends (clean state, music-only queue)...
+        val cleanState = LiteSyncFilter.clean(state)
+        val mine = buildData(cleanState, taste, LiteSyncFilter.musicOnly(queue), queueTitle, blocks, now)
         val data = profileDataOf(previous)
-        // v1.1.6: fields another VeloMusic build wrote on this profile's share are kept as
-        // they are. Regular VeloMusic's YouTube playlists live in `playlists` (mirrored as
-        // `pl_yt_…` rows) and both sides read them; any other key a build adds is carried
-        // over untouched instead of being wiped by Lite's next write.
         val previousShare = data.optJSONObject(active)
             ?: if (previous != null && !hasProfileData(previous) && active == Profiles.DEFAULT_ID) previous else null
-        copyMissing(mine, previousShare)
+        // ...and the share written back is the account's existing one with only the music part
+        // merged over it. Regular VeloMusic's YouTube videos, Shorts, mirrored `pl_yt_…`
+        // playlists and `ytPlaylists` field stay in the cloud document untouched (and unknown
+        // keys of the share are kept as they are).
+        val mergedShare = LiteSyncFilter.mergeIntoCloud(previousShare, mine, wipeMusic)
         // Every profile's share that this document already held stays exactly as it was:
         // another profile signed into the same account is not overwritten by this one.
-        data.put(active, mine)
+        data.put(active, mergedShare)
         // A v2 document answered for the first profile out of its top fields; that answer is
         // now that profile's own share.
         if (previous != null && !hasProfileData(previous) && active != Profiles.DEFAULT_ID &&
@@ -130,8 +135,9 @@ object SyncProfiles {
             put("profileData", data)
             // The top of the document is the profile that wrote it: the shape VeloMusic Web
             // 1.6.0 reads, so a browser player still shows the songs and the queue of the
-            // profile listening on the phone.
-            copyInto(this, mine)
+            // profile listening on the phone. It carries the merged share, so regular
+            // VeloMusic's top-level YouTube data is kept there too (v1.1.7).
+            copyInto(this, mergedShare)
             // v1.1.6: top-level keys this build does not know (written by regular VeloMusic
             // or a newer client) stay in the document - a Lite write never wipes them.
             copyMissing(this, previous)

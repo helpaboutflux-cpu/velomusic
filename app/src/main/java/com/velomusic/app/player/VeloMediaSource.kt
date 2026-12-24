@@ -40,7 +40,7 @@ class VeloMediaSourceFactory(context: Context) : MediaSource.Factory {
 
     /** The device's own files: the default resolver handles file:// and content://. */
     private val local: DataSource.Factory by lazy {
-        DefaultDataSource.Factory(appContext, VeloDataSourceFactory())
+        DefaultDataSource.Factory(appContext, VeloDataSourceFactory(appContext))
     }
 
     private val progressive = ProgressiveMediaSource.Factory(remote, DefaultExtractorsFactory())

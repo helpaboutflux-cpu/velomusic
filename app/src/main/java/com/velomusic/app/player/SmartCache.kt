@@ -46,7 +46,13 @@ object CachePolicy {
         /** The last time the queue prefetch fetched it (AUTO TTL starts here). */
         val prefetchedAt: Long = 0L,
         /** Bytes currently held for this song, as measured from the media3 cache. */
-        val bytes: Long = 0L
+        val bytes: Long = 0L,
+        /** v1.1.7: the itag of the stream the cached bytes belong to (0 = not recorded yet). */
+        val itag: Int = 0,
+        /** v1.1.7: the full length of that stream in bytes (0 = unknown). */
+        val contentLength: Long = 0L,
+        /** v1.1.7: true once the whole file was cached (a truncated entry is repaired). */
+        val completed: Boolean = false
     )
 
     /** A play upgrades the row to USER and refreshes its 30-day timer. */
@@ -158,7 +164,10 @@ object SmartCache {
                     origin = origin,
                     lastPlayedAt = o.optLong("lastPlayedAt"),
                     prefetchedAt = o.optLong("prefetchedAt"),
-                    bytes = o.optLong("bytes")
+                    bytes = o.optLong("bytes"),
+                    itag = o.optInt("itag"),
+                    contentLength = o.optLong("contentLength"),
+                    completed = o.optBoolean("completed", false)
                 )
             }
         }
@@ -175,6 +184,9 @@ object SmartCache {
                         .put("lastPlayedAt", e.lastPlayedAt)
                         .put("prefetchedAt", e.prefetchedAt)
                         .put("bytes", e.bytes)
+                        .put("itag", e.itag)
+                        .put("contentLength", e.contentLength)
+                        .put("completed", e.completed)
                 )
             }
             val root = JSONObject().put("entries", arr)
@@ -231,6 +243,77 @@ object SmartCache {
             entries[videoId] = CachePolicy.markPrefetched(entries[videoId], videoId, now)
         }
         schedulePersist(context)
+    }
+
+    /**
+     * v1.1.7: records which stream (itag + full length) the cached bytes of [videoId] belong
+     * to, and answers whether the bytes already there are from another stream or cut short.
+     * The caller ([StreamCacheGuard]) drops the key on any verdict other than OK before the
+     * player opens it, so two itags can never mix into one cached file.
+     */
+    fun noteStream(
+        context: Context,
+        videoId: String,
+        itag: Int,
+        contentLength: Long,
+        now: Long = System.currentTimeMillis()
+    ): CacheIntegrity.Verdict {
+        if (videoId.length != 11) return CacheIntegrity.Verdict.OK
+        var verdict = CacheIntegrity.Verdict.OK
+        synchronized(lock) {
+            loadLocked(context)
+            val old = entries[videoId]
+            val cached = actualBytes(context, videoId) ?: 0L
+            if (old != null) {
+                verdict = CacheIntegrity.judge(
+                    old.itag, itag, old.contentLength, contentLength, cached, old.completed
+                )
+            }
+            if (verdict != CacheIntegrity.Verdict.OK) {
+                // The old bytes are not this stream: clear the record so the fresh bytes can be
+                // written under it (the caller removes the cache key itself).
+                val base = old ?: CachePolicy.Entry(videoId, CachePolicy.Origin.AUTO, prefetchedAt = now)
+                entries[videoId] = base.copy(
+                    itag = itag,
+                    contentLength = contentLength,
+                    completed = false,
+                    bytes = 0L
+                )
+            } else if (old != null) {
+                entries[videoId] = old.copy(
+                    itag = if (itag > 0) itag else old.itag,
+                    contentLength = if (contentLength > 0L) contentLength else old.contentLength,
+                    bytes = maxOf(old.bytes, cached)
+                )
+            } else {
+                entries[videoId] = CachePolicy.Entry(
+                    videoId = videoId,
+                    origin = CachePolicy.Origin.AUTO,
+                    prefetchedAt = now,
+                    bytes = cached,
+                    itag = itag,
+                    contentLength = contentLength
+                )
+            }
+        }
+        schedulePersist(context)
+        return verdict
+    }
+
+    /** Marks the song as fully cached once all [CachePolicy.Entry.contentLength] bytes are on disk. */
+    fun markCompletedIfWhole(context: Context, videoId: String) {
+        if (videoId.length != 11) return
+        var changed = false
+        synchronized(lock) {
+            loadLocked(context)
+            val old = entries[videoId] ?: return
+            val cached = actualBytes(context, videoId) ?: 0L
+            if (!old.completed && CacheIntegrity.holdsWhole(old.contentLength, cached)) {
+                entries[videoId] = old.copy(completed = true, bytes = cached)
+                changed = true
+            }
+        }
+        if (changed) schedulePersist(context)
     }
 
     fun forget(context: Context, videoId: String) {

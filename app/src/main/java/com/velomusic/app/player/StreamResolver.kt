@@ -17,7 +17,10 @@ data class ResolvedStream(
     val height: Int,
     /** The user agent that asked YouTube for this url. googlevideo links are bound to
      *  it, so a different one comes back as 403. */
-    val userAgent: String
+    val userAgent: String,
+    /** v1.1.7: the confirmed byte length of the stream (Format.contentLength or the url's
+     *  `clen`), used by the 1 MiB chunked reader and the cache integrity guard. */
+    val contentLength: Long = 0L
 )
 
 /**
@@ -274,7 +277,10 @@ object StreamResolver {
             val agent = data.userAgent.takeIf { it.isNotBlank() } ?: Http.USER_AGENT
             // A client that answers again is no longer suspected.
             demoted.remove(agent)
-            val resolved = ResolvedStream(picked.url, picked.mime, picked.itag, picked.height, agent)
+            val resolved = ResolvedStream(
+                picked.url, picked.mime, picked.itag, picked.height, agent,
+                confirmedLength(picked.url, picked.contentLength)
+            )
             StreamUrlCache.put(cacheKind, id, resolved)
             return resolved
         }
@@ -284,11 +290,11 @@ object StreamResolver {
         if (npe != null) {
             if (wantVideo) {
                 npe.video.maxByOrNull { it.height }?.let {
-                    return ResolvedStream(it.url, it.mime, 0, it.height, YouTubeSource.NPE_USER_AGENT)
+                    return ResolvedStream(it.url, it.mime, 0, it.height, YouTubeSource.NPE_USER_AGENT, ChunkedStream.clenOf(it.url))
                 }
             } else {
                 chooseNpeAudio(npe.audio)?.let {
-                    return ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
+                    return ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT, ChunkedStream.clenOf(it.url))
                 }
             }
         }
@@ -488,10 +494,17 @@ object StreamResolver {
         val agent = data.userAgent.takeIf { it.isNotBlank() } ?: Http.USER_AGENT
         // A client whose urls were just refused is left out: its url would only 403 again.
         if (isDemoted(agent)) return@runCatching null
-        val resolved = ResolvedStream(url, picked.mime, picked.itag, picked.height, agent)
+        val resolved = ResolvedStream(
+            url, picked.mime, picked.itag, picked.height, agent,
+            confirmedLength(url, picked.contentLength)
+        )
         StreamUrlCache.put(cacheKind, videoId, resolved)
         resolved
     }.getOrNull()
+
+    /** The confirmed byte length of a stream: the format's own `contentLength`, else `clen`. */
+    fun confirmedLength(url: String, declared: Long): Long =
+        if (declared > 0L) declared else ChunkedStream.clenOf(url)
 
     /** "OPUS" / "AAC" / "M4A" for the badge next to the title, when it is known. */
     fun codecLabel(videoId: String): String? {

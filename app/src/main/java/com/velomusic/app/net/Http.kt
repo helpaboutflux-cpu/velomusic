@@ -9,7 +9,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** Shared HTTP client. YouTube hands out its consent/visitor cookies on the first
  *  request, and the InnerTube player endpoint refuses requests without them, so one
@@ -58,9 +61,23 @@ object Http {
      */
     private val pool: ConnectionPool by lazy { ConnectionPool(8, 5, TimeUnit.MINUTES) }
 
+    /**
+     * v1.1.7: a search asks several endpoints at once (iTunes, www.youtube.com, YouTube
+     * Music, artists, playlists) and the background matching rides beside it. OkHttp's
+     * default of 5 calls per host queued the extra ones behind the slowest endpoint, so the
+     * per-host ceiling is raised here; the calls themselves are short and cancellable.
+     */
+    private val dispatcher: okhttp3.Dispatcher by lazy {
+        okhttp3.Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        }
+    }
+
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectionPool(pool)
+            .dispatcher(dispatcher)
             .cookieJar(jar)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -119,6 +136,61 @@ object Http {
         val b = Request.Builder().url(url)
         applyHeaders(b, headers, userAgent)
         return client.newCall(b.build()).execute()
+    }
+
+    /**
+     * v1.1.7: the same GET as [get], but tied to the calling coroutine.
+     *
+     * A blocking `execute()` on a Dispatchers.IO thread cannot be interrupted when the
+     * coroutine that asked for it is cancelled (a newer search replaced it, the screen went
+     * away): the socket stays open until its timeout, and a burst of those is what made the
+     * second search queue behind the first one's abandoned requests. Enqueued OkHttp calls
+     * are cancelled for real - the call is dropped from the queue and its socket closed -
+     * the moment the coroutine is cancelled.
+     */
+    suspend fun getSuspend(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        userAgent: String = USER_AGENT
+    ): Response {
+        val b = Request.Builder().url(url)
+        applyHeaders(b, headers, userAgent)
+        return client.newCall(b.build()).await()
+    }
+
+    /** [postJson] for a coroutine: cancelled with the coroutine that asked for it. */
+    suspend fun postJsonSuspend(
+        url: String,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+        userAgent: String = USER_AGENT,
+        useAuthClient: Boolean = false
+    ): Response {
+        val b = Request.Builder()
+            .url(url)
+            .post(body.toRequestBody(JSON))
+        applyHeaders(b, headers, userAgent)
+        return (if (useAuthClient) authClient else client).newCall(b.build()).await()
+    }
+
+    private suspend fun okhttp3.Call.await(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation {
+            runCatching { cancel() }
+        }
+        enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                if (cont.isCancelled) return
+                cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: okhttp3.Call, response: Response) {
+                if (cont.isCancelled) {
+                    runCatching { response.close() }
+                    return
+                }
+                cont.resume(response)
+            }
+        })
     }
 
     /** Drops every cookie the app was holding: used when the YouTube account is removed. */

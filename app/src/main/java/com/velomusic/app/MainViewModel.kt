@@ -91,6 +91,8 @@ sealed interface YearChartState {
 data class SearchPayload(
     val music: List<Track> = emptyList(),
     val youtube: SearchResults = SearchResults(),
+    /** The query this answer belongs to (v1.1.7 stale-UI guard). */
+    val forQuery: String = "",
     /** Artists that matched the same query, shown as their own row above the songs. */
     val artists: List<ArtistHit> = emptyList(),
     /** Playlists other people made on YouTube, found by the same words (v2.0.1). */
@@ -1056,7 +1058,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         matchJob?.cancel()
         feedJob?.cancel()
         lyricsJob?.cancel()
+        searchScheduler.cancel()
         searchJob?.cancel()
+        SearchViewStates.clear()
+        SearchCache.clear()
         curationJob?.cancel()
         curationDeferred = null
         curationCardsCache = emptyList()
@@ -1221,7 +1226,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onQueryChange(value: String) {
         _query.value = value
         if (value.isBlank()) {
-            searchJob?.cancel()
+            searchScheduler.cancel()
+            searchJob = null
+            matchJob?.cancel()
+            localizeSearchJob?.cancel()
             _search.value = UiState.Idle
             return
         }
@@ -1276,23 +1284,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // v1.1.6 search budgets: every source answers within a few seconds, in parallel.
-    private val SEARCH_DEBOUNCE_MS = 220L
-    private val SEARCH_MUSIC_TIMEOUT_MS = 5_000L
-    private val SEARCH_MUSIC_RETRY_TIMEOUT_MS = 3_500L
+    // v1.1.7 search budgets. iTunes and www.youtube.com InnerTube are the primary sources:
+    // both answer from a Korean address without a VPN. music.youtube.com is restricted in
+    // Korea, so it is only an optional extra behind a short budget and a breaker - never a
+    // gate in front of the answer, and never retried when it does not come back.
+    private val SEARCH_DEBOUNCE_MS = SearchPipeline.API_DEBOUNCE_MS
+    private val SEARCH_SUGGEST_DEBOUNCE_MS = SearchPipeline.SUGGEST_DEBOUNCE_MS
+    private val SEARCH_MUSIC_TIMEOUT_MS = SearchPipeline.MUSIC_CATALOGUE_BUDGET_MS
+    private val SEARCH_WEB_TIMEOUT_MS = SearchPipeline.WEB_SEARCH_TIMEOUT_MS
     private val SEARCH_STORE_TIMEOUT_MS = 6_000L
-    private val SEARCH_ARTIST_TIMEOUT_MS = 3_500L
-    private val SEARCH_DEEZER_TIMEOUT_MS = 4_000L
-    private val SEARCH_PLAYLIST_TIMEOUT_MS = 6_000L
-    private val SEARCH_TASTE_TIMEOUT_MS = 3_000L
+    private val SEARCH_ARTIST_TIMEOUT_MS = 2_500L
+    private val SEARCH_DEEZER_TIMEOUT_MS = 3_000L
+    private val SEARCH_PLAYLIST_TIMEOUT_MS = 4_000L
+    private val SEARCH_TASTE_TIMEOUT_MS = 2_500L
+
+    /** Cancels the previous search job the moment a new word arrives (v1.1.7). */
+    private val searchScheduler = SearchScheduler()
+
+    /** Only the newest search may publish a state; a late answer for an older word is dropped. */
+    private fun publishSearch(query: String, state: UiState<SearchPayload>) {
+        if (!SearchGuard.isCurrent(query, _query.value)) return
+        _search.value = state
+    }
 
     private fun scheduleSearch(immediate: Boolean = false) {
-        searchJob?.cancel()
         val q = _query.value.trim()
         if (q.isEmpty()) {
+            searchScheduler.cancel()
+            searchJob = null
+            matchJob?.cancel()
+            localizeSearchJob?.cancel()
             _search.value = UiState.Idle
             return
         }
+        // v1.1.7: the previous search and the background work it started are cancelled at
+        // once. They used to keep running (blocking OkHttp calls ignored the cancelled
+        // coroutine), so the second search queued behind the first one's abandoned requests -
+        // the first search after an update fast, every one after it slow.
+        matchJob?.cancel()
+        localizeSearchJob?.cancel()
+        val mode = _mode.value
+        val method = settings.musicSearch.value
         // The artists of the listener's own shelves, read once per search: the rows they play
         // are what a one-word search for a song is really asking for (v2.10.0).
         val tasteKeys = runCatching {
@@ -1301,80 +1333,114 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 library.state.value.recent
             )
         }.getOrDefault(emptySet())
-        matchJob?.cancel()
-        searchJob = viewModelScope.launch {
-            // v1.1.6: a shorter pause while typing (was 420ms).
-            if (!immediate) delay(SEARCH_DEBOUNCE_MS)
-            val mode = _mode.value
-            val method = settings.musicSearch.value
-            // v1.1.6: the same search (mode, method, normalised words) within five minutes
-            // comes back at once instead of paying for the whole network round again.
-            val cacheKey = SearchCache.key(mode.name, method.name, q)
-            SearchCache.get(cacheKey)?.let { cached ->
-                _searchNotice.value = null
-                _search.value = UiState.Ready(cached)
-                if (mode == SearchMode.MUSIC && method == MusicSearch.ITUNES_MATCH && cached.music.isNotEmpty()) {
-                    startMatching(q, cached.music)
-                }
-                if (cached.music.any { needsKorean(it.title) }) {
-                    localizeSearchRows(q, cached.music)
-                }
-                return@launch
-            }
-            _search.value = UiState.Loading
+        // v1.1.7: tab/query view state memory (viewStateMap) - a word that was just answered
+        // (or a tab the listener comes back to) is on screen on the same frame: 0ms, no
+        // debounce, no network. The answer is stamped with the query it belongs to.
+        SearchViewStates.get(mode.name, method.name, q)?.let { remembered ->
+            val payload = remembered.payload.copy(forQuery = q)
             _searchNotice.value = null
-            // runCatchingCancellable, not runCatching (v2.15.2): a newer search or a changed
-            // query cancels this job, and that CancellationException must end the job here
-            // instead of landing in onFailure as the error message (R8 left "w0 was cancelled"
-            // on the search page with a 다시 시도 button).
-            runCatchingCancellable {
-                when (mode) {
-                    SearchMode.MUSIC -> musicSearch(q, method, tasteKeys)
-                    SearchMode.PLAYLISTS -> {
-                        // A search for playlists shows playlists only: the listener asked for
-                        // a list, not for songs that happen to be in one (v2.5.0).
-                        val found = youtubeSearch(q, YouTubeSource.Filter.PLAYLISTS)
-                        SearchPayload(playlists = found.playlists)
-                    }
-                    else -> {
-                        val yt = youtubeSearch(q, _ytFilter.value)
-                        SearchPayload(youtube = yt)
-                    }
-                }
-            }.onSuccess { payload ->
-                val empty = payload.music.isEmpty() && payload.artists.isEmpty() &&
-                    payload.playlists.isEmpty() &&
-                    payload.youtube.videos.isEmpty() &&
-                    payload.youtube.channels.isEmpty() && payload.youtube.playlists.isEmpty()
-                SearchCache.put(cacheKey, payload)
-                _search.value = if (empty) UiState.Failed("결과가 없습니다") else UiState.Ready(payload)
-                if (mode == SearchMode.MUSIC && method == MusicSearch.ITUNES_MATCH && payload.music.isNotEmpty()) {
-                    startMatching(q, payload.music)
-                }
-                // A YouTube answer carries the upload's English title; show the Korean one
-                // when the store knows this recording, a few rows at a time (v2.0.0).
-                if (payload.music.any { needsKorean(it.title) }) {
-                    localizeSearchRows(q, payload.music)
-                }
-            }.onFailure { error ->
-                // A cancelled job (a newer search, a changed query) must not draw an error.
-                error.rethrowIfCancellation()
-                _search.value = UiState.Failed(error.message ?: "검색에 실패했습니다")
+            searchScheduler.cancel()
+            publishSearch(q, UiState.Ready(payload))
+            if (mode == SearchMode.MUSIC && method == MusicSearch.ITUNES_MATCH && payload.music.isNotEmpty()) {
+                startMatching(q, payload.music)
             }
+            return
         }
+        // v1.1.6: the same search (mode, method, normalised words) within five minutes
+        // comes back at once instead of paying for the whole network round again.
+        val cacheKey = SearchCache.key(mode.name, method.name, q)
+        SearchCache.get(cacheKey)?.let { cached ->
+            val payload = cached.copy(forQuery = q)
+            _searchNotice.value = null
+            searchScheduler.cancel()
+            SearchViewStates.put(mode.name, method.name, q, payload)
+            publishSearch(q, UiState.Ready(payload))
+            if (mode == SearchMode.MUSIC && method == MusicSearch.ITUNES_MATCH && payload.music.isNotEmpty()) {
+                startMatching(q, payload.music)
+            }
+            if (payload.music.any { needsKorean(it.title) }) {
+                localizeSearchRows(q, payload.music)
+            }
+            return
+        }
+        // v1.1.7: the debounce is split by surface - 0ms local, 120ms suggestions, 180ms for
+        // the external catalogue (was one 220ms for everything).
+        val surface = SearchPipeline.surfaceFor(mode, submitted = immediate || _searchSubmitted.value)
+        val waitMs = if (immediate) 0L else SearchPipeline.debounceMs(surface)
+        searchJob = searchScheduler.submit(
+            scope = viewModelScope,
+            query = q,
+            debounceMs = waitMs,
+            search = {
+                publishSearch(q, UiState.Loading)
+                _searchNotice.value = null
+                // runCatchingCancellable, not runCatching (v2.15.2): a newer search or a changed
+                // query cancels this job, and that CancellationException must end the job here
+                // instead of landing in onFailure as the error message.
+                runCatchingCancellable {
+                    when (mode) {
+                        SearchMode.MUSIC -> musicSearch(q, method, tasteKeys)
+                        SearchMode.PLAYLISTS -> {
+                            // A search for playlists shows playlists only: the listener asked for
+                            // a list, not for songs that happen to be in one (v2.5.0).
+                            val found = youtubeSearch(q, YouTubeSource.Filter.PLAYLISTS)
+                            SearchPayload(playlists = found.playlists)
+                        }
+                        else -> {
+                            val yt = youtubeSearch(q, _ytFilter.value)
+                            SearchPayload(youtube = yt)
+                        }
+                    }
+                }
+            },
+            onResult = { outcome ->
+                if (!SearchGuard.isCurrent(q, _query.value)) return@submit
+                outcome.onSuccess { answer ->
+                    val payload = answer.copy(forQuery = q)
+                    val empty = payload.music.isEmpty() && payload.artists.isEmpty() &&
+                        payload.playlists.isEmpty() &&
+                        payload.youtube.videos.isEmpty() &&
+                        payload.youtube.channels.isEmpty() && payload.youtube.playlists.isEmpty()
+                    SearchCache.put(cacheKey, payload)
+                    SearchViewStates.put(mode.name, method.name, q, payload)
+                    if (empty) _search.value = UiState.Failed("결과가 없습니다")
+                    else publishSearch(q, UiState.Ready(payload))
+                    if (mode == SearchMode.MUSIC && method == MusicSearch.ITUNES_MATCH && payload.music.isNotEmpty()) {
+                        startMatching(q, payload.music)
+                    }
+                    // A YouTube answer carries the upload's English title; show the Korean one
+                    // when the store knows this recording, a few rows at a time (v2.0.0).
+                    if (payload.music.any { needsKorean(it.title) }) {
+                        localizeSearchRows(q, payload.music)
+                    }
+                }.onFailure { error ->
+                    // A cancelled job (a newer search, a changed query) must not draw an error.
+                    error.rethrowIfCancellation()
+                    if (SearchGuard.isCurrent(q, _query.value)) {
+                        _search.value = UiState.Failed(error.message ?: "검색에 실패했습니다")
+                    }
+                }
+            }
+        )
     }
 
     /**
-     * One music search (v1.1.6) - every source starts in the same round.
+     * One music search (v1.1.7) - iTunes and www.youtube.com answer first, YouTube Music only
+     * if it happens to answer in time.
      *
-     *  - iTunes artists, the YouTube Music catalogue, the iTunes store, the taste pass and
-     *    the playlists row run in parallel (artists used to be awaited before anything
-     *    else started, holding the songs behind a 6s call).
-     *  - The YouTube Music rows are drawn the moment they arrive as a first [UiState.Ready]
-     *    (progressive rendering); the store merge, exact-title fill, mood order and artists
-     *    follow on the same page. A slow store can no longer keep the screen on a spinner.
-     *  - Every budget is short (YouTube Music 5s, store 6s, artists 3.5s, Deezer 4s) and no
-     *    source is asked in a long 14s -> 10s -> 7s -> 15s chain.
+     * Korea restricts YouTube Music (free / signed-out `music.youtube.com` search returns
+     * empty or hangs without a VPN), so it can never be the thing a search waits for:
+     *  - **iTunes Search API** (primary metadata: Korean/US storefront, cover, album, length)
+     *    and **www.youtube.com InnerTube search** (primary YouTube source, `hl=ko`, `gl=KR`)
+     *    start in the same round, with artists, playlists and the mood row beside them.
+     *  - The web rows work out the official upload of each store row in memory
+     *    ([matchStoreRows]) and add the songs the store does not carry ([webExtras]), so the
+     *    result page is playable at once and does not miss what only YouTube has.
+     *  - `music.youtube.com` runs behind [SearchPipeline.MUSIC_CATALOGUE_BUDGET_MS] and the
+     *    breaker ([InnerTube.musicAllowed]); when it is slow, empty or blocked the search goes
+     *    on without it - the first search and the tenth one take the same path.
+     *  - Deezer and NewPipe's YouTube search are the last fallbacks when both primary sources
+     *    answer nothing at all.
      */
     private suspend fun musicSearch(q: String, method: MusicSearch, tasteKeys: Set<String>): SearchPayload = coroutineScope {
         val artistsDeferred = async {
@@ -1402,21 +1468,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val initial = when (method) {
             MusicSearch.ITUNES_MATCH -> {
-                // The YouTube Music catalogue is the fast, playable answer: it is asked
-                // first and its rows are shown at once when they arrive.
-                val catalogueDeferred = async {
-                    runCatchingCancellable {
-                        withTimeout(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }
-                    }.getOrDefault(emptyList())
-                }
-                // The iTunes store answers the same round, on its own 6s budget.
+                // The two primary sources, in the same round.
                 val storeDeferred = async {
                     runCatchingCancellable {
                         withTimeout(SEARCH_STORE_TIMEOUT_MS) { ITunes.search(q, 50) }
                     }
                 }
-                // The taste pass runs beside the store: the words typed plus an artist of
-                // the listener's own library finds songs the store's popularity order leaves out.
+                val webDeferred = async {
+                    runCatchingCancellable {
+                        withTimeout(SEARCH_WEB_TIMEOUT_MS) { InnerTube.webSearch(q, limit = 30) }
+                    }.getOrDefault(emptyList())
+                }
+                // The optional YouTube Music catalogue: short budget, breaker-gated, no retry.
+                val musicDeferred = async {
+                    if (!InnerTube.musicAllowed()) emptyList()
+                    else runCatchingCancellable {
+                        withTimeoutOrNull(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }
+                    }.getOrNull().orEmpty()
+                }
+                // The taste pass runs beside them: the words typed plus an artist of the
+                // listener's own library finds songs the store's popularity order leaves out.
+                // It asks www.youtube.com, not YouTube Music.
                 val tasteDeferred = async {
                     runCatchingCancellable {
                         withTimeout(SEARCH_TASTE_TIMEOUT_MS) {
@@ -1424,51 +1496,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 .tastePhrases(q, tasteLibrary())
                             if (phrases.isEmpty()) emptyList()
                             else phrases.flatMap { phrase ->
-                                runCatchingCancellable { youtubeMusicSearch(phrase) }
-                                    .getOrDefault(emptyList())
+                                runCatchingCancellable {
+                                    withTimeout(SEARCH_WEB_TIMEOUT_MS) { InnerTube.webSearch(phrase, limit = 12) }
+                                }.getOrDefault(emptyList())
                             }
                         }
                     }.getOrDefault(emptyList())
                 }
-                var catalogueRows = catalogueDeferred.await()
-                // One short retry is not an outage (v2.15.5), but it stays inside the budget.
-                if (catalogueRows.isEmpty()) {
-                    catalogueRows = runCatchingCancellable {
-                        withTimeout(SEARCH_MUSIC_RETRY_TIMEOUT_MS) { InnerTube.musicSearch(q) }
-                    }.getOrDefault(emptyList())
-                }
-                if (catalogueRows.isNotEmpty()) {
-                    // Progressive rendering: YouTube Music's rows are on screen now, while
-                    // the store and the artists row are still travelling.
-                    val early = refineMusic(q, catalogueRows, tasteKeys)
-                    if (early.isNotEmpty()) {
-                        _searchNotice.value = null
-                        _search.value = UiState.Ready(SearchPayload(music = early))
-                    }
-                }
                 val store = storeDeferred.await()
                 val fromStore = store.getOrNull().orEmpty()
-                if (fromStore.isNotEmpty()) {
-                    val exact = fillExact(q, fromStore, tasteDeferred.await())
-                    SearchPayload(
-                        music = com.velomusic.app.data.SearchFill.mergeCatalogue(
-                            q,
-                            store = fromStore + exact,
-                            catalogue = catalogueRows
-                        )
-                    )
-                } else {
-                    // The official catalogues next, before general YouTube: a short retry
-                    // of the store only when it failed, then Deezer (4s). Only when all of
-                    // them are empty does the search drop to YouTube's own video results.
-                    var official = catalogueRows
-                    if (official.isEmpty() && store.isFailure) {
-                        official = runCatchingCancellable {
-                            withTimeout(SEARCH_DEEZER_TIMEOUT_MS) {
-                                com.velomusic.app.net.Deezer.search(q, 25)
-                            }
-                        }.getOrDefault(emptyList()).orEmpty()
+                val webRows = webDeferred.await()
+                    .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
+                    .filter { com.velomusic.app.net.OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
+                    .distinctBy { it.id }
+                // The store rows with their official upload id worked out in memory, and the
+                // songs only www.youtube.com carries. No extra request for either.
+                val base: List<Track> =
+                    if (fromStore.isNotEmpty()) CatalogueMerge.matchStoreRows(fromStore, webRows) + CatalogueMerge.webExtras(q, fromStore, webRows)
+                    else webRows.sortedByDescending { YouTubeSource.musicScore(it) }
+                if (base.isNotEmpty()) {
+                    // Progressive rendering: the primary answer is on screen now, while the
+                    // optional catalogue, the taste rows and the artists are still travelling.
+                    val early = refineMusic(q, base, tasteKeys).take(60)
+                    if (early.isNotEmpty()) {
+                        _searchNotice.value = null
+                        publishSearch(q, UiState.Ready(SearchPayload(music = early, forQuery = q)))
                     }
+                    val musicRows = musicDeferred.await()
+                    val tasteRows = tasteDeferred.await()
+                    val extra = tasteRows
+                        .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
+                        .filter { com.velomusic.app.net.OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
+                    val exact = fillExact(q, base, extra)
+                    val withOptional = if (musicRows.isEmpty() && tasteRows.isEmpty()) base else {
+                        com.velomusic.app.data.SearchFill.mergeCatalogue(
+                            q,
+                            store = base + exact,
+                            catalogue = musicRows + extra
+                        )
+                    }
+                    SearchPayload(music = withOptional)
+                } else {
+                    // Neither iTunes nor www.youtube.com answered with a song: Deezer next,
+                    // then NewPipe's own YouTube search. Only when all of them are empty does
+                    // the search report the store's failure.
+                    val musicRows = musicDeferred.await()
+                    var official = musicRows
                     if (official.isEmpty()) {
                         official = runCatchingCancellable {
                             withTimeout(SEARCH_DEEZER_TIMEOUT_MS) {
@@ -1479,16 +1552,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (official.isNotEmpty()) {
                         SearchPayload(music = official)
                     } else {
-                        val fromYouTube = youtubeMusicSearch(q)
+                        val fromYouTube = runCatchingCancellable {
+                            withTimeout(SEARCH_WEB_TIMEOUT_MS) { YouTubeSource.musicSearch(q) }
+                        }.getOrDefault(emptyList())
                         when {
                             fromYouTube.isNotEmpty() -> {
                                 _searchNotice.value =
                                     "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
                                 SearchPayload(music = fromYouTube)
                             }
-                            // Neither source answered with a song: only now is the search
-                            // itself a failure, and the store's own error is the one worth
-                            // showing.
                             store.isFailure -> throw store.exceptionOrNull()
                                 ?: IllegalStateException("검색에 실패했습니다")
                             else -> SearchPayload(music = emptyList())
@@ -1498,13 +1570,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             MusicSearch.YOUTUBE_AUDIO -> SearchPayload(music = youtubeMusicSearch(q))
             MusicSearch.YOUTUBE_MUSIC -> {
+                // YouTube Music when it answers quickly; otherwise www.youtube.com (which
+                // always answers from Korea), then Deezer, then NewPipe's YouTube search.
                 var fromMusic = runCatchingCancellable {
-                    withTimeout(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }
+                    withTimeoutOrNull(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }
                 }.getOrNull().orEmpty()
                 if (fromMusic.isEmpty()) {
                     fromMusic = runCatchingCancellable {
-                        withTimeout(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }
+                        withTimeout(SEARCH_WEB_TIMEOUT_MS) { InnerTube.webSearch(q, limit = 30) }
                     }.getOrDefault(emptyList())
+                        .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
+                        .filter { com.velomusic.app.net.OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
+                        .distinctBy { it.id }
+                        .sortedByDescending { YouTubeSource.musicScore(it) }
                 }
                 if (fromMusic.isEmpty()) {
                     fromMusic = runCatchingCancellable {
@@ -1603,8 +1681,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun startMatching(query: String, songs: List<Track>) {
         matchJob?.cancel()
         matchJob = viewModelScope.launch {
-            val targets = songs.filter { it.needsMatch }.take(20)
-            targets.chunked(4).forEach { chunk ->
+            // v1.1.7: only the first rows are matched, two at a time, each phrase bounded
+            // (ITunes.MATCH_PHRASE_TIMEOUT_MS) on www.youtube.com - a background match must
+            // never become a burst that slows the next search or gets the address checked.
+            val targets = songs.filter { it.needsMatch }.take(SearchPipeline.MATCH_TOP)
+            targets.chunked(SearchPipeline.MATCH_CONCURRENCY).forEach { chunk ->
+                if (!SearchGuard.isCurrent(query, _query.value)) return@launch
                 val results = coroutineScope {
                     chunk.map { song ->
                         async {
@@ -1613,13 +1695,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }.awaitAll()
                 }
                 val current = _search.value
-                if (query != _query.value.trim() || current !is UiState.Ready) return@launch
+                if (!SearchGuard.isCurrent(query, _query.value) || current !is UiState.Ready) return@launch
+                if (!SearchGuard.isCurrent(current.data.forQuery, _query.value)) return@launch
                 val byOldId = results.mapNotNull { (song, matched) ->
                     matched?.let { song.id to it } ?: (song.id to song)
                 }.toMap()
                 _search.value = UiState.Ready(
                     current.data.copy(
-                        music = current.data.music.map { row -> byOldId[row.id] ?: row }
+                        music = current.data.music.map { row -> byOldId[row.id] ?: row },
+                        forQuery = query
                     )
                 )
             }
@@ -1672,10 +1756,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun localizeSearchRows(query: String, rows: List<Track>) {
         localizeSearchJob?.cancel()
         localizeSearchJob = viewModelScope.launch(Dispatchers.IO) {
-            val targets = rows.filter { needsKorean(it.title) }.take(10)
+            val targets = rows.filter { needsKorean(it.title) }.take(6)
             if (targets.isEmpty()) return@launch
             val renamed = HashMap<String, Track>()
             targets.forEach { row ->
+                if (!SearchGuard.isCurrent(query, _query.value)) return@launch
                 val korean = runCatchingCancellable { ITunes.koreanFor(row) }.getOrNull()
                 if (korean != null && korean.title != row.title) {
                     renamed[row.id] = row.copy(
@@ -1698,9 +1783,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 delay(120)
             }
-            if (renamed.isEmpty() || query != _query.value.trim()) return@launch
+            if (renamed.isEmpty() || !SearchGuard.isCurrent(query, _query.value)) return@launch
             val current = _search.value
-            if (current is UiState.Ready) {
+            if (current is UiState.Ready && SearchGuard.isCurrent(current.data.forQuery, _query.value)) {
                 _search.value = UiState.Ready(
                     current.data.copy(
                         music = current.data.music.map { renamed[it.id] ?: it }
@@ -1900,52 +1985,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun retrySearch() = scheduleSearch(immediate = true)
 
+    /** v1.1.7: the scroll row the answer of [query] was left at (viewStateMap). */
+    fun savedSearchScroll(query: String): Int =
+        SearchViewStates.scrollFor(_mode.value.name, settings.musicSearch.value.name, query)
+
+    /** v1.1.7: remembers how far the answer now on screen has been scrolled. */
+    fun rememberSearchScroll(index: Int) {
+        val q = _query.value.trim()
+        if (q.isEmpty()) return
+        SearchViewStates.rememberScroll(_mode.value.name, settings.musicSearch.value.name, q, index)
+    }
+
     /**
      * The signed-in library: subscriptions, saved playlists and liked songs. Only asked
      * for while an account is attached, and re-asked when the account changes.
      */
     fun loadYouTubeLibrary(force: Boolean = false) {
-        if (!YouTubeAuth.isSignedIn()) {
-            _ytLibrary.value = UiState.Idle
-            ytLibraryLoaded = false
-            return
-        }
-        if (ytLibraryJob?.isActive == true) return
-        if (ytLibraryLoaded && !force) return
-        ytLibraryJob = viewModelScope.launch {
-            if (force || _ytLibrary.value !is UiState.Ready) _ytLibrary.value = UiState.Loading
-            runCatching {
-                // The web library is read first: it answers from a Korean address without a
-                // VPN and holds every playlist of the account, including the ordinary
-                // YouTube ones that were never opened in YouTube Music.
-                val cards = InnerTube.accountPlaylists()
-                val liked = InnerTube.accountLikedSongs()
-                // The account's likes are the app's likes: one list, whichever app the
-                // heart was pressed in.
-                library.mergeFavorites(liked)
-                // 나중에 볼 동영상 is a playlist of the account like any other, but it is the
-                // one the listener uses while browsing YouTube, so it is mirrored first and
-                // shown at the top of the 유튜브 shelf.
-                val watchLater = runCatching { InnerTube.playlistTracks("WL", 300) }.getOrDefault(emptyList())
-                if (watchLater.isNotEmpty()) {
-                    library.syncYouTubePlaylist("WL", "나중에 볼 동영상", watchLater)
-                }
-                YouTubeLibrary(
-                    subscriptions = runCatching { InnerTube.subscriptions() }.getOrDefault(emptyList()),
-                    playlists = cards,
-                    liked = liked
-                )
-            }.onSuccess { loaded ->
-                ytLibraryLoaded = loaded.subscriptions.isNotEmpty() || loaded.playlists.isNotEmpty() || loaded.liked.isNotEmpty()
-                _ytLibrary.value = if (ytLibraryLoaded) UiState.Ready(loaded) else UiState.Failed("계정의 보관함을 불러오지 못했습니다")
-                // Every playlist of the account becomes a playlist of this app, in the
-                // background, so the library screen is the same list with or without a VPN.
-                syncAccountPlaylists(loaded.playlists, force)
-            }.onFailure { error ->
-                error.rethrowIfCancellation()
-                _ytLibrary.value = UiState.Failed(error.message ?: "계정의 보관함을 불러오지 못했습니다")
-            }
-        }
+        // v1.1.7: Lite does not sync YouTube account playlists / videos / Shorts. The listener
+        // asked that YouTube playlists are left out of Lite's sync too, so nothing is fetched
+        // and no `pl_yt_…` playlist is created here.
+        _ytLibrary.value = UiState.Idle
+        ytLibraryLoaded = false
+        ytLibraryJob?.cancel()
     }
 
     /**

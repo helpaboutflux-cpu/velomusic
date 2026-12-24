@@ -150,11 +150,6 @@ fun LibraryScreen(
     // YouTube mirror, so it sits on top of this shelf the moment it is saved instead of
     // being filed under 유튜브 where the search could not find it either.
     val playlists = LibraryOrder.search(library.playlists, q)
-    // 나중에 볼 동영상 is one playlist of the account that the library keeps in step with;
-    // it is always listed first on the YouTube shelf.
-    val watchLater = LibraryOrder.watchLater(library.playlists)
-    // v1.1.6: YouTube playlists mirrored from regular VeloMusic / the account (pl_yt_…).
-    val youtubeLists = LibraryOrder.searchMirrored(library.playlists, q)
     val musicLists = playlists
     val currentId = player.current?.id
 
@@ -293,11 +288,6 @@ fun LibraryScreen(
                         onOpenDownloads = { downloadsOpen = true },
                         downloadCount = library.downloads.count { it.status == "done" }
                     )
-                    youtubePlaylistShelf(
-                        playlists = youtubeLists,
-                        pad = pad,
-                        onOpenPlaylist = onOpenPlaylist
-                    )
                     likedSection(
                         title = "좋아요",
                         subtitle = "${favorites.size}곡",
@@ -366,11 +356,6 @@ fun LibraryScreen(
                         },
                         onOpenDownloads = { downloadsOpen = true },
                         downloadCount = library.downloads.count { it.status == "done" }
-                    )
-                    youtubePlaylistShelf(
-                        playlists = youtubeLists,
-                        pad = pad,
-                        onOpenPlaylist = onOpenPlaylist
                     )
                     likedSection(
                         title = "좋아요한 음악",
@@ -744,125 +729,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.playlistGrid(
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.youtubeAccountSection(
-    signedIn: Boolean,
-    account: UiState<com.velomusic.app.data.YouTubeLibrary>,
-    accountPlaylists: List<PlaylistCard>,
-    watchLater: Playlist?,
-    syncing: Int,
-    importingId: String?,
-    pad: Float,
-    onOpenLogin: () -> Unit,
-    onOpenPlaylist: (String) -> Unit,
-    onOpenYouTubePlaylist: (String) -> Unit,
-    onImport: (PlaylistCard) -> Unit
-) {
-    item { SectionBar("유튜브 계정") }
-    item {
-        Box(Modifier.padding(horizontal = pad.dp)) {
-            Box(Modifier.fillMaxWidth().magazineCard(radius = 20.dp).padding(14.dp)) {
-                YouTubeAccountCard(onOpenLogin = onOpenLogin, onSignOut = {})
-            }
-        }
-    }
-    if (watchLater != null) {
-        item {
-            Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
-                SavedYouTubePlaylistRow(watchLater, { onOpenPlaylist(watchLater.id) }, pinned = true)
-            }
-        }
-    }
-    if (signedIn && (syncing > 0 || account is UiState.Loading)) {
-        item {
-            Text(
-                if (syncing > 0) "계정의 재생목록 ${syncing}개를 보관함에 저장하는 중"
-                else "계정의 재생목록을 불러오는 중",
-                style = MaterialTheme.typography.labelMedium,
-                color = Velo.Muted2,
-                modifier = Modifier.padding(horizontal = pad.dp, vertical = 6.dp)
-            )
-        }
-        if (accountPlaylists.isNotEmpty()) {
-            items(accountPlaylists.take(6), key = { "ytp-" + it.url }) { card ->
-                Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
-                    AccountPlaylistCard(
-                        card = card,
-                        importing = importingId == card.url,
-                        onOpen = { onOpenYouTubePlaylist(card.url) },
-                        onImport = { onImport(card) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * v1.1.6: YouTube playlists that arrived with the LK account.
- *
- * Regular VeloMusic mirrors the account's YouTube playlists into the library as `pl_yt_…`
- * rows (and 나중에 볼 동영상 as `pl_yt_WL`). They travel through `velomusic:v1` like any other
- * playlist, but Lite lists only 내 재생목록 on its shelves, so they were stored and never
- * shown. They are listed here under their own heading and open like any playlist.
- */
-private fun androidx.compose.foundation.lazy.LazyListScope.youtubePlaylistShelf(
-    playlists: List<Playlist>,
-    pad: Float,
-    onOpenPlaylist: (String) -> Unit
-) {
-    if (playlists.isEmpty()) return
-    item { SectionBar("유튜브 플레이리스트", subtitle = "${playlists.size}개") }
-    items(playlists, key = { "ytpl-" + it.id }) { playlist ->
-        Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
-            SavedYouTubePlaylistRow(
-                playlist = playlist,
-                onOpen = { onOpenPlaylist(playlist.id) },
-                pinned = playlist.sourceId == LibraryOrder.WATCH_LATER_SOURCE
-            )
-        }
-    }
-}
-
 /** A playlist mirrored from YouTube, listed with its own four-up cover. */
-@Composable
-private fun SavedYouTubePlaylistRow(
-    playlist: Playlist,
-    onOpen: () -> Unit,
-    pinned: Boolean = false
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .magazineCard(radius = 18.dp)
-            .clickable(onClick = onOpen)
-            .padding(start = 9.dp, end = 9.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        PlaylistCover(playlist, Modifier.size(52.dp), corner = 12.dp, iconSize = 18.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                playlist.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = Velo.Text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                listOfNotNull(
-                    if (pinned) "나중에 볼 동영상" else "유튜브",
-                    "${playlist.tracks.size}개"
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 12.sp,
-                color = Velo.Muted2,
-                maxLines = 1
-            )
-        }
-        Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(16.dp))
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Pieces
 // ---------------------------------------------------------------------------
