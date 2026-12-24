@@ -165,9 +165,14 @@ class SettingsStore private constructor(context: Context) {
     val audioQuality: StateFlow<com.velomusic.app.player.StreamResolver.AudioQuality> = _quality.asStateFlow()
 
     fun setAudioQuality(quality: com.velomusic.app.player.StreamResolver.AudioQuality) {
+        val changed = _quality.value != quality
         prefs.edit().putString("audio_quality", quality.name).apply()
         _quality.value = quality
         com.velomusic.app.player.StreamResolver.AudioQuality.current = quality
+        // v2.15.12: the urls already worked out were picked for the previous quality (a
+        // light stream cached under 데이터 절약 would keep playing after the listener taps
+        // 최고 음질), so a change drops them and the next resolve picks anew.
+        if (changed) com.velomusic.app.player.StreamUrlCache.clear()
     }
 
     /**

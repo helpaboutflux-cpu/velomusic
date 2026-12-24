@@ -148,7 +148,9 @@ class V2151Test {
     fun theQueueReordersWithStableKeysAndPlacementAnimation() {
         val ui = source("ui/PlayerScreen.kt")
         assertTrue("shared list for phone and tablet", ui.contains("private fun QueueReorderList("))
-        assertTrue("keys are the song's id, not its index", ui.contains("key = { \"up-\" + order[it].second.id }"))
+        // v2.15.12: the key carries the song's id and its queue row, so a repeated id never
+        // crashes the list while the row still follows a drag.
+        assertTrue("keys are the song's id, not its index", ui.contains("val base = \"up-\" + pair.second.id + \"-\" + pair.first"))
         assertTrue("rows glide with placement animation", ui.contains("Modifier.animateItem("))
         assertTrue("the old index-in-key list is gone", !ui.contains("key = { \"up-\" + upcoming[it].first + \"-\" + it }"))
         assertTrue(ui.contains("QueueReorderList(\n                upcoming = upcoming"))
@@ -345,7 +347,7 @@ class V2151Test {
     fun thisBuildIs2151() {
         val gradle = listOf("build.gradle.kts", "app/build.gradle.kts")
             .map(::File).firstOrNull { it.isFile }?.readText() ?: error("gradle not found")
-        assertTrue(gradle.contains("versionCode = 66"))
-        assertTrue(gradle.contains("versionName = \"2.15.11\""))
+        assertTrue(gradle.contains("versionCode = 67"))
+        assertTrue(gradle.contains("versionName = \"2.15.12\""))
     }
 }

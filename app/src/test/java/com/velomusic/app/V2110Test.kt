@@ -281,8 +281,12 @@ class V2110Test {
             limit = 8,
             perArtist = 2
         )
-        assertEquals(2, mixed.count { it.artist == "한 가수" })
-        assertTrue(mixed.size >= 6)
+        // v2.15.12: the same-artist spacing cap is one song inside the last 5 rows
+        // (ArtistDiversity.WINDOW), on top of perArtist=2. With only four other songs behind
+        // it, 한 가수 appears once in the row instead of twice back to back.
+        assertEquals(1, mixed.count { it.artist == "한 가수" })
+        assertTrue(mixed.count { it.artist == "한 가수" } <= 2)
+        assertTrue(mixed.size >= 5)
     }
 
     @Test

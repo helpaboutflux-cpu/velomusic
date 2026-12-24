@@ -143,13 +143,15 @@ fun ArtistScreen(
             .filter { it.isNotBlank() }
             .toSet()
     }
-    val similar = remember(page, library, artistName, subscribed) {
+    val similar = remember(page, library, artistName, subscribed, songs) {
         ArtistCatalog.similarArtists(
             artist = artistName,
             library = library,
-            others = page?.videos.orEmpty(),
+            // v2.15.12: the artist's own songs carry the featured / collaborating names
+            // (`릴타치 & 호치키스` -> 호치키스); the listener's own history is never read.
+            others = songs + page?.videos.orEmpty(),
             subscribed = subscribed,
-            // YouTube Music's own related artists lead the shelf (v2.15.5).
+            // YouTube Music's own related artists and Deezer's related list (v2.15.12).
             related = page?.related.orEmpty(),
             limit = 8
         )

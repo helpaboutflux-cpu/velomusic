@@ -105,7 +105,13 @@ object Radio {
      * take over the queue.
      */
     fun rank(profile: TasteProfile?, list: List<Track>): List<Track> {
-        return ListenFlow.rank(profile, list, FlowCenter.current(), com.velomusic.app.data.RecommendCenter.current())
+        return ListenFlow.rank(
+            profile,
+            list,
+            FlowCenter.current(),
+            com.velomusic.app.data.RecommendCenter.current(),
+            com.velomusic.app.data.SatisfactionCenter.current()
+        )
     }
 
 

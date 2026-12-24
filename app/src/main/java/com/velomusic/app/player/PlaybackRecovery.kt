@@ -44,6 +44,24 @@ object PlaybackRecovery {
     /** The pause before a song is retried with a fresh url. */
     const val RETRY_DELAY_MS = 1000L
 
+    /**
+     * v2.15.12: how many ERROR_CODE_IO_UNSPECIFIED failures on the same videoId before the
+     * player stops retrying that id and asks for another upload of the same song.
+     *
+     * The listener's report was a stream that buffered, failed with IO_UNSPECIFIED, was
+     * retried on the same broken id and was finally skipped. One more try with a fresh url
+     * is worth it (the url may have expired); a second failure on the same id means the id
+     * itself is not serving this phone, so another candidate is the answer.
+     */
+    const val ALTERNATE_AFTER = 2
+
+    fun isIoUnspecified(errorCodeName: String): Boolean =
+        errorCodeName.contains("IO_UNSPECIFIED", ignoreCase = true)
+
+    /** True when one videoId has failed IO_UNSPECIFIED often enough to switch uploads. */
+    fun shouldSwitchVideo(errorCodeName: String, failuresOnSameId: Int): Boolean =
+        isIoUnspecified(errorCodeName) && failuresOnSameId >= ALTERNATE_AFTER
+
     enum class Kind {
         /** 416 Range Not Satisfiable: the position is past the stream's end. */
         RANGE_NOT_SATISFIABLE,

@@ -360,6 +360,9 @@ object OfficialSources {
         // looked up again instead of being played for ever. A channel that only ever posts
         // stages is a performance too, whatever the title says.
         (OfficialAudio.isTopicChannel(entry.artist) ||
+            // v2.15.12: a version-titled song (Remix/Live/…) lives on re-uploads; keep the
+            // remembered upload of that version even though its title carries the word.
+            OfficialAudio.isVersionTitled(entry.title) ||
             (!OfficialAudio.isStage(entry.title, entry.artist) &&
                 !OfficialAudio.isStageChannel(entry.artist) &&
                 !OfficialAudio.isInstrumental(entry.title, entry.artist))) &&
@@ -480,16 +483,18 @@ object OfficialSources {
         val channel = track.sourceChannel ?: track.artist
         if (OfficialAudio.isTopicChannel(channel)) return true
         // The upload's own words when the row was renamed to the song's (v2.14.4).
+        // v2.15.12: these compare against the row's own title: "Luo Lei (Douyin Remix)" is
+        // the song's name, not a remix of something else.
         val shown = track.uploadTitle ?: track.title
-        if (OfficialAudio.isStage(shown, channel)) return false
-        if (OfficialAudio.isInstrumental(shown, channel)) return false
-        if (OfficialAudio.isRework(shown, channel)) return false
-        if (OfficialAudio.isNonMusic(shown)) return false
+        if (OfficialAudio.isStage(shown, channel, track.title)) return false
+        if (OfficialAudio.isInstrumental(shown, channel, track.title)) return false
+        if (OfficialAudio.isRework(shown, channel, track.title)) return false
+        if (OfficialAudio.isNonMusic(shown, track.title)) return false
         // A music video is not the official audio (v2.15.5): only the label's audio counts.
         if (OfficialAudio.isMusicVideo(shown)) return false
         // v2.15.11: a studio-length lyric/audio video is an accepted recording too, so a tap
         // on one starts at once instead of looking it up again.
-        if (OfficialAudio.isLyricAudioVideo(shown, channel, track.durationSec, "")) return true
+        if (OfficialAudio.isLyricAudioVideo(shown, channel, track.durationSec, track.title)) return true
         val t = track.title.lowercase()
         return t.contains("official audio") || t.contains("audio only") ||
             t.contains("official music") || t.contains("topic")
@@ -526,12 +531,15 @@ object OfficialSources {
             // re-upload the app cannot vouch for are never the answer (v2.0.2). v2.15.11: a
             // studio-length lyric/audio video naming the artist is the accepted second rank.
             .filter {
-                OfficialAudio.isOfficialMusic(
+                (OfficialAudio.isOfficialMusic(
                     it.title,
                     channelOf(it),
                     song.artist,
                     song.title
-                ) || OfficialAudio.lyricVideoForSong(song, it)
+                ) || OfficialAudio.lyricVideoForSong(song, it))
+                    // v2.15.12: for a version-titled song ("Luo Lei (Douyin Remix)") its
+                    // re-upload of that same version is allowed too.
+                    || OfficialAudio.allowsVersionUpload(song, it)
             }
             // The original recording, not its Japanese or English release. The same filter
             // [ITunes.pick] applies: this path asks YouTube Music directly, and a catalogue
@@ -583,12 +591,13 @@ object OfficialSources {
                         OfficialAudio.isLocalized(song.title)
                 }
                 .filter {
-                    OfficialAudio.isOfficialMusic(
+                    (OfficialAudio.isOfficialMusic(
                         it.title,
                         channelOf(it),
                         song.artist,
                         song.title
-                    ) || OfficialAudio.lyricVideoForSong(song, it)
+                    ) || OfficialAudio.lyricVideoForSong(song, it))
+                        || OfficialAudio.allowsVersionUpload(song, it)
                 }
                 .map { it to ITunes.matchScore(song, it) }
                 .filter { it.second >= 14 }

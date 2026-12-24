@@ -23,7 +23,8 @@ object OfficialMusic {
         val channel = track.sourceChannel.orEmpty()
         // A YouTube Music row carries no channel and only ever holds released songs.
         if (channel.isBlank()) return true
-        return OfficialAudio.isOfficialMusic(track.title, channel, track.artist, "")
+        // v2.15.12: judged against its own title, so a version-titled song is not refused.
+        return OfficialAudio.isOfficialMusic(track.title, channel, track.artist, track.title)
     }
 
     /** A listen: what kind of row was heard, and whose upload it was. */
@@ -31,7 +32,8 @@ object OfficialMusic {
         if (event.kind != TrackKind.MUSIC.name) return false
         // A saved listen of a catalogue or local row carries no uploader.
         if (event.trackId.length != 11) return true
-        return OfficialAudio.isOfficialMusic(event.title, event.artist, event.artist, "")
+        // v2.15.12: judged against its own title - "Luo Lei (Douyin Remix)" is a song.
+        return OfficialAudio.isOfficialMusic(event.title, event.artist, event.artist, event.title)
     }
 
     /** The listens that are music, for a list of events. */

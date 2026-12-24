@@ -228,8 +228,8 @@ class V2145Test {
     fun theReleaseCarriesItsOwnBaselineProfile() {
         val gradle = sequenceOf(File("build.gradle.kts"), File("app/build.gradle.kts"))
             .firstOrNull { it.isFile }?.readText() ?: error("build.gradle.kts not found")
-        assertTrue(gradle.contains("versionCode = 66"))
-        assertTrue(gradle.contains("versionName = \"2.15.11\""))
+        assertTrue(gradle.contains("versionCode = 67"))
+        assertTrue(gradle.contains("versionName = \"2.15.12\""))
         // v2.14.6 is the first build with R8 on (V2146Test holds the keep-rule invariants);
         // the profile still has to ride along in the release.
         assertTrue(gradle.contains("isMinifyEnabled = true"))

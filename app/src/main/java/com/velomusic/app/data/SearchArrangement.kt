@@ -36,6 +36,9 @@ object SearchArrangement {
             val name = track.artist.trim()
             if (name.isEmpty()) return@forEach
             if (name.equals("YouTube Music", true)) return@forEach
+            // v2.15.12: the uploader channel of a lyric/audio video (웅키, 알파, 트렌디 TRENDY)
+            // is not an artist. Only the iTunes official artist or the parsed singer counts.
+            if (SearchFill.isUploaderCredit(track)) return@forEach
             add(
                 ArtistHit(
                     id = "track-artist:" + name.lowercase(),

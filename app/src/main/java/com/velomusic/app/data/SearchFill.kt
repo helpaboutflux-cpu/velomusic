@@ -115,10 +115,41 @@ object SearchFill {
         val out = LinkedHashSet<String>()
         (liked + recent).forEach { row ->
             if (out.size >= limit) return@forEach
+            // v2.15.12: a fan's lyric/audio uploader (웅키, 알파…) is the channel that uploaded
+            // the video, not the listener's artist. It must not steer the taste rank.
+            if (isUploaderCredit(row)) return@forEach
             val key = SongIdentity.artistKey(row.artist)
             if (key.isNotBlank()) out.add(key)
         }
         return out
+    }
+
+    /**
+     * True when a row's artist is only the channel that uploaded it (v2.15.12).
+     *
+     * A general YouTube row carries the uploader in both `artist` and `sourceChannel` and
+     * has no store album. That name is never the singer: the search artist row, the taste
+     * rank and the library's recommendations read [Track.artist], so this keeps 웅키·알파·
+     * 트렌디 TRENDY out of them. A row that was given its iTunes official metadata has the
+     * store album, and a parsed `가수 - 제목` row has the singer's own name, so neither is it.
+     */
+    fun isUploaderCredit(row: Track): Boolean {
+        val channel = row.sourceChannel?.trim().orEmpty()
+        if (channel.isEmpty()) return false
+        if (!row.artist.trim().equals(channel, ignoreCase = true)) return false
+        return row.album.isNullOrBlank()
+    }
+
+    /**
+     * v2.15.12: the row a lyric lookup should read. A lyric/audio upload saved with its
+     * uploader channel as the artist (웅키, 알파, 트렌디 TRENDY) must never send that channel
+     * to the lyric databases as the singer; its title's own `가수 - 제목` credit is used.
+     */
+    fun lyricsTrack(row: Track): Track {
+        if (!isUploaderCredit(row)) return row
+        val credit = runCatching { CatalogueMerge.cleanCredit(row.title) }.getOrNull() ?: return row
+        val artist = credit.artist?.let { CatalogueMerge.koreanLead(it) }.orEmpty()
+        return row.copy(title = credit.title.ifBlank { row.title }, artist = artist)
     }
 
     /**
@@ -335,6 +366,6 @@ object SearchFill {
         if (row.isLocal) return true
         if (row.kind == TrackKind.SHORT) return false
         val channel = row.sourceChannel ?: row.artist
-        return OfficialAudio.isOfficialMusic(row.title, channel, row.artist, "")
+        return OfficialAudio.isOfficialMusic(row.title, channel, row.artist, row.title)
     }
 }

@@ -42,10 +42,13 @@ object LyricsRepository {
     )
 
     suspend fun load(
-        track: Track,
+        rawTrack: Track,
         captions: List<CaptionTrack> = emptyList(),
         mediaDurationMs: Long = 0L
     ): Lyrics? = withContext(Dispatchers.IO) {
+        // v2.15.12: an upload's channel (웅키, 알파, 트렌디 TRENDY) is never sent to the
+        // lyric databases as the song's artist - the title's own credit is read instead.
+        val track = com.velomusic.app.data.SearchFill.lyricsTrack(rawTrack)
         // The captioned answer is a different result (word timing attached), so it gets its
         // own key: the page shows the plain database answer at once and the captioned one
         // replaces it a moment later.
@@ -383,6 +386,40 @@ object LyricsRepository {
                             { LyricsSources.kugou(alternate) },
                             { QqMusic.lyrics(alternate) },
                             { LyricsSources.ovh(alternate) }
+                        )
+                    )
+                    if (found != null) {
+                        remember(key, track.id, found)
+                        answers.trySend(found)
+                        return@launch
+                    }
+                }
+            }
+        }
+
+        // v2.15.12: 한글 곡의 가사가 한글 제목·아티스트로 0건일 때 - iTunes US의 영문 공식
+        // 제목·아티스트로 다시 찾는다. `눈` / `릴타치 & 호치키스` (206초)는 US 매장에서
+        // `Snow` / `Lil tachi & HOTCHKISS` (205.7초)이고, LRCLIB에 영문 이름으로 물으면
+        // 6건이 답한다. 아티스트의 &·,·feat.도 나눠 `Lil tachi`만으로도 묻는다.
+        if (hangul.containsMatchIn(track.title) || hangul.containsMatchIn(track.artist)) {
+            sideScope.launch {
+                val english = runCatching { ITunes.englishCredit(track) }.getOrNull() ?: return@launch
+                if (english.title.equals(track.title, true) && english.artist.equals(track.artist, true)) return@launch
+                val pairs = ITunes.lyricAliasPairs(english.title, english.artist)
+                for ((title, artist) in pairs) {
+                    val alias = track.copy(
+                        id = track.id + "#en:" + title.take(20) + ":" + artist.take(16),
+                        title = title,
+                        artist = artist,
+                        match = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+                    )
+                    val found = firstAnswer(
+                        listOf(
+                            { lrclib(alias, want) },
+                            { Netease.lyrics(alias) },
+                            { LyricsSources.kugou(alias) },
+                            { QqMusic.lyrics(alias) },
+                            { LyricsSources.ovh(alias) }
                         )
                     )
                     if (found != null) {

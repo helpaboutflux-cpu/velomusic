@@ -115,6 +115,7 @@ class V161Test {
         val chosen = StreamResolver.chooseAudio(
             data("", playable = true).copy(audio = listOf(noUrl, withUrl, mp4))
         )
-        assertEquals(140, chosen?.itag)
+        // v2.15.12 고음질: Opus 251 (~160kbps) is the best stream and is chosen over AAC 140.
+        assertEquals(251, chosen?.itag)
     }
 }

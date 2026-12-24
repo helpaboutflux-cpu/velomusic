@@ -405,12 +405,13 @@ class V2155Test {
         val vm = source("MainViewModel.kt")
         val schedule = vm.substringAfter("private fun scheduleSearch(")
             .substringBefore("private suspend fun youtubeMusicSearch")
-        assertTrue(schedule.contains("ITunes.searchQuick(q, 30, QUICK_STORE_TIMEOUT_MS - 500L)"))
+        // v2.15.12: the official store leads; the WEB rows only complete its ids in memory,
+        // and Deezer is the second store before the YouTube fallback.
+        assertTrue(schedule.contains("com.velomusic.app.data.CatalogueMerge.matchStoreRows(fromStore, webRows)"))
         assertTrue(schedule.contains("com.velomusic.app.net.Deezer.search(q, 25)"))
-        // v2.15.9: the retry stays, on a short 4s budget instead of the old 10s.
         assertTrue(
-            "one lost YouTube Music request is retried",
-            schedule.contains("withTimeout(MUSIC_CATALOGUE_RETRY_MS) { InnerTube.musicSearch(q) }")
+            "the general WEB rows are the fallback when both stores are empty",
+            schedule.contains("com.velomusic.app.data.CatalogueMerge.webCatalogue(q, webRows)")
         )
         assertTrue(vm.contains("private const val MUSIC_CATALOGUE_RETRY_MS = 4_000L"))
         val rows = Deezer.parse(
@@ -454,7 +455,7 @@ class V2155Test {
     fun theReleaseCarriesV2_15_5WithVersionCode60() {
         val text = File("app/build.gradle.kts").takeIf { it.isFile }?.readText()
             ?: File("build.gradle.kts").readText()
-        assertTrue(text.contains("versionCode = 66"))
-        assertTrue(text.contains("versionName = \"2.15.11\""))
+        assertTrue(text.contains("versionCode = 67"))
+        assertTrue(text.contains("versionName = \"2.15.12\""))
     }
 }

@@ -303,11 +303,12 @@ object StreamResolver {
                     return r
                 }
             } else {
-                npe.audio.filter { it.mime.contains("mp4") }.maxByOrNull { it.bitrate }?.let {
-                    val r = ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
-                    noteResolved(kind, id, r)
-                    return r
-                } ?: npe.audio.maxByOrNull { it.bitrate }?.let {
+                // v2.15.12: the best audio stream (highest bitrate, Opus winning a tie),
+                // or the lightest one when the listener chose 데이터 절약.
+                val audio = npe.audio
+                val chosen = if (AudioQuality.current == AudioQuality.Saver) audio.minByOrNull { it.bitrate }
+                else audio.maxByOrNull { it.bitrate }
+                chosen?.let {
                     val r = ResolvedStream(it.url, it.mime, 0, 0, YouTubeSource.NPE_USER_AGENT)
                     noteResolved(kind, id, r)
                     return r
@@ -332,24 +333,46 @@ object StreamResolver {
         chooseAudio(data)
     }
 
+    /** The highest-quality audio YouTube offers for music: Opus ~160kbps (v2.15.12). */
+    const val ITAG_OPUS_160 = 251
+
+    /** The AAC fallbacks under it: 256kbps where a music release carries it, then 128kbps. */
+    const val ITAG_AAC_256 = 141
+    const val ITAG_AAC_128 = 140
+
+    /**
+     * The best audio stream of the song (v2.15.12): 최고 음질 always takes the best quality
+     * the song has.
+     *
+     *  - **itag 251 (Opus ~128–160kbps)** first — the highest quality YouTube offers for music
+     *    (it used to be skipped entirely because the pick only looked at the mp4/AAC pool);
+     *  - then the highest bitrate — 256kbps AAC (141) where the release has it, otherwise
+     *    **itag 140 (AAC ~128kbps)**, then 139/250/249.
+     *
+     * The pool is every audio stream of the player answer, webm/Opus and mp4/AAC alike.
+     */
+    fun bestAudio(pool: List<Format>): Format? {
+        if (pool.isEmpty()) return null
+        pool.filter { it.itag == ITAG_OPUS_160 }.maxByOrNull { it.bitrate }?.let { return it }
+        return pool.maxByOrNull { it.bitrate }
+    }
+
     fun chooseAudio(data: PlayerData): Format? {
         val withUrl = data.audio.filter { it.url != null }
         if (withUrl.isEmpty()) return null
-        val mp4 = withUrl.filter { it.mime.contains("mp4") }
-        val pool = if (mp4.isNotEmpty()) mp4 else withUrl
-        // 음질 설정 (v2.5.0): the player's own audio sheet can ask for the best the song has
-        // or for the lighter stream that costs less data. The pick is read from the one
-        // setting, so every path - a tap, a prefetch, a restored session - follows it.
+        // 음질 설정 (v2.5.0) + v2.15.12 고음질: 최고 음질 is every audio stream, Opus 251 first
+        // then the best AAC (140/141); 데이터 절약 is the lightest stream the song has. Every
+        // path - a tap, a prefetch, a restored session - reads the same setting.
         return when (AudioQuality.current) {
-            AudioQuality.Saver -> pool.minByOrNull { it.bitrate }
-            else -> pool.maxByOrNull { it.bitrate }
+            AudioQuality.Saver -> withUrl.minByOrNull { it.bitrate }
+            else -> bestAudio(withUrl)
         }
     }
 
     /** The listener's 음질 choice, kept where the resolver can read it without a Context. */
     enum class AudioQuality(val label: String, val detail: String) {
-        Auto("자동 (최고 음질)", "그 곡이 가진 가장 좋은 음원"),
-        Saver("데이터 절약", "더 가벼운 음원으로 재생");
+        Auto("자동 (최고 음질)", "그 곡이 가진 가장 좋은 음원 (Opus 251 → AAC 140)"),
+        Saver("데이터 절약", "가장 가벼운 음원으로 재생");
 
         companion object {
             fun of(name: String?): AudioQuality = entries.firstOrNull { it.name == name } ?: Auto

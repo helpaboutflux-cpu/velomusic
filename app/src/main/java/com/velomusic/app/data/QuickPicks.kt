@@ -49,7 +49,9 @@ object QuickPicks {
             track.title,
             track.sourceChannel ?: track.artist,
             track.artist,
-            ""
+            // v2.15.12: the row is judged against its own title, so a song named
+            // "Luo Lei (Douyin Remix)" is not refused as a remix of itself.
+            track.title
         )
     }
 
@@ -81,6 +83,11 @@ object QuickPicks {
         val seenIds = HashSet<String>()
         val seenSongs = HashSet<String>()
         val perArtistCount = HashMap<String, Int>()
+        // v2.15.12 동일 아티스트 다양성 캡: the last few rows may not repeat an artist
+        // ([ArtistDiversity.WINDOW] rows, one song of each artist), on top of the two-song
+        // cap of the whole row. A round-robin over pools used to put 한 아티스트의 곡을
+        // 서로 다른 풀에서 바로 이어 붙였습니다.
+        val recentArtists = ArrayDeque<String>()
         val cursors = IntArray(usable.size)
 
         var empty = false
@@ -99,7 +106,12 @@ object QuickPicks {
                     if (!seenSongs.add(songKey)) continue
                     val used = perArtistCount[artistKey] ?: 0
                     if (artistKey.isNotBlank() && used >= perArtist) continue
-                    if (artistKey.isNotBlank()) perArtistCount[artistKey] = used + 1
+                    if (artistKey.isNotBlank() && recentArtists.any { it == artistKey }) continue
+                    if (artistKey.isNotBlank()) {
+                        perArtistCount[artistKey] = used + 1
+                        recentArtists.addLast(artistKey)
+                        while (recentArtists.size > ArtistDiversity.WINDOW) recentArtists.removeFirst()
+                    }
                     out.add(track)
                     empty = false
                     break

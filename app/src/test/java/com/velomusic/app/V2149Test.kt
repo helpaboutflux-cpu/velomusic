@@ -443,8 +443,8 @@ class V2149Test {
     @Test
     fun `the release is 2_15_0`() {
         val gradle = file("build.gradle.kts", "app/build.gradle.kts")
-        assertTrue(gradle.contains("versionCode = 66"))
-        assertTrue(gradle.contains("versionName = \"2.15.11\""))
+        assertTrue(gradle.contains("versionCode = 67"))
+        assertTrue(gradle.contains("versionName = \"2.15.12\""))
         // The blur and the thumbnail sizing the listener asked to keep are untouched.
         val glass = source("ui/Glass.kt")
         assertTrue(glass.contains("const val GlassBlurScale: Float = 0.6f"))

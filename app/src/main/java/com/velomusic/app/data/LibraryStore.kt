@@ -376,7 +376,7 @@ class LibraryStore private constructor(
      * listen (v2.7.0).
      */
     fun refreshTaste() {
-        TasteCenter.refresh(state.value.playEvents)
+        TasteCenter.refresh(state.value)
     }
 
     /**

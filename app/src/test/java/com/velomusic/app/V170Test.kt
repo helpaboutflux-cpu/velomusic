@@ -68,10 +68,10 @@ class V170Test {
             artists = mapOf(TasteProfile.normalize("아야츠노 유니") to 3.0),
             tracks = mapOf("yuni000001" to 2.0)
         )
-        val recent = listOf(track("recent00001", "최근 곡"), track("yuni000001", "좋아하는 곡"))
-        val favorites = listOf(track("yuni000001", "좋아하는 곡"), track("fave0000002", "두번째 좋아요"))
-        val artistSongs = listOf(track("artist00001", "같은 아티스트"), track("fave0000002", "두번째 좋아요"))
-        val newSongs = listOf(track("new00000001", "새 곡"), track("new00000002", "새 곡 2"))
+        val recent = listOf(track("recent00001", "최근 곡", "최근가수"), track("yuni000001", "좋아하는 곡"))
+        val favorites = listOf(track("yuni000001", "좋아하는 곡"), track("fave0000002", "두번째 좋아요", "다른가수"))
+        val artistSongs = listOf(track("artist00001", "같은 아티스트"), track("fave0000002", "두번째 좋아요", "다른가수"))
+        val newSongs = listOf(track("new00000001", "새 곡", "새가수1"), track("new00000002", "새 곡 2", "새가수2"))
 
         val mix = DailyMix.compose(
             key = "2026-12-06",
@@ -90,10 +90,13 @@ class V170Test {
 
     @Test
     fun dailyMixOrderIsTheSameAllDayAndDifferentTomorrow() {
-        val favorites = (0 until 10).map { track("fave00000$it", "곡 $it") }
+        // v2.15.12: the same-artist spacing cap keeps a mix varied, so each song is a
+        // different artist here (one artist can only appear once inside 5 rows).
+        val favorites = (0 until 10).map { track("fave00000$it", "곡 $it", "가수$it") }
         val today = DailyMix.compose("2026-12-06", null, emptyList(), favorites)
         val again = DailyMix.compose("2026-12-06", null, emptyList(), favorites)
         val tomorrow = DailyMix.compose("2026-12-07", null, emptyList(), favorites)
+        assertTrue(today.size >= 5)
         assertEquals(today.map { it.id }, again.map { it.id })
         assertTrue(today.map { it.id } != tomorrow.map { it.id })
     }

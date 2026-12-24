@@ -190,6 +190,9 @@ class V210Test {
 
     @Test
     fun theArtistsBesideThisOneComeFromRealListening() {
+        // v2.15.12: the "비슷한 아티스트" shelf no longer reads the listener's own history
+        // (playlist neighbours and liked songs were the bug: 아야츠노 유니·아일릿·이오몽 sat
+        // under 릴타치). Only real collaborators / released-song neighbours are offered.
         val mine = track("a1", "노래", "가수")
         val together = track("b1", "다른 곡", "옆가수")
         val liked = track("c1", "또 곡", "좋아한가수")
@@ -201,16 +204,15 @@ class V210Test {
         val similar = ArtistCatalog.similarArtists(
             artist = "가수",
             library = library,
-            others = listOf(stage, track("e1", "피처링", "함께한가수"))
+            others = listOf(stage, track("e1", "피처링", "함께한사람"), track("f1", "협업", "가수 & 공동작업자"))
         )
         val names = similar.map { it.name }
         assertFalse(names.contains("가수"))
         assertFalse(names.contains("SBS Kpop"))
-        assertTrue(names.contains("옆가수"))
-        assertTrue(names.contains("좋아한가수"))
-        assertTrue(names.contains("함께한가수"))
-        // The playlist neighbour outranks the liked song and the search answer.
-        assertEquals("옆가수", names.first())
+        assertFalse("the playlist neighbour is not a similar artist", names.contains("옆가수"))
+        assertFalse("the liked artist is not a similar artist", names.contains("좋아한가수"))
+        assertTrue(names.contains("함께한사람"))
+        assertTrue(names.contains("공동작업자"))
     }
 
     @Test

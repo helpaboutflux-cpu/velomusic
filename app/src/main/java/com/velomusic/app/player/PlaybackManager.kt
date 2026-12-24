@@ -113,6 +113,15 @@ object PlaybackManager {
     /** v2.15.10: how many times one song has been retried with a fresh url (max 3). */
     private val errorRetries = HashMap<String, Int>()
 
+    /** v2.15.12: consecutive ERROR_CODE_IO_UNSPECIFIED failures per video id. */
+    private val ioFailures = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** v2.15.12: video ids whose alternate upload was already looked for. */
+    private val alternateTried = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** v2.15.12: whether a held gap muted the player and its volume must be restored. */
+    @Volatile private var gapMuted = false
+
     /** When the end of the queue was last handled, so both listeners do not handle it twice. */
     @Volatile private var endedAt: Long = 0L
     private var endedJob: Job? = null
@@ -965,6 +974,8 @@ object PlaybackManager {
         connectAttempts = 0
         unstickTried.clear()
         errorRetries.clear()
+        ioFailures.clear()
+        alternateTried.clear()
         bufferingSince = 0L
         // A new chain of songs starts with a clean slate: the failures counted before it are
         // about songs that are no longer playing (v2.9.2).
@@ -979,12 +990,13 @@ object PlaybackManager {
         // to finish after a second tap had started its own song, and the first song came
         // back over it (v2.10.0).
         recoveryJob?.cancel()
+        alternateJob?.cancel()
         radioJob?.cancel()
         // A press is a press: a gap held between songs and a pause that was still fading
         // out behind it belong to the song before this one. Left running, the fade reached
         // `pause()` a few hundred milliseconds after the new song had started, which is
         // what made a tap on a search result look like it played nothing at all (v2.8.0).
-        gapJob?.cancel()
+        cancelGap()
         pressCount++
         // The tap is a fresh request: an answered press from a moment ago must not colour
         // this song's state, and the song plays as soon as it is ready (v2.15.5).
@@ -1435,7 +1447,9 @@ object PlaybackManager {
         radioJob = null
         recoveryJob?.cancel()
         recoveryJob = null
-        gapJob?.cancel()
+        alternateJob?.cancel()
+        alternateJob = null
+        cancelGap()
         gapJob = null
         fadeJob?.cancel()
         fadeJob = null
@@ -1448,6 +1462,8 @@ object PlaybackManager {
         lastMediaId = null
         retried.clear()
         errorRetries.clear()
+        ioFailures.clear()
+        alternateTried.clear()
         earlyEnds.clear()
         unstickTried.clear()
         stallTries.clear()
@@ -1474,7 +1490,7 @@ object PlaybackManager {
     fun toggle() {
         pressCount++
         pendingAutoPlay = false
-        gapJob?.cancel()
+        cancelGap()
         val st0 = _state.value
         val c0 = controller
         val live0 = runCatching { c0?.mediaItemCount ?: 0 }.getOrDefault(0)
@@ -1673,7 +1689,7 @@ object PlaybackManager {
 
     fun next() {
         pressCount++
-        gapJob?.cancel()
+        cancelGap()
         withController { c ->
             guarded("다음 곡으로 넘어가지 못했습니다") {
                 if (c.hasNextMediaItem()) c.seekToNextMediaItem()
@@ -1684,7 +1700,7 @@ object PlaybackManager {
 
     fun previous() {
         pressCount++
-        gapJob?.cancel()
+        cancelGap()
         withController { c ->
             guarded("이전 곡으로 돌아가지 못했습니다") {
                 if (c.currentPosition > 4000) c.seekTo(0)
@@ -2621,7 +2637,25 @@ object PlaybackManager {
             if (video) Radio.relatedVideos(seed, QueueDepth.BATCH)
             else Radio.extend(seed, st.queue, recent, need, taste = taste)
         }.getOrDefault(emptyList())
-        pools += EndlessQueue.Pool(radio)
+        // v2.15.12 70/30 탐색 비율: the automatic queue mixes the device's familiar taste
+        // (liked + recent, satisfaction-ranked) 70% with the radio's new/similar rows 30%
+        // ([ExploreMix]). Same-artist spacing is applied to the whole refill at the end.
+        val familiar = if (video) emptyList() else runCatching {
+            val lib = LibraryStore.get(ctx).state.value
+            val pool = (lib.favorites + lib.recent)
+                .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) && !it.isLocal }
+                .distinctBy { QueuePlan.songKey(it) }
+                .filter { it.id != seed.id && it.id !in queued && it.id !in recent }
+            val sat = com.velomusic.app.data.SatisfactionCenter.current()
+            if (sat != null) sat.rank(pool) else pool
+        }.getOrDefault(emptyList())
+        val explore = radio.filter {
+            it.id != seed.id && it.id !in queued && it.id !in recent && QueuePlan.isPlayable(it)
+        }
+        val firstPool = if (!video && familiar.isNotEmpty()) {
+            com.velomusic.app.data.ExploreMix.mix(familiar, explore, need)
+        } else radio
+        pools += EndlessQueue.Pool(firstPool)
         var rows = pick()
 
         // 2. The rows around it: a seed with nothing of its own (a very new or very small
@@ -2691,7 +2725,10 @@ object PlaybackManager {
                 limit = need.coerceAtLeast(1)
             )
         }
-        return rows
+        val recentArtists = st.queue.drop(st.index.coerceAtLeast(0))
+            .takeLast(com.velomusic.app.data.ArtistDiversity.WINDOW)
+            .map { it.artist }
+        return com.velomusic.app.data.ArtistDiversity.fill(rows, need, leading = recentArtists)
     }
 
     /** A refill stops asking further pools once it has this many rows. */
@@ -2708,37 +2745,70 @@ object PlaybackManager {
     private fun holdForGap() {
         val ctx = appContext ?: return
         val gap = runCatching { SettingsStore.get(ctx).autoPlayGapSec }.getOrDefault(0)
-        if (gap <= 0) return
-        // In the background the transition event can arrive a second late. Pausing there
-        // landed the silence *inside* the new song - one second of music, one second of
-        // quiet, then the rest - which is exactly what the listener described (v2.10.0).
-        // The gap is only held while the next song has not started to sound yet; past that
-        // point the song simply plays through.
         val now = player ?: return
         val at = runCatching { now.currentPosition }.getOrDefault(0L)
-        if (!TrackGap.mayHold(at)) {
-            PlaybackLog.note(
-                "간격",
-                "전환 뒤 ${at / 1000}.${(at % 1000) / 100}초에 도착 · 곡을 끊지 않고 건너뜀"
-            )
+        // In the background the transition event can arrive a second late. The gap is only
+        // held while the next song has not started to sound yet; past that point the song
+        // simply plays through (v2.10.0).
+        if (!TrackGap.shouldHold(gap, at)) {
+            if (gap > 0) {
+                PlaybackLog.note(
+                    "간격",
+                    "전환 뒤 ${at / 1000}.${(at % 1000) / 100}초에 도착 · 곡을 끊지 않고 건너뜀"
+                )
+            }
             return
         }
         val pressedAt = pressCount
         gapJob?.cancel()
-        // The service's own player, not the controller: a command sent through the session
-        // from a background app waited behind the main thread and arrived after the sound
-        // had started.
-        runCatching { now.pause() }
-        PlaybackLog.note("간격", "다음 곡 앞에 ${gap}초 쉽니다")
+        // v2.15.12: 쉬기 전에 다음 곡의 첫 음이 나오지 않게 - 전환이 끝난 순간 바로 볼륨을
+        // 0으로 잠그고 playWhenReady=false로 세운 뒤 0:00으로 되돌린다. 예전에는 다음 곡이
+        // 먼저 소리를 낸 뒤 pause()해서 "한 박자 들리고 1초 끊겼다 다시 재생"처럼 들렸다.
+        // 초기화가 끝난 0:00에서, 쉬기가 끝나면 한 번에 play()한다.
+        gapMuted = true
+        runCatching { now.volume = 0f }
+        runCatching { now.playWhenReady = false }
+        runCatching { now.seekTo(TrackGap.RESTART_MS) }
+        PlaybackLog.note("간격", "다음 곡 첫 음 전에 ${gap}초 쉽니다 · 0:00부터 한 번에 재생")
         gapJob = scope.launch {
             delay(gap * 1000L)
-            if (pressedAt != pressCount) return@launch
-            withController { c ->
-                guarded("다음 곡을 이어가지 못했습니다") {
-                    if (!c.isPlaying) c.play()
+            if (pressedAt != pressCount) {
+                restoreGapVolume()
+                return@launch
+            }
+            val p = player
+            if (p != null) {
+                runCatching { p.seekTo(TrackGap.RESTART_MS) }
+                runCatching { p.volume = sanitizeVolume(lastVolume, 1f) }
+                gapMuted = false
+                runCatching { if (!p.isPlaying) p.play() }
+            } else {
+                withController { c ->
+                    guarded("다음 곡을 이어가지 못했습니다") {
+                        runCatching { c.seekTo(TrackGap.RESTART_MS) }
+                        runCatching { c.volume = sanitizeVolume(lastVolume, 1f) }
+                        gapMuted = false
+                        if (!c.isPlaying) c.play()
+                    }
                 }
             }
         }
+    }
+
+    /** v2.15.12: puts the player's own volume back after a gap silenced it. */
+    private fun restoreGapVolume() {
+        if (!gapMuted) return
+        gapMuted = false
+        val volume = sanitizeVolume(lastVolume, 1f)
+        player?.let { p -> runCatching { p.volume = volume } }
+        controller?.let { c -> runCatching { c.volume = volume } }
+    }
+
+    /** Cancels a held gap and gives the sound back (v2.15.12). */
+    private fun cancelGap() {
+        gapJob?.cancel()
+        gapJob = null
+        restoreGapVolume()
     }
 
     // ------------------------------------------------------------------
@@ -2778,6 +2848,50 @@ object PlaybackManager {
         val row = QueuePlan.nextPlayableIndex(st.queue, st.index)
         if (row >= 0) reloadQueueAt(row, reason) else refillAndContinue()
     }
+
+    /**
+     * v2.15.12: asks for a different playable upload of the song that is failing.
+     *
+     * The song is looked up by its title and artist again ([ITunes.matchAlternate]), leaving
+     * out every video id already tried, and the queue row is replaced in place when another
+     * upload is found. Returns false when there is nothing to look up or this id was already
+     * switched once (then the ordinary recovery continues). When no other upload exists the
+     * player moves on to the next song rather than sitting on 0:00.
+     */
+    private fun tryAlternateVideo(id: String): Boolean {
+        val st = _state.value
+        val row = st.queue.getOrNull(st.index)?.takeIf { it.id == id } ?: tracksById[id] ?: return false
+        if (!alternateTried.add(id)) return false
+        alternateJob?.cancel()
+        alternateJob = scope.launch {
+            val exclude = HashSet<String>(alternateTried)
+            exclude.add(id)
+            val alt = runCatching { ITunes.matchAlternate(row, exclude) }.getOrNull()
+            val current = _state.value
+            if (current.current?.id != id) return@launch
+            val at = current.queue.indexOfFirst { it.id == id }
+            if (at < 0) return@launch
+            if (alt == null || !QueuePlan.isPlayable(alt)) {
+                PlaybackLog.note("대체 음원", "대체 없음 → 다음 곡 · ${row.title.take(24)}")
+                skipToNextItem(id, "대체 음원 없음")
+                return@launch
+            }
+            PlaybackLog.note(
+                "대체 음원",
+                "$id → ${alt.id} · ${(alt.uploadTitle ?: alt.title).take(28)}"
+            )
+            errorRetries.remove(id)
+            ioFailures.remove(id)
+            val queue = current.queue.toMutableList()
+            queue[at] = alt
+            tracksById[alt.id] = alt
+            _state.value = current.copy(queue = queue, buffering = true, error = null)
+            reloadQueueAt(at, "대체 음원")
+        }
+        return true
+    }
+
+    private var alternateJob: Job? = null
 
     /**
      * Lays the app's own queue back into the player, starting at [row].
@@ -2936,6 +3050,19 @@ object PlaybackManager {
         // skip/next/stop recovery take over.
         val status = PlaybackRecovery.httpStatusOf(error)
         val kind = PlaybackRecovery.classify(error.errorCode, status)
+        // v2.15.12: two ERROR_CODE_IO_UNSPECIFIED in a row on the same videoId - the id is not
+        // serving this phone. The client that issued the stream is demoted (client fallback)
+        // and another upload of the same song is asked for instead of retrying the same
+        // broken id until the song is skipped.
+        if (id != null && PlaybackRecovery.isIoUnspecified(error.errorCodeName)) {
+            StreamUrlCache.get("audio", id)?.userAgent?.let { StreamResolver.penalizeAgent(it) }
+            val streak = (ioFailures[id] ?: 0) + 1
+            ioFailures[id] = streak
+            if (PlaybackRecovery.shouldSwitchVideo(error.errorCodeName, streak) && tryAlternateVideo(id)) {
+                PlaybackLog.note("대체 음원", "${error.errorCodeName} ${streak}회 연속 · $id 대신 다른 음원 찾기")
+                return
+            }
+        }
         if (id != null && (PlaybackRecovery.wantsFreshUrl(kind) ||
                 (kind == PlaybackRecovery.Kind.RETRYABLE_NETWORK && status == null))) {
             val tries = errorRetries[id] ?: 0
@@ -3077,6 +3204,8 @@ object PlaybackManager {
                     stallSkips.remove(id)
                     bufferingSkips.remove(id)
                     errorRetries.remove(id)
+                    ioFailures.remove(id)
+                    alternateTried.remove(id)
                 }
             }
             // With no controller attached nobody else would carry the music past the end of
@@ -3154,6 +3283,8 @@ object PlaybackManager {
                 player.currentMediaItem?.mediaId?.let { retried.remove(it) }
                 player.currentMediaItem?.mediaId?.let { earlyEnds.remove(it) }
                 player.currentMediaItem?.mediaId?.let { errorRetries.remove(it) }
+                player.currentMediaItem?.mediaId?.let { ioFailures.remove(it) }
+                player.currentMediaItem?.mediaId?.let { alternateTried.remove(it) }
                 // One song that played is not a run of failures (v2.9.2).
                 consecutiveFailures = 0
                 emptyRefills = 0
@@ -3291,6 +3422,12 @@ object TrackGap {
 
     /** How far into the next song a gap may still be put in front of it. */
     const val HOLD_WINDOW_MS = 400L
+
+    /** v2.15.12: the next song always restarts from 0:00 after the held gap. */
+    const val RESTART_MS = 0L
+
+    /** Whether a gap of [gapSec] seconds is held in front of the next song at [positionMs]. */
+    fun shouldHold(gapSec: Int, positionMs: Long): Boolean = gapSec > 0 && mayHold(positionMs)
 
     /** How close to the end of a song its next item is "about to start" (v2.15.7). */
     const val EVE_MS = 4_000L

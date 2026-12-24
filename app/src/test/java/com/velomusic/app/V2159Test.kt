@@ -419,7 +419,8 @@ class V2159Test {
         // 2. progressive rendering: the YouTube Music rows are shown as soon as they land
         assertTrue(search.contains("fun publishEarly(rows: List<Track>)"))
         assertTrue(search.contains("_search.value = UiState.Ready(SearchPayload(music = shaped, artists = shownArtists))"))
-        assertTrue(search.contains("if (catalogueRows.isNotEmpty()) publishEarly(catalogueRows)"))
+        // v2.15.12: the store rows (with their ids matched in memory) are the early rows.
+        assertTrue(search.contains("publishEarly(base)"))
         //    the early answer is guarded by the same query/mode/method as a finished one
         assertTrue(search.contains("if (q != _query.value.trim() || mode != _mode.value ||"))
         assertTrue(search.contains("val cacheMethod = if (mode == SearchMode.YOUTUBE) _ytFilter.value.name else method.name"))
@@ -452,12 +453,12 @@ class V2159Test {
     fun thisBuildIs2159() {
         val text = File("app/build.gradle.kts").takeIf { it.isFile }?.readText()
             ?: File("build.gradle.kts").readText()
-        assertTrue(text.contains("versionCode = 66"))
-        assertTrue(text.contains("versionName = \"2.15.11\""))
+        assertTrue(text.contains("versionCode = 67"))
+        assertTrue(text.contains("versionName = \"2.15.12\""))
         assertTrue(
-            File("release-notes-2.15.11.md").isFile ||
-                File("app/release-notes-2.15.11.md").isFile ||
-                File("../release-notes-2.15.11.md").isFile
+            File("release-notes-2.15.12.md").isFile ||
+                File("app/release-notes-2.15.12.md").isFile ||
+                File("../release-notes-2.15.12.md").isFile
         )
     }
 }

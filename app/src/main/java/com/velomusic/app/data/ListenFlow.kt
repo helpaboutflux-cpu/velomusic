@@ -160,14 +160,17 @@ object ListenFlow {
         profile: TasteProfile?,
         list: List<Track>,
         context: ListenContext?,
-        signals: Recommend.Signals? = null
+        signals: Recommend.Signals? = null,
+        satisfaction: SatisfactionProfile? = null
     ): List<Track> {
         val ctx = context ?: ListenContext.EMPTY
         val hasSignals = signals != null && !signals.isEmpty
+        val hasSatisfaction = satisfaction != null && !satisfaction.isEmpty
         if (list.size < 2) return list
-        if ((profile == null || profile.isEmpty) && ctx.isEmpty && !hasSignals) return list
+        if ((profile == null || profile.isEmpty) && ctx.isEmpty && !hasSignals && !hasSatisfaction) return list
         val best = if (profile == null || profile.isEmpty) 0.0 else list.maxOf { profile.trackScore(it) }
         val signalBest = if (hasSignals) list.maxOf { signals!!.score(it) } else 0.0
+        val satBest = if (hasSatisfaction) list.maxOf { satisfaction!!.score(it) } else 0.0
         return list.withIndex()
             .sortedWith(
                 compareByDescending<IndexedValue<Track>> {
@@ -175,7 +178,12 @@ object ListenFlow {
                     val signal = if (hasSignals && signalBest > 0.0) {
                         (signals!!.score(it.value) / signalBest).coerceIn(-1.0, 1.0)
                     } else 0.0
-                    taste + ctx.score(it.value) + 0.55 * signal + 1.6 / (it.index + 2.0)
+                    // v2.15.12 만족도 프록시(청취 30초·완청·저장 +, 조기 스킵 -)도 같은 비중으로
+                    // 큐 순서를 nudges it, never replaces the seed's own source order.
+                    val sat = if (hasSatisfaction && satBest > 0.0) {
+                        (satisfaction!!.score(it.value) / satBest).coerceIn(-1.0, 1.0)
+                    } else 0.0
+                    taste + ctx.score(it.value) + 0.55 * signal + 0.5 * sat + 1.6 / (it.index + 2.0)
                 }.thenBy { it.index }
             )
             .map { it.value }

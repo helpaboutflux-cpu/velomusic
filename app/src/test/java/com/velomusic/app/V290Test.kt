@@ -258,7 +258,9 @@ class V290Test {
             subscribed = setOf("내가 구독한 채널")
         )
         val names = similar.map { it.name }
-        assertTrue(names.contains("좋아하는 가수"))
+        // v2.15.12: neither the subscribed channel nor the listener's own favourites are
+        // offered as similar artists - the shelf only carries real related acts (or nothing).
+        assertFalse(names.contains("좋아하는 가수"))
         assertFalse(names.contains("내가 구독한 채널"))
         // A video row's uploader is not an artist even when it is not subscribed.
         assertFalse(

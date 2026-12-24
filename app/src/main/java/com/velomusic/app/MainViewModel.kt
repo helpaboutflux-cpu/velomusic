@@ -13,6 +13,10 @@ import com.velomusic.app.data.LocalAudioState
 import com.velomusic.app.data.TimeMachine
 import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.ArtistHit
+import com.velomusic.app.data.ArtistAliases
+import com.velomusic.app.data.ArtistDiversity
+import com.velomusic.app.data.Daylist
+import com.velomusic.app.data.ExploreMix
 import com.velomusic.app.data.HomeCache
 import com.velomusic.app.data.HomeSession
 import com.velomusic.app.data.ChartCache
@@ -22,6 +26,7 @@ import com.velomusic.app.data.FreshPicks
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.QuickPicks
 import com.velomusic.app.data.RecommendCenter
+import com.velomusic.app.data.SatisfactionCenter
 import com.velomusic.app.data.Taste
 import com.velomusic.app.data.TasteCenter
 import com.velomusic.app.data.TasteProfile
@@ -140,14 +145,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The launch's own page load and the migration pass behind it (v2.14.1). */
     private var bootJob: Job? = null
 
-    init {
-        // Nothing here may hold the first frame (v2.14.1). The two learned maps and the last
-        // home page are JSON read from preferences and from a file; they used to be parsed
-        // on the thread that was composing the shell, so the opening could not start until
-        // they were done. They now load on one background lane, and the page is filled in
-        // before the mark has finished flying.
-        bootHome()
-    }
+    // v2.15.12: the init block that starts the boot lives at the very end of this class.
+    // It starts on Dispatchers.Main.immediate, which ran publishCachedHome() synchronously
+    // while the `_home` StateFlow declared below was still null - the restart crash NPE in
+    // MainViewModel$publishCachedHome$1. Every property is initialised before it now.
 
     /** Which catalogue the 음악 search uses; mirrors the setting for the search screen. */
     val musicSearch: StateFlow<MusicSearch> = settings.musicSearch
@@ -446,7 +447,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val orderedStage = Taste.orderSections(
                         TasteCenter.profile.value,
                         stage,
-                        RecommendCenter.current()
+                        RecommendCenter.current(),
+                        SatisfactionCenter.current()
                     )
                     // Rows keep their place and are filled in it, so the page does not move
                     // under the listener's eyes as the answers arrive (v2.9.2).
@@ -467,7 +469,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val ordered = Taste.orderSections(
                     TasteCenter.profile.value,
                     fetched,
-                    RecommendCenter.current()
+                    RecommendCenter.current(),
+                    SatisfactionCenter.current()
                 )
                 // A row that answered with nothing is taken off the page now; a row nobody
                 // answered for keeps its place only while nothing has been confirmed.
@@ -584,9 +587,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val quickLocal = runCatching { quickPickSongs(network = false) }
             .getOrDefault(emptyList())
             .let { quickBlocked.filter(it) }
-        val localRow = if (quickLocal.isNotEmpty()) {
-            listOf(MusicSection(HomeMerge.QUICK, tracks = quickLocal))
-        } else emptyList()
+        // v2.15.12: 시간대·요일별 미니 믹스 (Daylist 스타일) - local clock + listening history,
+        // no server call, so it sits on the very first screen of 나눠 불러오기 too.
+        val daylistLocal = runCatching { daylistSongs() }
+            .getOrDefault(emptyList())
+            .let { quickBlocked.filter(it) }
+        val localRow = buildList {
+            if (quickLocal.isNotEmpty()) add(MusicSection(HomeMerge.QUICK, tracks = quickLocal))
+            if (daylistLocal.isNotEmpty()) add(MusicSection(daylistTitle(), tracks = daylistLocal))
+        }
         if (early && localRow.isNotEmpty()) publish(localRow)
         if (!early) {
             // 한 번에 모두: one page, drawn inside a few seconds, then filled in as the rest
@@ -623,6 +632,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val quick = runCatching { quickPickSongs() }.getOrDefault(emptyList())
             .let { quickBlocked.filter(it) }
         if (quick.isNotEmpty()) out.add(0, MusicSection(QuickPicks.TITLE, tracks = quick))
+        // 시간대·요일별 미니 믹스 (v2.15.12): 목요일 저녁이면 "목요일 저녁 · 하루를 정리하는
+        // 저녁 믹스", 아침이면 아침 믹스. 같은 날 같은 시간대에는 순서가 그대로다.
+        val dayTitle = daylistTitle()
+        if (out.none { it.title == dayTitle }) {
+            val daylist = runCatching { daylistSongs() }.getOrDefault(emptyList())
+                .let { quickBlocked.filter(it) }
+            if (daylist.isNotEmpty()) out.add(minOf(1, out.size), MusicSection(dayTitle, tracks = daylist))
+        }
         // 새로 들어보기: songs this listener has never played, from the artists and the
         // chart they already like (v2.11.0). It sits right under the picks, so the first
         // thing offered after the row of familiar songs is a door to something new. The
@@ -739,13 +756,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val signals = RecommendCenter.current()
         val state = library.state.value
         val profile = TasteCenter.profile.value
+        val sat = SatisfactionCenter.current()
 
         // What was heard lately, most recent first, the song that just played not repeated.
         // This is the pool that makes the row answer "what am I in the mood for now".
         val recent = state.recent
             .filter { it.kind == TrackKind.MUSIC }
             .distinctBy { SongIdentity.key(it) }
-            .let { if (signals != null) signals.rank(it) else it }
+            .let { Taste.orderTracks(profile, it, signals, sat) }
 
         // The songs that were liked, with the ones that are still being played first and
         // the ones that keep being skipped early last.
@@ -753,7 +771,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .filter { it.kind == TrackKind.MUSIC }
             .distinctBy { SongIdentity.key(it) }
             .sortedByDescending { profile?.trackScore(it) ?: 0.0 }
-            .let { if (signals != null) signals.rank(it) else it }
+            .let { Taste.orderTracks(profile, it, signals, sat) }
 
         // The rest of the library: playlists the listener made, and the songs of theirs that
         // are not already in the two pools above. This is what makes the row feel like it is
@@ -764,23 +782,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .filter { QueuePlan.isPlayable(it) }
             .distinctBy { SongIdentity.key(it) }
             .filter { SongIdentity.key(it) !in inPools }
-            .let { if (signals != null) signals.rank(it) else it }
+            .let { Taste.orderTracks(profile, it, signals, sat) }
 
-        val pools = ArrayList<QuickPicks.Pool>()
+        val familiarPools = ArrayList<QuickPicks.Pool>()
         // The row that filled this shelf the last time the app was open: a fresh install
         // has nothing else to start from until the rest answers (v2.8.0).
         val remembered = runCatching {
             HomeCache.load(context).firstOrNull { it.title == HomeMerge.QUICK }?.tracks.orEmpty()
         }.getOrDefault(emptyList())
-        if (remembered.isNotEmpty()) pools += QuickPicks.Pool("기억", remembered)
-        if (loved.isNotEmpty()) pools += QuickPicks.Pool("좋아요", loved)
-        if (recent.isNotEmpty()) pools += QuickPicks.Pool("최근", recent)
-        if (libraryRest.isNotEmpty()) pools += QuickPicks.Pool("보관함", libraryRest)
+        if (remembered.isNotEmpty()) familiarPools += QuickPicks.Pool("기억", remembered)
+        if (loved.isNotEmpty()) familiarPools += QuickPicks.Pool("좋아요", loved)
+        if (recent.isNotEmpty()) familiarPools += QuickPicks.Pool("최근", recent)
+        if (libraryRest.isNotEmpty()) familiarPools += QuickPicks.Pool("보관함", libraryRest)
+        val explorePools = ArrayList<QuickPicks.Pool>()
         if (network) {
             val chart = runCatching { cachedTop(settings.chartSource.value, 30) }.getOrDefault(emptyList())
-            if (chart.isNotEmpty()) pools += QuickPicks.Pool("차트", chart)
+            if (chart.isNotEmpty()) explorePools += QuickPicks.Pool("차트", chart)
         }
-        val mixed = QuickPicks.balanced(pools, limit = QuickPicks.PAGE)
+        // v2.15.12 70/30 탐색 비율: 익숙한 취향(좋아요·최근·보관함) 70% + 아직 덜 들은
+        // 새 곡/차트 30%. 차트가 없으면(오프라인) 기존처럼 익숙한 풀만으로 채운다.
+        val mixed = if (explorePools.isNotEmpty() && familiarPools.isNotEmpty()) {
+            val (famQuota, exQuota) = ExploreMix.quota(QuickPicks.PAGE)
+            val fam = QuickPicks.balanced(familiarPools, limit = famQuota)
+            val exp = QuickPicks.balanced(explorePools, limit = exQuota)
+            ExploreMix.mix(fam, exp, limit = QuickPicks.PAGE)
+        } else {
+            QuickPicks.balanced(familiarPools + explorePools, limit = QuickPicks.PAGE)
+        }
         // Nothing on this device at all: the chart alone is still a row to play from.
         if (mixed.isEmpty() && network) {
             return@coroutineScope runCatching { cachedTop(settings.chartSource.value, QuickPicks.PAGE) }
@@ -790,6 +818,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         mixed
     } }
+
+    /** The one-line title of the time-of-day mix the home shows now (v2.15.12). */
+    private fun daylistTitle(now: Long = System.currentTimeMillis()): String =
+        Daylist.title(Daylist.slot(now))
+
+    /**
+     * 시간대·요일별 미니 믹스 (Daylist 스타일, v2.15.12) - no request, works offline.
+     *
+     * The local clock picks one of the eight slots (아침/오후/저녁/심야 × 평일/주말) and the
+     * slot gives the row its one-line title. The songs are what this device already holds:
+     * liked songs and recent listens are the familiar 70%, the rest of the listener's own
+     * library is the exploring 30% ([ExploreMix]), ordered by taste, the sharp signals and
+     * the satisfaction proxy ([SatisfactionCenter]); the same slot on the same day is the
+     * same order. With fewer than [Daylist.MIN_TRACKS] local songs there is no row yet.
+     */
+    private suspend fun daylistSongs(now: Long = System.currentTimeMillis()): List<Track> = withContext(Dispatchers.Default) {
+        val slot = Daylist.slot(now)
+        val state = library.state.value
+        val profile = TasteCenter.profile.value ?: Taste.compute(state.playEvents)
+        val signals = RecommendCenter.current()
+        val sat = SatisfactionCenter.current()
+        val loved = state.favorites
+            .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
+            .distinctBy { SongIdentity.key(it) }
+        val recent = state.recent
+            .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
+            .distinctBy { SongIdentity.key(it) }
+        val inFamiliar = (loved + recent).mapTo(HashSet()) { SongIdentity.key(it) }
+        val rest = state.playlists.flatMap { it.tracks }
+            .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
+            .distinctBy { SongIdentity.key(it) }
+            .filter { SongIdentity.key(it) !in inFamiliar }
+        val familiar = Taste.orderTracks(profile, (loved + recent).distinctBy { SongIdentity.key(it) }, signals, sat)
+        val explore = Taste.orderTracks(profile, rest, signals, sat)
+        val composed = Daylist.compose(slot, familiar, emptyList(), explore, limit = Daylist.LIMIT)
+        if (composed.size < Daylist.MIN_TRACKS) emptyList() else composed
+    }
 
     /**
      * The songs of 새로 들어보기: never-heard songs from the artists this listener plays most,
@@ -812,11 +877,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // The chart of the moment fills the row when the artists' own catalogues are thin.
         candidates += runCatching { cachedTop(settings.chartSource.value, 40) }.getOrDefault(emptyList())
         val ranked = if (signals != null) signals.rank(candidates) else candidates
-        FreshPicks.select(
+        val picked = FreshPicks.select(
             candidates = ranked,
             heard = heard,
             limit = FreshPicks.LIMIT
         )
+        // v2.15.12 동일 아티스트 다양성 캡: never one artist back to back inside the row.
+        ArtistDiversity.fill(picked, FreshPicks.LIMIT)
     } }
 
     /** Every title and id this device's listens hold, when the signals are not ready yet. */
@@ -1466,9 +1533,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
                         val initial = when (method) {
                             MusicSearch.ITUNES_MATCH -> {
-                                // The taste pass runs beside the store's own answer: the words
-                                // typed plus an artist of the listener's own library finds a
-                                // song the store's popularity order leaves out (v2.10.0).
+                                // v2.15.12: the two primary sources, in the same round. The
+                                // visible list is the official store answer (iTunes US with
+                                // Korean lookup, Deezer as the second official store); the
+                                // www.youtube.com WEB rows are used only in memory to give each
+                                // store row its playable video id (CatalogueMerge.matchStoreRows)
+                                // — a fan lyric uploader (웅키, 알파, 트렌디 TRENDY) never becomes
+                                // a row of the list.
+                                val webDeferred = async {
+                                    val primary = runCatchingCancellable {
+                                        withTimeout(WEB_CATALOGUE_TIMEOUT_MS) { InnerTube.webSearch(q, limit = 30) }
+                                    }.getOrDefault(emptyList())
+                                    // v2.15.12 한글→영문 아티스트 검색: "시스템 서울" → "system seoul".
+                                    // The same answer of the alias is asked in parallel (not after), so
+                                    // the Korean search takes no longer than before.
+                                    val aliasTerms = ArtistAliases.dictionaryTerms(q)
+                                    if (aliasTerms.isEmpty()) return@async primary
+                                    val aliasAnswers = aliasTerms.map { term ->
+                                        async {
+                                            runCatchingCancellable {
+                                                withTimeout(WEB_CATALOGUE_TIMEOUT_MS) { InnerTube.webSearch(term, limit = 20) }
+                                            }.getOrDefault(emptyList())
+                                        }
+                                    }
+                                    primary + aliasAnswers.awaitAll().flatten()
+                                }
+                                // The optional YouTube Music catalogue: short budget, no retry.
+                                val musicDeferred = async {
+                                    runCatchingCancellable {
+                                        withTimeoutOrNull(MUSIC_CATALOGUE_FAST_MS) { InnerTube.musicSearch(q) }
+                                    }.getOrNull().orEmpty()
+                                }
+                                // The taste pass runs beside them: the words typed plus an artist of
+                                // the listener's own library finds songs the store's popularity order
+                                // leaves out (v2.10.0).
                                 val taste = async {
                                     runCatchingCancellable {
                                         withTimeout(TASTE_TIMEOUT_MS) {
@@ -1482,105 +1580,73 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                         }
                                     }.getOrDefault(emptyList())
                                 }
-                                // The YouTube Music catalogue and the store are asked in the
-                                // same round. The catalogue answer is shown the moment it lands
-                                // (v2.15.9); the store's rows are merged in after it.
-                                val catalogue = async {
-                                    runCatchingCancellable {
-                                        withTimeout(MUSIC_CATALOGUE_TIMEOUT_MS) { InnerTube.musicSearch(q) }
-                                    }.getOrDefault(emptyList())
-                                }
-                                // The song has to be found even when one store is having a bad
-                                // minute. A failure or an empty answer is not the end of the
-                                // search, it is the reason to ask YouTube - which is where the
-                                // song would be played from anyway.
+                                // The official store: iTunes (US with Korean lookup). A failure is
+                                // not the end of the search — Deezer and then YouTube answer.
                                 val store = async {
                                     runCatchingCancellable {
                                         withTimeout(ITUNES_SEARCH_TIMEOUT_MS) { ITunes.search(q, 50) }
                                     }
                                 }
-                                // v2.15.11: the Music catalogue (WEB_REMIX) is a bonus in Korea,
-                                // where it is restricted. It gets a short first wait; when it
-                                // is empty or slow, the general www.youtube.com WEB search
-                                // fills the catalogue instead (lyric/audio videos allowed,
-                                // M/V and live stages refused), so the Korean songs are never
-                                // lost behind the US store's fifty rows.
-                                val quickCatalogue = withTimeoutOrNull(MUSIC_CATALOGUE_FAST_MS) { catalogue.await() }
-                                if (quickCatalogue == null) catalogue.cancel()
-                                var catalogueRows = quickCatalogue.orEmpty()
-                                // v2.15.10: the page's continuation is kept for the early
-                                // pagination prefetch near the bottom of the list.
-                                InnerTube.continuationFor(q)?.let { searchContinuation = it }
-                                if (catalogueRows.isEmpty()) {
-                                    catalogueRows = runCatchingCancellable {
-                                        withTimeout(WEB_CATALOGUE_TIMEOUT_MS) {
-                                            InnerTube.webSongSearch(q, WEB_CATALOGUE_LIMIT)
-                                        }
-                                    }.getOrDefault(emptyList())
-                                }
-                                // One lost request is not an outage (v2.15.5): the YouTube
-                                // Music search is asked once more on a short budget before
-                                // anything falls back to the uploaders' videos.
-                                if (catalogueRows.isEmpty()) {
-                                    catalogueRows = runCatchingCancellable {
-                                        withTimeout(MUSIC_CATALOGUE_RETRY_MS) { InnerTube.musicSearch(q) }
-                                    }.getOrDefault(emptyList())
-                                }
-                                catalogueRows = com.velomusic.app.data.SearchFill.rankCatalogue(q, catalogueRows)
-                                if (catalogueRows.isNotEmpty()) publishEarly(catalogueRows)
                                 val storeResult = store.await()
                                 val fromStore = storeResult.getOrNull().orEmpty()
-                                // The YouTube Music catalogue is merged in even when the store
-                                // answered, and the store's own order still leads (v2.14.0).
+                                val webRows = webDeferred.await()
+                                    .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
+                                    .filter { com.velomusic.app.net.OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
+                                    .distinctBy { it.id }
                                 if (fromStore.isNotEmpty()) {
-                                    val exact = fillExact(q, fromStore, taste.await())
-                                    SearchPayload(
-                                        music = com.velomusic.app.data.SearchFill.mergeCatalogue(
-                                            q,
-                                            store = fromStore + exact,
-                                            catalogue = catalogueRows
-                                        ),
-                                        artists = artists.await()
-                                    )
+                                    val base = com.velomusic.app.data.CatalogueMerge.matchStoreRows(fromStore, webRows)
+                                    // Progressive rendering: the primary answer is on screen now,
+                                    // while the optional catalogue and the taste rows travel.
+                                    publishEarly(base)
+                                    val musicRows = musicDeferred.await()
+                                    InnerTube.continuationFor(q)?.let { searchContinuation = it }
+                                    val extra = taste.await()
+                                        .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
+                                        .filter { com.velomusic.app.net.OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
+                                    // The optional YouTube Music catalogue and the taste pass may
+                                    // carry the upload id of a store row the plain WEB answer did
+                                    // not have. They only complete a store row's id: no YouTube row
+                                    // joins the visible list.
+                                    val pool = webRows + musicRows + extra
+                                    val completed = com.velomusic.app.data.CatalogueMerge.matchStoreRows(base, pool)
+                                    SearchPayload(music = completed)
                                 } else {
-                                    // The official catalogues next, before general YouTube:
-                                    // the store again on a short hard budget, then Deezer,
-                                    // whose rows are released songs too. Only when all of
-                                    // them are empty does the search drop to YouTube's own
-                                    // video results (v2.15.5).
-                                    var official = catalogueRows
-                                    if (official.isEmpty() && storeResult.isFailure) {
-                                        official = runCatchingCancellable {
-                                            withTimeout(QUICK_STORE_TIMEOUT_MS) {
-                                                ITunes.searchQuick(q, 30, QUICK_STORE_TIMEOUT_MS - 500L)
-                                            }
-                                        }.getOrDefault(emptyList()).orEmpty()
-                                    }
-                                    if (official.isEmpty()) {
-                                        official = runCatchingCancellable {
-                                            withTimeout(DEEZER_TIMEOUT_MS) {
-                                                com.velomusic.app.net.Deezer.search(q, 25)
-                                            }
-                                        }.getOrDefault(emptyList())
-                                    }
-                                    if (official.isNotEmpty()) {
-                                        publishEarly(official)
-                                        SearchPayload(music = official, artists = artists.await())
+                                    // iTunes answered with nothing. Deezer is the second official
+                                    // store; only when both official stores are empty does the
+                                    // YouTube fallback answer.
+                                    val deezer = runCatchingCancellable {
+                                        withTimeout(DEEZER_TIMEOUT_MS) {
+                                            com.velomusic.app.net.Deezer.search(q, 25)
+                                        }
+                                    }.getOrDefault(emptyList())
+                                    if (deezer.isNotEmpty()) {
+                                        publishEarly(deezer)
+                                        SearchPayload(music = deezer)
                                     } else {
-                                        val fromYouTube = youtubeMusicSearch(q)
-                                        publishEarly(fromYouTube)
-                                        when {
-                                            fromYouTube.isNotEmpty() -> {
-                                                _searchNotice.value =
-                                                    "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
-                                                SearchPayload(music = fromYouTube, artists = artists.await())
+                                        val musicRows = musicDeferred.await()
+                                        InnerTube.continuationFor(q)?.let { searchContinuation = it }
+                                        val webFallback = com.velomusic.app.data.CatalogueMerge.webCatalogue(q, webRows)
+                                        val fallback = if (musicRows.isNotEmpty()) musicRows else webFallback
+                                        if (fallback.isNotEmpty()) {
+                                            publishEarly(fallback)
+                                            SearchPayload(music = fallback)
+                                        } else {
+                                            val fromYouTube = youtubeMusicSearch(q)
+                                                .let { com.velomusic.app.data.CatalogueMerge.officializeRows(it) }
+                                            publishEarly(fromYouTube)
+                                            when {
+                                                fromYouTube.isNotEmpty() -> {
+                                                    _searchNotice.value =
+                                                        "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
+                                                    SearchPayload(music = fromYouTube)
+                                                }
+                                                // Neither source answered with a song: only now is the
+                                                // search itself a failure, and the store's own error is
+                                                // the one worth showing.
+                                                storeResult.isFailure -> throw storeResult.exceptionOrNull()
+                                                    ?: IllegalStateException("검색에 실패했습니다")
+                                                else -> SearchPayload(music = emptyList())
                                             }
-                                            // Neither source answered with a song: only now is the
-                                            // search itself a failure, and the store's own error is
-                                            // the one worth showing.
-                                            storeResult.isFailure -> throw storeResult.exceptionOrNull()
-                                                ?: IllegalStateException("검색에 실패했습니다")
-                                            else -> SearchPayload(music = emptyList(), artists = artists.await())
                                         }
                                     }
                                 }
@@ -2372,7 +2438,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             var videos: List<Track> = ytm?.videos.orEmpty()
             var related: List<com.velomusic.app.data.ArtistCatalog.ArtistRef> =
                 ytm?.related.orEmpty().map { ref ->
-                    com.velomusic.app.data.ArtistCatalog.ArtistRef(ref.name, ref.image, "함께 듣는 아티스트")
+                    com.velomusic.app.data.ArtistCatalog.ArtistRef(ref.name, ref.image, "비슷한 아티스트")
                 }
             var playlists: List<com.velomusic.app.data.PlaylistCard> = ytm?.playlists.orEmpty()
             var avatar: String? = ytm?.avatar
@@ -2435,6 +2501,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }.getOrDefault(emptyList())
             }
             val channelJob = async {
+                // v2.15.12: the real related artists of this act (Deezer's neighbour graph,
+                // free and keyless) - the shelf never falls back to the listener's own history.
                 runCatching {
                     withTimeout(7_000) {
                         val channels = YouTubeSource.search(key, YouTubeSource.Filter.CHANNELS).channels
@@ -2446,11 +2514,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }.getOrNull()
             }
+            val relatedJob = async {
+                runCatching {
+                    withTimeout(6_000) { com.velomusic.app.net.Deezer.relatedArtists(key, 8) }
+                }.getOrDefault(emptyList())
+            }
             val channelHit = channelJob.await()
             val storeSongs = songsJob.await()
             val newest = newestJob.await()
             val storeAlbums = albumsJob.await()
             val storeVideos = videosJob.await()
+            val deezerRelated = relatedJob.await()
+            if (deezerRelated.isNotEmpty()) {
+                val known = related.mapTo(HashSet()) { com.velomusic.app.net.ArtistNames.normalize(it.name) }
+                val extra = deezerRelated.filter { ref ->
+                    known.add(com.velomusic.app.net.ArtistNames.normalize(ref.name))
+                }.map { ref ->
+                    com.velomusic.app.data.ArtistCatalog.ArtistRef(ref.name, ref.image, "비슷한 아티스트")
+                }
+                if (extra.isNotEmpty()) related = related + extra
+            }
             if (artistLoadingKey != key) return@launch
             channelHit?.name?.let { name ->
                 if (com.velomusic.app.net.ArtistNames.normalize(name) != com.velomusic.app.net.ArtistNames.normalize(key)) {
@@ -2901,5 +2984,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (hangul.containsMatchIn(title)) return false
             return latin.containsMatchIn(title) || cjk.containsMatchIn(title)
         }
+    }
+
+    init {
+        // Nothing here may hold the first frame (v2.14.1). The two learned maps and the last
+        // home page are JSON read from preferences and from a file; they used to be parsed
+        // on the thread that was composing the shell, so the opening could not start until
+        // they were done. They now load on one background lane, and the page is filled in
+        // before the mark has finished flying.
+        // v2.15.12: this block must stay last in the class. Main.immediate runs the first
+        // lines synchronously, and _home (declared above) has to exist by then.
+        bootHome()
     }
 }

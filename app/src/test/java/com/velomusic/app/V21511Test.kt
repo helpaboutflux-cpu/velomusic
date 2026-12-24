@@ -361,14 +361,16 @@ class V21511Test {
         assertTrue(vm.contains("private const val MUSIC_CATALOGUE_FAST_MS = 2_000L"))
         assertTrue(vm.contains("private const val WEB_CATALOGUE_TIMEOUT_MS = 4_000L"))
         assertTrue(vm.contains("private const val WEB_CATALOGUE_LIMIT = 25"))
-        assertTrue(search.contains("withTimeoutOrNull(MUSIC_CATALOGUE_FAST_MS) { catalogue.await() }"))
-        assertTrue(search.contains("if (quickCatalogue == null) catalogue.cancel()"))
-        assertTrue(search.contains("InnerTube.webSongSearch(q, WEB_CATALOGUE_LIMIT)"))
-        // The general WEB fallback is asked BEFORE the WEB_REMIX retry, so a blocked
+        // v2.15.12: the YouTube Music catalogue keeps its short 2s wait; the general WEB rows
+        // are asked in the same round and serve as the fallback when both stores are empty.
+        assertTrue(search.contains("withTimeoutOrNull(MUSIC_CATALOGUE_FAST_MS) { InnerTube.musicSearch(q) }"))
+        assertTrue(search.contains("InnerTube.webSearch(q, limit = 30)"))
+        assertTrue(search.contains("CatalogueMerge.matchStoreRows(base, pool)"))
+        // The general WEB fallback is asked BEFORE the YouTube fallback so a blocked
         // Music host costs at most the short wait.
-        assertTrue(search.indexOf("InnerTube.webSongSearch(q, WEB_CATALOGUE_LIMIT)") <
-            search.indexOf("withTimeout(MUSIC_CATALOGUE_RETRY_MS) { InnerTube.musicSearch(q) }"))
-        assertTrue(search.contains("if (catalogueRows.isNotEmpty()) publishEarly(catalogueRows)"))
+        assertTrue(search.indexOf("CatalogueMerge.webCatalogue(q, webRows)") <
+            search.indexOf("youtubeMusicSearch(q)"))
+        assertTrue(search.contains("publishEarly(base)"))
         // The old v2.15.10 paths are kept.
         assertTrue(vm.contains("withTimeout(MUSIC_CATALOGUE_TIMEOUT_MS) { InnerTube.musicSearch(q) }"))
         assertTrue(vm.contains("private const val MUSIC_CATALOGUE_TIMEOUT_MS = 5_000L"))

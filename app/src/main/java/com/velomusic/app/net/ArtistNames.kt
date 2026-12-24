@@ -125,7 +125,10 @@ object ArtistNames {
     }
 
     /** Every query worth trying for this artist, the full label first. */
-    fun querySet(name: String): List<String> = parts(name).filter { it.length >= 2 }
+    fun querySet(name: String): List<String> =
+        (parts(name) + com.velomusic.app.data.ArtistAliases.altNames(name))
+            .filter { it.length >= 2 }
+            .distinct()
 
     /**
      * Whether a catalogue row's artist belongs to the artist the page was opened for.
@@ -136,6 +139,8 @@ object ArtistNames {
      * still compared whole against each part of the row's name).
      */
     fun matches(query: String, artist: String): Boolean {
+        // v2.15.12: the same act in the other script (시스템 서울 / System Seoul).
+        if (com.velomusic.app.data.ArtistAliases.same(query, artist)) return true
         val targets = querySet(query).flatMap { family(it) }.filter { it.length >= 2 }
         if (targets.isEmpty()) return false
         val candidates = querySet(artist).flatMap { family(it) }.filter { it.isNotEmpty() }
