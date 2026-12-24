@@ -1,0 +1,624 @@
+package dev.lelonio.square.velo.data
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What the account card in the "나" tab shows. */
+data class SyncState(
+    val signedIn: Boolean = false,
+    val syncing: Boolean = false,
+    val lastAt: Long = 0L,
+    val error: String? = null,
+    /** A short line about what the last sync actually did. */
+    val message: String? = null,
+    /** How many listens the account holds, for the summary line. */
+    val remoteEvents: Int = 0
+)
+
+/**
+ * Merging two devices' libraries.
+ *
+ * Every list is merged as a union and nothing is deleted: a like made on the tablet is a
+ * like on the phone, a playlist grows with the rows the other device added, and a listen is
+ * the same listen (by its event id) even when both devices counted part of the song. The
+ * one field that is not unioned is the play time of an event, where the longer count wins.
+ * Pure, so the merge can be tested without a network or a phone.
+ */
+object SyncMerge {
+
+    fun toPayload(state: LibraryState, taste: TasteProfile?, device: String): JSONObject =
+        toPayload(state, taste, device, emptyList(), "")
+
+    /**
+     * The account's document, with the queue this device is playing.
+     *
+     * The queue is written under `queue` as the same rows [RemoteControl] publishes per
+     * device (`id`, `title`, `artist`, `thumbnail`, `dur`), so a web player reading the
+     * account document finds the order without a second interpretation, and a phone
+     * signed in on the same account can show what the other one is about to play.
+     */
+    fun toPayload(
+        state: LibraryState,
+        taste: TasteProfile?,
+        device: String,
+        queue: List<Track>,
+        queueTitle: String = "",
+        /** The songs and artists this listener asked never to hear in a recommendation. */
+        blocks: Blocklist = Blocklist()
+    ): JSONObject = JSONObject().apply {
+        put("v", 2)
+        put("savedAt", System.currentTimeMillis())
+        put("device", device)
+        put("favorites", JSONArray().apply { state.favorites.forEach { put(it.toJson()) } })
+        put("hiddenLikes", JSONArray().apply { state.hiddenLikes.forEach { put(it) } })
+        put("followedArtists", JSONArray().apply { state.followedArtists.forEach { put(it) } })
+        put("followedAt", JSONObject().apply { state.followedAt.forEach { (a, at) -> put(a, at) } })
+        put("hiddenHistoryArtists", JSONArray().apply { state.hiddenHistoryArtists.forEach { put(it) } })
+        put("likedTimes", JSONObject().apply { state.likedTimes.forEach { (id, at) -> put(id, at) } })
+        put("playlists", JSONArray().apply { state.playlists.forEach { put(it.toJson()) } })
+        put("events", JSONArray().apply { state.playEvents.forEach { put(it.toJson()) } })
+        // The albums kept in 보관함, and the ones removed, travel with the profile (v2.15.0).
+        put("albums", JSONArray().apply { state.albums.forEach { put(it.toJson()) } })
+        put("hiddenAlbums", JSONArray().apply { state.hiddenAlbums.forEach { put(it) } })
+        if (taste != null) put("taste", taste.toJson())
+        put("queue", JSONArray().apply {
+            queue.take(RemoteControl.MAX_QUEUE_ROWS).forEach { track ->
+                put(
+                    JSONObject()
+                        .put("id", track.id)
+                        .put("title", track.title)
+                        .put("artist", track.artist)
+                        .put("dur", track.durationSec)
+                        .apply { track.thumbnail?.let { put("thumbnail", it) } }
+                )
+            }
+        })
+        if (queueTitle.isNotBlank()) put("queueTitle", queueTitle)
+        put("queueAt", System.currentTimeMillis())
+        // "이 노래/아티스트 추천 안 함" is a choice about the account, not about this phone:
+        // a song blocked on the tablet is blocked on the phone too (v2.5.0).
+        if (!blocks.isEmpty) put("blocks", blocks.toJson())
+    }
+
+    /** The account's bans, read back from its document. */
+    fun remoteBlocks(payload: JSONObject?): Blocklist =
+        Blocklist.fromJson(payload?.optJSONObject("blocks"))
+
+    /** The queue rows the account's document carries back, for a device that has none. */
+    fun queueOf(payload: JSONObject?): List<RemoteQueueEntry> {
+        val arr = payload?.optJSONArray("queue") ?: return emptyList()
+        val out = ArrayList<RemoteQueueEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            RemoteQueueEntry.fromJson(arr.optJSONObject(i))?.let { out.add(it) }
+        }
+        return out
+    }
+
+    fun remoteEvents(payload: JSONObject?): Int =
+        payload?.optJSONArray("events")?.length() ?: 0
+
+    fun remoteTaste(payload: JSONObject?): TasteProfile? =
+        TasteProfile.fromJson(payload?.optJSONObject("taste"))
+
+    fun merge(local: LibraryState, remote: JSONObject?): LibraryState {
+        if (remote == null) return local
+
+        val remoteFavorites = tracks(remote.optJSONArray("favorites"))
+        val favorites = ArrayList<Track>(local.favorites)
+        val known = favorites.mapTo(HashSet()) { it.id }
+        remoteFavorites.forEach { track ->
+            if (track.id.isNotBlank() && track.id !in local.hiddenLikes && known.add(track.id)) {
+                favorites.add(track)
+            }
+        }
+
+        val hidden = LinkedHashSet(local.hiddenLikes)
+        remote.optJSONArray("hiddenLikes")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let { hidden.add(it) }
+        }
+
+        val playlists = mergePlaylists(local.playlists, playlists(remote.optJSONArray("playlists")))
+        // An artist whose listens were deleted stays deleted across devices: its events are
+        // dropped from both copies before they meet again (v2.7.0).
+        val hiddenArtists = LinkedHashSet(local.hiddenHistoryArtists)
+        remote.optJSONArray("hiddenHistoryArtists")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { hiddenArtists.add(it) }
+        }
+        val events = mergeEvents(local.playEvents, events(remote.optJSONArray("events")))
+            .filterNot { event -> hiddenArtists.any { hidden -> sameArtist(hidden, event.artist) } }
+        val likedTimes = mergeLikeTimes(local.likedTimes, remote.optJSONObject("likedTimes"))
+
+        return local.copy(
+            favorites = favorites.filterNot { it.id in hidden },
+            hiddenLikes = hidden,
+            playlists = playlists,
+            playEvents = events,
+            likedTimes = likedTimes,
+            followedArtists = mergeFollows(local.followedArtists, remote.optJSONArray("followedArtists")),
+            followedAt = mergeFollowTimes(local.followedAt, remote.optJSONObject("followedAt")),
+            hiddenHistoryArtists = hiddenArtists,
+            albums = mergeAlbums(local, remote),
+            hiddenAlbums = mergedHiddenAlbums(local, remote)
+        )
+    }
+
+    /** The albums removed here and there, as one set: a removal is never undone by a sync. */
+    fun mergedHiddenAlbums(local: LibraryState, remote: JSONObject?): Set<String> {
+        val hidden = LinkedHashSet(local.hiddenAlbums)
+        remote?.optJSONArray("hiddenAlbums")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { hidden.add(it) }
+        }
+        return hidden
+    }
+
+    /**
+     * Kept albums are a union by their key, newest save first; an album removed on either
+     * side is not put back by the other copy (v2.15.0).
+     */
+    fun mergeAlbums(local: LibraryState, remote: JSONObject?): List<SavedAlbum> {
+        if (remote == null) return local.albums
+        val hidden = LinkedHashSet(local.hiddenAlbums)
+        remote.optJSONArray("hiddenAlbums")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { hidden.add(it) }
+        }
+        val byId = LinkedHashMap<String, SavedAlbum>()
+        local.albums.forEach { if (it.id !in hidden) byId[it.id] = it }
+        remote.optJSONArray("albums")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val other = SavedAlbum.fromJson(arr.optJSONObject(i)) ?: continue
+                if (other.id in hidden) continue
+                val mine = byId[other.id]
+                byId[other.id] = if (mine == null) other
+                else if (other.tracks.size > mine.tracks.size) other.copy(savedAt = minOf(mine.savedAt, other.savedAt).takeIf { it > 0 } ?: other.savedAt)
+                else mine
+            }
+        }
+        return byId.values.sortedByDescending { it.savedAt }
+    }
+
+    /**
+     * Bans are a union as well - but a ban has no "undo" on the other device, so the
+     * merge is only ever additive: a row that exists on either copy stays banned until
+     * the listener lifts it where they made it.
+     */
+    fun mergeBlocks(local: Blocklist, remote: Blocklist): Blocklist {
+        if (remote.isEmpty) return local
+        if (local.isEmpty) return remote
+        return Blocklist(
+            tracks = LinkedHashMap(local.tracks).apply { putAll(remote.tracks) },
+            artists = LinkedHashSet(local.artists).apply { addAll(remote.artists) }
+        )
+    }
+
+    /** The earlier follow time wins; a follow with no time on either side stays unknown. */
+    fun mergeFollowTimes(local: Map<String, Long>, remote: JSONObject?): Map<String, Long> {
+        if (remote == null) return local
+        val out = HashMap<String, Long>(local)
+        val keys = remote.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val at = remote.optLong(key)
+            if (at <= 0L) continue
+            val mine = out[key]
+            out[key] = if (mine == null || mine <= 0L) at else minOf(mine, at)
+        }
+        return out
+    }
+
+    /** Two artist spellings that mean the same act (case, spaces and punctuation aside). */
+    fun sameArtist(a: String, b: String): Boolean =
+        a.equals(b, true) || dev.lelonio.square.velo.net.ArtistNames.matches(a, b)
+
+    /** Followed artists are a union: following on one device follows on both. */
+    fun mergeFollows(local: List<String>, remote: JSONArray?): List<String> {
+        if (remote == null || remote.length() == 0) return local
+        val out = LinkedHashSet<String>(local)
+        for (i in 0 until remote.length()) {
+            remote.optString(i).trim().takeIf { it.isNotBlank() }?.let { out.add(it) }
+        }
+        return out.toList()
+    }
+
+    /** The earlier like time wins: it is when the listener liked it, not when we learned. */
+    fun mergeLikeTimes(local: Map<String, Long>, remote: JSONObject?): Map<String, Long> {
+        if (remote == null) return local
+        val out = HashMap<String, Long>(local)
+        val keys = remote.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val at = remote.optLong(key)
+            if (at <= 0L) continue
+            val mine = out[key]
+            out[key] = if (mine == null || mine <= 0L) at else minOf(mine, at)
+        }
+        return out
+    }
+
+    /**
+     * A playlist on both devices becomes one playlist: its rows are unioned in local order
+     * first, and the name of the copy that changed last wins. A locally created playlist is
+     * never taken over by a remote one with the same name; only the id is the key.
+     */
+    fun mergePlaylists(local: List<Playlist>, remote: List<Playlist>): List<Playlist> {
+        if (remote.isEmpty()) return local
+        val byId = LinkedHashMap<String, Playlist>()
+        local.forEach { byId[it.id] = it }
+        remote.forEach { other ->
+            if (other.id.isBlank()) return@forEach
+            val mine = byId[other.id]
+            byId[other.id] = if (mine == null) other else {
+                val rows = ArrayList<Track>(mine.tracks)
+                val seen = rows.mapTo(HashSet()) { it.id }
+                other.tracks.forEach { if (it.id.isNotBlank() && seen.add(it.id)) rows.add(it) }
+                val newer = if (other.updatedAt > mine.updatedAt) other else mine
+                mine.copy(
+                    name = newer.name,
+                    tracks = rows,
+                    createdAt = minOf(mine.createdAt, other.createdAt),
+                    sourceId = mine.sourceId ?: other.sourceId,
+                    updatedAt = maxOf(mine.updatedAt, other.updatedAt),
+                    savedAt = maxOf(mine.savedAt, other.savedAt)
+                )
+            }
+        }
+        return byId.values.toList()
+    }
+
+    /**
+     * One listen is one event: the copies share an id, so a song counted on both devices
+     * is not double-counted. The longer play time wins and a completion on either side
+     * stays a completion.
+     */
+    fun mergeEvents(local: List<PlayEvent>, remote: List<PlayEvent>): List<PlayEvent> {
+        if (remote.isEmpty()) return local
+        val byId = LinkedHashMap<String, PlayEvent>()
+        local.forEach { byId[it.id] = it }
+        remote.forEach { other ->
+            if (other.id.isBlank()) return@forEach
+            val mine = byId[other.id]
+            byId[other.id] = if (mine == null) other else {
+                val keep = if (other.listenedMs > mine.listenedMs) other else mine
+                keep.copy(
+                    durationMs = maxOf(mine.durationMs, other.durationMs),
+                    completed = mine.completed || other.completed,
+                    skipped = (mine.skipped || other.skipped) && !(mine.completed || other.completed),
+                    thumbnail = keep.thumbnail ?: mine.thumbnail ?: other.thumbnail,
+                    album = keep.album ?: mine.album ?: other.album,
+                    source = if (keep.source == ListenSource.Other.key) {
+                        if (mine.source != ListenSource.Other.key) mine.source else other.source
+                    } else keep.source
+                )
+            }
+        }
+        return byId.values
+            .sortedByDescending { it.startedAt }
+            .take(LibraryStore.MAX_EVENTS)
+    }
+
+    private fun tracks(arr: JSONArray?): List<Track> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<Track>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(Track.fromJson(it)) }
+        return out
+    }
+
+    private fun playlists(arr: JSONArray?): List<Playlist> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<Playlist>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(Playlist.fromJson(it)) }
+        return out
+    }
+
+    private fun events(arr: JSONArray?): List<PlayEvent> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<PlayEvent>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(PlayEvent.fromJson(it)) }
+        return out
+    }
+}
+
+/**
+ * The taste profile the app actually uses: computed from this device's listens, merged with
+ * whatever the account carries, and refreshed when the library changes. Radio and the home
+ * shelves read [profile] instead of recomputing on every recomposition.
+ */
+object TasteCenter {
+    private val _profile = MutableStateFlow<TasteProfile?>(null)
+    val profile: StateFlow<TasteProfile?> = _profile.asStateFlow()
+
+    private var job: Job? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    fun observe(store: LibraryStore) {
+        job?.cancel()
+        job = scope.launch {
+            store.state.collect {
+                // A song change writes the library several times in one breath, and a tick
+                // of the play counter rewrites one event every ten seconds. The profile only
+                // has to be right, not instant, so one pass runs after a short pause and
+                // reads whatever the library is by then - instead of three scoring passes
+                // over the whole history per song (v2.13.0).
+                delay(COALESCE_MS)
+                val state = store.state.value
+                _profile.value = Taste.compute(state.playEvents)
+                // The sharper picture of the same listens: completion, early skips and how
+                // recently each song was played (v2.11.0).
+                RecommendCenter.refresh(state.playEvents)
+                // The hour and the last two hours move with the same history, so the radio
+                // answers the session the listener is actually in (v2.6.0).
+                FlowCenter.refresh(state.playEvents)
+                // v2.15.12 만족도 프록시: 30초 이상 청취·완청·좋아요·플레이리스트 저장(+),
+                // 30초 미만 조기 스킵(-)을 곡·아티스트 가중치로 (온디바이스, 로컬 저장분만).
+                SatisfactionCenter.refresh(state)
+            }
+        }
+    }
+
+    /** How long a burst of library writes is allowed to collect before one pass reads it. */
+    private const val COALESCE_MS = 350L
+
+    fun refresh(events: List<PlayEvent>) {
+        _profile.value = Taste.compute(events)
+        RecommendCenter.refresh(events)
+        FlowCenter.refresh(events)
+        SatisfactionCenter.refresh(events)
+    }
+
+    /** The same pass with the library's own likes and playlists for the satisfaction score. */
+    fun refresh(state: LibraryState) {
+        _profile.value = Taste.compute(state.playEvents)
+        RecommendCenter.refresh(state.playEvents)
+        FlowCenter.refresh(state.playEvents)
+        SatisfactionCenter.refresh(state)
+    }
+
+    /**
+     * A profile switch (v2.15.1): everything this process computed from the listens of the
+     * profile that left is dropped, so not one recommendation, flow or taste value stands
+     * in until the new profile's library has been read.
+     */
+    fun reset() {
+        _profile.value = null
+        RecommendCenter.clear()
+        FlowCenter.clear()
+        SatisfactionCenter.clear()
+    }
+
+    fun mergeRemote(remote: TasteProfile?) {
+        if (remote == null || remote.isEmpty) return
+        val local = _profile.value
+        _profile.value = if (local == null || local.isEmpty) remote else Taste.merge(local, remote)
+    }
+}
+
+/**
+ * Keeps the library in step with the LK account.
+ *
+ * One JSON document per account holds the likes, the playlists, every listen and the taste
+ * profile. The device writes it four seconds after a change (and never more than once a
+ * minute for a burst of ticks), reads the account's copy first, unions the two, applies the
+ * result locally and writes it back. The merge is [SyncMerge], so nothing that either
+ * device knows is lost.
+ */
+object VeloSync {
+
+    private const val DEBOUNCE_MS = 4_000L
+    private const val MIN_INTERVAL_MS = 45_000L
+
+    private val _state = MutableStateFlow(SyncState())
+    val state: StateFlow<SyncState> = _state.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scheduled: Job? = null
+    private var watching: Job? = null
+    private var lastAt = 0L
+    private var lastStartSyncAt = 0L
+    private var applying = false
+    private var store: LibraryStore? = null
+    private var context: Context? = null
+    private var deviceName: String = "Android"
+
+    fun start(context: Context) {
+        LkAuth.init(context)
+        val lib = LibraryStore.get(context)
+        store = lib
+        this.context = context.applicationContext
+        deviceName = runCatching { android.os.Build.MODEL }.getOrDefault("Android")
+        _state.value = _state.value.copy(signedIn = LkAuth.isSignedIn, lastAt = lastAt)
+        if (watching == null) {
+            watching = scope.launch {
+                lib.state.collect { if (!applying && LkAuth.isSignedIn) schedule() }
+            }
+        }
+        TasteCenter.observe(lib)
+        // A recreated Activity calls start() again in the same process. The last sync of a
+        // moment ago is not repeated: the watch above already schedules the next change
+        // (v2.14.9).
+        val now = System.currentTimeMillis()
+        if (LkAuth.isSignedIn && (lastStartSyncAt == 0L || now - lastStartSyncAt >= MIN_INTERVAL_MS)) {
+            lastStartSyncAt = now
+            syncNow()
+        }
+    }
+
+    /** Called after a successful sign-in. */
+    fun onSignedIn() {
+        _state.value = _state.value.copy(signedIn = true, error = null)
+        syncNow()
+    }
+
+    fun signOut() {
+        LkAuth.signOut()
+        scheduled?.cancel()
+        _state.value = SyncState(signedIn = false, lastAt = lastAt)
+    }
+
+    /**
+     * Runs right after the listener erased the library.
+     *
+     * The account's copy is written as an empty document at once. The sync unions what
+     * this device and the account hold, so without this write the very next sync would read
+     * the account's old copy and put every erased like and listen back on the screen. A
+     * different device that still holds the old rows publishes them again on its own next
+     * sync; that is that device's own library, which this wipe cannot reach.
+     *
+     * Only this profile's share is emptied (v2.15.0): the other profiles on the same account
+     * keep theirs.
+     */
+    fun afterWipe(lib: LibraryStore) {
+        if (!LkAuth.isSignedIn) return
+        val profileId = Profiles.normalize(lib.profileId)
+        val roster = profileRoster()
+        scope.launch {
+            runCatching {
+                val previous = LkAuth.fetchState()
+                val payload = SyncProfiles.toPayload(
+                    roster,
+                    profileId,
+                    lib.state.value,
+                    null,
+                    deviceName,
+                    emptyList(),
+                    "",
+                    blocksOf(),
+                    previous
+                )
+                LkAuth.putState(payload)
+            }
+        }
+    }
+
+    /** A ban or its undo: publish it on the account in the same quiet rhythm as a like. */
+    fun blockChanged() {
+        if (!LkAuth.isSignedIn) return
+        schedule()
+    }
+
+    private fun profileRoster(): List<Profile> =
+        context?.let { runCatching { ProfileStore.get(it).profiles.value }.getOrNull() } ?: emptyList()
+
+    /**
+     * The listener switched profiles (v2.15.0).
+     *
+     * The account in hand is now the new profile's ([LkAuth.useProfile] ran first), and its
+     * own share of that account is what this device is about to read and write. A sync that
+     * was queued for the old profile is dropped.
+     */
+    fun onProfileSwitched() {
+        scheduled?.cancel()
+        _state.value = SyncState(signedIn = LkAuth.isSignedIn, lastAt = lastAt)
+        if (LkAuth.isSignedIn) syncNow()
+    }
+
+    private fun blocksOf(): Blocklist =
+        context?.let { runCatching { BlockStore.current(it) }.getOrNull() }
+            ?: BlockStore.currentOrEmpty()
+
+    /** A manual "지금 동기화" from the account card. */
+    fun syncNow() {
+        val lib = store ?: return
+        if (!LkAuth.isSignedIn) {
+            _state.value = _state.value.copy(signedIn = false)
+            return
+        }
+        if (_state.value.syncing) return
+        _state.value = _state.value.copy(syncing = true, error = null)
+        scope.launch {
+            runCatching { syncOnce(lib) }
+                .onSuccess { count ->
+                    lastAt = System.currentTimeMillis()
+                    _state.value = _state.value.copy(
+                        signedIn = true,
+                        syncing = false,
+                        lastAt = lastAt,
+                        error = null,
+                        remoteEvents = count,
+                        message = "기록 ${count}건이 계정과 맞춰졌습니다"
+                    )
+                }
+                .onFailure { err ->
+                    _state.value = _state.value.copy(
+                        syncing = false,
+                        error = err.message ?: "동기화하지 못했습니다",
+                        lastAt = lastAt
+                    )
+                }
+        }
+    }
+
+    private suspend fun syncOnce(lib: LibraryStore): Int {
+        val profileId = Profiles.normalize(lib.profileId)
+        val remote = LkAuth.fetchState()
+        // A profile switch while the account was answering: this document belongs to the
+        // profile that left. Nothing of it may touch the new profile's library, bans, taste
+        // or the account slot the new profile is signed in to (v2.15.1).
+        if (Profiles.normalize(lib.profileId) != profileId) return 0
+        // Only this profile's share of the account is read: a song liked under another
+        // profile on the same LK ID is not this profile's like (v2.15.0).
+        val mine = SyncProfiles.dataFor(remote, profileId)
+        val remoteTaste = SyncMerge.remoteTaste(mine)
+        val merged = SyncMerge.merge(lib.state.value, mine)
+        val before = lib.state.value
+        if (merged != before) {
+            applying = true
+            try {
+                lib.replaceAll(merged, profileId)
+            } finally {
+                applying = false
+            }
+        }
+        // The roster travels with the document: a profile made on the other device is added
+        // here, and one made here is added there on its next sync.
+        runCatching { SyncProfiles.profilesOf(remote) }.getOrNull()?.let { roster ->
+            context?.let { ctx -> runCatching { ProfileStore.get(ctx).mergeRemote(roster) } }
+        }
+        if (Profiles.normalize(lib.profileId) != profileId) return 0
+        TasteCenter.refresh(merged)
+        TasteCenter.mergeRemote(remoteTaste)
+        // The queue goes along with the library: it is what the web player and any other
+        // signed-in device reads to draw what this one is playing next.
+        val playing = dev.lelonio.square.velo.player.VeloPlaybackState.state.value
+        // The account's bans are read before this device's library is published: a ban is
+        // a preference of the listener, and both copies end up as one list (v2.5.0).
+        context?.let { ctx ->
+            if (Profiles.normalize(lib.profileId) != profileId) return 0
+            val blockStore = BlockStore.get(ctx)
+            val remoteBlocks = SyncMerge.remoteBlocks(mine)
+            blockStore.mergeFrom(remoteBlocks)
+        }
+        if (Profiles.normalize(lib.profileId) != profileId) return 0
+        val payload = SyncProfiles.toPayload(
+            profileRoster(),
+            profileId,
+            merged,
+            TasteCenter.profile.value,
+            deviceName,
+            playing.queue,
+            playing.queueTitle,
+            blocksOf(),
+            remote
+        )
+        LkAuth.putState(payload)
+        return merged.playEvents.size
+    }
+
+    private fun schedule() {
+        scheduled?.cancel()
+        scheduled = scope.launch {
+            delay(DEBOUNCE_MS)
+            val wait = MIN_INTERVAL_MS - (System.currentTimeMillis() - lastAt)
+            if (wait > 0) delay(wait)
+            syncNow()
+        }
+    }
+}

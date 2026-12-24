@@ -1,0 +1,523 @@
+package dev.lelonio.square
+
+import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import com.metrolist.innertube.YouTube
+import dev.lelonio.square.auth.TokenStore
+import dev.lelonio.square.auth.WebApiAccount
+import dev.lelonio.square.data.ContextCacheStore
+import dev.lelonio.square.data.LanguageStore
+import dev.lelonio.square.data.PlaylistOrderStore
+import dev.lelonio.square.data.PreferencesStore
+import kotlinx.coroutines.launch
+import dev.lelonio.square.data.RecentStore
+import dev.lelonio.square.playback.EffectPresetStore
+import dev.lelonio.square.data.ApiFactory
+import dev.lelonio.square.data.SpotifyApi
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+/**
+ * Manual dependency container.
+ *
+ * Small enough not to need a DI framework, and keeping it explicit makes the
+ * one thing that matters obvious: a single [TokenStore] instance, so token
+ * refreshes really are serialised across the whole process.
+ */
+class SquareApplication : Application(), ImageLoaderFactory {
+
+    override fun onCreate() {
+        super.onCreate()
+        // First, so a crash anywhere below is written down; see Report.
+        dev.lelonio.square.diagnostics.Report.install(this)
+        // Dev builds only: each composable's name in a system trace, while
+        // one is being recorded (atrace -a dev.lelonio.square).
+        if (BuildConfig.GLASS_FLAGS) traceCompositions()
+        openStoresAhead()
+        // Dev builds only: the glass's switches from adb, e.g.
+        //   adb shell am broadcast -a dev.lelonio.square.GLASS --ez frost false
+        if (BuildConfig.GLASS_FLAGS) {
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                object : android.content.BroadcastReceiver() {
+                    override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                        // A Connect command sent to Soloist as it is, in base64;
+                        // or, with "locals", which songs of a context are files.
+                        intent.getStringExtra("connect")?.let { probe ->
+                            kotlin.concurrent.thread {
+                                val body = String(android.util.Base64.decode(probe, android.util.Base64.DEFAULT))
+                                val said = runCatching {
+                                    val device = dev.lelonio.square.playback.soloist.SoloistEngine.deviceId ?: error("no device")
+                                    dev.lelonio.square.nativecore.NativeBridge.remoteCommand(device, body)
+                                }
+                                android.util.Log.i("SquareProbe", "$body: ${said.exceptionOrNull()?.message ?: "sent"}")
+                            }
+                        }
+                        // From the app's next start; see PlaybackService.oneQueue.
+                        if (intent.hasExtra("onequeue")) {
+                            getSharedPreferences("soloist", MODE_PRIVATE).edit()
+                                .putBoolean("one_queue", intent.getBooleanExtra("onequeue", true)).apply()
+                        }
+                        // Something of Spotify's read as it is, into the log.
+                        intent.getStringExtra("read")?.let { asked ->
+                            kotlin.concurrent.thread {
+                                val said = runCatching { dev.lelonio.square.nativecore.NativeBridge.probe(asked) }
+                                    .getOrElse { "failed: ${it.message}" }
+                                said.lines().flatMap { it.chunked(3_000) }.forEach { android.util.Log.i("SquareProbe", it) }
+                            }
+                        }
+                        intent.getStringExtra("locals")?.let { context ->
+                            kotlin.concurrent.thread {
+                                val uris = runCatching {
+                                    org.json.JSONArray(dev.lelonio.square.nativecore.NativeBridge.contextTracks(context))
+                                }.getOrNull() ?: return@thread
+                                for (i in 0 until uris.length()) {
+                                    val uri = uris.getString(i)
+                                    if (uri.startsWith("spotify:local")) {
+                                        android.util.Log.i("SquareProbe", "local $i $uri after ${uris.optString(i - 1)}")
+                                    }
+                                }
+                                android.util.Log.i("SquareProbe", "${uris.length()} songs")
+                            }
+                        }
+                        if (intent.hasExtra("frost")) glass.setFrost(intent.getBooleanExtra("frost", true))
+                        if (intent.hasExtra("lite")) {
+                            dev.lelonio.square.ui.perf.FrameRate.liteEnabled = intent.getBooleanExtra("lite", false)
+                        }
+                        if (intent.hasExtra("diag")) {
+                            dev.lelonio.square.ui.perf.FrameRate.diag = intent.getStringExtra("diag").orEmpty()
+                        }
+                        if (intent.hasExtra("cache")) {
+                            dev.lelonio.square.ui.perf.FrameRate.cacheLayers = intent.getBooleanExtra("cache", true)
+                        }
+                        if (intent.hasExtra("tscale")) {
+                            dev.lelonio.square.ui.perf.FrameRate.travelScale = intent.getFloatExtra("tscale", 0.5f)
+                        }
+                        if (intent.hasExtra("pics")) {
+                            dev.lelonio.square.ui.perf.FrameRate.pagePicturesEnabled = intent.getBooleanExtra("pics", true)
+                        }
+                        if (intent.hasExtra("keep")) {
+                            dev.lelonio.square.ui.perf.FrameRate.keepPlayer = intent.getBooleanExtra("keep", true)
+                        }
+                        if (intent.hasExtra("aurora")) {
+                            dev.lelonio.square.ui.perf.FrameRate.auroraMoving = intent.getBooleanExtra("aurora", true)
+                        }
+                        if (intent.hasExtra("cachedpane")) {
+                            dev.lelonio.square.ui.perf.FrameRate.cachedMorphPane = intent.getBooleanExtra("cachedpane", true)
+                        }
+                        if (intent.hasExtra("freeze")) {
+                            dev.lelonio.square.ui.perf.FrameRate.freezeAll = intent.getBooleanExtra("freeze", false)
+                        }
+                        // Whether heavy animations hold the screen at 60 Hz; see FrameRate.
+                        if (intent.hasExtra("hold60")) {
+                            dev.lelonio.square.ui.perf.FrameRate.enabled = intent.getBooleanExtra("hold60", true)
+                        }
+                        if (intent.hasExtra("ios27")) glass.setIos27(intent.getBooleanExtra("ios27", true))
+                        // TRANSPARENT, BLUR, LIQUID, or "own" for the saved one.
+                        if (intent.hasExtra("style")) {
+                            glass.tryStyle(
+                                dev.lelonio.square.ui.glass.GlassStyle.entries
+                                    .firstOrNull { it.name == intent.getStringExtra("style") },
+                            )
+                        }
+                        // As a GPU that refuses the library's shader leaves it,
+                        // until the app is started again.
+                        if (intent.hasExtra("upstream") && !intent.getBooleanExtra("upstream", true)) {
+                            dev.lelonio.square.ui.glass.morph.LiquidGlassRenderer.unavailable(
+                                IllegalStateException("switched off from adb"),
+                            )
+                        }
+                    }
+                },
+                android.content.IntentFilter("dev.lelonio.square.GLASS"),
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+            )
+        }
+        // Temporary, dev builds only; see WidevineProbe.
+        // YouTube's language and country, before anything asks it for a page.
+        language.applyToYouTube()
+        dev.lelonio.square.diagnostics.WidevineProbe.register(this)
+        // The vendored InnerTube module logs through Timber, and with nothing
+        // planted every one of those lines went nowhere — which is why a
+        // YouTube page that came back in an unexpected shape could only be
+        // guessed at. Debug builds only: a release build has no business
+        // writing what the account is doing to the system log.
+        if (BuildConfig.DEBUG || BuildConfig.VERBOSE_LOG) {
+            timber.log.Timber.plant(timber.log.Timber.DebugTree())
+        }
+
+        // Persistent HTTP cache for InnerTube requests in Android cache directory
+        YouTube.cacheDir = cacheDir
+
+        // Before anything can read or write them. The service used to do this on
+        // creation, which is late: the player screen and the media session both
+        // exist by then and either can announce a default that would be saved
+        // over what the listener had set.
+        // VeloMusic v2.15.13's data layer (VPN-free Korean catalogue pipeline,
+        // library, recommendations, lyrics, LK sync) comes up beside Square's UI.
+        dev.lelonio.square.velo.VeloCore.attach(this)
+        dev.lelonio.square.playback.AudioEffects.load(this)
+        dev.lelonio.square.playback.soloist.ContextSort.init(this)
+        dev.lelonio.square.playback.Equalizer.load(this)
+
+        // Where the extras live, and which tracks are worth keeping them for.
+        // Attached here rather than in the service: Catalog reaches for it on
+        // any thread and long before anything has started playing.
+        dev.lelonio.square.data.ImportedFiles.attach(this)
+        dev.lelonio.square.download.DownloadExtras.attach(downloads.root, sharedHttpClient) {
+            downloads.isDownloaded(it)
+        }
+
+        // The other catalogue's answers, kept between runs. Without a store to
+        // write to it still works and simply asks again every time — which is
+        // the difference between a page that opens on the right picture and one
+        // that opens on Spotify's and changes it a second later.
+        dev.lelonio.square.data.AppleCatalog.attach(this)
+        dev.lelonio.square.data.LocalFileBindings.attach(this)
+        dev.lelonio.square.data.PlaylistCovers.attach(this)
+        dev.lelonio.square.backend.lyrics.LyricsLibrary.attach(
+            this,
+            spicyKey = { preferences.spicyLyricsKey.value },
+            preferred = { preferences.preferredLyricsSource.value },
+            lyricsFolder = { preferences.lyricsFolder.value },
+        )
+
+        // Two things feed the offline state, and one thing reads it out to the
+        // engine. The switch below is the listener's; the watch is the network
+        // going; and the engine has to be told either way, because it cannot
+        // see either of them and would otherwise go on fetching.
+        val offlineScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
+        )
+        dev.lelonio.square.playback.SessionKeeper.attach(offlineScope) {
+            preferences.backend.value == dev.lelonio.square.backend.BackendId.SPOTIFY && spotifySignedIn
+        }
+        dev.lelonio.square.playback.NetworkWatch(this, offlineScope).start()
+        offlineScope.launch {
+            dev.lelonio.square.playback.OfflineMode.active.collect { offline ->
+                runCatching { dev.lelonio.square.nativecore.NativeBridge.setOfflineOnly(offline) }
+            }
+        }
+
+        // The listener's own offline switch is persisted, so it has to be put
+        // back before anything reads it. Collected rather than read once: it is
+        // the one input to OfflineMode that can change without the service
+        // being involved.
+        kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
+        ).launch {
+            downloadSettings.offlineMode.collect(
+                dev.lelonio.square.playback.OfflineMode::setManual,
+            )
+        }
+
+        // Whether Spotify goes through the official SDK depends on the source
+        // too: on YouTube Music the engine's features are all there.
+        kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
+        ).launch {
+            preferences.backend.collect {
+                dev.lelonio.square.playback.websdk.WebSdkRecovery.refresh(this@SquareApplication)
+            }
+        }
+
+        // Spotify's DJ, offered or not; see SpotifyDj.enabled.
+        kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
+        ).launch {
+            preferences.spotifyDj.collect { dev.lelonio.square.backend.spotify.SpotifyDj.enabled = it }
+        }
+
+        // Not a feature: a line in the log saying whether this install has been
+        // compiled ahead of time yet. See reportProfileStatus.
+        reportProfileStatus(
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()),
+        )
+    }
+
+    /**
+     * The stores the first screen waits for, opened while the process is
+     * still starting. The encrypted ones ask the phone's keystore for their
+     * key and the listening history is a file read whole: made on the main
+     * thread as the view model asks for them, they were most of the time it
+     * took, on the app's first frame. Asked for while still being opened,
+     * they are waited for, never opened twice.
+     *
+     * The encrypted ones one after another, on one thread: they share a key,
+     * made the first time any of them is opened. One that cannot be opened
+     * fails again where it is used, as before.
+     */
+    private fun openStoresAhead() {
+        kotlin.concurrent.thread(name = "stores") {
+            runCatching { tokenStore }
+            runCatching { webApi }
+            runCatching { youtubeAccount }
+        }
+        kotlin.concurrent.thread(name = "listening") { runCatching { listeningStore } }
+    }
+
+    val tokenStore: TokenStore by lazy { TokenStore(this) }
+
+    /**
+     * What is downloaded and who asked for it.
+     *
+     * One instance, like the token store and for the same reason: the index is
+     * a file, and two of these would write over each other. The audio it points
+     * at belongs to the engine, which finds it without going through here.
+     */
+    val downloads: dev.lelonio.square.data.DownloadStore by lazy {
+        dev.lelonio.square.data.DownloadStore(this)
+    }
+
+    /** Download quality, Wi-Fi only, the offline switch. */
+    val downloadSettings: dev.lelonio.square.data.DownloadSettingsStore by lazy {
+        dev.lelonio.square.data.DownloadSettingsStore(this)
+    }
+
+    /** Works through what [downloads] says is still owed. */
+    val downloadQueue: dev.lelonio.square.download.DownloadQueue by lazy {
+        dev.lelonio.square.download.DownloadQueue(this, downloads, downloadSettings)
+    }
+
+    /**
+     * Whether Spotify can be used, which is not the same as holding a token.
+     *
+     * The engine keeps the credential the access point gave it and logs in with
+     * that, so an OAuth session that has lapsed is no longer a reason to show
+     * the login screen: everything the app plays goes through the access point,
+     * and the access point is still answering. Only the Web API, which is the
+     * user's own registered application, needs the token itself.
+     */
+    val spotifySignedIn: Boolean
+        get() = tokenStore.isLoggedIn ||
+            dev.lelonio.square.auth.EngineCredentials.exist(this)
+    val recentStore: RecentStore by lazy { RecentStore(this) }
+    val listeningStore by lazy { dev.lelonio.square.data.ListeningStore(this) }
+
+    /** Songs found by searching and then played; see [SearchHistoryStore]. */
+    val searchHistory: dev.lelonio.square.data.SearchHistoryStore by lazy {
+        dev.lelonio.square.data.SearchHistoryStore(this)
+    }
+
+    /** Which playlists were opened most recently, for ordering the home page. */
+    val playlistOrder: PlaylistOrderStore by lazy { PlaylistOrderStore(this) }
+
+    /** The playlists the home-screen widget offers; see SquareWidget. */
+    val widgetPlaylists: dev.lelonio.square.widget.WidgetPlaylists by lazy {
+        dev.lelonio.square.widget.WidgetPlaylists(this)
+    }
+
+    /** Tracks the listener has liked ("Tus me gusta"). */
+    val likedStore: dev.lelonio.square.data.LikedStore by lazy {
+        dev.lelonio.square.data.LikedStore(this)
+    }
+
+    /** Playlists the listener keeps at the top of the library; this device's own. */
+    val pinnedPlaylists: dev.lelonio.square.data.PinnedPlaylistStore by lazy {
+        dev.lelonio.square.data.PinnedPlaylistStore(this)
+    }
+    /** How the library was left looking: grid or list, and the sort. */
+    val libraryView: dev.lelonio.square.data.LibraryViewStore by lazy {
+        dev.lelonio.square.data.LibraryViewStore(this)
+    }
+    val preferences: PreferencesStore by lazy { PreferencesStore(this) }
+
+    /** Which file the engine asks Spotify for. */
+    val quality: dev.lelonio.square.data.QualityStore by lazy {
+        dev.lelonio.square.data.QualityStore(this)
+    }
+
+    /** The identifiers Spotify's gateway wants; kept fresh from the repository. */
+    val pathfinderKeys: dev.lelonio.square.data.PathfinderKeys by lazy {
+        dev.lelonio.square.data.PathfinderKeys(this)
+    }
+
+    /** Track lists from Spotify's own gateway; see [dev.lelonio.square.data.Gateway]. */
+    val gateway: dev.lelonio.square.data.Gateway by lazy {
+        dev.lelonio.square.data.Gateway(pathfinderKeys)
+    }
+
+    /** The account's library, gateway first; see [dev.lelonio.square.data.SpotifyLibrary]. */
+    val spotifyLibrary: dev.lelonio.square.data.SpotifyLibrary by lazy {
+        dev.lelonio.square.data.SpotifyLibrary(gateway) { api }
+    }
+
+    /** Which stretcher works out speed and pitch. */
+    val effectQuality: dev.lelonio.square.data.EffectQualityStore by lazy {
+        dev.lelonio.square.data.EffectQualityStore(this)
+    }
+
+    /** What the glass is made of, and how much of it the phone has to pay for. */
+    val glass: dev.lelonio.square.data.GlassStore by lazy {
+        dev.lelonio.square.data.GlassStore(this)
+    }
+
+    /** How long one track dissolves into the next. */
+    val crossfade: dev.lelonio.square.data.CrossfadeStore by lazy {
+        dev.lelonio.square.data.CrossfadeStore(this)
+    }
+
+    /** What language the app is read in, and what the engine asks Spotify for. */
+    val language: LanguageStore by lazy { LanguageStore(this) }
+
+    /** Track lists already resolved, so reopening a playlist is not a reload. */
+    val contextCache: ContextCacheStore by lazy { ContextCacheStore(this) }
+
+    /**
+     * The user's own Spotify application. Web API calls go through it so they
+     * are metered against a quota nobody else shares — see [WebApiAccount].
+     */
+    val webApi: WebApiAccount by lazy { WebApiAccount(this) }
+    internal val spotifySdkAccount by lazy { dev.lelonio.square.playback.websdk.WebSdkAccount(this) }
+
+    /**
+     * Shared [OkHttpClient] providing a common connection pool, DNS cache, and dispatcher
+     * across Spotify API, DownloadExtras, and Coil image loading.
+     */
+    /** For what the listener asked for and no screen should cut short: an upload. */
+    val applicationScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main,
+    )
+
+    val sharedHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        val am = getSystemService(android.app.ActivityManager::class.java)
+        val isLowRam = am?.isLowRamDevice ?: false
+        val memoryCachePercent = if (isLowRam) 0.12 else 0.20
+
+        return ImageLoader.Builder(this)
+            .okHttpClient { sharedHttpClient }
+            // The app's own covers; see DrawnCover.
+            .components { add(dev.lelonio.square.ui.components.DrawnCover.Factory()) }
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(memoryCachePercent)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache"))
+                    .maxSizePercent(0.02)
+                    .build()
+            }
+            .allowRgb565(isLowRam)
+            .allowHardware(true)
+            .respectCacheHeaders(false)
+            .build()
+    }
+
+    /**
+     * The account's country code (e.g. "ES", "MX", "US"), drawn from the authenticated
+     * account profile and cached in preferences. If the profile hasn't been fetched yet,
+     * falls back to the device's locale country, or "from_token".
+     */
+    val userCountry: String
+        get() = preferences.userCountry?.takeIf { it.length == 2 }?.uppercase()
+            ?: java.util.Locale.getDefault().country.takeIf { it.length == 2 }?.uppercase()
+            ?: "US"
+
+    val api: SpotifyApi by lazy {
+        ApiFactory.create(
+            tokens = webApi.tokens,
+            fallbackTokens = tokenStore,
+            nativeToken = { dev.lelonio.square.nativecore.NativeBridge.accessToken() },
+            baseClient = sharedHttpClient,
+            countryProvider = { userCountry },
+            debug = BuildConfig.DEBUG,
+        )
+    }
+
+    internal val connectWebApi: SpotifyApi by lazy {
+        ApiFactory.create(tokens = webApi.tokens, baseClient = sharedHttpClient)
+    }
+
+    /** Checks the project's own releases; there is no store to do it. */
+    val updater: dev.lelonio.square.update.Updater by lazy {
+        dev.lelonio.square.update.Updater(this)
+    }
+
+    /** The user's saved speed / pitch / reverb combinations. */
+    val effectPresets: EffectPresetStore by lazy { EffectPresetStore(this) }
+
+    /** How far into each podcast episode the listener got; see EpisodeProgress. */
+    val episodeProgress: dev.lelonio.square.data.EpisodeProgress by lazy {
+        dev.lelonio.square.data.EpisodeProgress(this)
+    }
+
+    /**
+     * The Spotify source, behind the common backend interface.
+     *
+     * A single instance because it owns the AudioTrack the native sink writes
+     * into, and a second one would be a second sink for the same engine.
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    val spotifyBackend: dev.lelonio.square.backend.SpotifyBackend by lazy {
+        dev.lelonio.square.backend.SpotifyBackend(this)
+    }
+
+    /** The Google session YouTube Music reads a personal library with. */
+    val youtubeAccount: dev.lelonio.square.backend.youtube.YouTubeAccount by lazy {
+        dev.lelonio.square.backend.youtube.YouTubeAccount(this)
+    }
+
+    /**
+     * VeloMusic Glass's music source: VeloMusic v2.15.13's verified VPN-free
+     * Korean pipeline (iTunes/Deezer + youtube.com WEB, itag 251, chunked reads,
+     * word-by-word lyrics, on-device recommendations, LK sync) behind Square's
+     * Liquid Glass UI. No Spotify, no Rust/NDK.
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    val veloBackend: dev.lelonio.square.backend.velo.VeloBackend by lazy {
+        dev.lelonio.square.backend.velo.VeloBackend(this)
+    }
+
+    /** YouTube Music; see [dev.lelonio.square.backend.youtube.YouTubeBackend]. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    val youtubeBackend: dev.lelonio.square.backend.youtube.YouTubeBackend by lazy {
+        // Songs already found for the videos in lists; see SongCounterparts.
+        dev.lelonio.square.backend.youtube.SongCounterparts.init(filesDir)
+        dev.lelonio.square.download.YouTubeDownloads.init(filesDir)
+        dev.lelonio.square.backend.youtube.YouTubeBackend(youtubeAccount)
+    }
+
+    /**
+     * Whichever of the two the user picked.
+     *
+     * Read afresh each time rather than held: the setting can change while the
+     * app is running, and a cached backend would keep answering as the old one.
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    val activeBackend: dev.lelonio.square.backend.MusicBackend
+        get() = when (preferences.backend.value) {
+            // VeloMusic Glass ships only the Velo pipeline; the Spotify side
+            // (librespot/Rust) is not part of this build.
+            dev.lelonio.square.backend.BackendId.SPOTIFY -> veloBackend
+            dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC -> veloBackend
+        }
+}
+
+@OptIn(androidx.compose.runtime.InternalComposeTracingApi::class)
+private fun traceCompositions() {
+    androidx.compose.runtime.Composer.setTracer(
+        object : androidx.compose.runtime.CompositionTracer {
+            override fun isTraceInProgress(): Boolean = android.os.Trace.isEnabled()
+
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                android.os.Trace.beginSection(info.substringBefore(" (").substringAfterLast('.').take(120))
+            }
+
+            override fun traceEventEnd() = android.os.Trace.endSection()
+        },
+    )
+}
