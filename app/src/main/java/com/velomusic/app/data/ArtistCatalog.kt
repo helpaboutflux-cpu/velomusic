@@ -55,30 +55,32 @@ object ArtistCatalog {
     )
 
     /**
-     * The artists that belong beside this one, from what the app really knows.
+     * The artists that belong beside this one, from the catalogue and this artist's own songs.
      *
-     * Two kinds of evidence, strongest first: the listener's own shelves (an artist who
-     * shares a playlist with this one, or whose songs are liked and replayed next to it)
-     * and the other artists whose official recordings came back in this artist's own video
-     * search - features, collaborations, the label's neighbours. Nothing is invented: an
-     * empty list means the page draws no such shelf, and a name that is a broadcaster, a
-     * store or the artist itself is never suggested. Pure, so the ranking is testable.
+     * v1.1.10: the listener's report was "이 추천 아티스트는 도대체 왜 못바꾸는거야" - the
+     * shelf was filled with the listener's own favourites and recent listens (아야츠노 유니,
+     * 아일릿, 이오몽 on 릴타치's page). Personal listening history is not evidence that two
+     * artists are alike, so it is no longer a source here. What is left is real relation,
+     * strongest first:
+     *
+     *  1. [related] - the catalogue's own neighbours (Deezer `/artist/{id}/related`, and
+     *     YouTube Music's related artists);
+     *  2. the featured / collaborating artists written in this artist's own songs and
+     *     videos ([collaborators]: "눈 (feat. 기리보이)", "릴타치 & 호치키스");
+     *  3. the other artists the artist's own video search answered with an official recording.
+     *
+     * Nothing is invented: with no evidence the list is empty and the page draws no shelf
+     * ([ArtistScreen] hides it when `similar.isNotEmpty()` is false). Pure, so the rule is
+     * testable.
      */
     fun similarArtists(
         artist: String,
-        library: LibraryState,
+        /** Kept for callers; v1.1.10 no longer reads the listener's library for suggestions. */
+        library: LibraryState = LibraryState(),
         others: List<Track> = emptyList(),
-        /**
-         * The channels this account subscribes to. A subscription is a channel the listener
-         * chose to follow, not an artist this artist is like: a watched video's uploader sat
-         * in the library rows and surfaced here as a "similar artist", which is what the
-         * listener asked to stop (v2.9.0).
-         */
+        /** The channels this account subscribes to are not "similar artists" (v2.9.0). */
         subscribed: Set<String> = emptySet(),
-        /**
-         * YouTube Music's own neighbours of this artist ("팬이 좋아할 만한 다른 아티스트",
-         * v2.15.5). They lead the shelf; the listener's own history only fills what is left.
-         */
+        /** External related artists (Deezer /artist/{id}/related, YouTube Music related). */
         related: List<ArtistRef> = emptyList(),
         limit: Int = 8
     ): List<ArtistRef> {
@@ -86,15 +88,20 @@ object ArtistCatalog {
         if (mine.isBlank()) return emptyList()
         val lead = ArrayList<ArtistRef>()
         val taken = HashSet<String>()
+        fun acceptable(name: String): Boolean {
+            val clean = name.trim()
+            if (clean.length < 2) return false
+            if (names(clean) == names(mine)) return false
+            if (clean.lowercase() in notAnArtist) return false
+            if (com.velomusic.app.net.OfficialAudio.isStageChannel(clean)) return false
+            if (clean.lowercase().endsWith(" - topic")) return false
+            return true
+        }
         related.forEach { ref ->
             val clean = ref.name.trim()
-            if (clean.isBlank()) return@forEach
-            if (names(clean) == names(mine)) return@forEach
-            if (clean.lowercase() in notAnArtist) return@forEach
-            if (com.velomusic.app.net.OfficialAudio.isStageChannel(clean)) return@forEach
-            if (clean.lowercase().endsWith(" - topic")) return@forEach
+            if (!acceptable(clean)) return@forEach
             if (taken.add(names(clean))) {
-                lead.add(ref.copy(reason = "함께 듣는 아티스트"))
+                lead.add(ref.copy(reason = "비슷한 아티스트"))
             }
         }
         val score = LinkedHashMap<String, Int>()
@@ -102,39 +109,23 @@ object ArtistCatalog {
         val followed = subscribed.mapTo(HashSet()) { names(it) }
         fun add(name: String, weight: Int, cover: String?) {
             val clean = name.trim()
-            if (clean.isBlank()) return
-            if (names(clean) == names(mine)) return
+            if (!acceptable(clean)) return
             if (names(clean) in followed) return
-            if (clean.lowercase() in notAnArtist) return
-            if (com.velomusic.app.net.OfficialAudio.isStageChannel(clean)) return
-            if (clean.lowercase().endsWith(" - topic")) return
             score[clean] = (score[clean] ?: 0) + weight
             if (cover != null && !image.containsKey(clean)) image[clean] = cover
         }
-        // 1. A playlist that holds this artist holds a few others around them.
-        library.playlists.forEach { playlist ->
-            val hasMine = playlist.tracks.any { ArtistNames.matches(mine, it.artist) }
-            if (!hasMine) return@forEach
-            playlist.tracks.forEach { row ->
-                if (row.kind != TrackKind.MUSIC) return@forEach
-                if (!ArtistNames.matches(mine, row.artist)) add(row.artist, 3, row.thumbnail)
-            }
-        }
-        // 2. The artists of the liked and recently played songs. A video row's "artist" is
-        //    the uploader, so only songs count here.
-        (library.favorites + library.recent).forEach { row ->
-            if (row.kind != TrackKind.MUSIC) return@forEach
-            if (!ArtistNames.matches(mine, row.artist)) add(row.artist, 1, row.thumbnail)
-        }
-        // 3. Whoever else the artist's own search answered with an official recording.
+        // 1. Featured / collaborating artists named in this artist's own songs and videos.
+        collaborators(mine, others).forEach { (name, cover) -> add(name, 4, cover) }
+        // 2. Whoever else the artist's own search answered with an official recording.
         //    A YouTube search also answers with broadcasters, variety channels and fan
-        //    uploads; only a catalogue row or an official recording is an artist here, so the
-        //    "비슷한 아티스트" shelf never recommends a channel that is not one (v2.7.0).
+        //    uploads; only a catalogue row or an official recording is an artist here (v2.7.0).
         others.forEach { row ->
             if (row.kind != TrackKind.MUSIC &&
                 !com.velomusic.app.net.OfficialAudio.isOfficialRecording(row, mine)
             ) return@forEach
-            if (!ArtistNames.matches(mine, row.artist)) add(row.artist, 2, row.thumbnail)
+            creditSplit.split(row.artist).forEach { part ->
+                if (!ArtistNames.matches(mine, part)) add(part, 2, row.thumbnail)
+            }
         }
         val rest = score.entries
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
@@ -143,10 +134,53 @@ object ArtistCatalog {
                 ArtistRef(
                     name = entry.key,
                     image = image[entry.key] ?: com.velomusic.app.data.ArtistPhotos.get(entry.key),
-                    reason = if (entry.value >= 3) "함께 듣는 아티스트" else "이 아티스트와 함께"
+                    reason = "비슷한 아티스트"
                 )
             }
         return (lead + rest).take(limit)
+    }
+
+    /** One collaborator named in a song credit or title: their name and a cover when the row had one. */
+    data class Collaborator(val name: String, val cover: String?)
+
+    private val featBracket = Regex("""[(\[（【]\s*(?:feat\.?|ft\.?|with|prod\.?\s*by)\s+([^)\]）】]+)[)\]）】]""", RegexOption.IGNORE_CASE)
+    private val featPlain = Regex("""\b(?:feat\.?|ft\.?)\s+([^()\[\]|]+)""", RegexOption.IGNORE_CASE)
+    private val creditSplit = Regex("""\s*(?:,|&|/|;|\+)\s*|\s+(?:feat\.?|ft\.?|with|x)\s+""", RegexOption.IGNORE_CASE)
+
+    /**
+     * The featured / collaborating artists of this artist's own rows (v1.1.10).
+     *
+     * "눈 (feat. 기리보이)" names 기리보이; "릴타치 & 호치키스" credits 호치키스; a row whose
+     * artist is someone else is that collaborator. The artist themself, a blank name, a
+     * broadcaster or a topic channel is never a collaborator.
+     */
+    fun collaborators(artist: String, rows: List<Track>): List<Collaborator> {
+        val mine = artist.trim()
+        if (mine.isBlank()) return emptyList()
+        val out = LinkedHashMap<String, Collaborator>()
+        fun add(raw: String, cover: String?) {
+            val clean = raw.trim().trim('-', '·', '|').trim()
+            if (clean.length < 2) return
+            if (names(clean) == names(mine)) return
+            if (clean.lowercase() in notAnArtist) return
+            if (com.velomusic.app.net.OfficialAudio.isStageChannel(clean)) return
+            if (clean.lowercase().endsWith(" - topic")) return
+            val key = names(clean)
+            if (key.isNotEmpty() && out.keys.none { names(it) == key }) out[clean] = Collaborator(clean, cover)
+        }
+        for (row in rows) {
+            val cover = row.thumbnail
+            // A credit with more than one name: "릴타치 & 호치키스", "A, B".
+            creditSplit.split(row.artist).forEach { part -> add(part, cover) }
+            // Featured artists in the title: "(feat. 기리보이)", "ft. ASH ISLAND".
+            featBracket.findAll(row.title).forEach { m ->
+                creditSplit.split(m.groupValues[1]).forEach { part -> add(part, cover) }
+            }
+            featPlain.findAll(row.title).forEach { m ->
+                creditSplit.split(m.groupValues[1].takeWhile { it != ')' && it != ']' }).forEach { part -> add(part, cover) }
+            }
+        }
+        return out.values.toList()
     }
 
     private fun names(text: String): String =

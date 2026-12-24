@@ -147,9 +147,12 @@ fun ArtistScreen(
         ArtistCatalog.similarArtists(
             artist = artistName,
             library = library,
-            others = page?.videos.orEmpty(),
+            // v1.1.10: the artist's own songs and videos name the featured/collaborating
+            // artists ("눈 (feat. 기리보이)", "릴타치 & 호치키스"); personal listening history
+            // is no longer a source of 비슷한 아티스트.
+            others = page?.songs.orEmpty() + page?.videos.orEmpty(),
             subscribed = subscribed,
-            // YouTube Music's own related artists lead the shelf (v2.15.5).
+            // Deezer /artist/{id}/related first, then YouTube Music's related artists.
             related = page?.related.orEmpty(),
             limit = 8
         )

@@ -10,6 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -931,13 +932,17 @@ object ITunes {
             alternateCache[key]?.let { return@withContext it }
             val numeric = track.id.removePrefix("itunes:").takeIf { it.all { c -> c.isDigit() } }
             val term = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
-            // Four questions, none of them depending on another, all asked at the same time.
+            // v1.1.10: the artist's name split (Lil tachi & HOTCHKISS → Lil tachi) and
+            // romanised (릴타치 → riltachi) - how a Korean credit finds its English record on
+            // the US store when the Korean spelling answers nothing.
+            val romanQueries = artistRomanQueries(track.artist)
+            // None of the questions depends on another, so all are asked at the same time.
             // This lookup sits in front of the lyrics of a new song, so a second spent here
             // is a second without words on screen.
             val answers = coroutineScope {
-                // 1. The record's own Apple id, read from the US storefront: its spelling of
-                //    the same recording is the English original.
-                val byId = numeric?.let { id -> async { storeLookup(listOf(id)) } }
+                // 1. The record's own Apple id, read from the US storefront in ENGLISH: its
+                //    spelling of the same recording is the English original (눈 → Snow).
+                val byId = numeric?.let { id -> async { storeLookupEnglish(listOf(id)) } }
                 // 2. A US search with the same words; the store reads a Korean artist name.
                 val byName = async { if (term.isBlank()) emptyList() else storeSearch(term, "us") }
                 // 3. The artist's own shelf, sorted by length. "체포하겠어" (2:12) is
@@ -949,21 +954,79 @@ object ITunes {
                         storeSearch(track.artist, "us", limit = 50, attribute = "artistTerm")
                     )
                 }
-                // 4. When the row does not carry an Apple id: the Korean store names the
+                // 4. Romanised / split artist search, kept only at the song's own length (+-3s).
+                val byRoman = async {
+                    if (romanQueries.isEmpty() || seconds <= 0) emptyList()
+                    else romanQueries.flatMap { query ->
+                        runCatching { withTimeoutOrNull(2_500L) { storeSearch(query, "us", limit = 50) } }
+                            .getOrNull().orEmpty()
+                            .filter { it.durationSec > 0 && abs(it.durationSec - seconds) <= 3 }
+                    }.distinctBy { numericId(it) ?: (it.title + it.artist) }
+                }
+                // 5. When the row does not carry an Apple id: the Korean store names the
                 //    record, and the US storefront then spells that id in English.
                 val byKoreanId = async {
                     if (numeric != null) emptyList() else {
                         storeSearch(term, "kr").mapNotNull { numericId(it) }.take(2).let { ids ->
-                            if (ids.isEmpty()) emptyList() else storeLookup(ids)
+                            if (ids.isEmpty()) emptyList() else storeLookupEnglish(ids)
                         }
                     }
                 }
-                byArtist.await() + byId?.await().orEmpty() + byKoreanId.await() + byName.await()
+                val idRows = async { byId?.await().orEmpty() }
+                val otherRows = async {
+                    byArtist.await() + byKoreanId.await() + byName.await() + byRoman.await()
+                }
+                idRows.await() to otherRows.await()
             }
-            return@withContext alternateNames(track, answers).also { names ->
-                if (names.isNotEmpty()) alternateCache[key] = names
+            val out = LinkedHashSet<Pair<String, String>>()
+            // Same Apple id: the US store's own English spelling is certain.
+            answers.first.forEach { song ->
+                if (song.title.isNotBlank() && !song.title.equals(track.title, true)) {
+                    out.add(song.title to song.artist)
+                }
             }
+            out.addAll(alternateNames(track, answers.second))
+            val names = out.toList().take(4)
+            return@withContext names.also { if (it.isNotEmpty()) alternateCache[key] = it }
         }
+
+    /** The US storefront's lookup in English (lang=en_us): its spelling of the recording. */
+    private suspend fun storeLookupEnglish(ids: List<String>): List<Track> = runCatching {
+        Http.getSuspend(
+            "https://itunes.apple.com/lookup?id=" + ids.joinToString(",") + "&country=us&lang=en_us"
+        ).use { resp -> if (resp.isSuccessful) parse(resp.body?.string().orEmpty()) else emptyList() }
+    }.getOrDefault(emptyList())
+
+    /**
+     * v1.1.10: the artist name split on `&`, `,`, `feat.`/`ft.` - "릴타치 & 호치키스" →
+     * [릴타치, 호치키스], "Lil tachi & HOTCHKISS" → [Lil tachi, HOTCHKISS].
+     */
+    fun splitArtistNames(artist: String): List<String> {
+        val cleaned = artist.replace(Regex("(?i)\\s*(?:feat\\.?|ft\\.?|with)\\s+"), ",")
+        return cleaned.split('&', ',', '/', ';', '+')
+            .map { it.trim().trim('-', '·', '|').trim() }
+            .filter { it.length >= 2 }
+            .distinct()
+    }
+
+    /**
+     * The English-store queries tried for a Korean artist credit: romanisation (릴타치 →
+     * riltachi) and the table's Latin spelling, one per split name and the whole credit.
+     */
+    fun artistRomanQueries(artist: String): List<String> {
+        val out = LinkedHashSet<String>()
+        fun add(raw: String) {
+            val r = OfficialAudio.romanize(raw).lowercase().filter { it.isLetterOrDigit() }
+            if (r.length >= 3) out.add(r)
+        }
+        splitArtistNames(artist).forEach { part ->
+            add(part)
+            com.velomusic.app.data.ArtistAliases.latin(part)?.takeIf { it.any { c -> c in 'a'..'z' || c in 'A'..'Z' } }?.let { out.add(it.lowercase()) }
+        }
+        add(artist)
+        out.remove(artist.trim().lowercase())
+        return out.filter { it.any { c -> c in 'a'..'z' } }.take(4)
+    }
 
     /**
      * Of an artist's rows, the ones that are the same recording as [seconds]: a title in
@@ -1019,14 +1082,24 @@ object ITunes {
     private fun addAlternate(out: MutableSet<Pair<String, String>>, original: Track, song: Track) {
         if (song.title.isBlank()) return
         if (song.title.equals(original.title, true)) return
-        // Only a row that is plausibly the same recording: the artist spelled in either
-        // language ("아일릿(ILLIT)" against "ILLIT"), and a length that is not a different
-        // edit of the song. A blank artist would otherwise pass the contains check.
+        // Only a row that is plausibly the same recording. v1.1.10: a Korean credit and its
+        // English spelling (릴타치 & 호치키스 / Lil tachi & HOTCHKISS) are the same act by
+        // sound (sameArtist / sameArtistCredit), or by the song's own length (+-3s) when
+        // written in another script - the US store's Snow (206s) for 눈 (206s).
         val mine = normalize(original.artist)
         val theirs = normalize(song.artist)
         val sameArtist = mine.isNotEmpty() && theirs.isNotEmpty() &&
-            (theirs.contains(mine) || mine.contains(theirs))
-        if (!sameArtist) return
+            (theirs.contains(mine) || mine.contains(theirs) ||
+                OfficialAudio.sameArtist(original.artist, song.artist) ||
+                OfficialAudio.sameArtistCredit(original.artist, song.artist))
+        val originalHangul = original.artist.any { it in '가'..'힣' }
+        val songHangul = song.artist.any { it in '가'..'힣' }
+        val closeLength = original.durationSec > 0 && song.durationSec > 0 &&
+            abs(original.durationSec - song.durationSec) <= 3
+        if (originalHangul != songHangul) {
+            // Another script: the length (+-3s) is the witness that it is the same recording.
+            if (!closeLength) return
+        } else if (!sameArtist) return
         if (original.durationSec > 0 && song.durationSec > 0 &&
             abs(original.durationSec - song.durationSec) > 40
         ) return

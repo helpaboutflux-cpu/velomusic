@@ -1,6 +1,6 @@
 # VeloMusic Lite v1.1.10
 
-**온디바이스 추천 개선 4종(만족도 프록시 · 70/30 탐색 · 아티스트 다양성 · 시간대별 Daylist 믹스) · 한글↔영문 아티스트 검색(`시스템 서울` → `System Seoul`) · Wi-Fi 최고 음질(Opus `itag 251` → AAC `itag 140`) · `Luo Lei (Douyin Remix)` 재생 불가 수정 · IO_UNSPECIFIED 2회 시 대체 음원 · 다음 곡 간격을 첫 음 전에 세기.** (`com.velomusic.lite`, 1.1.10 / versionCode 12)
+**온디바이스 추천 개선 4종(만족도 프록시 · 70/30 탐색 · 아티스트 다양성 · 시간대별 Daylist 믹스) · 한글↔영문 아티스트 검색(`시스템 서울` → `System Seoul`) · Wi-Fi 최고 음질(Opus `itag 251` → AAC `itag 140`) · `Luo Lei (Douyin Remix)` 재생 불가 수정 · IO_UNSPECIFIED 2회 시 대체 음원 · 다음 곡 간격을 첫 음 전에 세기 · 한글 곡 가사 영문 iTunes US 표기 폴백(`눈` → `Snow`) · `비슷한 아티스트` 실제 관련 아티스트만.** (`com.velomusic.lite`, 1.1.10 / versionCode 12)
 
 ## 1. 온디바이스 추천 시스템 개선 4종 (서버·비용 0원)
 
@@ -53,7 +53,27 @@
 - 기존 `holdForGap()`은 다음 곡 전환 이벤트가 온 뒤 `pause()`를 걸어, 다음 곡 첫 소리가 나온 뒤 1초를 끊는 구조였습니다.
 - Lite에는 `autoPlayGapSec` 설정(설정 > 재생: 0/1/2/3초, 기본 0)이 있었고, 이제 간격이 0보다 크면 ExoPlayer의 `pauseAtEndOfMediaItems`로 **현재 곡이 끝나는 지점(다음 곡 첫 음 전)**에 멈춰 `PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM`에서 조용히 `gap`초를 센 뒤 서비스 플레이어의 `play()`로 다음 곡을 0:00부터 한 번에 재생합니다. 수동 다음/이전·일시정지는 그대로 즉시 동작하고, 간격이 0이면 예전처럼 바로 이어집니다.
 
+## 6. 한글 곡 가사 `가사 없음` 수정 — 영문 iTunes US 표기 폴백 (`눈` → `Snow`)
+
+- 사용자 스크린샷: **`눈` / `릴타치 & 호치키스` (206초)** → LRCLIB·Netease·Kugou·QQ Music 전부 `가사 없음`. 라이브 실측: LRCLIB `눈 + 릴타치 & 호치키스` = 0건, `q=Lil tachi Snow` = 6건(`206.0s` 일치).
+- **원인**
+  1. 한글 제목·아티스트로만 가사 DB를 찾았고, `ITunes.alternateTitles`의 영문 별칭 조회가 한국 행에서 실패했습니다. 한국어로 로컬라이즈된 행은 `itunes:` id가 사라진 YouTube id로 들어오는데, US 스토어를 한국어 단어·한국어 아티스트로만 검색했고 `alternateNames`가 한글/영문 아티스트를 다른 사람으로 거부했습니다.
+  2. `LyricsRepository.candidates`의 `add()`가 2글자 미만 제목을 버려 **한 글자 한글 곡명 `눈`은 후보가 아예 없었습니다.**
+- **수정**
+  - `ITunes.alternateTitles`: ① Apple id가 있으면 **US 스토어를 `country=us&lang=en_us`로 조회**해 영문 공식 제목·아티스트를 얻고, ② **아티스트명을 `&`·`,`·`feat.`/`ft.`로 분리**해(`Lil tachi & HOTCHKISS` → `Lil tachi`) 로마자 질의(`릴타치` → `riltachi`)로 US 스토어를 검색하며, **곡 길이 ±3초 안의 행만** 채택합니다. ③ 같은 Apple id 행은 영문 표기를 그대로 별칭으로, 다른 행은 한글/영문 스크립트가 다르면 길이 ±3초를 증거로 `alternateNames`가 받아들입니다.
+  - `LyricsRepository.candidates`: 한 글자 한글 곡명(`눈`) 허용 + 협업 크레딧의 각 아티스트로도 후보 추가(`Snow / Lil tachi`, `Snow / HOTCHKISS`). 라이브 결과 `눈` → **`Snow / Lil tachi & HOTCHKISS`**가 첫 별칭으로 잡혔습니다.
+
+## 7. `비슷한 아티스트` — 본인 청취 기록 제거, 실제 관련 아티스트만
+
+- 사용자: **"이 추천 아티스트는 도대체 왜 못바꾸는거야"** (릴타치 페이지에 `아야츠노 유니`, `아일릿`, `이오몽`).
+- **원인**: `ArtistCatalog.similarArtists`가 내 플레이리스트·좋아요·최근 들은 곡을 `함께 듣는 아티스트`로 끌어다 채우는 폴백이 있었습니다.
+- **수정**
+  - 그 폴백을 완전히 제거했습니다(라이브러리 데이터는 더 이상 추천 소스가 아님).
+  - **① Deezer `/artist/{id}/related`** (`Deezer.relatedArtists`, 한글 이름은 로마자·분리 이름으로 아티스트를 찾음) → **② 해당 아티스트 곡·영상의 피처링/협업 아티스트**(`(feat. 기리보이)`, `릴타치 & 호치키스` → 호치키스; `ArtistCatalog.collaborators`) → **③ 기존 외부 관련/공식 곡에서 함께 나온 아티스트** 순서로만 채웁니다.
+  - 관련 아티스트가 0건이면 목록이 비고 **섹션을 숨깁니다**(기존 `if (similar.isNotEmpty())`).
+  - 라이브 확인: Deezer related(`Leellamarz`) = `pH-1`, `Penomeco`, `Giriboy`, `Sik-K`, `Code Kunst`. 유닛 테스트에서 좋아요·최근·플레이리스트에 `아야츠노 유니`·`아일릿`·`이오몽`이 있어도 결과에 절대 섞이지 않음을 검증했습니다.
+
 ## 검증
 
-- 단위 테스트 **95건 통과** (실패 0): `VeloMusicLiteTest` 92건 + `ChunkedStreamDataSourceTest` 3건.
-- 신규/갱신 테스트: 만족도 프록시(청취 30초·완청·좋아요·저장·조기 스킵·감쇠·홈/큐 순위), `ExploreMix` 70/30(30곡=21/9, 슬롯 위치, 한쪽 비었을 때), `ArtistDiversity`(5곡 내 1곡·전체 3곡), `Daylist`(8슬롯 경계·제목·결정적 순서·70/30·로컬 전용), 한글↔영문 별칭 표·`시스템 서울` 실 iTunes 조회(영문 행 선두)·공식 게이트/`CatalogueMerge` 매칭, Wi-Fi `itag 251 → 140/141`·저음질 업로드 차단, `Luo Lei (Douyin Remix)` 픽·거부 목록, `IO_UNSPECIFIED` 2회 대체 음원, 다음 곡 간격 첫 음 전 카운트.
+- 단위 테스트 **97건 통과** (실패 0): `VeloMusicLiteTest` 94건 + `ChunkedStreamDataSourceTest` 3건 (실제 iTunes US·Deezer·YouTube 라이브 확인 포함).
+- 신규/갱신 테스트: 만족도 프록시(청취 30초·완청·좋아요·저장·조기 스킵·감쇠·홈/큐 순위), `ExploreMix` 70/30(30곡=21/9, 슬롯 위치, 한쪽 비었을 때), `ArtistDiversity`(5곡 내 1곡·전체 3곡), `Daylist`(8슬롯 경계·제목·결정적 순서·70/30·로컬 전용), 한글↔영문 별칭 표·`시스템 서울` 실 iTunes 조회(영문 행 선두)·공식 게이트/`CatalogueMerge` 매칭, Wi-Fi `itag 251 → 140/141`·저음질 업로드 차단, `Luo Lei (Douyin Remix)` 픽·거부 목록, `IO_UNSPECIFIED` 2회 대체 음원, 다음 곡 간격 첫 음 전 카운트, `눈` → `Snow / Lil tachi & HOTCHKISS` 영문 별칭과 분리 아티스트 가사 후보, `비슷한 아티스트` 실제 관계만 사용·청취 기록 비혼입.

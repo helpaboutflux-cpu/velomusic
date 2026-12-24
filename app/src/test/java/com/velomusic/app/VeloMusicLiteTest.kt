@@ -37,6 +37,7 @@ import com.velomusic.app.data.SavedAlbum
 import com.velomusic.app.data.LiteSyncFilter
 import com.velomusic.app.data.Blocklist
 import com.velomusic.app.data.ArtistAliases
+import com.velomusic.app.data.ArtistCatalog
 import com.velomusic.app.data.ArtistDiversity
 import com.velomusic.app.data.DayBand
 import com.velomusic.app.data.Daylist
@@ -49,6 +50,8 @@ import com.velomusic.app.player.EarlyStop
 import org.json.JSONArray
 import org.json.JSONObject
 import com.velomusic.app.net.ITunes
+import com.velomusic.app.net.Deezer
+import com.velomusic.app.net.LyricsRepository
 import com.velomusic.app.net.OfficialAudio
 import com.velomusic.app.player.CachePolicy
 import com.velomusic.app.player.PrefetchPolicy
@@ -3893,5 +3896,121 @@ class VeloMusicLiteTest {
         // The setting exists in Lite (설정 0~3초, 기본 0) and is read live by the manager.
         assertTrue(source("data/SettingsStore.kt").contains("var autoPlayGapSec: Int"))
         assertTrue(source("ui/SettingsV201.kt").contains("settings.autoPlayGapSec = seconds"))
+    }
+
+    // ---- v1.1.10: Korean song lyrics fall back to the English iTunes US spelling ----
+
+    @Test
+    fun koreanLyricsFindEnglishAliasAndSplitArtistQueries() {
+        // The listener's screenshot: 눈 / 릴타치 & 호치키스 (206s) - every provider said 가사 없음.
+        // Live: LRCLIB "눈 + 릴타치 & 호치키스" = 0, but "q=Lil tachi Snow" = 6 files, 206.0s exact.
+        val track = Track(id = "u9Hr8g7cKzc", title = "눈", artist = "릴타치 & 호치키스", durationSec = 206, kind = TrackKind.MUSIC)
+        assertEquals(listOf("릴타치", "호치키스"), ITunes.splitArtistNames("릴타치 & 호치키스"))
+        assertEquals(listOf("Lil tachi", "HOTCHKISS"), ITunes.splitArtistNames("Lil tachi & HOTCHKISS"))
+        assertEquals(listOf("Lil tachi", "HOTCHKISS"), ITunes.splitArtistNames("Lil tachi feat. HOTCHKISS"))
+        val roman = ITunes.artistRomanQueries("릴타치 & 호치키스")
+        assertTrue("riltachi is tried on the US store", roman.contains("riltachi"))
+        assertTrue(roman.none { it.contains("릴") || it.contains("호") })
+
+        // The US answer Snow / Lil tachi & HOTCHKISS at the same length is the alias.
+        val snow = Track(id = "itunes:1638101788", title = "Snow", artist = "Lil tachi & HOTCHKISS", durationSec = 206, kind = TrackKind.MUSIC)
+        val names = ITunes.alternateNames(track, listOf(snow))
+        assertTrue("눈 → Snow / Lil tachi & HOTCHKISS", names.any { it.first == "Snow" && it.second.contains("HOTCHKISS", true) })
+        // A different length is not the same recording.
+        assertTrue(ITunes.alternateNames(track, listOf(snow.copy(durationSec = 185))).isEmpty())
+
+        // Lyric candidates now include the split artist (Lil tachi Snow).
+        val alt = track.copy(title = "Snow", artist = "Lil tachi & HOTCHKISS", id = "u9Hr8g7cKzc#alt:Snow")
+        val cands = LyricsRepository.candidates(alt)
+        assertTrue("full credit", cands.any { it.first == "Snow" && it.second == "Lil tachi & HOTCHKISS" })
+        assertTrue("split artist", cands.any { it.first == "Snow" && it.second == "Lil tachi" })
+        assertTrue("split artist 2", cands.any { it.first == "Snow" && it.second == "HOTCHKISS" })
+        assertTrue(LyricsRepository.freeSearchQueries(alt).any { it == "Snow Lil tachi" })
+        assertTrue(LyricsRepository.candidates(track).any { it.first == "눈" && it.second == "릴타치 & 호치키스" })
+
+        val itunes = source("net/ITunes.kt")
+        assertTrue(itunes.contains("private suspend fun storeLookupEnglish("))
+        assertTrue(itunes.contains("country=us&lang=en_us"))
+        assertTrue(itunes.contains("artistRomanQueries(track.artist)"))
+        assertTrue(itunes.contains("abs(it.durationSec - seconds) <= 3"))
+        assertTrue(source("net/LyricsRepository.kt").contains("ITunes.splitArtistNames(track.artist)"))
+
+        // Live (iTunes US, 2026-12-24): the Korean row finds its English spelling.
+        runBlocking {
+            val live = ITunes.alternateTitles(track, 206_000L)
+            println("눈 -> " + live.joinToString { "${it.first} / ${it.second}" })
+            assertTrue("Snow / Lil tachi & HOTCHKISS", live.any { it.first.equals("Snow", true) && it.second.lowercase().contains("hotchkiss") })
+            val byId = ITunes.alternateTitles(track.copy(id = "itunes:1638101788"), 206_000L)
+            assertTrue("by Apple id", byId.any { it.first.equals("Snow", true) })
+        }
+    }
+
+    // ---- v1.1.10: 비슷한 아티스트 comes from real relations, not the listener's library ----
+
+    @Test
+    fun similarArtistsUseRealRelationsNotListenersHistory() {
+        val library = LibraryState(
+            favorites = listOf(Track(id = "f1", title = "SUPADOPA", artist = "아야츠노 유니", kind = TrackKind.MUSIC)),
+            recent = listOf(
+                Track(id = "r1", title = "Magnetic", artist = "아일릿", kind = TrackKind.MUSIC),
+                Track(id = "r2", title = "Mine", artist = "이오몽", kind = TrackKind.MUSIC)
+            ),
+            playlists = listOf(
+                Playlist(
+                    id = "p1", name = "내 플리",
+                    tracks = listOf(
+                        Track(id = "p2", title = "y", artist = "이오몽", kind = TrackKind.MUSIC),
+                        Track(id = "p3", title = "눈", artist = "릴타치", kind = TrackKind.MUSIC)
+                    )
+                )
+            )
+        )
+        val rows = listOf(
+            Track(id = "s1", title = "눈 (feat. 기리보이)", artist = "릴타치", kind = TrackKind.MUSIC),
+            Track(id = "s2", title = "Camp", artist = "릴타치 & 호치키스", kind = TrackKind.MUSIC),
+            Track(id = "s3", title = "Some", artist = "Leellamarz", kind = TrackKind.MUSIC)
+        )
+        val related = listOf(ArtistCatalog.ArtistRef("pH-1", null, "비슷한 아티스트"))
+        val result = ArtistCatalog.similarArtists("릴타치", library, rows, related = related)
+        val names = result.map { it.name }
+        assertEquals("external related leads", "pH-1", names.first())
+        assertTrue("featured artist: $names", "기리보이" in names)
+        assertTrue("collaboration credit split: $names", "호치키스" in names)
+        assertTrue("other official artist: $names", "Leellamarz" in names)
+        assertFalse("own listening history must never fill the shelf: $names", names.any { it.contains("아야츠노") || it.contains("아일릿") || it.contains("이오몽") })
+        assertTrue(result.all { it.reason == "비슷한 아티스트" })
+        // With no real relation the list is empty and the page hides the section.
+        assertTrue(ArtistCatalog.similarArtists("릴타치", library, emptyList(), related = emptyList()).isEmpty())
+        val cat = source("data/ArtistCatalog.kt")
+        val sim = cat.substringAfter("fun similarArtists(").substringBefore("data class Collaborator")
+        assertFalse("no playlist fallback", sim.contains("library.playlists"))
+        assertFalse("no favorites fallback", sim.contains("library.favorites"))
+        assertFalse("no recent fallback", sim.contains("library.recent"))
+        assertFalse("no 함께 듣는 아티스트 label", cat.contains("함께 듣는 아티스트"))
+        assertTrue(cat.contains("fun collaborators(artist: String, rows: List<Track>): List<Collaborator>"))
+        assertTrue(source("ui/ArtistScreen.kt").contains("if (similar.isNotEmpty())"))
+        assertTrue(source("ui/ArtistScreen.kt").contains("others = page?.songs.orEmpty() + page?.videos.orEmpty()"))
+
+        // Deezer /artist/{id}/related is the first real relation.
+        val deezer = source("net/Deezer.kt")
+        assertTrue(deezer.contains("/artist/\$id/related?limit=\$limit"))
+        assertTrue(deezer.contains("suspend fun relatedArtists(name: String, limit: Int = 8): List<Related>"))
+        assertTrue(source("MainViewModel.kt").contains("com.velomusic.app.net.Deezer.relatedArtists(key, 8)"))
+        assertTrue(source("MainViewModel.kt").contains("ArtistRef(ref.name, ref.image, \"비슷한 아티스트\")"))
+        val rel = Deezer.parseRelated(
+            """{"data":[{"name":"pH-1","picture_medium":"https://x/p.jpg"},{"name":"Penomeco","picture_medium":"https://x/q.jpg"}]}""",
+            8
+        )
+        assertEquals(listOf("pH-1", "Penomeco"), rel.map { it.name })
+        assertEquals("https://x/p.jpg", rel.first().image)
+        assertEquals(61582522L, Deezer.parseArtistId("""{"data":[{"id":1,"name":"Ritchie Valens"},{"id":61582522,"name":"Lil tachi"}]}""") { it.contains("Lil tachi") })
+
+        // Live (Deezer, 2026-12-24): Leellamarz → pH-1, Penomeco, Giriboy…
+        runBlocking {
+            val live = Deezer.relatedArtists("Leellamarz", 5)
+            println("Deezer related: " + live.joinToString { it.name })
+            assertTrue(live.isNotEmpty())
+            assertTrue(live.any { it.name.equals("pH-1", true) })
+        }
     }
 }

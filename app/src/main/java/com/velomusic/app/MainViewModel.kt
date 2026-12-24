@@ -2461,6 +2461,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             //    videos, related artists and playlists arrive in one quick answer. iTunes is
             //    slow on some networks and used to hold the whole page - the songs and the
             //    play button included - for many seconds.
+            // v1.1.10: Deezer's own related artists are asked at the same time (real
+            // neighbours of this artist - not the listener's own library).
+            val deezerRelatedDeferred = async {
+                runCatching {
+                    withTimeoutOrNull(4_000) {
+                        com.velomusic.app.net.Deezer.relatedArtists(key, 8)
+                    }
+                }.getOrNull().orEmpty()
+            }
             val ytm = runCatching {
                 withTimeoutOrNull(8_000) {
                     val channelId = InnerTube.artistChannelId(key) ?: return@withTimeoutOrNull null
@@ -2473,7 +2482,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             var videos: List<Track> = ytm?.videos.orEmpty()
             var related: List<com.velomusic.app.data.ArtistCatalog.ArtistRef> =
                 ytm?.related.orEmpty().map { ref ->
-                    com.velomusic.app.data.ArtistCatalog.ArtistRef(ref.name, ref.image, "함께 듣는 아티스트")
+                    com.velomusic.app.data.ArtistCatalog.ArtistRef(ref.name, ref.image, "비슷한 아티스트")
+                }
+            // Deezer's related artists lead; YouTube Music's follow, deduplicated by name.
+            runCatching { deezerRelatedDeferred.await() }.getOrNull().orEmpty()
+                .map { ref ->
+                    com.velomusic.app.data.ArtistCatalog.ArtistRef(ref.name, ref.image, "비슷한 아티스트")
+                }
+                .let { deezer ->
+                    if (deezer.isNotEmpty()) {
+                        related = (deezer + related).distinctBy {
+                            com.velomusic.app.net.ArtistNames.normalize(it.name)
+                        }
+                    }
                 }
             var playlists: List<com.velomusic.app.data.PlaylistCard> = ytm?.playlists.orEmpty()
             var avatar: String? = ytm?.avatar

@@ -845,12 +845,23 @@ object LyricsRepository {
 
         fun add(title: String, by: String) {
             val t = title.trim()
-            if (t.length >= 2) out.add(t to by.trim())
+            // A single Hangul syllable is a whole song name("눈"): it used to be dropped for
+            // its length, so the official row "눈 / 릴타치 & 호치키스" had no candidate at all.
+            val oneHangul = t.length == 1 && t.any { it in '가'..'힣' }
+            if (t.length >= 2 || oneHangul) out.add(t to by.trim())
         }
 
         // The title as uploaded, then the same title with every bracket cut out.
         add(cleanTitle(raw), artistClean)
         add(bareTitle(raw), artistClean)
+        // v1.1.10: a collaboration credit is also searched by each artist on its own
+        // ("Lil tachi & HOTCHKISS" → "Lil tachi") - LRCLIB returns 6 files for
+        // "Lil tachi Snow" (206s) where the full credit returns none.
+        val creditParts = ITunes.splitArtistNames(track.artist)
+        if (creditParts.size > 1) {
+            val baseTitles = listOf(cleanTitle(raw), bareTitle(raw)).filter { it.isNotBlank() }.distinct()
+            for (part in creditParts) for (t in baseTitles) add(t, part)
+        }
 
         for (d in listOf(" - ", " – ", " — ", " | ")) {
             val idx = raw.indexOf(d)
