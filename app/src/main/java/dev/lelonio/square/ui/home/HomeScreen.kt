@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -80,6 +81,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.Icon
 import dev.lelonio.square.R
 import dev.lelonio.square.data.CatalogPlaylist
@@ -90,7 +92,7 @@ import dev.lelonio.square.ui.MainViewModel
 import dev.lelonio.square.ui.components.AppGlyph
 import dev.lelonio.square.ui.components.AppLockup
 import dev.lelonio.square.ui.components.Artwork
-import dev.lelonio.square.ui.components.SquareWordmark
+import dev.lelonio.square.ui.components.VeloWordmark
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import dev.lelonio.square.ui.glass.LiquidButton
@@ -208,6 +210,8 @@ fun HomeScreen(
     onWantWrapped: () -> Unit = {},
     /** An episode tile: played, not opened. */
     onPlayEpisode: (CatalogPlaylist, String) -> Unit = { _, _ -> },
+    /** A quick double tap on the profile picture: the next profile listening. */
+    onProfileDoubleTap: (() -> Unit)? = null,
 ) {
     if (youtubeMode) {
         YouTubeHome(
@@ -229,6 +233,7 @@ fun HomeScreen(
             onLoadMore = onLoadMoreYouTube,
             signedIn = youtubeSignedIn,
             onSignIn = onYouTubeSignIn,
+            onProfileDoubleTap = onProfileDoubleTap,
         )
         return
     }
@@ -236,7 +241,7 @@ fun HomeScreen(
     when (state) {
         MainViewModel.UiState.LoggedOut -> Centered {
             AppGlyph(64.dp)
-            SquareWordmark(height = 28.dp)
+            VeloWordmark(height = 28.dp)
             Text(
                 stringResource(R.string.unofficial_client),
                 style = MaterialTheme.typography.bodyMedium,
@@ -725,9 +730,10 @@ private fun Header(
     avatarUrl: String?,
     /** Which service the page is showing: see the note on the line it draws. */
     @StringRes service: Int,
-    /** Its mark, so the source is recognisable before the line is read. */
-    serviceIcon: androidx.compose.ui.graphics.vector.ImageVector,
-    onSwitchSource: () -> Unit,
+    /** Its mark, so the source is recognisable before the line is read. Null leaves no mark. */
+    serviceIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    /** Null when there is no other source to switch to: the line is then a plain label. */
+    onSwitchSource: (() -> Unit)? = null,
     /**
      * How far collapsed, as a lambda rather than a value.
      *
@@ -757,6 +763,8 @@ private fun Header(
      * whatever shelves the service itself sent.
      */
     showFilters: Boolean = true,
+    /** A quick double tap on the account picture: the next profile listening. */
+    onProfileDoubleTap: (() -> Unit)? = null,
 ) {
     Column(
         modifier
@@ -812,9 +820,13 @@ private fun Header(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .arrives("overline")
-                        .clickable(
-                            onClickLabel = stringResource(if (service == R.string.backend_spotify) R.string.backend_youtube else R.string.backend_spotify),
-                            onClick = onSwitchSource,
+                        .then(
+                            if (onSwitchSource != null) {
+                                Modifier.clickable(
+                                    onClickLabel = stringResource(if (service == R.string.backend_spotify) R.string.backend_youtube else R.string.backend_spotify),
+                                    onClick = onSwitchSource,
+                                )
+                            } else Modifier,
                         )
                         .layout { measurable, constraints ->
                             val placeable = measurable.measure(constraints)
@@ -827,7 +839,7 @@ private fun Header(
                             transformOrigin = TransformOrigin(0f, 0f)
                         },
                 ) {
-                    Icon(
+                    if (serviceIcon != null) Icon(
                         serviceIcon,
                         contentDescription = stringResource(service),
                         tint = InkDim,
@@ -846,7 +858,7 @@ private fun Header(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Icon(
+                    if (onSwitchSource != null) Icon(
                         PhosphorIcons.Regular.ArrowsLeftRight,
                         contentDescription = null,
                         tint = InkDim,
@@ -912,7 +924,16 @@ private fun Header(
                                 layout(side, side) { placeable.place(0, 0) }
                             }
                             .clip(CircleShape)
-                            .pressable(onOpenSettings, pressedScale = 0.90f)
+                            .then(
+                                if (onProfileDoubleTap != null) {
+                                    Modifier.pointerInput(onOpenSettings, onProfileDoubleTap) {
+                                        detectTapGestures(
+                                            onTap = { onOpenSettings() },
+                                            onDoubleTap = { onProfileDoubleTap() },
+                                        )
+                                    }
+                                } else Modifier.pressable(onOpenSettings, pressedScale = 0.90f),
+                            )
                             .softShadow(CircleShape, elevation = 10.dp),
                         decodeSize = 46.dp,
                     )
@@ -1605,7 +1626,11 @@ private fun YouTubeHome(
     onLoadMore: () -> Unit,
     signedIn: Boolean,
     onSignIn: () -> Unit,
+    onProfileDoubleTap: (() -> Unit)? = null,
 ) {
+    val lk = dev.lelonio.square.velo.data.LkAuth.session.collectAsStateWithLifecycle().value
+    val lkName = lk?.let { it.name.ifBlank { it.email.substringBefore('@') } }.orEmpty()
+    val name = lkName.ifBlank { accountName }
     val empty = home.rows.isEmpty() && recent.isEmpty()
     if (empty) {
         Box(Modifier.fillMaxSize()) {
@@ -1614,7 +1639,7 @@ private fun YouTubeHome(
                     CircularProgressIndicator(color = Ink, strokeWidth = 2.dp)
                 } else {
                     AppGlyph(64.dp)
-                    SquareWordmark(height = 28.dp)
+                    VeloWordmark(height = 28.dp)
                     Text(
                         stringResource(R.string.youtube_home_empty),
                         style = MaterialTheme.typography.bodyMedium,
@@ -1628,13 +1653,14 @@ private fun YouTubeHome(
             // one thing still worth reaching from a page with nothing on it,
             // and signing in is done from there.
             YouTubeHeader(
-                accountName = accountName,
+                accountName = name,
                 topPadding = contentPadding.calculateTopPadding(),
                 backdrop = backdrop,
                 // Nothing scrolls under it here, so it stays as it opens.
                 collapse = { 0f },
                 onOpenSettings = onOpenSettings,
                 onSwitchSource = onSwitchSource,
+                onProfileDoubleTap = onProfileDoubleTap,
             )
         }
         return
@@ -1655,12 +1681,13 @@ private fun YouTubeHome(
 
     Column(Modifier.fillMaxSize()) {
         YouTubeHeader(
-            accountName = accountName,
+            accountName = name,
             topPadding = contentPadding.calculateTopPadding(),
             backdrop = backdrop,
             collapse = { collapse },
             onOpenSettings = onOpenSettings,
             onSwitchSource = onSwitchSource,
+            onProfileDoubleTap = onProfileDoubleTap,
         )
 
         LazyColumn(
@@ -1880,14 +1907,18 @@ private fun YouTubeHeader(
     onOpenSettings: () -> Unit,
     onSwitchSource: () -> Unit,
     modifier: Modifier = Modifier,
+    onProfileDoubleTap: (() -> Unit)? = null,
 ) {
     Header(
         modifier = modifier,
         name = accountName,
         avatarUrl = null,
-        service = R.string.backend_youtube,
-        serviceIcon = PhosphorIcons.Regular.YoutubeLogo,
-        onSwitchSource = onSwitchSource,
+        // VeloMusic Glass is the name on this page now: the source line read
+        // "YouTube Music" on every home opening and named a service the
+        // listener never chose. The label is the app, and nothing switches.
+        service = R.string.app_name,
+        serviceIcon = null,
+        onSwitchSource = null,
         collapse = collapse,
         highlighted = Feed.entries.first(),
         backdrop = backdrop,
@@ -1895,6 +1926,7 @@ private fun YouTubeHeader(
         onFilter = {},
         onOpenSettings = onOpenSettings,
         showFilters = false,
+        onProfileDoubleTap = onProfileDoubleTap,
     )
 }
 

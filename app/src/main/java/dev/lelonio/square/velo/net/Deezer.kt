@@ -68,6 +68,69 @@ object Deezer {
     }
 
     // ------------------------------------------------------------------
+    // v1.0.1: charts - /chart/{genre}/tracks and /chart/0/albums, no key
+    // ------------------------------------------------------------------
+
+    private suspend fun getJson(url: String): String = runCatching {
+        Http.get(url, mapOf("Accept" to "application/json"), Http.USER_AGENT).use { resp ->
+            if (!resp.isSuccessful) "" else resp.body?.string().orEmpty()
+        }
+    }.getOrDefault("")
+
+    private val chartCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+    private const val CHART_TTL_MS = 30L * 60 * 1000
+
+    private suspend fun cachedJson(url: String): String {
+        chartCache[url]?.let { (at, body) ->
+            if (System.currentTimeMillis() - at < CHART_TTL_MS) return body
+        }
+        val body = getJson(url)
+        if (body.isNotBlank()) chartCache[url] = System.currentTimeMillis() to body
+        return body
+    }
+
+    /** The global top tracks, or one genre's (`116` Rap, `152` Rock, ...). */
+    suspend fun chartTracks(genreId: Int = 0, limit: Int = 25): List<Track> =
+        parse(cachedJson("https://api.deezer.com/chart/$genreId/tracks?limit=$limit"), limit)
+
+    /** The same for albums, as cards. */
+    suspend fun chartAlbums(genreId: Int = 0, limit: Int = 20): List<DeezerAlbum> =
+        parseAlbums(cachedJson("https://api.deezer.com/chart/$genreId/albums?limit=$limit"), limit)
+
+    /** Albums from a plain search, for a shelf a chart has none for (city pop, ...). */
+    suspend fun searchAlbums(term: String, limit: Int = 12): List<DeezerAlbum> {
+        val q = term.trim()
+        if (q.isEmpty()) return emptyList()
+        val url = "https://api.deezer.com/search/album?q=" + java.net.URLEncoder.encode(q, "UTF-8") + "&limit=$limit"
+        return parseAlbums(cachedJson(url), limit)
+    }
+
+    /** One album card: its name, its artist and its cover. */
+    data class DeezerAlbum(val id: Long, val title: String, val artist: String, val cover: String?)
+
+    /** The `data[]` of a chart or search answer, as tracks. Pure. */
+    fun parseAlbums(json: String, limit: Int = 20): List<DeezerAlbum> {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("data") ?: return emptyList()
+        val out = ArrayList<DeezerAlbum>(limit)
+        val seen = HashSet<String>()
+        for (i in 0 until arr.length()) {
+            if (out.size >= limit) break
+            val o = arr.optJSONObject(i) ?: continue
+            val title = HtmlText.decode(o.optString("title")).trim()
+            if (title.isEmpty()) continue
+            val artist = HtmlText.decode(
+                o.optJSONObject("artist")?.optString("name").orEmpty().ifBlank { o.optString("artist_name") }
+            ).trim()
+            if (!seen.add(title.lowercase() + "|" + artist.lowercase())) continue
+            val cover = listOf("cover_xl", "cover_big", "cover_medium", "cover")
+                .firstNotNullOfOrNull { key -> o.optString(key).takeIf { it.isNotBlank() } }
+            out.add(DeezerAlbum(o.optLong("id", 0L), title, artist.ifBlank { "Various Artists" }, cover))
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------
     // v2.15.12: related artists (/artist/{id}/related) - free, no key
     // ------------------------------------------------------------------
 
@@ -133,6 +196,45 @@ object Deezer {
      * vtuber next to a rapper) under the label "함께 듣는 아티스트". This is a real list from
      * the artist's own neighbour graph instead; an empty answer means the shelf stays hidden.
      */
+    /** The artist's own picture in a `/search/artist` answer, matched by name. Pure. */
+    fun parseArtistPhoto(json: String, name: String): String? {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
+        val arr = root.optJSONArray("data") ?: return null
+        val wanted = norm(name)
+        if (wanted.isEmpty()) return null
+        var fallback: String? = null
+        var first: String? = null
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val picture = listOf("picture_xl", "picture_big", "picture_medium", "picture")
+                .firstNotNullOfOrNull { key -> o.optString(key).takeIf { it.isNotBlank() } }
+            if (first == null) first = picture
+            val rawName = HtmlText.decode(o.optString("name")).trim()
+            val got = norm(rawName)
+            if (got.isEmpty()) continue
+            if (got == wanted) return picture
+            if (dev.lelonio.square.velo.data.ArtistAliases.same(name, rawName) ||
+                dev.lelonio.square.velo.net.OfficialAudio.sameArtist(name, rawName)
+            ) return picture
+            if (fallback == null && (got.contains(wanted) || wanted.contains(got))) fallback = picture
+        }
+        return fallback ?: if (arr.length() == 1) first else null
+    }
+
+    /** The artist's picture for the artist page; null when Deezer has none. */
+    suspend fun artistPhoto(name: String): String? = withContext(Dispatchers.IO) {
+        val q = name.trim()
+        if (q.length < 2) return@withContext null
+        val json = runCatching {
+            Http.get(
+                "$SEARCH_ARTIST?q=" + java.net.URLEncoder.encode(q, "UTF-8") + "&limit=5",
+                mapOf("Accept" to "application/json"),
+                Http.USER_AGENT,
+            ).use { resp -> if (!resp.isSuccessful) "" else resp.body?.string().orEmpty() }
+        }.getOrDefault("")
+        parseArtistPhoto(json, q)
+    }
+
     suspend fun relatedArtists(name: String, limit: Int = 8): List<RelatedArtist> = withContext(Dispatchers.IO) {
         val q = name.trim()
         if (q.length < 2) return@withContext emptyList()

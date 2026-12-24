@@ -183,6 +183,18 @@ object Profiles {
         }
     }
 
+    /**
+     * Whether [id] may be deleted from [roster] (v1.0.1): the first profile is
+     * never deleted — it is the library this phone has always had — and the last
+     * one left is never deleted either. Pure, so the floor is tested.
+     */
+    fun canRemove(roster: List<Profile>, id: String): Boolean {
+        val target = normalize(id)
+        if (target == DEFAULT_ID) return false
+        if (roster.size <= 1) return false
+        return roster.any { it.id == target }
+    }
+
     fun normalize(id: String?): String =
         id?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_ID
 
@@ -423,9 +435,7 @@ class ProfileStore private constructor(context: Context) {
      */
     fun remove(id: String): Boolean = synchronized(lock) {
         val target = Profiles.normalize(id)
-        if (target == Profiles.DEFAULT_ID) return@synchronized false
-        if (_profiles.value.size <= 1) return@synchronized false
-        if (_profiles.value.none { it.id == target }) return@synchronized false
+        if (!Profiles.canRemove(_profiles.value, target)) return@synchronized false
         _profiles.value = _profiles.value.filterNot { it.id == target }
         if (_activeId.value == target) _activeId.value = Profiles.DEFAULT_ID
         runCatching { Profiles.libraryFile(app, target).delete() }

@@ -188,6 +188,18 @@ class PreferencesStore(context: Context) {
     private val _lyricsInNotification = MutableStateFlow(prefs.getBoolean(KEY_LYRICS_IN_NOTIFICATION, true))
     val lyricsInNotification: StateFlow<Boolean> = _lyricsInNotification.asStateFlow()
 
+    /**
+     * Foreign lyric sheets are translated into Korean as they open (v1.0.1).
+     * On by default; a song already in Korean is left alone.
+     */
+    private val _lyricsAutoTranslate = MutableStateFlow(prefs.getBoolean(KEY_LYRICS_AUTO_TRANSLATE, true))
+    val lyricsAutoTranslate: StateFlow<Boolean> = _lyricsAutoTranslate.asStateFlow()
+
+    fun setLyricsAutoTranslate(value: Boolean) {
+        _lyricsAutoTranslate.value = value
+        prefs.edit().putBoolean(KEY_LYRICS_AUTO_TRANSLATE, value).apply()
+    }
+
     fun setLyricsInNotification(value: Boolean) {
         _lyricsInNotification.value = value
         prefs.edit().putBoolean(KEY_LYRICS_IN_NOTIFICATION, value).apply()
@@ -604,6 +616,7 @@ class PreferencesStore(context: Context) {
         const val KEY_LYRICS_SYNC_MODE = "lyrics_sync_mode"
         const val KEY_LYRICS_MULTI_ACTIVE = "lyrics_multi_active"
         const val KEY_LYRICS_IN_NOTIFICATION = "lyrics_in_notification"
+        const val KEY_LYRICS_AUTO_TRANSLATE = "lyrics_auto_translate"
         const val KEY_LYRICS_INACTIVE_BLUR = "lyrics_inactive_blur"
         const val KEY_LYRICS_GLOW_INTENSITY = "lyrics_glow_intensity"
         const val KEY_LYRICS_GLOW_RADIUS = "lyrics_glow_radius"

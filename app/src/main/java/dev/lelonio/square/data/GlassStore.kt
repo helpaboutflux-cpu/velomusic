@@ -123,7 +123,7 @@ class GlassStore(private val context: Context) {
 
     fun setIos27(value: Boolean) = putBoolean(KEY_IOS27, value)
 
-    fun setFrost(value: Boolean) = putBoolean(KEY_FROST, value)
+    fun setFrost(value: Float) = putFloat(KEY_FROST, GlassFrost.quantize(value))
 
     fun setBarBlur(value: Boolean) = putBoolean(KEY_BAR_BLUR, value)
 
@@ -244,9 +244,11 @@ class GlassStore(private val context: Context) {
             // Not on a mid-range phone unless asked for: the frost costs about
             // as much again as the rest of the glass, and a plain blur stands
             // in for it with little to tell them apart. See DeviceTier.
-            frost = prefs.getBoolean(
-                KEY_FROST,
-                base.frost && !dev.lelonio.square.ui.perf.DeviceTier.midRange,
+            // A mid-range phone starts without the frost unless the listener
+            // turns the dial up themselves; the stored value keeps hundredths.
+            frost = GlassFrost.stored(
+                prefs.all[KEY_FROST],
+                if (dev.lelonio.square.ui.perf.DeviceTier.midRange) 0f else base.frost,
             ),
             barBlur = prefs.getBoolean(KEY_BAR_BLUR, base.barBlur),
             playerEnabled = prefs.getBoolean(KEY_PLAYER, base.playerEnabled),
@@ -311,5 +313,25 @@ class GlassStore(private val context: Context) {
 
         /** Enough to read as a lit tab over a bright cover, short of a slab. */
         const val DEFAULT_PUCK_OPACITY = 0.26f
+    }
+}
+
+/**
+ * The frost dial's arithmetic (v1.0.1): stored in hundredths (0.00..1.00) so a
+ * setting at 0.15 comes back 0.15, and an older build's boolean preference is
+ * read as 0 or 1 rather than crashing the settings page. Pure.
+ */
+object GlassFrost {
+    fun quantize(value: Float): Float {
+        val clamped = value.coerceIn(0f, 1f)
+        return kotlin.math.round(clamped * 100f) / 100f
+    }
+
+    fun stored(raw: Any?, default: Float): Float = when (raw) {
+        is Boolean -> if (raw) 1f else 0f
+        is Float -> quantize(raw)
+        is Int -> if (raw != 0) 1f else 0f
+        is Long -> if (raw != 0L) 1f else 0f
+        else -> quantize(default)
     }
 }

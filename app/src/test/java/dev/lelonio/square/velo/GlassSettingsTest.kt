@@ -26,7 +26,7 @@ class GlassSettingsTest {
         assertEquals(0.4f, c.lensHeight, 0.0001f)
         assertEquals(0.6f, c.lensAmount, 0.0001f)
         assertTrue(c.ios27)
-        assertTrue(c.frost)
+        assertEquals(1f, c.frost, 0.0001f)
         assertTrue(c.barBlur)
         assertFalse(c.chromaticAberration)
     }
@@ -47,6 +47,22 @@ class GlassSettingsTest {
         assertTrue(q.blurRadius > b.blurRadius)
         assertTrue(q.lensAmount > b.lensAmount)
         assertTrue(q.chromaticAberration && !b.chromaticAberration)
+    }
+
+    @Test
+    fun frostIsStoredInHundredths() {
+        // v1.0.1: the frost dial 0.00..1.00 snaps to 0.01 and keeps that precision.
+        assertEquals(0.15f, dev.lelonio.square.data.GlassFrost.quantize(0.153f), 0.00001f)
+        assertEquals(0.32f, dev.lelonio.square.data.GlassFrost.quantize(0.32f), 0.00001f)
+        assertEquals(0.48f, dev.lelonio.square.data.GlassFrost.quantize(0.4812f), 0.00001f)
+        assertEquals(1f, dev.lelonio.square.data.GlassFrost.quantize(1.4f), 0.00001f)
+        assertEquals(0f, dev.lelonio.square.data.GlassFrost.quantize(-0.2f), 0.00001f)
+        // An older build stored a boolean: it reads as 0 or 1, never a crash.
+        assertEquals(1f, dev.lelonio.square.data.GlassFrost.stored(true, 0f), 0.00001f)
+        assertEquals(0f, dev.lelonio.square.data.GlassFrost.stored(false, 1f), 0.00001f)
+        assertEquals(0.15f, dev.lelonio.square.data.GlassFrost.stored(0.15f, 1f), 0.00001f)
+        assertEquals(0f, dev.lelonio.square.data.GlassFrost.stored(null, 0f), 0.00001f)
+        assertEquals(1f, dev.lelonio.square.data.GlassFrost.stored(null, 1f), 0.00001f)
     }
 
     @Test

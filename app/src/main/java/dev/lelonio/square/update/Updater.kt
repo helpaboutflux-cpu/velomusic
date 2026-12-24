@@ -119,42 +119,41 @@ class Updater(context: Context) {
         return null
     }
 
-    private data class Release(
-        val version: String,
-        val url: String,
-        val bytes: Long,
-        val notes: String,
-    )
-
-    private fun latestRelease(): Release? {
-        val request = Request.Builder()
-            .url("https://api.github.com/repos/$REPO/releases/latest")
-            .header("Accept", "application/vnd.github+json")
-            .build()
-
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("HTTP ${response.code}")
-            val body = json.parseToJsonElement(response.body?.string().orEmpty()) as? JsonObject
-                ?: return null
-            val tag = body["tag_name"]?.jsonPrimitive?.content?.removePrefix("v") ?: return null
-            val apks = (body["assets"] as? JsonArray)
-                ?.filterIsInstance<JsonObject>()
-                ?.filter { it["name"]?.jsonPrimitive?.content?.endsWith(".apk") == true }
-                .orEmpty()
-            // One APK per ABI and a universal one: the phone's own first, in
-            // the order it prefers them, then the universal, then whatever
-            // there is, for a release that ships a single APK.
-            fun named(part: String) = apks.firstOrNull {
-                it["name"]?.jsonPrimitive?.content?.contains(part) == true
+    /**
+     * Asks GitHub for the repository's recent releases and keeps the newest one
+     * tagged `glass-v*`.
+     *
+     * The repository also ships the ordinary VeloMusic (v2.15.x) and Lite on their
+     * own branches, so `releases/latest` answers with a version this app must never
+     * offer itself. The list is read instead and every other tag is ignored.
+     */
+    private fun latestRelease(): GlassRelease? {
+        val fromGithub = runCatching {
+            val request = Request.Builder()
+                .url("https://api.github.com/repos/$REPO/releases?per_page=30")
+                .header("Accept", "application/vnd.github+json")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("HTTP ${response.code}")
+                GlassReleases.newest(response.body?.string().orEmpty())
             }
-            val asset = android.os.Build.SUPPORTED_ABIS.firstNotNullOfOrNull(::named)
-                ?: named("universal")
-                ?: apks.firstOrNull()
-                ?: return null
-            val url = asset["browser_download_url"]?.jsonPrimitive?.content ?: return null
-            val size = asset["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
-            val notes = body["body"]?.jsonPrimitive?.content.orEmpty().trim()
-            return Release(tag, url, size, notes)
+        }.onFailure { android.util.Log.w(TAG, "github releases: $it") }.getOrNull()
+
+        // The store catalogue is the fallback (and the second opinion): the same
+        // glass entry, with its APK url on Pages.
+        val fromStore = runCatching {
+            val request = Request.Builder().url(STORE_URL).build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("HTTP ${response.code}")
+                GlassReleases.fromStore(response.body?.string().orEmpty())
+            }
+        }.onFailure { android.util.Log.w(TAG, "store catalogue: $it") }.getOrNull()
+
+        return when {
+            fromGithub == null -> fromStore
+            fromStore == null -> fromGithub
+            isNewer(fromStore.version, fromGithub.version) -> fromStore
+            else -> fromGithub
         }
     }
 
@@ -352,7 +351,16 @@ class Updater(context: Context) {
     companion object {
         private const val TAG = "Updater"
 
-        const val REPO = "Lelonio/Square"
+        const val REPO = "helpaboutflux-cpu/velomusic"
+
+        /** The Velo Store catalogue, read as the fallback when GitHub will not answer. */
+        const val STORE_URL = "https://helpaboutflux-cpu.github.io/cream-ai-hub-android/velo-store/apps.json"
+
+        /** What a glass release's tag starts with; the ordinary VeloMusic is `v2.15.x`. */
+        const val GLASS_TAG = "glass-v"
+
+        /** The release asset this app installs. */
+        const val GLASS_ASSET_PREFIX = "VeloMusicGlass-"
 
         /** Told apart from a network failure so the UI can offer the way out. */
         const val REASON_PERMISSION = "permission"
@@ -370,7 +378,7 @@ class Updater(context: Context) {
         /** Refused by the installer for any other reason. */
         const val REASON_INSTALL = "install"
 
-        const val RELEASES_URL = "https://github.com/$REPO/releases/latest"
+        const val RELEASES_URL = "https://github.com/$REPO/releases"
 
         /**
          * Compares two dotted versions numerically.

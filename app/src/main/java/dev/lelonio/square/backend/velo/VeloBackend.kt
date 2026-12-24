@@ -31,6 +31,9 @@ import dev.lelonio.square.velo.data.SettingsStore
 import dev.lelonio.square.velo.data.SongIdentity
 import dev.lelonio.square.velo.data.Track
 import dev.lelonio.square.velo.data.TrackKind
+import dev.lelonio.square.velo.data.VeloStations
+import dev.lelonio.square.velo.data.QueueFill
+import kotlinx.coroutines.awaitAll
 import dev.lelonio.square.velo.net.Deezer
 import dev.lelonio.square.velo.net.ITunes
 import dev.lelonio.square.velo.net.InnerTube
@@ -321,28 +324,84 @@ class VeloBackend(private val app: Context) : MusicBackend {
             if (top.isNotEmpty()) {
                 rows += HomeRow(title = "인기 차트", strapline = "iTunes", tracks = top.map(::toCatalogTrack))
             }
-            // Genres as openable lists, so the home page reaches beyond the charts.
-            rows += HomeRow(
-                title = "장르",
-                items = GENRES.map { (id, name) ->
-                    CatalogPlaylist(uri = VeloUris.genre(id), name = name, subtitle = "장르")
-                },
-            )
+            // Genre and mood stations as openable cards with a real cover: the
+            // first song's album art, loaded once and cached by the catalogues.
+            val cards = runCatching {
+                kotlinx.coroutines.coroutineScope {
+                    VeloStations.ALL.take(8).map { station ->
+                        async {
+                            val first = withTimeoutOrNull(4_000) { VeloStations.load(station, 4) }
+                                .orEmpty().firstOrNull()
+                            if (first == null) null
+                            else CatalogPlaylist(
+                                uri = VeloStations.uri(station.key),
+                                name = station.name,
+                                subtitle = station.strapline,
+                                artworkUrl = first.thumbnail,
+                            )
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+            }.getOrDefault(emptyList())
+            if (cards.isNotEmpty()) rows += HomeRow(title = "장르 · 무드", items = cards)
             HomeFeed(rows = rows.filterNot { it.isEmpty })
         }
 
     override suspend fun newRows(): List<HomeRow> = withContext(Dispatchers.IO) {
         val rows = ArrayList<HomeRow>()
-        val top = runCatching { withTimeoutOrNull(7_000) { ITunes.topSongs(30) } }.getOrNull().orEmpty()
-        if (top.isNotEmpty()) rows += HomeRow(title = "인기 차트", strapline = "iTunes", tracks = top.map(::toCatalogTrack))
-        val st = runCatching { library.state.value }.getOrNull()
-        val followed = st?.followedArtists.orEmpty()
-        if (followed.isNotEmpty()) {
-            val rows2 = followed.take(6).flatMap { artist ->
-                runCatching { withTimeoutOrNull(4_000) { ITunes.artistNewest(artist, 4) } }.getOrNull().orEmpty()
+        coroutineScope {
+            val kr = async { runCatching { withTimeoutOrNull(7_000) { ITunes.topSongsIn("kr", 30) } }.getOrNull().orEmpty() }
+            val us = async { runCatching { withTimeoutOrNull(7_000) { ITunes.topSongsIn("us", 30) } }.getOrNull().orEmpty() }
+            val jp = async { runCatching { withTimeoutOrNull(5_000) { ITunes.topSongsIn("jp", 20) } }.getOrNull().orEmpty() }
+            val dTracks = async { runCatching { withTimeoutOrNull(5_000) { Deezer.chartTracks(0, 30) } }.getOrNull().orEmpty() }
+            val krAlbums = async { runCatching { withTimeoutOrNull(6_000) { ITunes.topAlbumsIn("kr", 16) } }.getOrNull().orEmpty() }
+            val usAlbums = async { runCatching { withTimeoutOrNull(6_000) { ITunes.topAlbumsIn("us", 16) } }.getOrNull().orEmpty() }
+            val dAlbums = async { runCatching { withTimeoutOrNull(5_000) { Deezer.chartAlbums(0, 20) } }.getOrNull().orEmpty() }
+
+            val korea = kr.await()
+            val global = us.await()
+            val japan = jp.await()
+            val deezerTracks = dTracks.await()
+
+            if (korea.isNotEmpty()) rows += HomeRow(title = "한국 인기 차트", strapline = "Apple Music", tracks = korea.map(::toCatalogTrack))
+            if (global.isNotEmpty()) rows += HomeRow(title = "글로벌 인기 차트", strapline = "Apple Music", tracks = global.map(::toCatalogTrack))
+            if (deezerTracks.isNotEmpty()) rows += HomeRow(title = "Deezer 차트", strapline = "글로벌", tracks = deezerTracks.map(::toCatalogTrack))
+            if (japan.isNotEmpty()) rows += HomeRow(title = "J-Pop 차트", strapline = "Japan", tracks = japan.map(::toCatalogTrack))
+
+            val albums = LinkedHashMap<String, CatalogPlaylist>()
+            (krAlbums.await() + usAlbums.await()).forEach { card ->
+                val key = card.title.lowercase() + "|" + card.subtitle.lowercase()
+                albums.putIfAbsent(
+                    key,
+                    CatalogPlaylist(
+                        uri = VeloUris.album(card.subtitle, card.title),
+                        name = card.title,
+                        subtitle = card.subtitle,
+                        artworkUrl = card.thumbnail,
+                    ),
+                )
             }
-            if (rows2.isNotEmpty()) {
-                rows += HomeRow(title = "팔로우한 아티스트 신곡", tracks = rows2.distinctBy { it.id }.map(::toCatalogTrack))
+            if (albums.isNotEmpty()) rows += HomeRow(title = "최신 앨범", strapline = "Apple Music", items = albums.values.take(16).toList())
+
+            val dAlbumCards = dAlbums.await().map { album ->
+                CatalogPlaylist(
+                    uri = VeloUris.album(album.artist, album.title),
+                    name = album.title,
+                    subtitle = album.artist,
+                    artworkUrl = album.cover,
+                )
+            }
+            if (dAlbumCards.isNotEmpty()) rows += HomeRow(title = "인기 앨범", strapline = "Deezer", items = dAlbumCards)
+
+            val st = runCatching { library.state.value }.getOrNull()
+            val followed = st?.followedArtists.orEmpty()
+            if (followed.isNotEmpty()) {
+                val rows2 = followed.take(6).flatMap { artist ->
+                    runCatching { withTimeoutOrNull(4_000) { ITunes.artistNewest(artist, 4) } }.getOrNull().orEmpty()
+                }
+                if (rows2.isNotEmpty()) {
+                    rows += HomeRow(title = "팔로우한 아티스트 신곡", tracks = rows2.distinctBy { it.id }.map(::toCatalogTrack))
+                }
             }
         }
         rows
@@ -350,14 +409,34 @@ class VeloBackend(private val app: Context) : MusicBackend {
 
     override suspend fun radioRows(): List<HomeRow> = withContext(Dispatchers.IO) {
         coroutineScope {
-            GENRES.map { (id, name) ->
+            val loaded = VeloStations.ALL.map { station ->
                 async {
-                    val list = runCatching { withTimeoutOrNull(5_000) { ITunes.genreSongs(id, 20) } }
+                    val list = runCatching { withTimeoutOrNull(7_000) { VeloStations.load(station, 20) } }
                         .getOrNull().orEmpty()
-                    if (list.isEmpty()) null
-                    else HomeRow(title = name, strapline = "장르", tracks = list.map(::toCatalogTrack))
+                    station to list
                 }
-            }.mapNotNull { it.await() }
+            }.awaitAll()
+            val rows = ArrayList<HomeRow>()
+            val cards = loaded.mapNotNull { (station, list) ->
+                if (list.isEmpty()) return@mapNotNull null
+                CatalogPlaylist(
+                    uri = VeloStations.uri(station.key),
+                    name = station.name,
+                    subtitle = station.strapline,
+                    artworkUrl = list.firstOrNull()?.thumbnail,
+                )
+            }
+            if (cards.isNotEmpty()) rows += HomeRow(title = "스테이션", items = cards)
+            loaded.forEach { (station, list) ->
+                if (list.isNotEmpty()) {
+                    rows += HomeRow(
+                        title = station.name,
+                        strapline = station.strapline,
+                        tracks = list.map(::toCatalogTrack),
+                    )
+                }
+            }
+            rows
         }
     }
 
@@ -372,6 +451,10 @@ class VeloBackend(private val app: Context) : MusicBackend {
         val name = VeloUris.artistName(uri)
         if (name.isBlank()) return null
         return withContext(Dispatchers.IO) {
+            kotlinx.coroutines.coroutineScope {
+            val photoD = async {
+                runCatching { withTimeoutOrNull(3_500) { Deezer.artistPhoto(name) } }.getOrNull()
+            }
             val songs = runCatching { withTimeoutOrNull(8_000) { ITunes.artistSongs(name, 30) } }
                 .getOrNull().orEmpty()
             val related = runCatching {
@@ -418,9 +501,11 @@ class VeloBackend(private val app: Context) : MusicBackend {
                 ),
             ).filter { it.items.isNotEmpty() }
 
+            val photo = runCatching { photoD.await() }.getOrNull()
             dev.lelonio.square.data.YouTubeArtistPage(
                 name = name,
-                artworkUrl = songs.firstOrNull()?.thumbnail,
+                // The artist's own picture when Deezer files one, else the best song's sleeve.
+                artworkUrl = photo ?: songs.firstOrNull()?.thumbnail ?: albums.firstOrNull()?.thumbnail,
                 description = null,
                 subscribers = null,
                 monthlyListeners = null,
@@ -428,14 +513,97 @@ class VeloBackend(private val app: Context) : MusicBackend {
                 topSongsMoreUri = null,
                 shelves = shelves,
             )
+            }
+        }
+    }
+
+    /**
+     * Songs to put behind [seedUri] when it was played on its own (v1.0.1):
+     * the artist's other songs, related artists' catalogue and a plain search
+     * for the same sound, picked and ranked by [QueueFill] against what is
+     * already queued and the listener's recent listens and cooldowns.
+     */
+    suspend fun queueTracks(
+        seedUri: String,
+        title: String,
+        artist: String,
+        queuedUris: Set<String> = emptySet(),
+        queuedKeys: Set<String> = emptySet(),
+        limit: Int = QueueFill.DEFAULT_COUNT,
+    ): List<CatalogTrack> = withContext(Dispatchers.IO) {
+        val seed = known[seedUri]?.takeIf { it.title.isNotBlank() }
+            ?: VeloUris.decodeTrack(seedUri)
+            ?: Track(id = seedUri.substringAfterLast('/'), title = title, artist = artist)
+        val name = artist.ifBlank { seed.artist }
+        val songTitle = title.ifBlank { seed.title }
+        val state = runCatching { library.state.value }.getOrNull() ?: dev.lelonio.square.velo.data.LibraryState()
+        val phrase = listOf(songTitle, name).filter { it.isNotBlank() }.joinToString(" ")
+        coroutineScope {
+            val byArtist = async {
+                if (name.isBlank()) emptyList() else runCatching {
+                    withTimeoutOrNull(5_000) { ITunes.artistSongs(name, 15) }
+                }.getOrNull().orEmpty()
+            }
+            val similar = async {
+                if (phrase.isBlank()) emptyList() else runCatching {
+                    withTimeoutOrNull(5_000) { ITunes.search(phrase, 15) }
+                }.getOrNull().orEmpty()
+            }
+            val deezer = async {
+                if (phrase.isBlank()) emptyList() else runCatching {
+                    withTimeoutOrNull(4_000) { Deezer.search(phrase, 15) }
+                }.getOrNull().orEmpty()
+            }
+            val related = async {
+                if (name.isBlank()) emptyList() else {
+                    val refs = runCatching { withTimeoutOrNull(3_500) { Deezer.relatedArtists(name, 4) } }
+                        .getOrNull().orEmpty()
+                    refs.take(3).flatMap { ref ->
+                        runCatching { withTimeoutOrNull(3_000) { ITunes.artistSongs(ref.name, 5) } }
+                            .getOrNull().orEmpty()
+                    }
+                }
+            }
+            val satisfaction = dev.lelonio.square.velo.data.SatisfactionCenter.current()
+                ?: runCatching {
+                    dev.lelonio.square.velo.data.Satisfaction.compute(
+                        state.playEvents,
+                        dev.lelonio.square.velo.data.Satisfaction.likedFrom(state.favorites),
+                        dev.lelonio.square.velo.data.Satisfaction.savedFrom(state.playlists),
+                        System.currentTimeMillis(),
+                        emptyMap(),
+                    )
+                }.getOrNull()
+            val pool = byArtist.await() + related.await() + similar.await() + deezer.await()
+            val picked = QueueFill.pick(
+                seed = seed,
+                candidates = pool,
+                queuedUris = queuedUris,
+                queuedKeys = queuedKeys,
+                recent = state.recent,
+                satisfaction = satisfaction,
+                limit = limit,
+            )
+            picked.map(::toCatalogTrack)
         }
     }
 
     override suspend fun savedAlbums(): List<CatalogPlaylist> = emptyList()
 
     override suspend fun followedArtists(): List<SearchItem> = withContext(Dispatchers.IO) {
-        runCatching { library.state.value.followedArtists }.getOrDefault(emptyList()).map { name ->
-            SearchItem(uri = VeloUris.artist(name), title = name, subtitle = "아티스트", artworkUrl = null)
+        val names = runCatching { library.state.value.followedArtists }.getOrDefault(emptyList())
+        if (names.isEmpty()) return@withContext emptyList()
+        // A picture for each, from the catalogue that files artist photos; a
+        // handful in parallel and on a short budget, so the library never waits.
+        val photos: List<String?> = coroutineScope {
+            names.take(8).map { name ->
+                async {
+                    runCatching { withTimeoutOrNull(2_500) { Deezer.artistPhoto(name) } }.getOrNull()
+                }
+            }.awaitAll() + List((names.size - 8).coerceAtLeast(0)) { null }
+        }
+        names.mapIndexed { index, name ->
+            SearchItem(uri = VeloUris.artist(name), title = name, subtitle = "아티스트", artworkUrl = photos.getOrNull(index))
         }
     }
 
@@ -459,7 +627,7 @@ class VeloBackend(private val app: Context) : MusicBackend {
         CatalogPlaylist(
             uri = VeloUris.playlist(p.id),
             name = p.name,
-            artworkUrl = p.tracks.firstOrNull()?.thumbnail,
+            artworkUrl = coverOf(p.tracks),
             mine = true,
         )
 
@@ -491,10 +659,24 @@ class VeloBackend(private val app: Context) : MusicBackend {
                         .map(::toCatalogTrack)
                 }
 
+                uri.startsWith(VeloUris.MIX) -> {
+                    val station = VeloStations.of(uri) ?: return@withContext emptyList()
+                    runCatching { withTimeoutOrNull(9_000) { VeloStations.load(station, 25) } }
+                        .getOrNull().orEmpty().map(::toCatalogTrack)
+                }
+
                 uri.startsWith(VeloUris.GENRE) -> {
                     val id = VeloUris.genreId(uri) ?: return@withContext emptyList()
-                    runCatching { withTimeoutOrNull(8_000) { ITunes.genreSongs(id, 25) } }
-                        .getOrNull().orEmpty().map(::toCatalogTrack)
+                    // Apple's genre RSS is empty now; the station it maps to fills it.
+                    val station = VeloStations.LEGACY_GENRES[id]?.let(VeloStations::byKey)
+                    val rows = if (station != null) {
+                        runCatching { withTimeoutOrNull(9_000) { VeloStations.load(station, 25) } }
+                            .getOrNull().orEmpty()
+                    } else emptyList()
+                    rows.ifEmpty {
+                        runCatching { withTimeoutOrNull(8_000) { ITunes.genreSongs(id, 25) } }
+                            .getOrNull().orEmpty()
+                    }.map(::toCatalogTrack)
                 }
 
                 uri.startsWith(VeloUris.CHART) -> {
@@ -612,6 +794,10 @@ class VeloBackend(private val app: Context) : MusicBackend {
 
     companion object {
         private const val TAG = "VeloBackend"
+
+        /** The first song with a sleeve stands in for a playlist's own cover. Pure. */
+        fun coverOf(tracks: List<Track>): String? =
+            tracks.firstNotNullOfOrNull { it.thumbnail?.takeIf(String::isNotBlank) }
 
         /** Lets the player factory name a playing media id for history and LK sync. */
         @Volatile

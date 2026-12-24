@@ -36,7 +36,7 @@ import com.adamglin.phosphoricons.regular.CaretRight
 import dev.lelonio.square.R
 import dev.lelonio.square.backend.BackendId
 import dev.lelonio.square.ui.components.AppGlyph
-import dev.lelonio.square.ui.components.SquareWordmark
+import dev.lelonio.square.ui.components.VeloWordmark
 import dev.lelonio.square.ui.glass.pressable
 import dev.lelonio.square.ui.theme.Ink
 import dev.lelonio.square.ui.theme.InkDim
@@ -61,7 +61,7 @@ fun BackendChoiceScreen(onChoose: (BackendId) -> Unit) {
     SetupScaffold(top = {}) {
         AppIcon()
         Spacer(Modifier.height(24.dp))
-        SquareWordmark(height = 26.dp)
+        VeloWordmark(height = 26.dp)
         Spacer(Modifier.height(28.dp))
         StepHeader(stringResource(R.string.backend_choice_title))
         ProseText(stringResource(R.string.backend_choice_subtitle))

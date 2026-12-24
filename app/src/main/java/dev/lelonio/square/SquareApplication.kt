@@ -84,7 +84,7 @@ class SquareApplication : Application(), ImageLoaderFactory {
                                 android.util.Log.i("SquareProbe", "${uris.length()} songs")
                             }
                         }
-                        if (intent.hasExtra("frost")) glass.setFrost(intent.getBooleanExtra("frost", true))
+                        if (intent.hasExtra("frost")) glass.setFrost(if (intent.getBooleanExtra("frost", true)) 1f else 0f)
                         if (intent.hasExtra("lite")) {
                             dev.lelonio.square.ui.perf.FrameRate.liteEnabled = intent.getBooleanExtra("lite", false)
                         }

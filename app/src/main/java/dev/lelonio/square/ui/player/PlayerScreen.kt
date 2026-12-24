@@ -3302,9 +3302,11 @@ private fun LyricsStage(
     }
     val seekHeard: (Long) -> Unit = { onSeek((it + delayMs).coerceAtLeast(0L)) }
 
-    // Off when a song starts: turning it on is asking to read this one.
+    // On by default (v1.0.1): a foreign sheet is translated as it opens; a
+    // song already in Korean is left alone, and the setting can switch it off.
+    val autoTranslate by preferences.lyricsAutoTranslate.collectAsStateWithLifecycle()
     var translated by androidx.compose.runtime.saveable.rememberSaveable(lyrics) {
-        androidx.compose.runtime.mutableStateOf(false)
+        androidx.compose.runtime.mutableStateOf(autoTranslate)
     }
 
     // The language the app itself is read in, which is the one to translate
@@ -3330,7 +3332,10 @@ private fun LyricsStage(
         if (!translated || lyrics == null || hasOwn || machine != null) return@LaunchedEffect
         translating = true
         machine = runCatching {
-            dev.lelonio.square.backend.lyrics.Translate.lines(
+            // VeloMusic's cached translator first (Korean target, Korean lines
+            // skipped), Square's own endpoint as the fallback; null on total
+            // failure leaves the original lyrics exactly as they were.
+            dev.lelonio.square.backend.lyrics.LyricsTranslation.translate(
                 lyrics.lines.map { it.text },
                 target,
             )

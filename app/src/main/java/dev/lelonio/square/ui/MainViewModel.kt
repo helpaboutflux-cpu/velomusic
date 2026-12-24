@@ -5142,8 +5142,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         container.activeBackend.tracksOf(playlist.uri)
                     }
                     followKept(playlist.uri, tracks)
+                    // A list that came with no cover of its own takes its first
+                    // song's: a blank black hero over a full track list read as
+                    // an image that failed to load.
+                    val cover = base.artworkUrl ?: tracks.firstNotNullOfOrNull { it.artworkUrl }
+                    if (cover != null) base = base.copy(artworkUrl = cover)
                     if (isActive && _playlist.value.uri == playlist.uri) {
-                        publishPlaylist(base.copy(tracks = tracks, loading = false))
+                        publishPlaylist(base.copy(tracks = tracks, artworkUrl = cover, loading = false))
                     }
                 } else if (kind == DetailKind.ARTIST) {
                     val page = loadArtist(playlist.uri, base.name.ifEmpty { playlist.name })
@@ -7685,6 +7690,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The artists this account follows, for the library. */
     val followedArtists: StateFlow<List<SearchItem>> = _followedArtists.asStateFlow()
 
+    /**
+     * Another profile is listening now (v1.0.1): everything read for the last
+     * one — the library, the home, the new and radio tabs, the followed
+     * artists — is read again for this one.
+     */
+    fun onProfileSwitched() {
+        _sourceNew.value = SourceRowsState()
+        _sourceRadio.value = SourceRowsState()
+        loadFollowedArtists()
+        refresh()
+        if (container.activeBackend.id == BackendId.YOUTUBE_MUSIC) loadYouTubeHome(force = true)
+    }
+
     fun loadFollowedArtists() = viewModelScope.launch {
         if (container.activeBackend.id != BackendId.SPOTIFY) {
             _followedArtists.value = runCatching { container.activeBackend.followedArtists().distinctBy { it.uri } }
@@ -7757,6 +7775,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         uri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.ARTIST_PREFIX) ->
             DetailKind.ARTIST
         uri.startsWith("spotify:album:") -> DetailKind.ALBUM
+        // VeloMusic's own addresses (v1.0.1): an `velo:artist:` card opened as a
+        // playlist showed the artist's songs under a "플레이리스트" heading with
+        // no cover and no follow button. See VeloRoute.
+        dev.lelonio.square.velo.VeloRoute.kindOf(uri) == dev.lelonio.square.velo.VeloKind.ARTIST ->
+            DetailKind.ARTIST
+        dev.lelonio.square.velo.VeloRoute.kindOf(uri) == dev.lelonio.square.velo.VeloKind.ALBUM ->
+            DetailKind.ALBUM
         dev.lelonio.square.data.SpotifyPodcasts.isShow(uri) -> DetailKind.SHOW
         else -> DetailKind.PLAYLIST
     }

@@ -1045,6 +1045,11 @@ fun SquareApp(
 
     /** The Google sign-in web view, opened from the settings. */
     var showYouTubeLogin by remember { mutableStateOf(false) }
+    /** The LK sign-in sheet: email, the code, and the library it brings in. */
+    var showLkLogin by remember { mutableStateOf(false) }
+    var showProfiles by remember { mutableStateOf(false) }
+
+    val lkSession by dev.lelonio.square.velo.data.LkAuth.session.collectAsStateWithLifecycle()
 
     // The open track menu, if any. Held here because the menu is drawn above
     // everything the app puts over its screens.
@@ -2191,8 +2196,8 @@ fun SquareApp(
                                 },
                                 onPickYouTubeChip = viewModel::selectYouTubeChip,
                                 onLoadMoreYouTube = viewModel::loadMoreYouTubeHome,
-                                youtubeSignedIn = youtubeAccountName != null,
-                                onYouTubeSignIn = { showYouTubeLogin = true },
+                                youtubeSignedIn = lkSession != null,
+                                onYouTubeSignIn = { showLkLogin = true },
                                 onSwitchSource = {
                                     preferences.setBackend(
                                         if (backend == dev.lelonio.square.backend.BackendId.SPOTIFY)
@@ -2204,6 +2209,26 @@ fun SquareApp(
                                     preferences.setBackend(dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC)
                                 },
                                 onOpenSettings = { navController.openSettings() },
+                                onProfileDoubleTap = {
+                                    // Quick double tap: the next profile is listening at once;
+                                    // a single profile has nothing to switch to.
+                                    val switched = dev.lelonio.square.velo.data.ProfileSwitch.cycle(context) { person ->
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "프로필: ${person.name}",
+                                            android.widget.Toast.LENGTH_SHORT,
+                                        ).show()
+                                        viewModel.onProfileSwitched()
+                                    }
+                                    if (switched == null) {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            context.getString(R.string.profile_add_to_switch),
+                                            android.widget.Toast.LENGTH_SHORT,
+                                        ).show()
+                                        showProfiles = true
+                                    }
+                                },
                                 friends = friends,
                                 onOpenFriends = {
                                     friendsOpen = true
@@ -2466,9 +2491,8 @@ fun SquareApp(
                                 albums = savedAlbums,
                                 podcasts = savedShows,
                                 onRetryOnline = viewModel::retryOnline,
-                                signInHint = backend == dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC &&
-                                    youtubeAccountName == null,
-                                onSignIn = { showYouTubeLogin = true },
+                                signInHint = lkSession == null,
+                                onSignIn = { showLkLogin = true },
                                 onUseYouTube = {
                                     preferences.setBackend(dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC)
                                 },
@@ -2509,6 +2533,8 @@ fun SquareApp(
                                 onLanguage = setLanguage,
                                 onBack = { navController.closeSettings() },
                                 onYouTubeSignIn = { showYouTubeLogin = true },
+                                onOpenLkLogin = { showLkLogin = true },
+                                onOpenProfiles = { showProfiles = true },
                                 onYouTubeChannelChange = {
                                     // A different channel is a different
                                     // library and a different home: both were
@@ -4659,7 +4685,7 @@ fun SquareApp(
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             dev.lelonio.square.ui.components.AppGlyph(64.dp)
-                            dev.lelonio.square.ui.components.SquareWordmark(height = 28.dp)
+                            dev.lelonio.square.ui.components.VeloWordmark(height = 28.dp)
                             // Which source is being opened, named and marked:
                             // the whole point of the wait is that the app is
                             // becoming a different one, and a bare spinner says
@@ -4706,6 +4732,21 @@ fun SquareApp(
                 // Over everything, like the tutorial: it is Google's own sign-in
                 // page and half-covering it would be the wrong thing to do with
                 // a page someone is typing a password into.
+                dev.lelonio.square.ui.components.ProfilesSheet(
+                    visible = showProfiles,
+                    onDismiss = { showProfiles = false },
+                    onSwitched = { viewModel.onProfileSwitched() },
+                )
+
+                dev.lelonio.square.ui.components.LkLoginSheet(
+                    visible = showLkLogin,
+                    onDismiss = { showLkLogin = false },
+                    onSignedIn = {
+                        viewModel.refresh()
+                        viewModel.loadYouTubeHome(force = true)
+                    },
+                )
+
                 if (showYouTubeLogin) {
                     val account = remember(context) {
                         (context.applicationContext as dev.lelonio.square.SquareApplication)

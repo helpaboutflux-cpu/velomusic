@@ -607,6 +607,69 @@ object ITunes {
         fetchChartRss("https://itunes.apple.com/kr/rss/topsongs/limit=$limit/genre=$genreId/json")
     }
 
+    /**
+     * The most played songs of one storefront (`us`, `kr`, `jp`).
+     *
+     * Apple's genre RSS feeds stopped answering (they come back empty), so the
+     * New and Radio tabs take the storefront charts the public
+     * marketingtools feed still serves.
+     */
+    suspend fun topSongsIn(country: String, limit: Int = 30): List<Track> {
+        val c = country.lowercase()
+        return chart("top:$c:$limit") {
+            val fromApple = runCatching {
+                Http.get(
+                    "https://rss.marketingtools.apple.com/api/v2/$c/music/most-played/$limit/songs.json",
+                    mapOf("Accept" to "application/json"),
+                ).use { resp -> if (!resp.isSuccessful) emptyList() else parseChart(resp.body?.string().orEmpty()) }
+            }.getOrDefault(emptyList())
+            if (fromApple.isNotEmpty()) fromApple
+            else fetchChartRss("https://itunes.apple.com/$c/rss/topsongs/limit=$limit/json")
+        }
+    }
+
+    private data class CachedAlbums(val at: Long, val cards: List<BrowseCard>)
+    private val albumCharts = ConcurrentHashMap<String, CachedAlbums>()
+
+    /** The most played albums of one storefront, as cards for the New tab. */
+    suspend fun topAlbumsIn(country: String, limit: Int = 20): List<BrowseCard> = withContext(Dispatchers.IO) {
+        val c = country.lowercase()
+        val key = "albums:$c:$limit"
+        albumCharts[key]?.let { if (System.currentTimeMillis() - it.at < CHART_TTL_MS) return@withContext it.cards }
+        val url = "https://rss.marketingtools.apple.com/api/v2/$c/music/most-played/$limit/albums.json"
+        val cards = runCatching {
+            Http.get(url, mapOf("Accept" to "application/json")).use { resp ->
+                if (!resp.isSuccessful) emptyList() else parseChartAlbums(resp.body?.string().orEmpty())
+            }
+        }.getOrDefault(emptyList())
+        if (cards.isNotEmpty()) albumCharts[key] = CachedAlbums(System.currentTimeMillis(), cards)
+        cards
+    }
+
+    /** The most-played albums answer: `feed.results[]`. Pure for the tests. */
+    fun parseChartAlbums(json: String): List<BrowseCard> {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+        val results = root.optJSONObject("feed")?.optJSONArray("results") ?: return emptyList()
+        val out = ArrayList<BrowseCard>(results.length())
+        val seen = HashSet<String>()
+        for (i in 0 until results.length()) {
+            val o = results.optJSONObject(i) ?: continue
+            val title = o.optString("name").trim()
+            val artist = o.optString("artistName").trim()
+            if (title.isEmpty() || !seen.add(title.lowercase() + "|" + artist.lowercase())) continue
+            out.add(
+                BrowseCard(
+                    id = o.optString("id").ifEmpty { title + artist },
+                    title = title,
+                    subtitle = artist,
+                    thumbnail = artwork(o.optString("artworkUrl100").takeIf { it.isNotBlank() }, 600),
+                    pageType = "album",
+                )
+            )
+        }
+        return out
+    }
+
     private suspend fun chart(key: String, load: suspend () -> List<Track>): List<Track> =
         withContext(Dispatchers.IO) {
             charts[key]?.let { cached ->
@@ -720,26 +783,37 @@ object ITunes {
         // v2.15.12: the same query in the other script (시스템 서울 → system seoul) is asked
         // in parallel, so an artist chip shows up for the Korean spelling too.
         val aliases = dev.lelonio.square.velo.data.ArtistAliases.dictionaryTerms(q)
-        val songs = coroutineScope {
-            val primary = async {
-                runCatching {
-                    Http.get(artistSearchUrl(q)).use { resp ->
-                        if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
-                    }
-                }.getOrDefault(emptyList())
-            }
-            val others = aliases.map { alias ->
+        suspend fun ask(terms: List<String>): List<Track> = coroutineScope {
+            terms.distinct().map { t ->
                 async {
-                    runCatching {
-                        Http.get(artistSearchUrl(alias)).use { resp ->
-                            if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
-                        }
-                    }.getOrDefault(emptyList())
+                    // The Korean storefront has no music catalogue: an artistTerm
+                    // there is always empty (see artistStorefronts), so US is asked
+                    // first and KR only stands in until a Korean answer has ever had
+                    // music. Asking KR alone is why artist search answered nothing.
+                    var rows: List<Track> = emptyList()
+                    for (country in artistStorefronts(krStorefrontHasMusic)) {
+                        rows = runCatching {
+                            Http.get(artistSearchUrl(t, 40, country)).use { resp ->
+                                if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
+                            }
+                        }.getOrDefault(emptyList())
+                        if (rows.isNotEmpty()) break
+                    }
+                    rows
                 }
-            }
-            primary.await() + others.awaitAll().flatten()
+            }.awaitAll().flatten()
         }
-        hits(q, songs, limit, aliases)
+        var hits = hits(q, ask(listOf(q) + aliases), limit, aliases)
+        if (hits.isEmpty()) {
+            // A Korean name the table does not know still has a romanised spelling
+            // the store may list it under.
+            val roman = dev.lelonio.square.velo.data.ArtistAliases.romanTerm(q)
+            if (roman != null) {
+                val extra = aliases + roman
+                hits = hits(q, ask(listOf(roman)), limit, extra)
+            }
+        }
+        hits
     }
 
     /** Groups catalogue songs into artist rows. Pure, so the matching can be tested. */

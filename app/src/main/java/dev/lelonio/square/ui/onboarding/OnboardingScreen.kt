@@ -64,7 +64,7 @@ import dev.lelonio.square.data.AppLanguages
 import dev.lelonio.square.ui.MainViewModel
 import dev.lelonio.square.ui.components.AppGlyph
 import dev.lelonio.square.ui.components.FilterChip
-import dev.lelonio.square.ui.components.SquareWordmark
+import dev.lelonio.square.ui.components.VeloWordmark
 import dev.lelonio.square.ui.theme.Ink
 import dev.lelonio.square.ui.theme.InkDim
 
@@ -177,7 +177,7 @@ internal fun soloistStepDone(page: Page, soloist: dev.lelonio.square.ui.settings
 private fun Welcome(language: String, onLanguage: (String) -> Unit) {
     AppIcon()
     Spacer(Modifier.height(24.dp))
-    SquareWordmark(height = 26.dp)
+    VeloWordmark(height = 26.dp)
     ProseText(stringResource(R.string.onboarding_welcome_1))
     // First screen, before a word of the setup: someone who cannot read this
     // page is exactly the person who needs the picker.

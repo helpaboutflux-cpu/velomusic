@@ -349,14 +349,18 @@ class PlaybackService : MediaLibraryService() {
         if (!video) {
             (mediaItem ?: player.currentMediaItem)?.let { if (maybeContinueDj(it)) return }
         }
-        if (!container.preferences.autoplayInfinite.value) return
         // A queue being handed between engines is not one running out.
         if (handingOver || System.currentTimeMillis() - handedOverAt < HANDOVER_SETTLE_MS) return
         if (player.repeatMode != androidx.media3.common.Player.REPEAT_MODE_OFF) return
 
         val current = (if (video) null else mediaItem) ?: player.currentMediaItem ?: return
         val currentUri = current.mediaId
-        if (!currentUri.startsWith("spotify:track:")) return
+        val velo = currentUri.startsWith("velo:")
+        // VeloMusic's own songs always fill their queue (v1.0.1): a song picked
+        // from search, recents, a card or an artist's page is a queue of one,
+        // and it used to end in silence. Spotify keeps its opt-in switch.
+        if (!velo && !container.preferences.autoplayInfinite.value) return
+        if (!currentUri.startsWith("spotify:track:") && !velo) return
 
         val currentIdx = player.currentMediaItemIndex
         val totalCount = player.mediaItemCount
@@ -372,10 +376,24 @@ class PlaybackService : MediaLibraryService() {
 
         scope.launch(Dispatchers.IO) {
             try {
-                val id = currentUri.substringAfterLast(':')
-                val stationUri = "spotify:station:track:$id"
-                val stationTrackUris = dev.lelonio.square.data.Catalog.contextTrackUris(stationUri)
-                val catalogTracks = dev.lelonio.square.data.Catalog.tracks(stationTrackUris)
+                val catalogTracks: List<dev.lelonio.square.data.CatalogTrack> = if (velo) {
+                    val queued = withContext(Dispatchers.Main) {
+                        (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
+                    }
+                    val meta = current.mediaMetadata
+                    container.veloBackend.queueTracks(
+                        seedUri = currentUri,
+                        title = meta.title?.toString().orEmpty(),
+                        artist = meta.artist?.toString().orEmpty(),
+                        queuedUris = queued,
+                        limit = toAdd,
+                    )
+                } else {
+                    val id = currentUri.substringAfterLast(':')
+                    val stationUri = "spotify:station:track:$id"
+                    val stationTrackUris = dev.lelonio.square.data.Catalog.contextTrackUris(stationUri)
+                    dev.lelonio.square.data.Catalog.tracks(stationTrackUris)
+                }
                 withContext(Dispatchers.Main) {
                     val currentUris = (0 until player.mediaItemCount)
                         .mapNotNull { player.getMediaItemAt(it).mediaId }

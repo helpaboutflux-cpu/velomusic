@@ -135,6 +135,11 @@ object VeloCore {
         runCatching { OfficialSources.attach(app) }
         runCatching { SongIdentity.attach(app) }
         runCatching { dev.lelonio.square.velo.data.LkAuth.init(app) }
+        runCatching { dev.lelonio.square.velo.net.Translate.init(app) }
+        // The library sync: a library change is published to the LK account
+        // (`velomusic:v1`), and a signed-in start pulls the other devices' likes,
+        // playlists, follows and history in.
+        runCatching { dev.lelonio.square.velo.data.VeloSync.start(app) }
         runCatching {
             Thread {
                 runCatching { YouTubeSource.init() }

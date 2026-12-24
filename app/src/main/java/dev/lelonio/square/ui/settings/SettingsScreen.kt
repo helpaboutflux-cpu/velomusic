@@ -81,6 +81,7 @@ import dev.lelonio.square.BuildConfig
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.heightIn
 import com.adamglin.phosphoricons.regular.UserCircle
+import com.adamglin.phosphoricons.regular.UsersThree
 import com.adamglin.phosphoricons.regular.Waveform
 import com.adamglin.phosphoricons.regular.Drop
 import com.adamglin.phosphoricons.regular.Equalizer
@@ -123,6 +124,7 @@ import com.adamglin.phosphoricons.regular.Trash
 import com.adamglin.phosphoricons.regular.HandHeart
 import com.adamglin.phosphoricons.regular.ChatsCircle
 import com.adamglin.phosphoricons.regular.TelegramLogo
+import com.adamglin.phosphoricons.regular.GithubLogo
 import com.adamglin.phosphoricons.regular.Bug
 import dev.lelonio.square.R
 import dev.lelonio.square.data.AppLanguages
@@ -172,6 +174,10 @@ fun SettingsScreen(
     onYouTubeSignIn: () -> Unit = {},
     /** After switching channel: the library and the home belong to the new one. */
     onYouTubeChannelChange: () -> Unit = {},
+    /** The LK sign-in sheet: email, the code, and the VeloMusic library it brings in. */
+    onOpenLkLogin: () -> Unit = {},
+    /** The profiles sheet: who is listening on this phone. */
+    onOpenProfiles: () -> Unit = {},
 ) {
     val ready = state as? MainViewModel.UiState.Ready
     val context = LocalContext.current
@@ -496,11 +502,20 @@ fun SettingsScreen(
             EngineSection()
         }
 
-        if (shown == SettingsPage.Account) item("youtube-account") {
-            YouTubeAccountSection(
-                onSignIn = onYouTubeSignIn,
-                onChannelChange = onYouTubeChannelChange,
-            )
+        if (shown == SettingsPage.Account) item("lk-account") {
+            Section(stringResource(R.string.lk_account)) {
+                dev.lelonio.square.ui.components.LkAccountSection(onOpenLogin = onOpenLkLogin)
+            }
+        }
+
+        if (shown == SettingsPage.Account) item("profiles") {
+            Section(stringResource(R.string.profile)) {
+                ActionRow(
+                    stringResource(R.string.profile),
+                    destructive = false,
+                    icon = PhosphorIcons.Regular.UsersThree,
+                ) { onOpenProfiles() }
+            }
         }
 
         // What is kept on the phone. Under Playback rather than Account: it is
@@ -651,7 +666,20 @@ fun SettingsScreen(
         if (shown == SettingsPage.Playback) groupHeading(Group.LYRICS, open = "lyrics" in openGroups) { toggleGroup("lyrics") }
 
         if (shown == SettingsPage.Playback && "lyrics" in openGroups) groupItem("lyrics-source", Group.LYRICS) {
-            PreferredLyricsSection(showSpotify)
+            val prefs = remember(context) {
+                (context.applicationContext as dev.lelonio.square.SquareApplication).preferences
+            }
+            val autoTranslate by prefs.lyricsAutoTranslate.collectAsStateWithLifecycle()
+            Section(stringResource(R.string.lyrics)) {
+                DownloadSwitch(
+                    label = stringResource(R.string.lyrics_auto_translate),
+                    icon = PhosphorIcons.Regular.Translate,
+                    checked = autoTranslate,
+                    backdrop = backdrop,
+                    onChange = prefs::setLyricsAutoTranslate,
+                )
+                PreferredLyricsSection(showSpotify)
+            }
         }
 
         // Where the phone's own .lrc files are; needed from Android 13 (#158).
@@ -1021,14 +1049,14 @@ fun SettingsScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { uriHandler.openUri(KOFI_URL) }
+                        .clickable { uriHandler.openUri(UPSTREAM_URL) }
                         .padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.support_development), style = MaterialTheme.typography.titleMedium)
+                        Text("Square (Lelonio)", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            KOFI_URL.removePrefix("https://"),
+                            UPSTREAM_URL.removePrefix("https://"),
                             style = MaterialTheme.typography.bodySmall,
                             color = InkDim,
                         )
@@ -1055,7 +1083,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    "Square ${BuildConfig.VERSION_NAME}",
+                    "VeloMusic Glass ${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
@@ -1095,12 +1123,6 @@ fun SettingsScreen(
         if (shown == SettingsPage.About && "help" in openGroups) groupItem("help", Group.HELP) {
             val uriHandler = LocalUriHandler.current
             Section(stringResource(R.string.help_feedback)) {
-                ActionRow(
-                    stringResource(R.string.telegram_community),
-                    destructive = false,
-                    icon = PhosphorIcons.Regular.TelegramLogo,
-                ) { uriHandler.openUri(TELEGRAM_COMMUNITY_URL) }
-                RowDivider()
                 ActionRow(
                     stringResource(R.string.help_discussions),
                     destructive = false,
@@ -1379,12 +1401,12 @@ private fun SettingsIndex(
                 // The support tile fills the gap a row of one would leave, and
                 // makes its own row when the pages divide evenly.
                 if (last && pair.size == 1) {
-                    SupportTile(Modifier.weight(1f).recedes(true, behind)) { uriHandler.openUri(KOFI_URL) }
+                    SupportTile(Modifier.weight(1f).recedes(true, behind)) { uriHandler.openUri(GITHUB_URL) }
                 }
             }
             if (last && pair.size == 2) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SupportTile(Modifier.weight(1f).recedes(true, behind)) { uriHandler.openUri(KOFI_URL) }
+                    SupportTile(Modifier.weight(1f).recedes(true, behind)) { uriHandler.openUri(GITHUB_URL) }
                     Spacer(Modifier.weight(1f))
                 }
             }
@@ -1485,7 +1507,7 @@ private fun StorageChart() {
 @Composable
 private fun IndexFooter() {
     Text(
-        "Square ${BuildConfig.VERSION_NAME}",
+        "VeloMusic Glass ${BuildConfig.VERSION_NAME}",
         style = MaterialTheme.typography.bodySmall,
         color = InkDim,
         modifier = Modifier.arrives("caption").fillMaxWidth().padding(top = 8.dp),
@@ -1505,13 +1527,13 @@ private fun PageTile(page: SettingsPage, modifier: Modifier = Modifier, onClick:
     )
 }
 
-/** Not a page: the one tile that leaves the app. */
+/** Not a page: the one tile that leaves the app, to the repository. */
 @Composable
 private fun SupportTile(modifier: Modifier = Modifier, onClick: () -> Unit) {
     Tile(
-        icon = PhosphorIcons.Regular.HandHeart,
-        title = stringResource(R.string.support_development),
-        summary = KOFI_URL.removePrefix("https://"),
+        icon = PhosphorIcons.Regular.GithubLogo,
+        title = "VeloMusic",
+        summary = GITHUB_URL.removePrefix("https://"),
         modifier = modifier,
         onClick = onClick,
     )
@@ -2967,6 +2989,9 @@ private val SCOPES = listOf(
 )
 
 private val LICENCES = listOf(
+    "Square (Lelonio) — liquid glass UI upstream" to "GPL-3.0",
+    "liquid_glass_widgets" to "MIT",
+    "VeloMusic pipeline" to "GPL-3.0",
     "librespot" to "MIT",
     "Bungee" to "MPL-2.0",
     "AndroidLiquidGlass" to "Apache-2.0",
@@ -2983,9 +3008,10 @@ private val LICENCES = listOf(
     "libgcc_s, libatomic (for Soloist)" to "GPL-3.0 with GCC Runtime Library Exception",
 )
 
-private const val GITHUB_USER = "Lelonio"
-private const val GITHUB_URL = "https://github.com/Lelonio"
-private const val KOFI_URL = "https://ko-fi.com/lelonio"
-private const val DISCUSSIONS_URL = "https://github.com/Lelonio/Square/discussions"
-private const val TELEGRAM_COMMUNITY_URL = "https://t.me/+SAOhZ4HTFpMwNDJk"
-private const val NEW_ISSUE_URL = "https://github.com/Lelonio/Square/issues/new/choose"
+private const val GITHUB_USER = "helpaboutflux-cpu"
+private const val GITHUB_URL = "https://github.com/helpaboutflux-cpu/velomusic"
+private const val DISCUSSIONS_URL = "https://github.com/helpaboutflux-cpu/velomusic/discussions"
+private const val NEW_ISSUE_URL = "https://github.com/helpaboutflux-cpu/velomusic/issues/new/choose"
+
+/** Upstream the liquid-glass UI came from, kept as a credit. */
+private const val UPSTREAM_URL = "https://github.com/Lelonio/Square"

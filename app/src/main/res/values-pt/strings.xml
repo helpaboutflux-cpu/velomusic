@@ -136,7 +136,7 @@
     <string name="add_failed">Não foi possível adicionar a %1$s. Se a playlist não é sua, você não pode alterá-la.</string>
     <string name="like_failed">Não foi possível adicionar às músicas curtidas.</string>
     <string name="unlike_failed">Não foi possível remover das músicas curtidas.</string>
-    <string name="permission_needed">O Square precisa de uma permissão que não tem. Volte a ligar a conta nas definições.</string>
+    <string name="permission_needed">O VeloMusic Glass precisa de uma permissão que não tem. Volte a ligar a conta nas definições.</string>
     <string name="remove_failed">Não foi possível alterar %1$s. Tente de novo daqui a pouco.</string>
     <!-- Player -->
     <string name="play_on">Tocar em</string>
@@ -245,7 +245,7 @@
     <string name="onboarding_step_of">Passo %1$d de %2$d</string>
     <string name="onboarding_login_title">Entre no Spotify</string>
     <string name="onboarding_login_1">O navegador abre na página do Spotify. Você autoriza e volta para cá sozinho.</string>
-    <string name="onboarding_login_2">A senha você digita só na página do Spotify: o Square não a vê.</string>
+    <string name="onboarding_login_2">A senha você digita só na página do Spotify: o VeloMusic Glass não a vê.</string>
     <string name="onboarding_login_done">Acesso concluído</string>
     <string name="onboarding_open_dashboard">Abrir o painel</string>
     <string name="onboarding_done_title">Tudo pronto</string>
@@ -267,7 +267,7 @@
     <string name="update_installing">À espera da tua confirmação</string>
     <string name="update_needs_permission">Permite a instalação — toca</string>
     <string name="update_failed">Agora não — toca para tentar de novo</string>
-    <string name="update_signed_differently">Esta cópia do Square está assinada de forma diferente das versões no GitHub, por isso o Android recusa atualizá-la. Desinstala o Square uma vez e instala a versão mais recente a partir da página de versões. A partir daí, as atualizações funcionam.</string>
+    <string name="update_signed_differently">Esta cópia do VeloMusic Glass está assinada de forma diferente das versões no GitHub, por isso o Android recusa atualizá-la. Desinstala o VeloMusic Glass uma vez e instala a versão mais recente a partir da página de versões. A partir daí, as atualizações funcionam.</string>
     <string name="update_no_space">Não há espaço suficiente no telefone para instalar a atualização.</string>
     <string name="update_did_not_install">O Android não instalou a atualização. Tenta de novo, ou instala-a a partir da página de versões.</string>
     <string name="update_open_releases">Abrir versões</string>
@@ -301,7 +301,7 @@
     <string name="quality_low">Baixa</string>
     <string name="quality_auto_note">Automática parte da estimativa da ligação e depois segue a música: uma faixa que trava ou que demora a começar baixa um degrau, e várias rápidas seguidas voltam a subir.</string>
     <string name="quality_restarts">Ao mudá-la, a faixa em curso é recarregada.</string>
-    <string name="premium_required">O Square precisa de Spotify Premium. Uma conta gratuita consegue entrar, mas o Spotify não transmite para um cliente como este.</string>
+    <string name="premium_required">O VeloMusic Glass precisa de Spotify Premium. Uma conta gratuita consegue entrar, mas o Spotify não transmite para um cliente como este.</string>
     <string name="new_playlist">Nova playlist</string>
     <string name="rename">Renomear</string>
     <string name="delete">Eliminar</string>
@@ -341,7 +341,7 @@
     <string name="settings_group_help_summary">Comunidade, discussões e problemas</string>
     <string name="settings_group_permissions_summary">O que o app pede ao Spotify</string>
     <string name="youtube_sign_in_required">Esta música só toca com sessão iniciada no YouTube Music</string>
-    <string name="youtube_signed_in_unplayable">O YouTube só libera esta música com sessão iniciada, e o Square ainda não consegue lê-la</string>
+    <string name="youtube_signed_in_unplayable">O YouTube só libera esta música com sessão iniciada, e o VeloMusic Glass ainda não consegue lê-la</string>
     <string name="page_app_summary">Idioma, barra, sistema e links</string>
     <string name="page_downloads">Downloads e armazenamento</string>
     <string name="storage_cleanup">Limpeza</string>
@@ -352,9 +352,9 @@
     <string name="storage_caches">Caches do app</string>
     <string name="page_downloads_summary">O que está no telefone e o que é baixado</string>
     <string name="keep_playing_on_close">Continuar tocando ao fechar o app</string>
-    <string name="keep_playing_on_close_note">Tirar o Square dos recentes deixa a música tocando. Pela notificação ela para como sempre.</string>
+    <string name="keep_playing_on_close_note">Tirar o VeloMusic Glass dos recentes deixa a música tocando. Pela notificação ela para como sempre.</string>
     <string name="pause_for_other_apps">Pausar quando outro app tocar</string>
-    <string name="pause_for_other_apps_note">Se outro app assumir o som, o Square pausa. Desative se a música pausar sozinha: ela continuará tocando, inclusive por cima de vídeos e mensagens de voz.</string>
+    <string name="pause_for_other_apps_note">Se outro app assumir o som, o VeloMusic Glass pausa. Desative se a música pausar sozinha: ela continuará tocando, inclusive por cima de vídeos e mensagens de voz.</string>
     <string name="sponsor_block">Pular as partes sem música</string>
     <string name="sponsor_block_note">Introduções, esquetes e falas em clipes, marcadas pela comunidade do SponsorBlock. Só o id do vídeo é enviado.</string>
     <string name="page_app_bar">Barra inferior</string>
@@ -375,7 +375,7 @@
     <string name="effect_quality_light_note">O telefone é que trata disso. Melhor para aparelhos antigos, mais áspera nos ataques.</string>
     <string name="liked_songs">Músicas curtidas</string>
     <string name="local_files">Ficheiros locais</string>
-    <string name="local_files_needs_permission">O Square pode ver a música neste telemóvel se lhe der permissão.</string>
+    <string name="local_files_needs_permission">O VeloMusic Glass pode ver a música neste telemóvel se lhe der permissão.</string>
     <string name="local_files_allow">Permitir</string>
     <string name="pinned">Fixada</string>
     <string name="pin">Fixar no topo</string>
@@ -425,7 +425,7 @@
     <string name="remove_download">Remover download</string>
     <string name="cancel_download">Cancelar download</string>
     <string name="playback_refused">O Spotify não está deixando tocar músicas agora. Tente de novo em alguns minutos. Se continuar, saia e entre de novo na conta.</string>
-    <string name="playback_refused_account">O Spotify não deixa esta conta tocar músicas em apps como o Square. Isso não depende do app; com outra conta Premium pode funcionar.</string>
+    <string name="playback_refused_account">O Spotify não deixa esta conta tocar músicas em apps como o VeloMusic Glass. Isso não depende do app; com outra conta Premium pode funcionar.</string>
     <string name="downloaded">Baixado</string>
     <string name="local_file">Arquivo local</string>
     <string name="imported_file">Arquivo importado</string>
@@ -575,14 +575,14 @@
     <string name="connected_device_label">Mostrar dispositivo conectado</string>
     <string name="recap_title">Seu mês em música</string>
     <string name="recap_plays">%1$d reproduções</string>
-    <string name="recap_minutes">%1$d minutos no Square</string>
+    <string name="recap_minutes">%1$d minutos no VeloMusic Glass</string>
     <string name="recap_details">Ver seus favoritos</string>
     <string name="recap_hide">Ocultar detalhes</string>
     <string name="recap_previous">Mês anterior</string>
     <string name="recap_next">Próximo mês</string>
     <string name="recap_tracks">Músicas mais ouvidas</string>
     <string name="recap_artists">Artistas mais ouvidos</string>
-    <string name="recap_partial">Inclui as reproduções salvas e o histórico recente do Spotify. Reproduções anteriores ou não sincronizadas podem estar ausentes. Os minutos são medidos apenas no Square.</string>
+    <string name="recap_partial">Inclui as reproduções salvas e o histórico recente do Spotify. Reproduções anteriores ou não sincronizadas podem estar ausentes. Os minutos são medidos apenas no VeloMusic Glass.</string>
     <string name="telegram_community">Comunidade do Telegram</string>
     <string name="login_in_progress">Entrando no Spotify…</string>
     <string name="login_channel">Entrar</string>
@@ -606,12 +606,12 @@
     <string name="new_release_followed_tag">Dos seus artistas</string>
     <string name="recap_song_of_month">Música do mês</string>
     <string name="recap_stat_plays">reproduções</string>
-    <string name="recap_stat_minutes">minutos no Square</string>
+    <string name="recap_stat_minutes">minutos no VeloMusic Glass</string>
     <string name="recap_empty">Nenhuma reprodução neste mês ainda.</string>
-    <string name="recap_partial_youtube">Inclui o que você ouve no Square e, enquanto o Square está aberto, seu histórico do YouTube Music. Reproduções em outros apps e dispositivos são aproximadas: o YouTube não informa a hora, só o dia.</string>
+    <string name="recap_partial_youtube">Inclui o que você ouve no VeloMusic Glass e, enquanto o VeloMusic Glass está aberto, seu histórico do YouTube Music. Reproduções em outros apps e dispositivos são aproximadas: o YouTube não informa a hora, só o dia.</string>
     <string name="widget_description">O que está tocando, os controles e suas playlists recentes</string>
     <string name="widget_nothing_playing">Nada tocando</string>
-    <string name="widget_open_app">Abrir o Square</string>
+    <string name="widget_open_app">Abrir o VeloMusic Glass</string>
     <string name="animated_cover_source">Fonte</string>
     <string name="animated_cover_spotify">Spotify (Canvas)</string>
     <string name="animated_cover_apple">Apple Music</string>
@@ -641,7 +641,7 @@
     <string name="lyrics_uploaded_by">enviada por</string>
     <string name="lyrics_made_by">feita por</string>
     <string name="spicy_lyrics_title">Spicy Lyrics</string>
-    <string name="spicy_lyrics_note">Opcional. Com sua própria chave, o Spicy Lyrics também é consultado, muitas vezes sincronizado por sílaba. Pegue a chave na página do Square no Spicy Lyrics.</string>
+    <string name="spicy_lyrics_note">Opcional. Com sua própria chave, o Spicy Lyrics também é consultado, muitas vezes sincronizado por sílaba. Pegue a chave na página do VeloMusic Glass no Spicy Lyrics.</string>
     <string name="spicy_lyrics_key">Chave do Spicy Lyrics</string>
     <string name="spicy_lyrics_get_key">Obter chave</string>
     <string name="spicy_lyrics_remove">Remover a chave</string>
@@ -658,7 +658,7 @@
     <string name="spotify_dj_talking">está falando</string>
     <string name="link_copied_open_browser">Não foi possível abrir o navegador. O link foi copiado: cole-o lá.</string>
     <string name="youtube_signing_in">Entrando…</string>
-    <string name="youtube_sign_in_private">Sua senha vai só para o Google. O Square guarda a sessão que o Google devolve.</string>
+    <string name="youtube_sign_in_private">Sua senha vai só para o Google. O VeloMusic Glass guarda a sessão que o Google devolve.</string>
     <string name="equalizer">Equalizador</string>
     <string name="page_equalizer_summary">Uma curva para cada fone</string>
     <string name="eq_speaker">Alto-falante do telefone</string>
@@ -675,7 +675,7 @@
     <string name="eq_save_preset">Salvar como predefinição</string>
     <string name="eq_reset">Redefinir</string>
     <string name="eq_hint">Toque e arraste as bandas</string>
-    <string name="eq_note">Cada saída tem sua própria curva. Ao conectar outro fone, o Square passa para a dele. Os reforços baixam o volume geral na mesma medida, para nada distorcer.</string>
+    <string name="eq_note">Cada saída tem sua própria curva. Ao conectar outro fone, o VeloMusic Glass passa para a dele. Os reforços baixam o volume geral na mesma medida, para nada distorcer.</string>
     <string name="eq_flat">Plano</string>
     <string name="eq_bass_boost">Mais graves</string>
     <string name="eq_bass_reducer">Menos graves</string>
@@ -704,7 +704,7 @@
     <string name="lyrics_folder_title">Arquivos de letras</string>
     <string name="lyrics_folder_choose">Escolher a pasta de música</string>
     <string name="lyrics_folder_forget">Esquecer a pasta</string>
-    <string name="lyrics_folder_note">O Square mostra um arquivo .lrc com o mesmo nome da música ao lado dela, como musica.mp3 e musica.lrc. A partir do Android 13 ele precisa saber em que pasta está sua música. Letras gravadas nas tags da música são lidas sem ela.</string>
+    <string name="lyrics_folder_note">O VeloMusic Glass mostra um arquivo .lrc com o mesmo nome da música ao lado dela, como musica.mp3 e musica.lrc. A partir do Android 13 ele precisa saber em que pasta está sua música. Letras gravadas nas tags da música são lidas sem ela.</string>
     <string name="stream_quality">Qualidade do streaming</string>
     <string name="stream_quality_lossless">Sem perdas</string>
     <string name="stream_quality_very_high">Muito alta</string>
@@ -719,7 +719,7 @@
     <string name="soloist_key">Chave do Soloist</string>
     <string name="soloist_get_key">Obter uma chave</string>
     <string name="soloist_step_download">2. Baixar o Soloist</string>
-    <string name="soloist_download_note">O Soloist vem do Spotify, cerca de 13 MB. Cada versão funciona por uns 90 dias e o Square baixa a próxima sozinho.</string>
+    <string name="soloist_download_note">O Soloist vem do Spotify, cerca de 13 MB. Cada versão funciona por uns 90 dias e o VeloMusic Glass baixa a próxima sozinho.</string>
     <string name="soloist_download">Baixar o Soloist</string>
     <string name="soloist_check_update">Procurar versão nova</string>
     <string name="soloist_downloaded">Baixado</string>
@@ -731,7 +731,7 @@
     <string name="soloist_account_pair">Abra o app do Spotify em um aparelho nesta rede Wi-Fi, toque no botão de dispositivos e escolha %1$s. Só é preciso uma vez.</string>
     <string name="soloist_account_done">Conectado como %1$s</string>
     <string name="soloist_error">O Soloist diz: %1$s</string>
-    <string name="onboarding_engine_intro">O Square pode tocar o Spotify com dois players. O librespot funciona na hora. O Soloist é o player oficial do Spotify, com áudio sem perdas, e se configura em poucos minutos.</string>
+    <string name="onboarding_engine_intro">O VeloMusic Glass pode tocar o Spotify com dois players. O librespot funciona na hora. O Soloist é o player oficial do Spotify, com áudio sem perdas, e se configura em poucos minutos.</string>
     <string name="onboarding_engine_librespot">Pronto agora, nada para configurar. Os downloads sempre usam ele.</string>
     <string name="onboarding_engine_soloist">O player oficial do Spotify, áudio sem perdas. Precisa de Premium, uma chave e uma conexão.</string>
     <string name="onboarding_engine_later">Você pode mudar para o Soloist depois em Configurações › Reprodução › Áudio.</string>
@@ -744,7 +744,7 @@
     <string name="soloist_setup">Configurar o Soloist</string>
     <string name="jam_title">Jam</string>
     <string name="jam_start">Iniciar uma Jam</string>
-    <string name="jam_start_note">Ouçam juntos no Square: quem entra adiciona músicas à mesma fila.</string>
+    <string name="jam_start_note">Ouçam juntos no VeloMusic Glass: quem entra adiciona músicas à mesma fila.</string>
     <string name="jam_needs_soloist">As Jams funcionam com o Soloist como reprodutor.</string>
     <string name="jam_join">Entrar</string>
     <string name="jam_join_link">Link de uma Jam</string>
@@ -803,5 +803,5 @@
     <string name="create_blend_note">Seus gostos e os de um amigo, em uma playlist</string>
     <string name="create_jam_note">Ouçam juntos, onde estiverem</string>
     <string name="web_api_optional">SUA PRÓPRIA CHAVE (OPCIONAL)</string>
-    <string name="web_api_fallback_explainer">O Square funciona só com o seu login do Spotify. Se algo não carregar, ele também pode consultar a API web do Spotify, que limita as solicitações por aplicativo: registre um app seu no painel de desenvolvedores e cole aqui o client ID dele, e esse limite será só seu.</string>
+    <string name="web_api_fallback_explainer">O VeloMusic Glass funciona só com o seu login do Spotify. Se algo não carregar, ele também pode consultar a API web do Spotify, que limita as solicitações por aplicativo: registre um app seu no painel de desenvolvedores e cole aqui o client ID dele, e esse limite será só seu.</string>
 </resources>

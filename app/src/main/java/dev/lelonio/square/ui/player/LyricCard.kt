@@ -79,32 +79,17 @@ object LyricCard {
         mark.transform(scale)
         canvas.drawPath(mark, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
 
-        // The wordmark's own drawing: polylines on its grid, square caps.
-        val height = 30f
-        val unit = height / 12f
-        val stroke = unit * 1.15f
-        val originLeft = left + markSize + 22f
-        val top = baseline - markSize / 2f - height / 2f
-        val path = android.graphics.Path()
-        dev.lelonio.square.ui.components.GLYPHS.forEachIndexed { index, lines ->
-            val originX = originLeft + index * 9.5f * unit + stroke / 2f
-            lines.forEach { points ->
-                points.forEachIndexed { at, (gx, gy) ->
-                    val x = originX + gx * unit
-                    val y = top + gy * unit + stroke / 2f
-                    if (at == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                }
-            }
+        // VeloMusic Glass, set beside the wave in the card's own ink.
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            textSize = 34f
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
         }
-        canvas.drawPath(
-            path,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = color
-                style = Paint.Style.STROKE
-                strokeWidth = stroke
-                strokeCap = Paint.Cap.SQUARE
-                strokeJoin = Paint.Join.MITER
-            },
+        canvas.drawText(
+            "VeloMusic Glass",
+            left + markSize + 18f,
+            baseline - markSize / 2f + paint.textSize * 0.36f,
+            paint,
         )
     }
 

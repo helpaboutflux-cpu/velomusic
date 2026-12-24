@@ -64,10 +64,12 @@ data class GlassEffectConfig(
      */
     val ios27: Boolean = true,
     /**
-     * iOS 27's frost, its heavy cloud. Off, a plain blur stands in for it:
-     * the frost costs about as much again as the rest of the glass.
+     * iOS 27's frost, its heavy cloud, as a dial 0..1 rather than a switch
+     * (v1.0.1): 0 leaves a plain blur in its place, 1 is the full cloud, and
+     * everything between scales the cloud's sigma in hundredths. The frost
+     * costs about as much again as the rest of the glass.
      */
-    val frost: Boolean = true,
+    val frost: Float = 1f,
     /** Songs blurred as they pass under a page's top bar; off, the bar is solid. */
     val barBlur: Boolean = true,
     /**
@@ -1102,10 +1104,11 @@ fun ios27Settings(light: Boolean, config: GlassEffectConfig): dev.lelonio.square
     val d = GlassEffectConfig()
     fun ratio(value: Float, default: Float) = if (default > 0f) (value / default).coerceAtLeast(0f) else 1f
     val frost = base.frost * ratio(config.blurRadius, d.blurRadius)
+    val frostAmount = config.frost.coerceIn(0f, 1f)
     val film = base.glassColor.alpha * ratio(config.surfaceOpacity, d.surfaceOpacity)
     val tuned = base.copy(
         saturation = 1f + (base.saturation - 1f) * ratio(config.vibrancy, d.vibrancy),
-        frost = frost,
+        frost = frost * frostAmount,
         thickness = (base.thickness * ratio(config.lensHeight, d.lensHeight)).coerceAtLeast(1f),
         refractiveIndex = 1f + (base.refractiveIndex - 1f) * ratio(config.lensAmount, d.lensAmount),
         glassColor = tinted(base.glassColor, config).copy(alpha = film.coerceIn(0f, 1f)),
@@ -1121,8 +1124,13 @@ fun ios27Settings(light: Boolean, config: GlassEffectConfig): dev.lelonio.square
     } else {
         tuned
     }
-    if (config.frost) return material
-    return material.copy(frost = 0f, blur = maxOf(material.blur, frost * 0.25f))
+    if (frostAmount >= 1f) return material
+    // Short of full frost a plain blur keeps a quarter of its sigma, so a dial
+    // turned to zero is the old "frost off" and one at 0.3 is a thin cloud.
+    return material.copy(
+        frost = frost * frostAmount,
+        blur = maxOf(material.blur, frost * (1f - frostAmount) * 0.25f),
+    )
 }
 
 /**

@@ -180,10 +180,15 @@ fun GlassPage(backdrop: Backdrop, contentPadding: PaddingValues, header: @Compos
                         )
                         if (config.ios27) {
                             SettingsDivider()
-                            GlassSwitch(
+                            // The frost as a dial in hundredths: 0 is a plain
+                            // blur, 1 the full cloud (v1.0.1).
+                            GlassSlider(
                                 label = stringResource(R.string.glass_frost),
                                 icon = PhosphorIcons.Regular.Snowflake,
-                                checked = config.frost,
+                                value = config.frost,
+                                range = 0f..1f,
+                                readout = { String.format(java.util.Locale.US, "%.2f", it) },
+                                snap = 0.01f,
                                 backdrop = backdrop,
                                 onChange = store::setFrost,
                             )
@@ -778,6 +783,8 @@ private fun GlassSlider(
     onChange: (Float) -> Unit,
     /** False where the caller has already indented it; see TintRow. */
     padded: Boolean = true,
+    /** The step the value snaps to; null for the continuous sliders. */
+    snap: Float? = null,
 ) {
     Column(
         if (padded) Modifier.padding(horizontal = 18.dp, vertical = 8.dp) else Modifier.padding(top = 10.dp),
@@ -808,6 +815,7 @@ private fun GlassSlider(
             value = value,
             range = range,
             onChange = onChange,
+            snap = snap,
             modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
         )
     }
@@ -984,13 +992,20 @@ internal fun PlainSlider(
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    snap: Float? = null,
 ) {
     val accent = settingsAccent()
     val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
     BoxWithConstraints(modifier.fillMaxWidth().height(28.dp)) {
         val width = constraints.maxWidth.toFloat()
         val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
-        val pick = { x: Float -> onChange(range.start + (x / width).coerceIn(0f, 1f) * span) }
+        val pick = { x: Float ->
+            val raw = range.start + (x / width).coerceIn(0f, 1f) * span
+            val stepped = snap?.let { step ->
+                (kotlin.math.round(raw / step) * step).coerceIn(range.start, range.endInclusive)
+            } ?: raw
+            onChange(stepped)
+        }
         Box(
             Modifier
                 .fillMaxWidth()
