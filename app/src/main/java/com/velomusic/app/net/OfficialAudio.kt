@@ -939,10 +939,13 @@ object OfficialAudio {
         val t = row.title.lowercase()
         val claimed = hasWord(t, "official audio") || hasWord(t, "audio only") ||
             hasWord(t, "official music")
-        if (claimed && (isOfficialAudio(row.title, channel, songTitle) || ownedAudio(row.title, channel, row.artist))) {
+        if (claimed && (isOfficialAudio(row.title, channel, songTitle) || ownedAudio(row.title, channel, ""))) {
             return true
         }
-        return ownedAudio(row.title, channel, row.artist) && isOfficialAudio(row.title, channel, songTitle)
+        // The artist argument is empty on purpose: a general WEB row carries the uploader in
+        // band artist and sourceChannel alike, and comparing the channel with itself would
+        // vouch for every upload (the v1.1.4 bug).
+        return ownedAudio(row.title, channel, "") && isOfficialAudio(row.title, channel, songTitle)
     }
 
     /**
@@ -989,7 +992,7 @@ object OfficialAudio {
         val t = track.title.lowercase()
         val claimed = hasWord(t, "official audio") || hasWord(t, "audio only") || hasWord(t, "official music")
         if (claimed) return true
-        return ownedAudio(track.title, channel, track.artist) && isOfficialAudio(track.title, channel)
+        return ownedAudio(track.title, channel, "") && isOfficialAudio(track.title, channel)
     }
 
     /**

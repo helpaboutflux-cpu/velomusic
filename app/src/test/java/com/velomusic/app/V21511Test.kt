@@ -120,6 +120,7 @@ class V21511Test {
         val raw = webRows("눈")
         assertEquals(20, raw.size)
         val rows = InnerTube.songRowsFromWeb("눈", raw, 25)
+        assertEquals("11 live/broadcast/MV/news/long/irrelevant rows refused, 9 songs kept", 9, rows.size)
 
         // The two lyric videos of the songs named 눈: 릴타치·호치키스 (Prod. 기리보이) and
         // 자이언티 눈 (Feat. 이문세).
@@ -165,6 +166,8 @@ class V21511Test {
         )
         val raw = webRows("거리에서")
         val rows = InnerTube.songRowsFromWeb("거리에서", raw, 25)
+        // 19 videoRenderer rows: the stages, covers, M/V, karaoke and one long/other row refused.
+        assertEquals("10 song rows kept of 19", 10, rows.size)
         val ids = rows.map { it.id }
 
         // The two official audio uploads lead (released audio first), then the lyric videos.
@@ -341,11 +344,12 @@ class V21511Test {
         assertNull(ITunes.pick(twicSong, listOf(inst)))
         assertNull(ITunes.pick(twicSong, listOf(live)))
 
-        // With no audio and no lyric/audio video at all, the official M/V is still the last
-        // resort (it is the song); it is never chosen ahead of them.
+        // With no audio and no lyric/audio video at all, the JYP M/V is not settled on as the
+        // recording either ("라이브 무대나 뮤직 비디오는 안되게 해야될거야").
         val mvOnly = ITunes.pick(twicSong, listOf(raw["i0p1bmr0EmE"]!!))
-        assertNotNull(mvOnly)
-        assertEquals("i0p1bmr0EmE", mvOnly!!.id)
+        assertNull("the label's M/V is not the recording", mvOnly)
+        // The M/V's own score sits below the matching bar (26).
+        assertTrue(ITunes.matchScore(twicSong, raw["i0p1bmr0EmE"]!!) < 26)
     }
 
     // ---- 8. the WEB fallback is wired into the search and stays quick ------------------------

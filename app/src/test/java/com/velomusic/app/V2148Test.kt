@@ -88,8 +88,8 @@ class V2148Test {
     @Test
     fun `the release is shrunk and optimized`() {
         val gradle = gradle()
-        assertTrue(gradle.contains("versionCode = 65"))
-        assertTrue(gradle.contains("versionName = \"2.15.10\""))
+        assertTrue(gradle.contains("versionCode = 66"))
+        assertTrue(gradle.contains("versionName = \"2.15.11\""))
         assertTrue(gradle.contains("isMinifyEnabled = true"))
         assertTrue(gradle.contains("isShrinkResources = true"))
         // The optimizer pass is the difference from v2.14.6/7: the -optimize defaults, plus

@@ -221,9 +221,12 @@ object SearchFill {
         if (rows.size < 2) return rows
         val typedKey = titleKey(query)
         if (typedKey.isEmpty()) return rows
+        // The song's own name first (an exact match of the words typed), then the released
+        // audio before a lyric/audio video. A different song that merely shares a word
+        // ("What's Love??" by Rod Wave for "What Is Love") never leads the page.
         return rows.sortedWith(
-            compareBy<Track> { OfficialAudio.searchPriority(it, query) }
-                .thenBy { titleMatchRank(typedKey, baseTitleKey(it.title)) }
+            compareBy<Track> { titleMatchRank(typedKey, baseTitleKey(it.title)) }
+                .thenBy { OfficialAudio.searchPriority(it, query) }
         )
     }
 

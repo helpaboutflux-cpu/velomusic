@@ -48,14 +48,14 @@
 
 ## 5. 검증 (2026-12-24, 실제 일반 `www.youtube.com` WEB 응답 — 비-WEB_REMIX)
 - 샘플: `app/src/test/resources/v21511_web_samples.json` (실제 `videoRenderer` 행, "눈" 20 · "거리에서" 19 · "What Is Love" 19).
-- **"눈"** (WEB): 20행 중 **13행**이 후보로 남고, 상위 가사/음원 영상:
+- **"눈"** (WEB): 20행 중 **9행**이 후보로 남고(라이브·방송·M/V·뉴스·55분 영상·질의 무관 11행 제외), 상위 가사/음원 영상:
   1. `u9Hr8g7cKzc` 릴타치, 호치키스 - 눈 (Prod. 기리보이) [고등래퍼 3]ㅣLyrics/가사 · 알파 · 3:26
   2. `X9UTOEcO-1s` Zion.T(자이언티) - 눈 (Feat. 이문세) [가사/Lyrics] · 웅키 · 4:01
   3. `Vu0gReIaqBk` 던말릭 (DON MALIK) - 눈 (EYE) … [쇼미더머니 11 Episode 3]ㅣLyrics/가사 · 알파 · 3:55
   - 탈락: `fiGSDywrX1Y`(Zion.T M/V, YG), `tC7S9REcDGE`/`67KfXKU3OAw`(SMTM11, Mnet TV), `QpP03dxjJTg`(schoolrapper, Mnet TV), `Xrbb07-89mw`(TJ 노래방), `RhV3khg_gYA`(Live Clip), `dcQKIMXzxfE`(KBS 뉴스), `0Gyj5S469ts`(EBS 55:52).
   - `mHe3amVvtVo`(EXO 첫 눈, 웅키, 3:29)는 다른 곡으로 보고 관련 행(스토어 뒤)에 유지.
   - iTunes US 50곡(`SNOW` Zion.T, `Snow` Lil tachi & HOTCHKISS, `Winter` SE SO NEON, `EYE` DON MALIK, `Snow (Instrumental)`…)보다 모두 앞.
-- **"거리에서"** (WEB): 상위 4행 모두 스토어 앞:
+- **"거리에서"** (WEB): 19행 중 **10행**이 후보로 남고(무대·커버·M/V·노래방 등 9행 제외), 상위 4행 모두 스토어 앞:
   1. `oy9BSiKIY4E` 김광석 (Kim Kwang Seok) - 거리에서 (On the Street) (Official Audio) (2022 Remastered) · 김광석 · 5:46 — 공식 순수 음원
   2. `fuz2F8GGQKI` Leellamarz - 거리에서 (feat. ASH ISLAND) [Official Audio] · Ambition Musik · 3:30 — 공식 순수 음원
   3. `XEfle_XvYiw` 릴러말즈 (Leellamarz) - 거리에서 (Feat. ASH ISLAND) [거리에서]ㅣLyrics/가사 · 알파 · 3:30 — 가사
