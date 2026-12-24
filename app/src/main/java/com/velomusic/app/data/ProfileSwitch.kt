@@ -49,6 +49,7 @@ object ProfileSwitch {
             store.setActive(target)
             runCatching { library.useProfile(target, wait = true) }
             runCatching { BlockStore.get(app).useProfile(target) }
+            runCatching { ImpressionStore.useProfile(target) }
             runCatching { HomeCache.useProfile(target) }
             runCatching { DiaryStore.get(app).useProfile(target) }
             HomeSession.forget()

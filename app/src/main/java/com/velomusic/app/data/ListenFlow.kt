@@ -171,20 +171,26 @@ object ListenFlow {
         val best = if (profile == null || profile.isEmpty) 0.0 else list.maxOf { profile.trackScore(it) }
         val signalBest = if (hasSignals) list.maxOf { signals!!.score(it) } else 0.0
         val satBest = if (hasSatisfaction) list.maxOf { satisfaction!!.score(it) } else 0.0
+        // v2.15.13: 흥미가 떨어진 곡(연속 스킵·질림 쿨다운)은 다른 곡들 뒤로 민다.
+        val cool = BooleanArray(list.size) { i -> hasSatisfaction && satisfaction!!.cooling(list[i]) }
         return list.withIndex()
             .sortedWith(
-                compareByDescending<IndexedValue<Track>> {
-                    val taste = if (best > 0.0) profile!!.trackScore(it.value) / best else 0.0
-                    val signal = if (hasSignals && signalBest > 0.0) {
-                        (signals!!.score(it.value) / signalBest).coerceIn(-1.0, 1.0)
-                    } else 0.0
-                    // v2.15.12 만족도 프록시(청취 30초·완청·저장 +, 조기 스킵 -)도 같은 비중으로
-                    // 큐 순서를 nudges it, never replaces the seed's own source order.
-                    val sat = if (hasSatisfaction && satBest > 0.0) {
-                        (satisfaction!!.score(it.value) / satBest).coerceIn(-1.0, 1.0)
-                    } else 0.0
-                    taste + ctx.score(it.value) + 0.55 * signal + 0.5 * sat + 1.6 / (it.index + 2.0)
-                }.thenBy { it.index }
+                compareBy<IndexedValue<Track>> { cool[it.index] }
+                    .thenByDescending {
+                        val taste = if (best > 0.0) profile!!.trackScore(it.value) / best else 0.0
+                        val signal = if (hasSignals && signalBest > 0.0) {
+                            (signals!!.score(it.value) / signalBest).coerceIn(-1.0, 1.0)
+                        } else 0.0
+                        // v2.15.12 만족도 프록시(청취 30초·완청·저장 +, 조기 스킵 -)도 같은 비중으로
+                        // 큐 순서를 nudges it, never replaces the seed's own source order.
+                        val sat = if (hasSatisfaction) {
+                            // v2.15.13: 양수 점수가 없어도 음수 점수(노출 무시·쿨다운)는 뒤로 민다.
+                            val scale = if (satBest > 0.0) satBest else 1.0
+                            (satisfaction!!.score(it.value) / scale).coerceIn(-1.0, 1.0)
+                        } else 0.0
+                        taste + ctx.score(it.value) + 0.55 * signal + 0.5 * sat + 1.6 / (it.index + 2.0)
+                    }
+                    .thenBy { it.index }
             )
             .map { it.value }
     }

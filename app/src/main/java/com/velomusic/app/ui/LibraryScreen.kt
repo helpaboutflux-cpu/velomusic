@@ -771,7 +771,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.playlistGrid(
                 if (index == shelf.size) {
                     OfflineTile(count = downloadCount, modifier = Modifier.weight(1f), onClick = onOpenDownloads)
                 } else {
-                    val playlist = shelf[index]
+                    // v2.15.13: 바로 앞 재생목록 삭제로 줄어든 목록의 옛 칸은 건너뛴다.
+                    val playlist = shelf.getOrNull(index) ?: return@forEach
                     PlaylistGridCard(
                         playlist = playlist,
                         modifier = Modifier.weight(1f),

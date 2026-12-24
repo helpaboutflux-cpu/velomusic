@@ -74,11 +74,11 @@ class V21512Test {
 
     @Test
     fun versionIs21512() {
-        assertEquals("2.15.12", BuildConfig.VERSION_NAME)
-        assertEquals(67, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.13", BuildConfig.VERSION_NAME)
+        assertEquals(68, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 67"))
-        assertTrue(gradle.contains("versionName = \"2.15.12\""))
+        assertTrue(gradle.contains("versionCode = 68"))
+        assertTrue(gradle.contains("versionName = \"2.15.13\""))
         assertTrue(
             File(app, "release-notes-2.15.12.md").isFile ||
                 File("release-notes-2.15.12.md").isFile ||
@@ -114,7 +114,7 @@ class V21512Test {
         val screen = source("ui/PlayerScreen.kt")
         assertTrue(screen.contains("upcoming.distinctBy { it.second.id }"))
         assertTrue(screen.contains("val base = \"up-\" + pair.second.id + \"-\" + pair.first"))
-        assertTrue(screen.contains("items(order.size, key = { rowKeys[it] })"))
+        assertTrue(screen.contains("items(rows.size, key = { rowKeys.getOrNull(it) ?: \"up-extra-\$it\" })"))
         assertFalse(screen.contains("key = { \"up-\" + order[it].second.id }"))
     }
 

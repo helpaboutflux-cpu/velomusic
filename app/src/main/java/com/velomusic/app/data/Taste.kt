@@ -261,6 +261,8 @@ object Taste {
         val taste = DoubleArray(tracks.size)
         val signal = DoubleArray(tracks.size)
         val sat = DoubleArray(tracks.size)
+        // v2.15.13: a song in skip-streak / tired cooldown sinks below every other row.
+        val cool = BooleanArray(tracks.size)
         var best = 0.0
         var bestSignal = 0.0
         var bestSat = 0.0
@@ -279,8 +281,10 @@ object Taste {
                 // v2.15.12 만족도 프록시: 30초 이상 청취·완청·좋아요·플레이리스트 저장(+),
                 // 30초 미만 조기 스킵(-). The best candidate is the scale, so an early-skip
                 // song carries a negative value and moves down even when its old minutes are high.
+                // v2.15.13: 흥미가 떨어진 곡(연속 스킵·질림)은 뒤로, 노출만 되고 안 들은 곡은 감점.
                 val s = satisfaction!!.score(tracks[i])
                 sat[i] = s
+                cool[i] = satisfaction.cooling(tracks[i])
                 if (s > bestSat) bestSat = s
             }
         }
@@ -289,13 +293,20 @@ object Taste {
             val s = if (hasSignals && bestSignal > 0.0) {
                 (signal[i] / bestSignal).coerceIn(-1.0, 1.0)
             } else 0.0
-            val m = if (hasSatisfaction && bestSat > 0.0) {
-                (sat[i] / bestSat).coerceIn(-1.0, 1.0)
+            val m = if (hasSatisfaction) {
+                // v2.15.13: 아직 양수 점수가 없는 목록에서도 노출 무시·쿨다운 같은 음수 점수가
+                // 뒤로 밀릴 수 있게, 기준이 0 이하면 점수를 그대로(±1 안으로) 쓴다.
+                val scale = if (bestSat > 0.0) bestSat else 1.0
+                (sat[i] / scale).coerceIn(-1.0, 1.0)
             } else 0.0
             t + 0.6 * s + 0.5 * m
         }
         return tracks.indices
-            .sortedWith(compareByDescending<Int> { combined[it] }.thenBy { it })
+            .sortedWith(
+                compareBy<Int> { if (hasSatisfaction) cool[it] else false }
+                    .thenByDescending { combined[it] }
+                    .thenBy { it }
+            )
             .map { tracks[it] }
     }
 

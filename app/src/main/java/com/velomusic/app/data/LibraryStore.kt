@@ -1058,6 +1058,8 @@ class LibraryStore private constructor(
      * the event then grows with [addListened] while audio plays.
      */
     fun beginListen(track: Track, source: ListenSource = ListenSource.Other): String {
+        // v2.15.13: a song the listener chose to play is no longer an ignored shelf row.
+        runCatching { ImpressionStore.recordClick(context, track) }
         val event = PlayEvent.begin(
             track = track,
             source = source,

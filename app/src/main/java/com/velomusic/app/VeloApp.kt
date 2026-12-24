@@ -118,6 +118,7 @@ class VeloApp : Application(), ImageLoaderFactory {
             val profiles = com.velomusic.app.data.ProfileStore.get(this)
             val active = profiles.activeId.value
             com.velomusic.app.data.HomeCache.useProfile(active)
+            runCatching { com.velomusic.app.data.ImpressionStore.get(this) }
             com.velomusic.app.data.LkAuth.init(this)
             com.velomusic.app.ui.theme.Velo.setAccent(profiles.active().color)
         }

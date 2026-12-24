@@ -231,6 +231,10 @@ object Profiles {
     fun searchPrefsName(id: String): String =
         if (isDefault(id)) "velo_search" else "velo_search_${normalize(id)}"
 
+    /** 홈 추천 선반 노출 기록 (v2.15.13): 프로필마다 따로 둔다. */
+    fun impressionsPrefsName(id: String): String =
+        if (isDefault(id)) "velo_impressions" else "velo_impressions_${normalize(id)}"
+
     /** A profile's name as a line for the card: never empty, never longer than a card. */
     fun displayName(profile: Profile?): String =
         profile?.name?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_NAME

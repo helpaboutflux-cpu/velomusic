@@ -2311,33 +2311,38 @@ internal fun LyricsPaneBody(
                     }
                 }
 
-                !lyrics.synced -> LazyColumn(
-                    Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
-                ) {
-                    item {
-                        // The provider returns here too (v2.15.3) - except Apple Music.
-                        val plainSource = LyricsRepository.visibleSource(lyrics.source)
-                        Text(
-                            if (plainSource != null) "시간 정보가 없는 가사입니다 · $plainSource"
-                            else "시간 정보가 없는 가사입니다",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Velo.PlayerInk.copy(alpha = 0.45f),
-                            modifier = Modifier.padding(bottom = 12.dp)
-                        )
-                    }
-                    items(lyrics.lines.size) { index ->
-                        LyricText(
-                            text = lyrics.lines[index].text,
-                            translation = if (translateOn) translations[index] else null,
-                            active = false,
-                            alpha = 0.78f,
-                            textScale = textScale,
-                            gapScale = gapScale,
-                            // A plain lyric has no times to seek to; tapping a line must
-                            // not move the playhead (or, worse, restart the song).
-                            onClick = {}
-                        )
+                !lyrics.synced -> {
+                    // v2.15.13: 개수와 접근이 같은 불변 스냅샷을 보게 하고 경계에서는 건너뛴다.
+                    val lines = lyrics.lines
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                    ) {
+                        item {
+                            // The provider returns here too (v2.15.3) - except Apple Music.
+                            val plainSource = LyricsRepository.visibleSource(lyrics.source)
+                            Text(
+                                if (plainSource != null) "시간 정보가 없는 가사입니다 · $plainSource"
+                                else "시간 정보가 없는 가사입니다",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Velo.PlayerInk.copy(alpha = 0.45f),
+                                modifier = Modifier.padding(bottom = 12.dp)
+                            )
+                        }
+                        items(lines.size) { index ->
+                            val line = lines.getOrNull(index) ?: return@items
+                            LyricText(
+                                text = line.text,
+                                translation = if (translateOn) translations[index] else null,
+                                active = false,
+                                alpha = 0.78f,
+                                textScale = textScale,
+                                gapScale = gapScale,
+                                // A plain lyric has no times to seek to; tapping a line must
+                                // not move the playhead (or, worse, restart the song).
+                                onClick = {}
+                            )
+                        }
                     }
                 }
 
@@ -2594,6 +2599,7 @@ private fun SyncedLyrics(
             }
         }
 
+        val lines = lyrics.lines
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -2614,8 +2620,8 @@ private fun SyncedLyrics(
                 bottom = maxHeight * 0.45f
             )
         ) {
-            items(lyrics.lines.size) { index ->
-                val line = lyrics.lines[index]
+            items(lines.size) { index ->
+                val line = lines.getOrNull(index) ?: return@items
                 val distance = abs(index - active)
                 val isActive = index == active
                 val lineAlpha by animateFloatAsState(
@@ -3473,13 +3479,16 @@ private fun RecommendedPane(
                 body = "네트워크가 잠시 막혔을 수 있습니다. 곡을 바꾸면 다시 시도합니다."
             )
         } else {
+            // v2.15.13: 개수와 인덱스 접근이 같은 불변 스냅샷을 보게 하고, 줄어든 목록의
+            // 옛 인덱스가 들어와도 IndexOutOfBounds로 죽지 않고 그 칸만 건너뛴다.
+            val rows = items.toList()
             LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
-                items(items.size) { index ->
-                    val item = items[index]
+                items(rows.size) { index ->
+                    val item = rows.getOrNull(index) ?: return@items
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .pressScale(onClick = { onPlay(items, index) }, scale = 0.985f)
+                            .pressScale(onClick = { onPlay(rows, index) }, scale = 0.985f)
                             .padding(vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -4752,16 +4761,22 @@ private fun QueueReorderList(
     // with "Key \"up-…\" was already used"; the queue row position (pair.first) and, only
     // for a genuine repeat, the slot keep the key unique while still following the row when
     // it is dragged to a new slot.
-    val cleanUpcoming = remember(upcoming) { upcoming.distinctBy { it.second.id } }
+    val cleanUpcoming = remember(upcoming) { upcoming.distinctBy { it.second.id }.toList() }
     // The order on screen. It keeps the list's slots while a row is in the air and only
     // takes the new permutation when the finger lets go (v2.15.5).
     var order by remember { mutableStateOf(cleanUpcoming) }
     LaunchedEffect(cleanUpcoming, draggingId) {
         if (draggingId == null) order = cleanUpcoming
     }
-    val rowKeys = remember(order) {
+    // v2.15.13 크래시 수정: itemContent 람다는 측정 중에 실행되는데, 그 안에서 가변 상태
+    // `order`를 구성할 때의 옛 개수(order.size)로 읽으면 리필·전환으로 대기열이 28→27행으로
+    // 줄어든 순간 27번 칸을 27개짜리 리스트에서 읽어 "Index 27 out of bounds for length 27"로
+    // 죽었다. 이 구성에서 그릴 불변 스냅샷을 잡아 개수·키·행 접근이 언제나 같은 리스트를
+    // 보게 하고, getOrNull로 경계에서도 조용히 건너뛰게 한다.
+    val rows: List<Pair<Int, Track>> = order
+    val rowKeys = remember(rows) {
         val seen = HashSet<String>()
-        order.mapIndexed { slot, pair ->
+        rows.mapIndexed { slot, pair ->
             val base = "up-" + pair.second.id + "-" + pair.first
             if (seen.add(base)) base else base + "-" + slot
         }
@@ -4771,8 +4786,9 @@ private fun QueueReorderList(
         modifier,
         contentPadding = PaddingValues(top = contentTopPadding, bottom = contentBottomPadding)
     ) {
-        items(order.size, key = { rowKeys[it] }) { index ->
-            val (rowIndex, item) = order[index]
+        items(rows.size, key = { rowKeys.getOrNull(it) ?: "up-extra-$it" }) { index ->
+            val pair = rows.getOrNull(index) ?: return@items
+            val (rowIndex, item) = pair
             val dragging = item.id == draggingId
             val lift by animateFloatAsState(
                 targetValue = if (dragging) 1f else 0f,

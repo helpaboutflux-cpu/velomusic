@@ -216,7 +216,8 @@ fun ShortsPlayerScreen(
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1
         ) { page ->
-            val track = feed[page]
+            // v2.15.13: 피드가 바뀌는 순간의 옛 페이지 번호로는 그리지 않고 건너뛴다.
+            val track = feed.getOrNull(page) ?: return@VerticalPager
             Box(Modifier.fillMaxSize()) {
                 if (page == pagerState.currentPage) {
                     AndroidView(

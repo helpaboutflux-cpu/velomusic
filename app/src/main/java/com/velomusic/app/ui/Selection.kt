@@ -241,8 +241,10 @@ fun PlaylistPickerSheet(
             }
             Spacer(Modifier.height(6.dp))
             androidx.compose.foundation.lazy.LazyColumn(Modifier.height(320.dp)) {
-                items(playlists.size) { index ->
-                    val playlist = playlists[index]
+                // v2.15.13: 개수와 접근이 같은 스냅샷을 보게 하고 경계는 건너뛴다.
+                val rows = playlists
+                items(rows.size) { index ->
+                    val playlist = rows.getOrNull(index) ?: return@items
                     Row(
                         Modifier
                             .fillMaxWidth()

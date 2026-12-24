@@ -253,7 +253,9 @@ fun PlaylistsScreen(
                 }
             }
 
-            items((playlists.indices.toList()).chunked(columns)) { row ->
+            // v2.15.13: 개수와 칸 접근이 같은 스냅샷을 보게 하고, 사라진 재생목록 칸은 건너뛴다.
+            val rows = playlists.toList()
+            items((rows.indices.toList()).chunked(columns)) { row ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -261,7 +263,7 @@ fun PlaylistsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     row.forEach { index ->
-                        val playlist: Playlist = playlists[index]
+                        val playlist: Playlist = rows.getOrNull(index) ?: return@forEach
                         PlaylistGridCard(
                             playlist = playlist,
                             modifier = Modifier.weight(1f),

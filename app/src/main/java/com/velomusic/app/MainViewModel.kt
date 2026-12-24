@@ -23,6 +23,7 @@ import com.velomusic.app.data.ChartCache
 import com.velomusic.app.data.HomeMerge
 import com.velomusic.app.data.HomeRows
 import com.velomusic.app.data.FreshPicks
+import com.velomusic.app.data.ImpressionStore
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.QuickPicks
 import com.velomusic.app.data.RecommendCenter
@@ -428,6 +429,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (cached.isNotEmpty() && _home.value !is UiState.Ready) {
                     val reduced = withContext(Dispatchers.Default) { recSections(cached) }
                     if (_home.value !is UiState.Ready) _home.value = UiState.Ready(reduced)
+                    recordHomeImpressions(reduced)
                 }
             }
             // A page that is already drawn - the cache, or the previous load in this
@@ -497,6 +499,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // The page this process built is kept for an Activity that is recreated a
                 // moment later (v2.14.9).
                 HomeSession.remember(reducedFinal)
+                // v2.15.13: what the recommendation shelves just showed is one exposure.
+                recordHomeImpressions(reducedFinal)
             }
             if (answered) {
                 // The page's copy on disk is written beside the frame, not on it (v2.14.2):
@@ -809,15 +813,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             QuickPicks.balanced(familiarPools + explorePools, limit = QuickPicks.PAGE)
         }
+        // v2.15.13 흥미 하락 감지: 연속 스킵·질림 쿨다운에 든 곡은 홈 선반(빠르게 선택)에서
+        // 빠진다. 검색 결과·직접 재생·플레이리스트 열람은 그대로다.
+        val ready = sat?.usable(mixed) ?: mixed
         // Nothing on this device at all: the chart alone is still a row to play from.
-        if (mixed.isEmpty() && network) {
+        if (ready.isEmpty() && network) {
             return@coroutineScope runCatching { cachedTop(settings.chartSource.value, QuickPicks.PAGE) }
                 .getOrDefault(emptyList())
                 .filter { it.kind == TrackKind.MUSIC && it.id.isNotBlank() }
                 .take(QuickPicks.PAGE)
+                .let { sat?.usable(it) ?: it }
         }
-        mixed
+        ready
     } }
+
+    /**
+     * v2.15.13 노출 추적: 홈 추천 선반(빠르게 선택·Daylist·새로 들어보기)이 보여준 곡을
+     * 노출 1회로 센다. 5회 이상 보여도 한 번도 재생하지 않은 곡은 추천 점수에서 조금
+     * 빠지고 뒤로 밀린다. 기기에만 기록하고(서버 호출 0) 같은 곡은 10분 안에 한 번만 센다.
+     */
+    private fun recordHomeImpressions(sections: List<MusicSection>) {
+        runCatching {
+            val shelves = setOf(HomeMerge.QUICK, QuickPicks.TITLE, FreshPicks.TITLE, daylistTitle())
+            val shown = sections.filter { it.title in shelves }.flatMap { it.tracks }
+            if (shown.isNotEmpty()) ImpressionStore.recordShown(context, shown)
+        }
+    }
 
     /** The one-line title of the time-of-day mix the home shows now (v2.15.12). */
     private fun daylistTitle(now: Long = System.currentTimeMillis()): String =
@@ -853,7 +874,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val familiar = Taste.orderTracks(profile, (loved + recent).distinctBy { SongIdentity.key(it) }, signals, sat)
         val explore = Taste.orderTracks(profile, rest, signals, sat)
         val composed = Daylist.compose(slot, familiar, emptyList(), explore, limit = Daylist.LIMIT)
-        if (composed.size < Daylist.MIN_TRACKS) emptyList() else composed
+        // v2.15.13: 홈 추천(Daylist)에서 연속 스킵·질림 쿨다운에 든 곡은 빠진다.
+        val ready = sat?.usable(composed) ?: composed
+        if (ready.size < Daylist.MIN_TRACKS) emptyList() else ready
     }
 
     /**

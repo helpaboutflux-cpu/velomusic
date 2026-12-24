@@ -2627,6 +2627,8 @@ object PlaybackManager {
         }.getOrDefault(emptySet())
         val queued = st.queue.mapTo(HashSet()) { it.id }
         val taste = autoPlayTaste()
+        // v2.15.13 흥미 하락 감지: 연속 스킵·질림 쿨다운의 곡은 자동 대기열 풀에서 빠진다.
+        val sat = com.velomusic.app.data.SatisfactionCenter.current()
 
         val pools = ArrayList<EndlessQueue.Pool>()
         fun pick(): List<Track> = EndlessQueue.pick(pools, queued, recent, seed.id, limit = need)
@@ -2646,15 +2648,16 @@ object PlaybackManager {
                 .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) && !it.isLocal }
                 .distinctBy { QueuePlan.songKey(it) }
                 .filter { it.id != seed.id && it.id !in queued && it.id !in recent }
-            val sat = com.velomusic.app.data.SatisfactionCenter.current()
+                .let { if (sat != null) sat.usable(it) else it }
             if (sat != null) sat.rank(pool) else pool
         }.getOrDefault(emptyList())
         val explore = radio.filter {
-            it.id != seed.id && it.id !in queued && it.id !in recent && QueuePlan.isPlayable(it)
+            it.id != seed.id && it.id !in queued && it.id !in recent && QueuePlan.isPlayable(it) &&
+                (sat == null || !sat.cooling(it))
         }
         val firstPool = if (!video && familiar.isNotEmpty()) {
             com.velomusic.app.data.ExploreMix.mix(familiar, explore, need)
-        } else radio
+        } else if (sat != null) sat.usable(radio) else radio
         pools += EndlessQueue.Pool(firstPool)
         var rows = pick()
 
@@ -2681,6 +2684,7 @@ object PlaybackManager {
                 (lib.favorites + lib.recent)
                     .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
                     .distinctBy { it.id }
+                    .let { if (sat != null) sat.usable(it) else it }
             }
             pools += EndlessQueue.Pool(library)
             rows = pick()
@@ -2697,6 +2701,7 @@ object PlaybackManager {
             val chart = runCatching {
                 ITunes.topSongs(20).mapNotNull { song -> runCatching { ITunes.match(song) }.getOrNull() }
                     .filter { it.id.isNotBlank() && !it.needsMatch }
+                    .let { if (sat != null) sat.usable(it) else it }
             }.getOrDefault(emptyList())
             pools += EndlessQueue.Pool(chart)
             rows = pick()
