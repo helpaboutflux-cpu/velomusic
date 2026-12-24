@@ -320,49 +320,75 @@ object StreamResolver {
     const val LIGHT_BITRATE_MIN = 48_000L
     const val LIGHT_BITRATE_MAX = 64_000L
 
+    /** The highest-quality audio YouTube offers for music: Opus ~160kbps (v1.1.10). */
+    const val ITAG_OPUS_160 = 251
+
+    /** The AAC fallbacks under it: 256kbps where a music release carries it, then 128kbps. */
+    const val ITAG_AAC_256 = 141
+    const val ITAG_AAC_128 = 140
+
     /** The lightest stream in the pool: 48–64kbps first, otherwise the lowest bitrate. */
     private fun lightAudio(pool: List<Format>): Format? =
         pool.filter { it.bitrate in LIGHT_BITRATE_MIN..LIGHT_BITRATE_MAX }.minByOrNull { it.bitrate }
             ?: pool.minByOrNull { it.bitrate }
 
+    /**
+     * The best audio stream of the song (v1.1.10): Wi-Fi and 최고 음질 always take the best
+     * quality the song has.
+     *
+     *  - **itag 251 (Opus ~128–160kbps)** first — the highest quality YouTube offers for music
+     *    (it used to be skipped entirely because Wi-Fi only looked at the mp4/AAC pool);
+     *  - then the highest bitrate AAC — 256kbps (141) where the release has it, otherwise
+     *    **itag 140 (AAC ~128kbps)**, then 139/250/249.
+     *
+     * The pool is every audio stream of the player answer, webm/Opus and mp4/AAC alike.
+     */
+    fun bestAudio(pool: List<Format>): Format? {
+        if (pool.isEmpty()) return null
+        pool.filter { it.itag == ITAG_OPUS_160 }.maxByOrNull { it.bitrate }?.let { return it }
+        return pool.maxByOrNull { it.bitrate }
+    }
+
     fun chooseAudio(data: PlayerData): Format? {
         val withUrl = data.audio.filter { it.url != null }
         if (withUrl.isEmpty()) return null
-        val mp4 = withUrl.filter { it.mime.contains("mp4") }
-        val pool = if (mp4.isNotEmpty()) mp4 else withUrl
         // 음질 설정 (v2.5.0) + v1.1.4 자동 음질 조절: Auto follows the connection. Wi-Fi gets
-        // the good stream the song has (like Best), mobile data the light 48–64kbps stream
-        // so playback starts fast and spends little data. The listener can still pin Best
-        // or Saver in the player's own 오디오 sheet; every path (tap, prefetch, restore)
-        // reads the same setting.
+        // the best stream the song has (Opus 251 → AAC 140/141, like Best), mobile data the
+        // light 48–64kbps stream so playback starts fast and spends little data. The listener
+        // can still pin Best or Saver in the player's own 오디오 sheet; every path (tap,
+        // prefetch, restore) reads the same setting.
         return when (AudioQuality.current) {
-            // Mobile data / Saver look at every audio stream (AAC and Opus alike) for the
-            // lightest 48–64kbps one; Wi-Fi / Best prefer the AAC (mp4) pool and its best.
-            AudioQuality.Auto -> if (AudioQuality.onWifi) pool.maxByOrNull { it.bitrate } else lightAudio(withUrl)
-            AudioQuality.Best -> pool.maxByOrNull { it.bitrate }
+            // v1.1.10: Wi-Fi/Best look at every audio stream (Opus 251 first, then the best
+            // AAC); mobile data/Saver take the lightest 48–64kbps one.
+            AudioQuality.Auto -> if (AudioQuality.onWifi) bestAudio(withUrl) else lightAudio(withUrl)
+            AudioQuality.Best -> bestAudio(withUrl)
             AudioQuality.Saver -> lightAudio(withUrl)
         }
     }
 
-    /** The lightest of NewPipe's audio streams for the same choice (the fallback path). */
+    /** The best of NewPipe's audio streams for the same choice (the fallback path). */
     private fun chooseNpeAudio(formats: List<ResolvedFormat>): ResolvedFormat? {
         if (formats.isEmpty()) return null
-        val mp4 = formats.filter { it.mime.contains("mp4") }
-        val pool = if (mp4.isNotEmpty()) mp4 else formats
+        // v1.1.10: Wi-Fi/Best take the best stream by bitrate, Opus (webm) winning a tie.
+        fun best(list: List<ResolvedFormat>): ResolvedFormat? {
+            val top = list.maxOfOrNull { it.bitrate } ?: return null
+            return list.filter { it.bitrate == top }
+                .maxByOrNull { if (it.mime.contains("webm") || it.mime.contains("opus")) 1 else 0 }
+        }
         return when (AudioQuality.current) {
-            AudioQuality.Auto -> if (AudioQuality.onWifi) pool.maxByOrNull { it.bitrate } else {
-                pool.filter { it.bitrate in LIGHT_BITRATE_MIN..LIGHT_BITRATE_MAX }.minByOrNull { it.bitrate }
-                    ?: pool.minByOrNull { it.bitrate }
+            AudioQuality.Auto -> if (AudioQuality.onWifi) best(formats) else {
+                formats.filter { it.bitrate in LIGHT_BITRATE_MIN..LIGHT_BITRATE_MAX }.minByOrNull { it.bitrate }
+                    ?: formats.minByOrNull { it.bitrate }
             }
-            AudioQuality.Best -> pool.maxByOrNull { it.bitrate }
-            AudioQuality.Saver -> pool.minByOrNull { it.bitrate }
+            AudioQuality.Best -> best(formats)
+            AudioQuality.Saver -> formats.minByOrNull { it.bitrate }
         }
     }
 
     /** The listener's 음질 choice, kept where the resolver can read it without a Context. */
     enum class AudioQuality(val label: String, val detail: String) {
-        Auto("자동", "Wi-Fi는 좋은 음질, 모바일 데이터는 48~64kbps 가벼운 음원"),
-        Best("최고 음질", "그 곡이 가진 가장 좋은 음원"),
+        Auto("자동", "Wi-Fi는 최고 음질(Opus 251 → AAC 140), 모바일 데이터는 48~64kbps 가벼운 음원"),
+        Best("최고 음질", "그 곡이 가진 가장 좋은 음원 (Opus 251 → AAC 140)"),
         Saver("데이터 절약", "가장 가벼운 음원으로 재생");
 
         companion object {

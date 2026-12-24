@@ -375,6 +375,7 @@ object SearchFill {
         if (row.isLocal) return true
         if (row.kind == TrackKind.SHORT) return false
         val channel = row.sourceChannel ?: row.artist
-        return OfficialAudio.isOfficialMusic(row.uploadTitle ?: row.title, channel, row.artist, "")
+        // v1.1.10: judged against the row's own title (a song named "… Remix" is a song).
+        return OfficialAudio.isOfficialMusic(row.uploadTitle ?: row.title, channel, row.artist, row.title)
     }
 }

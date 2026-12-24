@@ -360,6 +360,9 @@ object TasteCenter {
                 // The hour and the last two hours move with the same history, so the radio
                 // answers the session the listener is actually in (v2.6.0).
                 FlowCenter.refresh(state.playEvents)
+                // v1.1.10 만족도 프록시: 30초 이상 청취·완청·좋아요·플레이리스트 저장(+),
+                // 30초 미만 조기 스킵(-)을 곡·아티스트 가중치로 (온디바이스, 로컬 저장분만).
+                SatisfactionCenter.refresh(state)
             }
         }
     }
@@ -371,6 +374,15 @@ object TasteCenter {
         _profile.value = Taste.compute(events)
         RecommendCenter.refresh(events)
         FlowCenter.refresh(events)
+        SatisfactionCenter.refresh(events)
+    }
+
+    /** The same pass with the library's own likes and playlists for the satisfaction score. */
+    fun refresh(state: LibraryState) {
+        _profile.value = Taste.compute(state.playEvents)
+        RecommendCenter.refresh(state.playEvents)
+        FlowCenter.refresh(state.playEvents)
+        SatisfactionCenter.refresh(state)
     }
 
     /**
@@ -382,6 +394,7 @@ object TasteCenter {
         _profile.value = null
         RecommendCenter.clear()
         FlowCenter.clear()
+        SatisfactionCenter.clear()
     }
 
     fun mergeRemote(remote: TasteProfile?) {
@@ -574,7 +587,7 @@ object VeloSync {
             context?.let { ctx -> runCatching { ProfileStore.get(ctx).mergeRemote(roster) } }
         }
         if (Profiles.normalize(lib.profileId) != profileId) return 0
-        TasteCenter.refresh(merged.playEvents)
+        TasteCenter.refresh(merged)
         TasteCenter.mergeRemote(remoteTaste)
         // The queue goes along with the library: it is what the web player and any other
         // signed-in device reads to draw what this one is playing next.

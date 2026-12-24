@@ -381,6 +381,10 @@ object CatalogueMerge {
                 lead.isNotEmpty() && storeArtistKey.isNotEmpty() &&
                     (lead == storeArtistKey || lead.contains(storeArtistKey) || storeArtistKey.contains(lead)) -> 50
                 artistKey.isNotEmpty() && artistKey == storeArtistKey -> 50
+                // v1.1.10 한글↔영문 아티스트 표: "시스템 서울" upload ↔ "System Seoul" store row.
+                artist != null && artist.isNotBlank() &&
+                    com.velomusic.app.data.ArtistAliases.same(row.artist, artist) -> 50
+                lead.isNotEmpty() && com.velomusic.app.data.ArtistAliases.same(row.artist, lead) -> 50
                 OfficialAudio.titleNamesArtist(row.artist, rawTitle) -> 45
                 !artist.isNullOrBlank() && OfficialAudio.sameArtist(row.artist, artist) -> 45
                 else -> 0
@@ -517,11 +521,13 @@ object CatalogueMerge {
         // spelling the store gave, and the compact form.
         val storeSongs = store.map { s ->
             val name = s.artist.trim()
-            val keys = listOf(
+            val keys = (listOf(
                 SongIdentity.artistKey(name),
                 SongIdentity.rawTitleKey(name),
-                runCatching { ITunes.koreanArtist(name) }.getOrNull().orEmpty()
-            ).filter { it.isNotEmpty() }.distinct()
+                runCatching { ITunes.koreanArtist(name) }.getOrNull().orEmpty(),
+                runCatching { ITunes.latinArtist(name) }.getOrNull().orEmpty()
+            ) + com.velomusic.app.data.ArtistAliases.forms(name).map { SongIdentity.rawTitleKey(it) })
+                .filter { it.isNotEmpty() }.distinct()
             val key = SongIdentity.rawTitleKey(s.title)
             val extras = keys + keys.map { it.replace(" ", "") }
             Triple(key, keys, extras)

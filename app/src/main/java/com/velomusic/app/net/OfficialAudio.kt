@@ -520,6 +520,48 @@ object OfficialAudio {
     }
 
     /**
+     * v1.1.10: true when the song's own title already names a version — Remix, Acoustic,
+     * Live, Inst., Instrumental, Slowed, Sped Up, Edit, Nightcore…
+     *
+     * The listener asked for that version ("Luo Lei (Douyin Remix)"), so the same word in
+     * an upload of it is the song's own name, not an extra version to block. A word the song
+     * title does not have ("… (Slowed)", "… (Live)" for a studio song) is still blocked by
+     * [isRework]/[isStage]/[isInstrumental]'s own count comparison.
+     */
+    fun isVersionTitled(songTitle: String): Boolean {
+        if (songTitle.isBlank()) return false
+        val own = songTitle.lowercase()
+        return (reworkWords + stageWords + instrumentalWords).any { countWord(own, it) > 0 }
+    }
+
+    /**
+     * v1.1.10: whether [candidate] may stand in for a version-titled [song] even though it
+     * is not an official upload.
+     *
+     * A Douyin remix or a live take is carried on YouTube mostly by re-uploads, never by a
+     * Topic channel. For such a song the upload is accepted when it is the same recording:
+     * it adds no version word the song does not have, names the artist, states the song's
+     * own title, is not low quality and is the song's length. "Luo Lei (Douyin Remix)" finds
+     * "Luo Lei (Douyin Remix) - DJ XS …", while a slowed/sped-up/cover/stage of the remix is
+     * still refused.
+     */
+    fun allowsVersionUpload(song: Track, candidate: Track): Boolean {
+        if (!isVersionTitled(song.title)) return false
+        val title = candidate.title.ifBlank { candidate.uploadTitle.orEmpty() }
+        if (title.isBlank()) return false
+        if (isLowQualityUpload(title)) return false
+        if (isStage(title, "", song.title)) return false
+        if (isInstrumental(title, "", song.title)) return false
+        if (isRework(title, "", song.title)) return false
+        if (isNonMusic(title, song.title)) return false
+        if (candidate.durationSec > 0L && song.durationSec > 0L &&
+            kotlin.math.abs(candidate.durationSec - song.durationSec) > 25L
+        ) return false
+        if (!titleNamesArtist(song.artist, title)) return false
+        return titleRelation(song.title, title) != TitleRelation.NONE
+    }
+
+    /**
      * True when the upload is a clip about the song rather than the song: a reaction, a
      * teaser, an interview, a vlog. These match a title exactly as often as a stage does.
      */
@@ -952,12 +994,36 @@ object OfficialAudio {
         if (parts.isEmpty() || title.isBlank()) return false
         val raw = title.lowercase()
         val shaped = titleShape(title)
-        return parts.any { part ->
+        val direct = parts.any { part ->
             val p = part.lowercase().trim()
             if (p.length >= 2 && raw.contains(p)) return@any true
             val shape = titleShape(part)
             shape.length >= 3 && shaped.contains(shape)
         }
+        if (direct) return true
+        // v1.1.10 한글↔영문 아티스트: "시스템 서울 - WISH YOU" is a title of "system seoul".
+        return com.velomusic.app.data.ArtistAliases.forms(artist).any { form ->
+            val p = form.lowercase().trim()
+            if (p.length >= 2 && raw.contains(p)) return@any true
+            val shape = titleShape(form)
+            shape.length >= 3 && shaped.contains(shape)
+        }
+    }
+
+    /**
+     * Words that say the upload itself is a low-quality file (v1.1.10): the listener's
+     * report was that official music on YouTube is sometimes poor quality — "what is love가
+     * 대표적" — so a re-encoded low bitrate upload is never chosen while any real recording or
+     * lyric video exists.
+     */
+    val lowQualityWords = listOf(
+        "저음질", "저용량", "음질 안좋", "음질 구림", "low quality", "low-quality", "low bitrate",
+        "low-bitrate", "128kbps", "64kbps", "96kbps", "용량 줄인", "압축 음원"
+    )
+
+    fun isLowQualityUpload(title: String): Boolean {
+        val t = title.lowercase()
+        return lowQualityWords.any { t.contains(it) }
     }
 
     /**
@@ -983,6 +1049,8 @@ object OfficialAudio {
         if (isArtTrackRow(track)) return 0
         if (isTopicChannel(channel)) return 0
         if (channel.isBlank() && track.kind == TrackKind.MUSIC) return 0
+        // v1.1.10: a low-quality re-upload is never a recording to pick.
+        if (isLowQualityUpload(track.title)) return 4
         if (ownedAudio(track.title, channel, artist)) return 0
         if (officialAudioTitle(track.title) &&
             (artist.isBlank() || isLabelChannel(channel) || titleNamesArtist(artist, track.title))
@@ -1047,10 +1115,17 @@ object OfficialAudio {
         // This is the penalty that used to be a small one, which let a live stage win
         // whenever the official audio was absent (v2.0.2).
         val official = isOfficialMusic(title, channel, artist, songTitle)
-        if (!official && !lyric) score -= 70
+        // v1.1.10: an upload of a version-titled song (Remix/Live/…) is not penalised for
+        // being on a re-upload channel when it names the song and the artist.
+        val allowedVersion = isVersionTitled(songTitle) && titleNamesArtist(artist, title) &&
+            !isStage(title, channel, songTitle) && !isInstrumental(title, channel, songTitle) &&
+            !isRework(title, channel, songTitle)
+        if (!official && !lyric) score -= if (allowedVersion) 0 else 70
         // v1.1.8: the listener ranks a lyric/audio upload above a music video - it is
         // actively allowed (second rank), not a shady upload.
         if (lyric && !official) score += 2
+        // v1.1.10: a "저음질/low quality" re-upload is below everything else.
+        if (isLowQualityUpload(title)) score -= 60
         // v1.1.8: a music video is the video of the song, never ahead of the audio or a
         // lyric/audio upload - even on the label's or the artist's own channel.
         if (isMusicVideo(title, songTitle)) {
@@ -1115,6 +1190,8 @@ object OfficialAudio {
 
     /** The comparisons [sameArtist] has always made: the shapes as they stand, then learned names. */
     private fun sameArtistKnown(one: String, other: String): Boolean {
+        // v1.1.10 한글↔영문 아티스트 표: 시스템 서울 / System Seoul, 뉴진스 / NewJeans …
+        if (com.velomusic.app.data.ArtistAliases.same(one, other)) return true
         val a = nameShape(one)
         val b = nameShape(other)
         if (a.length < 2 || b.length < 2) return true
@@ -1350,6 +1427,10 @@ object OfficialAudio {
      */
     fun contradictedBy(song: Track, candidate: Track): Boolean {
         val channel = candidate.sourceChannel.orEmpty().trim()
+        // v1.1.10: a version-titled song ("Luo Lei (Douyin Remix)") is carried on YouTube
+        // mostly by re-uploads; an upload that states the song and the artist is that
+        // recording, whatever channel posted it. The length is still the witness.
+        if (allowsVersionUpload(song, candidate)) return farApart(song.durationSec, candidate.durationSec)
         if (channel.isNotEmpty() && !isTopicChannel(channel) && isLabelChannel(channel)) {
             return farApart(song.durationSec, candidate.durationSec)
         }

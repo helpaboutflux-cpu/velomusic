@@ -248,18 +248,22 @@ object Taste {
     fun orderTracks(
         profile: TasteProfile?,
         tracks: List<Track>,
-        signals: Recommend.Signals? = null
+        signals: Recommend.Signals? = null,
+        satisfaction: SatisfactionProfile? = null
     ): List<Track> {
         val hasProfile = profile != null && !profile.isEmpty
         val hasSignals = signals != null && !signals.isEmpty
-        if (!hasProfile && !hasSignals) return tracks
+        val hasSatisfaction = satisfaction != null && !satisfaction.isEmpty
+        if (!hasProfile && !hasSignals && !hasSatisfaction) return tracks
         // Score every track once before sorting (v2.14.9): the comparator used to call
         // trackScore() and signals.score() on both sides of every comparison, so a shelf of
         // sixty rows ran the whole profile look-up a few hundred times per publish.
         val taste = DoubleArray(tracks.size)
         val signal = DoubleArray(tracks.size)
+        val sat = DoubleArray(tracks.size)
         var best = 0.0
         var bestSignal = 0.0
+        var bestSat = 0.0
         for (i in tracks.indices) {
             if (hasProfile) {
                 val s = profile!!.trackScore(tracks[i])
@@ -271,13 +275,24 @@ object Taste {
                 signal[i] = s
                 if (s > bestSignal) bestSignal = s
             }
+            if (hasSatisfaction) {
+                // v1.1.10 만족도 프록시: 30초 이상 청취·완청·좋아요·플레이리스트 저장(+),
+                // 30초 미만 조기 스킵(-). The best candidate is the scale, so an early-skip
+                // song carries a negative value and moves down even when its old minutes are high.
+                val s = satisfaction!!.score(tracks[i])
+                sat[i] = s
+                if (s > bestSat) bestSat = s
+            }
         }
         val combined = DoubleArray(tracks.size) { i ->
             val t = if (hasProfile && best > 0.0) taste[i] / best else 0.0
             val s = if (hasSignals && bestSignal > 0.0) {
                 (signal[i] / bestSignal).coerceIn(-1.0, 1.0)
             } else 0.0
-            t + 0.6 * s
+            val m = if (hasSatisfaction && bestSat > 0.0) {
+                (sat[i] / bestSat).coerceIn(-1.0, 1.0)
+            } else 0.0
+            t + 0.6 * s + 0.5 * m
         }
         return tracks.indices
             .sortedWith(compareByDescending<Int> { combined[it] }.thenBy { it })
@@ -307,12 +322,15 @@ object Taste {
     fun orderSections(
         profile: TasteProfile?,
         sections: List<MusicSection>,
-        signals: Recommend.Signals? = null
+        signals: Recommend.Signals? = null,
+        satisfaction: SatisfactionProfile? = null
     ): List<MusicSection> {
-        if ((profile == null || profile.isEmpty) && (signals == null || signals.isEmpty)) return sections
+        if ((profile == null || profile.isEmpty) && (signals == null || signals.isEmpty) &&
+            (satisfaction == null || satisfaction.isEmpty)
+        ) return sections
         return sections.map { section ->
             section.copy(
-                tracks = orderTracks(profile, section.tracks, signals),
+                tracks = orderTracks(profile, section.tracks, signals, satisfaction),
                 cards = orderCards(profile, section.cards)
             )
         }

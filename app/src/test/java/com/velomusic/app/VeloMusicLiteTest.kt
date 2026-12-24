@@ -15,6 +15,7 @@ import com.velomusic.app.player.ResolvedStream
 import com.velomusic.app.player.StreamResolver
 import com.velomusic.app.player.StreamUrlCache
 import com.velomusic.app.player.PlayRequestGate
+import com.velomusic.app.player.TrackGap
 import com.velomusic.app.player.CacheIntegrity
 import com.velomusic.app.player.ChunkedStream
 import com.velomusic.app.player.PlaybackErrors
@@ -35,6 +36,15 @@ import com.velomusic.app.data.PlayEvent
 import com.velomusic.app.data.SavedAlbum
 import com.velomusic.app.data.LiteSyncFilter
 import com.velomusic.app.data.Blocklist
+import com.velomusic.app.data.ArtistAliases
+import com.velomusic.app.data.ArtistDiversity
+import com.velomusic.app.data.DayBand
+import com.velomusic.app.data.Daylist
+import com.velomusic.app.data.ExploreMix
+import com.velomusic.app.data.ListenFlow
+import com.velomusic.app.data.Satisfaction
+import com.velomusic.app.data.Taste
+import com.velomusic.app.data.TasteProfile
 import com.velomusic.app.player.EarlyStop
 import org.json.JSONArray
 import org.json.JSONObject
@@ -96,12 +106,12 @@ class VeloMusicLiteTest {
     @Test
     fun packageAndVersionAreTheLiteOnes() {
         assertTrue(BuildConfig.APPLICATION_ID.startsWith("com.velomusic.lite"))
-        assertEquals("1.1.8", BuildConfig.VERSION_NAME)
-        assertEquals(10, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.10", BuildConfig.VERSION_NAME)
+        assertEquals(12, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.velomusic.lite\""))
-        assertTrue(gradle.contains("versionName = \"1.1.8\""))
-        assertTrue(gradle.contains("versionCode = 10"))
+        assertTrue(gradle.contains("versionName = \"1.1.10\""))
+        assertTrue(gradle.contains("versionCode = 12"))
         val strings = File(main, "res/values/strings.xml").readText()
         assertTrue(strings.contains("<string name=\"app_name\">VeloMusic Lite</string>"))
     }
@@ -475,16 +485,17 @@ class VeloMusicLiteTest {
         val previous = StreamResolver.AudioQuality.current
         val previousWifi = StreamResolver.AudioQuality.onWifi
         try {
-            // v1.1.4: Auto follows the connection - mobile data takes the light 48-64kbps
-            // stream (itag 139), Wi-Fi the good stream the song has (itag 141).
+            // v1.1.10 음질 개선: Auto follows the connection - mobile data takes the light
+            // 48-64kbps stream (itag 139), Wi-Fi and 최고 음질 take the best stream the song
+            // has: Opus itag 251 (~160kbps) before the AAC 141/140 it used to stop at.
             StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Auto
             StreamResolver.AudioQuality.onWifi = false
             assertEquals(139, StreamResolver.chooseAudio(data)?.itag)
             StreamResolver.AudioQuality.onWifi = true
-            assertEquals(141, StreamResolver.chooseAudio(data)?.itag)
+            assertEquals(251, StreamResolver.chooseAudio(data)?.itag)
             StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Best
             StreamResolver.AudioQuality.onWifi = false
-            assertEquals(141, StreamResolver.chooseAudio(data)?.itag)
+            assertEquals(251, StreamResolver.chooseAudio(data)?.itag)
             StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Saver
             StreamResolver.AudioQuality.onWifi = true
             assertEquals(139, StreamResolver.chooseAudio(data)?.itag)
@@ -1359,7 +1370,7 @@ class VeloMusicLiteTest {
         try {
             StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Auto
             StreamResolver.AudioQuality.onWifi = true
-            assertEquals(141, StreamResolver.chooseAudio(data)?.itag)   // Wi-Fi: good stream
+            assertEquals(251, StreamResolver.chooseAudio(data)?.itag)   // v1.1.10 Wi-Fi: Opus 251 first
             StreamResolver.AudioQuality.onWifi = false
             assertEquals(139, StreamResolver.chooseAudio(data)?.itag)   // mobile: 48kbps light stream
             // If nothing sits in 48-64kbps, the lowest bitrate is the fallback.
@@ -1373,7 +1384,7 @@ class VeloMusicLiteTest {
         assertTrue(resolver.contains("AudioQuality.onWifi = wifi"))
         assertTrue(resolver.contains("if (flipped) StreamUrlCache.clear()"))
         assertTrue(resolver.contains("AudioQuality.Saver -> lightAudio(withUrl)"))
-        assertTrue(resolver.contains("AudioQuality.Auto -> if (AudioQuality.onWifi) pool.maxByOrNull { it.bitrate } else lightAudio(withUrl)"))
+        assertTrue(resolver.contains("AudioQuality.Auto -> if (AudioQuality.onWifi) bestAudio(withUrl) else lightAudio(withUrl)"))
         val sheet = source("ui/PlayerScreen.kt")
         assertTrue(sheet.contains("StreamResolver.AudioQuality.entries.forEach"))
     }
@@ -3453,5 +3464,434 @@ class VeloMusicLiteTest {
         // A plain official audio stays tier 0.
         val official = Track(id = "oy9BSiKIY4E", title = "김광석 - 거리에서 (Official Audio)", artist = "김광석", sourceChannel = "김광석", kind = TrackKind.VIDEO, durationSec = 346)
         assertEquals(0, OfficialAudio.playbackTier(official, "김광석", "김광석", "거리에서", 345))
+    }
+
+    // ---- v1.1.10: on-device recommendation upgrades (satisfaction proxy · 70/30 · diversity · daylist) ----
+
+    @Test
+    fun satisfactionProxyScoresListensCompletionSavesAndEarlySkips() {
+        val now = 1_800_000_000_000L
+        fun event(id: String, trackId: String, title: String, artist: String, listened: Long, completed: Boolean = false, skipped: Boolean = false, ageDays: Int = 0) = PlayEvent(
+            id = id, trackId = trackId, title = title, artist = artist, thumbnail = null,
+            startedAt = now - ageDays * 86_400_000L, listenedMs = listened, durationMs = 210_000L,
+            completed = completed, skipped = skipped
+        )
+        val events = listOf(
+            event("1", "goodsong001", "Good Song", "Artist One", 210_000, completed = true),
+            event("2", "heard40001", "Heard Song", "Artist Two", 40_000),
+            event("3", "skipsong001", "Skip Song", "Artist Three", 8_000, skipped = true),
+            // An old skip has faded by now, while a recent one still counts at full weight.
+            event("4", "oldskip0001", "Old Skip", "Artist Six", 5_000, skipped = true, ageDays = 120)
+        )
+        val liked = Track(id = "likedsong01", title = "Liked Song", artist = "Artist Four", kind = TrackKind.MUSIC)
+        val saved = Track(id = "savedsong01", title = "Saved Song", artist = "Artist Five", kind = TrackKind.MUSIC)
+        val profile = Satisfaction.compute(events, favorites = listOf(liked), saved = listOf(saved), now = now)
+        val good = Track(id = "goodsong001", title = "Good Song", artist = "Artist One", kind = TrackKind.MUSIC)
+        val heard = Track(id = "heard40001", title = "Heard Song", artist = "Artist Two", kind = TrackKind.MUSIC)
+        val skip = Track(id = "skipsong001", title = "Skip Song", artist = "Artist Three", kind = TrackKind.MUSIC)
+        val oldSkip = Track(id = "oldskip0001", title = "Old Skip", artist = "Artist Six", kind = TrackKind.MUSIC)
+        assertTrue("30s+ and finished > 30s+ heard", profile.song(good) > profile.song(heard))
+        assertTrue("30s+ heard is positive", profile.song(heard) > 0.0)
+        assertTrue("30s under skip is negative", profile.song(skip) < 0.0)
+        assertTrue("an old skip fades", profile.song(oldSkip) > profile.song(skip) && profile.song(oldSkip) < 0.0)
+        assertTrue("a like is a strong positive", profile.song(liked) >= Satisfaction.LIKE)
+        assertTrue("a playlist save is positive", profile.song(saved) >= Satisfaction.PLAYLIST_SAVE)
+        assertTrue(profile.artist("Artist One") > profile.artist("Artist Two"))
+        assertTrue(profile.artist("Artist Two") > profile.artist("Artist Three"))
+        // A never-heard song still inherits its artist's satisfaction.
+        val other = Track(id = "other000001", title = "Other Song", artist = "Artist One", kind = TrackKind.MUSIC)
+        assertTrue(profile.score(other) > 0.0)
+        // The same song finds its signal by its normalised title too.
+        val byTitle = Track(id = "", title = " good  song ", artist = "Artist One", kind = TrackKind.MUSIC)
+        assertEquals(profile.song(good), profile.song(byTitle), 0.0001)
+        // The home shelf ranking puts the finished song first and the early skip last.
+        val ordered = Taste.orderTracks(null, listOf(skip, heard, good), null, profile)
+        assertEquals(listOf("goodsong001", "heard40001", "skipsong001"), ordered.map { it.id })
+        // The queue ranking is nudged the same way.
+        val queued = ListenFlow.rank(null, listOf(skip, good), null, null, profile)
+        assertEquals("goodsong001", queued.first().id)
+        // Sources: the centers refresh it and the home/queue read it.
+        assertTrue(source("data/VeloSync.kt").contains("SatisfactionCenter.refresh(state)"))
+        assertTrue(source("data/VeloSync.kt").contains("SatisfactionCenter.clear()"))
+        assertTrue(source("data/Taste.kt").contains("satisfaction: SatisfactionProfile? = null"))
+        assertTrue(source("data/QuickPicks.kt").contains("ArtistDiversity.WINDOW"))
+    }
+
+    @Test
+    fun exploreMixKeepsSeventyThirtyAndArtistDiversitySpacesOneArtist() {
+        fun t(i: Int, artist: String) = Track(id = "e%010d".format(i), title = "Song $i", artist = artist, kind = TrackKind.MUSIC)
+        val familiar = (1..40).map { t(it, "Fam$it") }
+        val explore = (1..40).map { t(100 + it, "Exp$it") }
+        assertEquals(21 to 9, ExploreMix.quota(30))
+        assertEquals(7 to 3, ExploreMix.quota(10))
+        assertEquals(70, ExploreMix.FAMILIAR_PERCENT)
+        assertEquals(30, ExploreMix.EXPLORE_PERCENT)
+        val mixed = ExploreMix.mix(familiar, explore, 30)
+        assertEquals(30, mixed.size)
+        assertEquals(21, mixed.count { it.artist.startsWith("Fam") })
+        assertEquals(9, mixed.count { it.artist.startsWith("Exp") })
+        // Exploration sits in the 3rd, 6th and 10th slot of every block of ten.
+        assertTrue(mixed[2].artist.startsWith("Exp"))
+        assertTrue(mixed[5].artist.startsWith("Exp"))
+        assertTrue(mixed[9].artist.startsWith("Exp"))
+        assertFalse(ExploreMix.isExploreSlot(0))
+        // One side empty fills from the other; duplicates are kept once.
+        assertEquals(familiar.take(10).map { it.id }, ExploreMix.mix(familiar, emptyList(), 10).map { it.id })
+        assertEquals(explore.take(5).map { it.id }, ExploreMix.mix(emptyList(), explore, 5).map { it.id })
+        val dup = ExploreMix.mix(familiar.take(4), explore.take(1), 10)
+        assertEquals(dup.map { it.id }.distinct().size, dup.size)
+
+        // Artist diversity: one artist per five rows, three songs per row at most.
+        val same = (1..10).map { t(200 + it, "Same Artist") }
+        val others = (1..12).map { t(300 + it, "Other $it") }
+        val spaced = ArtistDiversity.fill(same.take(3) + others.take(1) + same.drop(3) + others.drop(1), 12)
+        assertTrue(spaced.size >= 5)
+        for (i in spaced.indices) {
+            val artist = TasteProfile.normalize(spaced[i].artist)
+            val back = spaced.subList((i - ArtistDiversity.WINDOW).coerceAtLeast(0), i)
+            assertFalse("artist repeated inside the window at $i", back.any { TasteProfile.normalize(it.artist) == artist })
+        }
+        assertTrue(spaced.count { TasteProfile.normalize(it.artist) == TasteProfile.normalize("Same Artist") } <= ArtistDiversity.MAX_TOTAL)
+        // Home quick picks, fresh picks, the daily mix and the automatic queue all carry the rules.
+        assertTrue(source("data/QuickPicks.kt").contains("recentArtists.any { it == artistKey }"))
+        assertTrue(source("data/QuickPicks.kt").contains("while (recentArtists.size > ArtistDiversity.WINDOW)"))
+        assertTrue(source("data/DailyMix.kt").contains("ArtistDiversity.fill((head + shuffled)"))
+        val vm = source("MainViewModel.kt")
+        assertTrue(vm.contains("ExploreMix.quota(QuickPicks.PAGE)"))
+        assertTrue(vm.contains("ExploreMix.mix(fam, exp, limit = QuickPicks.PAGE)"))
+        assertTrue(vm.contains("ArtistDiversity.fill(picked, FreshPicks.LIMIT)"))
+        val pm = source("player/PlaybackManager.kt")
+        assertTrue(pm.contains("ExploreMix.mix(familiar, explore, need)"))
+        assertTrue(pm.contains("ArtistDiversity.fill(rows, need, leading = recentArtists)"))
+        assertTrue(pm.contains("SatisfactionCenter.current()"))
+        assertTrue(source("data/ListenFlow.kt").contains("0.5 * sat"))
+        assertTrue(source("data/Taste.kt").contains("0.5 * m"))
+        assertTrue(source("net/Radio.kt").contains("SatisfactionCenter.current()"))
+    }
+
+    @Test
+    fun daylistSlotTitleAndOfflineMixFollowTheDeviceClock() {
+        val zone = java.util.TimeZone.getTimeZone("Asia/Seoul")
+        fun at(y: Int, m: Int, d: Int, h: Int, min: Int = 0): Long =
+            java.util.Calendar.getInstance(zone).apply {
+                set(y, m - 1, d, h, min, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        val thuMorning = Daylist.slot(at(2026, 12, 24, 9), zone)
+        assertEquals(DayBand.Morning, thuMorning.band)
+        assertFalse(thuMorning.weekend)
+        assertEquals("목", thuMorning.weekdayName)
+        assertEquals("2026-12-24", thuMorning.dayKey)
+        assertEquals("목요일 아침 · 하루를 여는 가벼운 믹스", Daylist.title(thuMorning))
+
+        val satLate = Daylist.slot(at(2026, 12, 26, 23), zone)
+        assertEquals(DayBand.LateNight, satLate.band)
+        assertTrue(satLate.weekend)
+        assertEquals("토", satLate.weekdayName)
+        assertEquals("토요일 심야 · 주말 심야, 감성에 잠기는 믹스", Daylist.title(satLate))
+
+        val sunEvening = Daylist.slot(at(2026, 12, 27, 20), zone)
+        assertEquals(DayBand.Evening, sunEvening.band)
+        assertTrue(sunEvening.weekend)
+        assertEquals("일요일 저녁 · 주말 저녁, 들뜨는 믹스", Daylist.title(sunEvening))
+
+        val monAfternoon = Daylist.slot(at(2026, 12, 28, 14), zone)
+        assertEquals(DayBand.Afternoon, monAfternoon.band)
+        assertFalse(monAfternoon.weekend)
+        assertEquals("월요일 오후 · 오후를 달래는 나른한 믹스", Daylist.title(monAfternoon))
+
+        // Hour boundaries: 0-4 심야, 5-11 아침, 12-17 오후, 18-21 저녁, 22-23 심야.
+        assertEquals(DayBand.LateNight, Daylist.bandOf(4))
+        assertEquals(DayBand.Morning, Daylist.bandOf(5))
+        assertEquals(DayBand.Morning, Daylist.bandOf(11))
+        assertEquals(DayBand.Afternoon, Daylist.bandOf(12))
+        assertEquals(DayBand.Afternoon, Daylist.bandOf(17))
+        assertEquals(DayBand.Evening, Daylist.bandOf(18))
+        assertEquals(DayBand.Evening, Daylist.bandOf(21))
+        assertEquals(DayBand.LateNight, Daylist.bandOf(22))
+        assertEquals(DayBand.LateNight, Daylist.bandOf(0))
+        val buckets = DayBand.entries.flatMap { b -> listOf("${b.name}_weekday", "${b.name}_weekend") }.toSet()
+        assertEquals(8, buckets.size)
+
+        // The mix is deterministic for one slot/day, changes with the slot, and mixes 70/30.
+        fun trk(prefix: Char, i: Int) = Track(id = "$prefix%010d".format(i), title = "$prefix Song $i", artist = "$prefix Artist $i", kind = TrackKind.MUSIC)
+        val favs = (1..20).map { trk('f', it) }
+        val rest = (1..20).map { trk('r', it) }
+        val morning = Daylist.compose(thuMorning, favs, emptyList(), rest, 20)
+        val morningAgain = Daylist.compose(thuMorning, favs, emptyList(), rest, 20)
+        assertEquals("same slot and day is the same order", morning.map { it.id }, morningAgain.map { it.id })
+        assertEquals(20, morning.size)
+        assertEquals(14, morning.count { it.artist.startsWith("f Artist") })
+        assertEquals(6, morning.count { it.artist.startsWith("r Artist") })
+        assertEquals("first song stays the familiar favourite", favs[0].id, morning[0].id)
+        val afternoon = Daylist.compose(monAfternoon, favs, emptyList(), rest, 20)
+        assertEquals(morning.map { it.id }.toSet(), afternoon.map { it.id }.toSet())
+        assertFalse("another slot rotates the order", morning.map { it.id } == afternoon.map { it.id })
+        // One artist is spaced out by ArtistDiversity even when all songs are theirs.
+        val oneArtist = (1..10).map { Track(id = "s%010d".format(it), title = "Same $it", artist = "Only Artist", kind = TrackKind.MUSIC) }
+        val spaced = Daylist.compose(thuMorning, oneArtist, emptyList(), emptyList(), 20)
+        assertTrue(spaced.size <= ArtistDiversity.MAX_TOTAL)
+        // The home's day list runs on the device only: no store, no YouTube request in it.
+        val vm = source("MainViewModel.kt")
+        val daylistFn = vm.substringAfter("private suspend fun daylistSongs(").substringBefore("/**\n     * The songs of 새로 들어보기")
+        assertTrue(daylistFn.contains("Daylist.compose("))
+        assertFalse("daylist must not call the store", daylistFn.contains("ITunes"))
+        assertFalse("daylist must not call YouTube", daylistFn.contains("InnerTube"))
+        assertTrue(vm.contains("private fun daylistTitle(now: Long = System.currentTimeMillis()): String =\n        Daylist.title(Daylist.slot(now))"))
+        assertTrue(vm.contains("if (daylist.isNotEmpty()) out.add(minOf(1, out.size), MusicSection(dayTitle, tracks = daylist))"))
+    }
+
+    // ---- v1.1.10: Korean artist names find the English catalogue spelling ----
+
+    @Test
+    fun koreanArtistNamesFindEnglishArtistsThroughItunesAndCatalogue() {
+        val pairs = mapOf(
+            "시스템 서울" to "System Seoul",
+            "뉴진스" to "NewJeans",
+            "르세라핌" to "LE SSERAFIM",
+            "아일릿" to "ILLIT",
+            "방탄소년단" to "BTS",
+            "트와이스" to "TWICE",
+            "블랙핑크" to "BLACKPINK",
+            "데이식스" to "DAY6",
+            "스트레이 키즈" to "Stray Kids",
+            "세븐틴" to "SEVENTEEN",
+            "에스파" to "aespa",
+            "아이브" to "IVE"
+        )
+        for ((ko, en) in pairs) {
+            assertEquals(en, ArtistAliases.latin(ko))
+            assertEquals(ko, ArtistAliases.korean(en))
+            assertTrue("same artist $ko/$en", ArtistAliases.same(ko, en))
+            assertTrue("alias term for $ko", ArtistAliases.dictionaryTerms(ko).any { it == en.lowercase() })
+        }
+        assertEquals(listOf("system seoul"), ArtistAliases.dictionaryTerms("시스템 서울"))
+        assertTrue("artist + song keeps the song words", ArtistAliases.dictionaryTerms("뉴진스 하이프 보이").any { it.contains("newjeans") && it.contains("하이프 보이") })
+        assertTrue(ArtistAliases.isPureAlias("시스템 서울"))
+        assertFalse(ArtistAliases.isPureAlias("시스템 서울 공연"))
+        assertNotNull(ArtistAliases.romanTerm("시스템 서울"))
+        assertTrue(ArtistAliases.searchTerms("뉴진스").contains("newjeans"))
+        assertNull(ArtistAliases.romanTerm("System Seoul"))
+        assertFalse(ArtistAliases.same("system seoul", "김광석"))
+
+        // The official-audio gate and the catalogue merge treat both spellings as one act.
+        assertTrue(OfficialAudio.sameArtist("System Seoul", "시스템 서울"))
+        assertTrue(OfficialAudio.sameArtist("시스템 서울", "system seoul"))
+        assertTrue(OfficialAudio.titleNamesArtist("system seoul", "시스템 서울 - WISH YOU 행복"))
+        assertTrue(com.velomusic.app.net.ArtistNames.matches("시스템 서울", "system seoul"))
+        assertTrue(com.velomusic.app.net.ArtistNames.querySet("시스템 서울").contains("System Seoul"))
+        assertEquals("System Seoul", ITunes.latinArtist("시스템 서울"))
+        assertEquals("뉴진스", ITunes.koreanArtist("NewJeans"))
+
+        // A Korean upload matches the English store row; the uploader is never the artist.
+        val store = listOf(
+            Track(id = "itunes:7001", title = "WISH YOU 행복", artist = "system seoul, ycs & sn7", durationSec = 215, kind = TrackKind.MUSIC, match = "WISH YOU 행복 system seoul"),
+            Track(id = "itunes:7002", title = "Summer Time : D", artist = "system seoul & ycs", durationSec = 198, kind = TrackKind.MUSIC, match = "Summer Time : D system seoul")
+        )
+        val upload = "시스템 서울 - WISH YOU 행복"
+        val credit = CatalogueMerge.cleanCredit(upload)
+        assertEquals("WISH YOU 행복", credit.title)
+        assertEquals("시스템 서울", credit.artist)
+        val matched = CatalogueMerge.matchStore(credit.title, credit.artist, 215, upload, store)
+        assertNotNull("Korean spelling matches the English store artist", matched)
+        assertEquals("itunes:7001", matched!!.id)
+
+        // Search paths ask the alias term: iTunes primary + alias in the same round, YouTube too.
+        val itunes = source("net/ITunes.kt")
+        assertTrue(itunes.contains("ArtistAliases.dictionaryTerms(q)"))
+        assertTrue(itunes.contains("fetchAnswer(alias, limit)"))
+        assertTrue(itunes.contains("ArtistAliases.isPureAlias(q)"))
+        assertTrue(itunes.contains("ArtistAliases.romanTerm(q)"))
+        assertTrue(itunes.contains("hits(q, songs, limit, aliases)"))
+        val vm = source("MainViewModel.kt")
+        assertTrue(vm.contains("ArtistAliases.dictionaryTerms(q)"))
+        assertTrue(vm.contains("InnerTube.webSearch(term, limit = 20)"))
+        val merge = source("SearchPipeline.kt")
+        assertTrue(merge.contains("ArtistAliases.same(row.artist, artist)"))
+        assertTrue(merge.contains("ArtistAliases.forms(name).map { SongIdentity.rawTitleKey(it) }"))
+        assertTrue(source("net/OfficialAudio.kt").contains("ArtistAliases.same(one, other)"))
+        // The visible list is still official store rows only (YouTube = videoId matching only).
+        val music = vm.substringAfter("private suspend fun musicSearch(").substringBefore("The one order and filter every music answer")
+        assertFalse(music.contains("webExtras("))
+        assertFalse(music.contains("mergeCatalogue("))
+
+        // Live check (iTunes US, 2026-12-24): the Korean name finds system seoul, English rows first.
+        runBlocking {
+            val rows = ITunes.search("시스템 서울", 12)
+            println("시스템 서울 -> " + rows.take(3).joinToString { "${it.artist} | ${it.title}" })
+            assertTrue("Korean query returns system seoul rows", rows.isNotEmpty() && rows.take(5).any { it.artist.lowercase().contains("system seoul") })
+            assertTrue("the English alias rows lead", rows.first().artist.lowercase().contains("system seoul"))
+        }
+    }
+
+    // ---- v1.1.10: audio quality (itag 251 → AAC 140, low-quality uploads) ----
+
+    @Test
+    fun wifiHighQualityTakesOpus251ThenAac140AndBlocksLowQualityUploads() {
+        fun fmt(itag: Int, bitrate: Long, mime: String) = Format(itag, mime, bitrate, "https://x/$itag", 0, 0, "")
+        val opus251 = fmt(251, 160_000, "audio/webm; codecs=\"opus\"")
+        val opus250 = fmt(250, 70_000, "audio/webm; codecs=\"opus\"")
+        val aac141 = fmt(141, 256_000, "audio/mp4; codecs=\"mp4a.40.2\"")
+        val aac140 = fmt(140, 130_000, "audio/mp4; codecs=\"mp4a.40.2\"")
+        val aac139 = fmt(139, 48_000, "audio/mp4; codecs=\"mp4a.40.2\"")
+        fun data(formats: List<Format>) = PlayerData(
+            videoId = "ipOih_lghwo", title = "What Is Love?", author = "TWICE", lengthSec = 209,
+            thumbnail = null, audio = formats, video = emptyList(), progressive = emptyList(),
+            captions = emptyList(), playable = true, reason = null
+        )
+        val previous = StreamResolver.AudioQuality.current
+        val previousWifi = StreamResolver.AudioQuality.onWifi
+        try {
+            StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Auto
+            StreamResolver.AudioQuality.onWifi = true
+            assertEquals(251, StreamResolver.chooseAudio(data(listOf(aac139, aac140, opus250, opus251)))?.itag)
+            assertEquals(251, StreamResolver.chooseAudio(data(listOf(aac141, opus251)))?.itag)
+            assertEquals(140, StreamResolver.chooseAudio(data(listOf(aac139, aac140)))?.itag)
+            assertEquals(141, StreamResolver.chooseAudio(data(listOf(aac139, aac141)))?.itag)
+            assertEquals(140, StreamResolver.chooseAudio(data(listOf(aac139, aac140, opus250)))?.itag)
+            StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Best
+            StreamResolver.AudioQuality.onWifi = false
+            assertEquals(251, StreamResolver.chooseAudio(data(listOf(aac139, aac140, opus251)))?.itag)
+            StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Auto
+            StreamResolver.AudioQuality.onWifi = false
+            assertEquals(139, StreamResolver.chooseAudio(data(listOf(aac139, aac140, opus251)))?.itag)
+            StreamResolver.AudioQuality.current = StreamResolver.AudioQuality.Saver
+            StreamResolver.AudioQuality.onWifi = true
+            assertEquals(139, StreamResolver.chooseAudio(data(listOf(aac139, aac140, opus251)))?.itag)
+        } finally {
+            StreamResolver.AudioQuality.current = previous
+            StreamResolver.AudioQuality.onWifi = previousWifi
+        }
+        val resolver = source("player/StreamResolver.kt")
+        assertTrue(resolver.contains("const val ITAG_OPUS_160 = 251"))
+        assertTrue(resolver.contains("const val ITAG_AAC_128 = 140"))
+        assertTrue(resolver.contains("pool.filter { it.itag == ITAG_OPUS_160 }"))
+        assertFalse("Wi-Fi must not be limited to the mp4/AAC pool", resolver.contains("val mp4 = withUrl.filter { it.mime.contains(\"mp4\") }"))
+        // Changing the quality drops the urls worked out for the old quality.
+        assertTrue(source("data/SettingsStore.kt").contains("if (changed) com.velomusic.app.player.StreamUrlCache.clear()"))
+        // A low-quality upload is never chosen while a real recording or lyric video exists.
+        assertTrue(OfficialAudio.isLowQualityUpload("TWICE - What Is Love? (저음질)"))
+        assertTrue(OfficialAudio.isLowQualityUpload("What Is Love (low quality audio)"))
+        val song = Track(
+            id = "itunes:1449079161", title = "What Is Love?", artist = "TWICE", album = "Summer Nights",
+            durationSec = 228, kind = TrackKind.MUSIC, match = "What Is Love? TWICE"
+        )
+        val web = webRowsFromFixture("web_whatislove.json")
+        val low = Track(id = "LLLLLLLLLLL", title = "TWICE - What Is Love? (저음질)", artist = "TWICE", sourceChannel = "TWICE", kind = TrackKind.VIDEO, durationSec = 228)
+        assertEquals(4, OfficialAudio.playbackTier(low, "TWICE", "TWICE", "What Is Love?", 228))
+        assertEquals("ipOih_lghwo", ITunes.pick(song, web + low)?.id)
+    }
+
+    // ---- v1.1.10: Luo Lei (Douyin Remix) / DJ XS — a version-titled song can be played ----
+
+    @Test
+    fun luoLeiDouyinRemixIsMatchedToItsYoutubeUploadAndVersionWordsRule() {
+        // The listener's report: "Luo Lei (Douyin Remix)" / DJ XS, 1:46 — a song whose own
+        // title carries "Remix". The live www.youtube.com WEB answer (2026-12-24) has fan
+        // uploads only: 6sRa2paEz74 (1:48, Brydid), yXzF9ZzK-tU (1:45, CryingAudio),
+        // FDPLFuIW-8s (1:46, "Chaotic Edit"), plus slowed/sped-up/8D/1-hour versions.
+        val song = Track(
+            id = "itunes:luolei0001", title = "Luo Lei (Douyin Remix)", artist = "DJ XS",
+            durationSec = 106, kind = TrackKind.MUSIC, match = "Luo Lei (Douyin Remix) DJ XS"
+        )
+        // The word the target title already has is not a version difference.
+        assertTrue(OfficialAudio.isVersionTitled(song.title))
+        assertFalse("Remix in the song's own title is not an extra rework", OfficialAudio.isRework("Luo Lei (Douyin Remix) - DJ XS", "Brydid", song.title))
+        assertTrue("a Remix upload is blocked when the original is asked for", OfficialAudio.isRework("Luo Lei (Douyin Remix) - DJ XS", "Brydid", "Luo Lei"))
+        assertFalse(OfficialAudio.isStage("Luo Lei (Live) - DJ XS", "x", "Luo Lei (Live)"))
+        assertTrue(OfficialAudio.isStage("Luo Lei (Live) - DJ XS", "x", "Luo Lei"))
+        assertFalse(OfficialAudio.isInstrumental("Luo Lei (Inst.)", "x", "Luo Lei (Inst.)"))
+        assertTrue(OfficialAudio.isInstrumental("Luo Lei (Inst.)", "x", "Luo Lei"))
+        // Extra versions of the remix are still refused.
+        assertTrue(OfficialAudio.isRework("Luo Lei (Douyin Remix) - DJ XS (slowed + reverbed)", "x", song.title))
+        assertTrue(OfficialAudio.isInstrumental("Luo Lei (Douyin Remix) 8D Audio", "x", song.title))
+
+        val good = Track(
+            id = "6sRa2paEz74", title = "Luo Lei (Douyin Remix) - DJ XS | How It Feels To Cook A Yummy Meal As A Boy |",
+            artist = "Brydid", sourceChannel = "Brydid", kind = TrackKind.VIDEO, durationSec = 108
+        )
+        val alt = Track(
+            id = "yXzF9ZzK-tU", title = "Luo Lei (DOUYIN REMIX) của DJ XS",
+            artist = "CryingAudio", sourceChannel = "CryingAudio", kind = TrackKind.VIDEO, durationSec = 105
+        )
+        val edit = Track(id = "FDPLFuIW-8s", title = "LUO LEI (Douyin Remix) - Chaotic Edit", artist = "APYZZ", sourceChannel = "APYZZ", kind = TrackKind.VIDEO, durationSec = 106)
+        val slowed = Track(id = "jJj7KCRfkAk", title = "Luo Lei (Douyin Remix) - DJ XS (slowed + reverbed)", artist = "aidan", sourceChannel = "aidan", kind = TrackKind.VIDEO, durationSec = 119)
+        val spedUp = Track(id = "PeBJeld2-0I", title = "Dj XS - Luo Lei (Douyin remix speed up)", artist = "bebo gamer", sourceChannel = "bebo gamer", kind = TrackKind.VIDEO, durationSec = 157)
+        val eightD = Track(id = "rBfVV61XuFY", title = "Luo Lei (Douyin Remix) 8D Audio", artist = "Fleya", sourceChannel = "Fleya", kind = TrackKind.VIDEO, durationSec = 106)
+        val long = Track(id = "2I7Pc2pZ0aQ", title = "Luo Lei 落淚 (Super Slowed) 1 hour", artist = "Tlend2", sourceChannel = "Tlend2", kind = TrackKind.VIDEO, durationSec = 3633)
+
+        assertTrue(OfficialAudio.allowsVersionUpload(song, good))
+        assertFalse(OfficialAudio.contradictedBy(song, good))
+        assertTrue(OfficialAudio.allowsVersionUpload(song, alt))
+        assertFalse(OfficialAudio.allowsVersionUpload(song, edit))
+        assertFalse(OfficialAudio.allowsVersionUpload(song, slowed))
+        assertFalse(OfficialAudio.allowsVersionUpload(song, spedUp))
+        assertFalse(OfficialAudio.allowsVersionUpload(song, eightD))
+        assertFalse(OfficialAudio.allowsVersionUpload(song, long))
+        // The picker chooses the same Douyin Remix upload; the slowed/8D/1-hour versions are out.
+        val picked = ITunes.pick(song, listOf(long, eightD, spedUp, slowed, edit, alt, good))
+        assertNotNull("Luo Lei (Douyin Remix) must be playable", picked)
+        assertTrue(picked!!.id in setOf("6sRa2paEz74", "yXzF9ZzK-tU"))
+        assertEquals("Luo Lei (Douyin Remix)", picked.title)
+        assertEquals("DJ XS", picked.artist)
+        assertNull(ITunes.pick(song, listOf(slowed, spedUp, eightD, long)))
+        assertNull(ITunes.pick(song, listOf(edit)))
+        // The official-sources picker follows the same rule.
+        val sources = com.velomusic.app.data.OfficialSources.pick(song, listOf(edit, slowed, good))
+        assertNotNull(sources)
+        assertEquals("6sRa2paEz74", sources!!.id)
+        // Assist: the remix title is not filtered out of recommendations or the search gate.
+        assertTrue(OfficialAudio.isSearchableSong(good.title, good.sourceChannel!!, song.title))
+        assertTrue(OfficialAudio.isOfficialMusic(good.title, "", "DJ XS", song.title))
+        assertTrue(source("net/OfficialAudio.kt").contains("fun allowsVersionUpload(song: Track, candidate: Track): Boolean"))
+        assertTrue(source("net/ITunes.kt").contains("OfficialAudio.allowsVersionUpload(song, it)"))
+        assertTrue(source("data/OfficialSources.kt").contains("OfficialAudio.allowsVersionUpload(song, it)"))
+    }
+
+    @Test
+    fun repeatedIoUnspecifiedSwitchesToAnotherVideoIdInsteadOfLooping() {
+        // v1.1.10: the main-app log showed ERROR_CODE_IO_UNSPECIFIED twice on the same
+        // videoId (retry 1/4 → NextItem), then skipping the song. Lite now demotes the client
+        // and, on the second failure of the same id, asks for another upload of the song.
+        assertTrue(PlaybackErrors.isIoUnspecified("ERROR_CODE_IO_UNSPECIFIED"))
+        assertFalse(PlaybackErrors.isIoUnspecified("ERROR_CODE_IO_BAD_HTTP_STATUS"))
+        assertFalse(PlaybackErrors.shouldSwitchVideo("ERROR_CODE_IO_UNSPECIFIED", 1))
+        assertTrue(PlaybackErrors.shouldSwitchVideo("ERROR_CODE_IO_UNSPECIFIED", 2))
+        assertFalse(PlaybackErrors.shouldSwitchVideo("ERROR_CODE_IO_BAD_HTTP_STATUS", 3))
+        assertEquals(2, PlaybackErrors.ALTERNATE_AFTER)
+        val pm = source("player/PlaybackManager.kt")
+        assertTrue(pm.contains("PlaybackErrors.shouldSwitchVideo(error.errorCodeName, streak) && tryAlternateVideo(id)"))
+        assertTrue(pm.contains("StreamResolver.penalizeAgent(it)"))
+        assertTrue(pm.contains("ITunes.matchAlternate(row, exclude)"))
+        assertTrue(pm.contains("skipToNextItem(id, \"대체 음원 없음\")"))
+        val itunes = source("net/ITunes.kt")
+        assertTrue(itunes.contains("suspend fun matchAlternate("))
+        assertTrue(itunes.contains("it.id !in excludeIds"))
+        assertTrue(source("player/PlaybackErrors.kt").contains("const val ALTERNATE_AFTER = 2"))
+    }
+
+    @Test
+    fun nextSongGapIsCountedBeforeTheFirstSoundInsteadOfCuttingTheSong() {
+        // v1.1.10: "다음 노래 자동 재생 간격"(1초) used to pause right after the next song
+        // had started to sound. The gap is now counted at the end of the finished item, with
+        // ExoPlayer's pauseAtEndOfMediaItems, before the next song's first sound.
+        assertTrue(TrackGap.countsBeforeNext(1))
+        assertTrue(TrackGap.countsBeforeNext(3))
+        assertFalse(TrackGap.countsBeforeNext(0))
+        val pm = source("player/PlaybackManager.kt")
+        assertTrue(pm.contains("private fun applyGapPolicy()"))
+        assertTrue(pm.contains("instance.setPauseAtEndOfMediaItems(want)"))
+        assertTrue(pm.contains("Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM"))
+        assertTrue(pm.contains("runCatching { beginGapAtEndOfItem() }"))
+        val gapFn = pm.substringAfter("private fun beginGapAtEndOfItem()").substringBefore("private fun holdForGap()")
+        assertTrue(gapFn.contains("delay(gap * 1000L)"))
+        assertTrue(gapFn.contains("runCatching { p.play() }"))
+        assertFalse("the gap must not pause a song that already started", gapFn.contains("pause()"))
+        val hold = pm.substringAfter("private fun holdForGap()").substringBefore("// ------------------------------------------------------------------\n    // Listeners")
+        assertTrue("the old post-transition pause stands down when the pre-gap holds", hold.contains("if (runCatching { exo?.pauseAtEndOfMediaItems }.getOrNull() == true) return"))
+        assertTrue(pm.contains("runCatching { applyGapPolicy() }"))
+        // The setting exists in Lite (설정 0~3초, 기본 0) and is read live by the manager.
+        assertTrue(source("data/SettingsStore.kt").contains("var autoPlayGapSec: Int"))
+        assertTrue(source("ui/SettingsV201.kt").contains("settings.autoPlayGapSec = seconds"))
     }
 }

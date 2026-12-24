@@ -12,6 +12,10 @@ import com.velomusic.app.data.LocalAudio
 import com.velomusic.app.data.LocalAudioState
 import com.velomusic.app.data.DailyMix
 import com.velomusic.app.data.ArtistHit
+import com.velomusic.app.data.ArtistAliases
+import com.velomusic.app.data.ArtistDiversity
+import com.velomusic.app.data.Daylist
+import com.velomusic.app.data.ExploreMix
 import com.velomusic.app.data.HomeCache
 import com.velomusic.app.data.HomeSession
 import com.velomusic.app.data.ChartCache
@@ -21,6 +25,7 @@ import com.velomusic.app.data.FreshPicks
 import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.QuickPicks
 import com.velomusic.app.data.RecommendCenter
+import com.velomusic.app.data.SatisfactionCenter
 import com.velomusic.app.data.Taste
 import com.velomusic.app.data.TasteCenter
 import com.velomusic.app.data.TasteProfile
@@ -409,7 +414,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val orderedStage = Taste.orderSections(
                         TasteCenter.profile.value,
                         stage,
-                        RecommendCenter.current()
+                        RecommendCenter.current(),
+                        SatisfactionCenter.current()
                     )
                     // Rows keep their place and are filled in it, so the page does not move
                     // under the listener's eyes as the answers arrive (v2.9.2).
@@ -430,7 +436,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val ordered = Taste.orderSections(
                     TasteCenter.profile.value,
                     fetched,
-                    RecommendCenter.current()
+                    RecommendCenter.current(),
+                    SatisfactionCenter.current()
                 )
                 // A row that answered with nothing is taken off the page now; a row nobody
                 // answered for keeps its place only while nothing has been confirmed.
@@ -547,9 +554,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val quickLocal = runCatching { quickPickSongs(network = false) }
             .getOrDefault(emptyList())
             .let { quickBlocked.filter(it) }
-        val localRow = if (quickLocal.isNotEmpty()) {
-            listOf(MusicSection(HomeMerge.QUICK, tracks = quickLocal))
-        } else emptyList()
+        // v1.1.10: 시간대·요일별 미니 믹스 (Daylist 스타일) - local clock + listening history,
+        // no server call, so it sits on the very first screen of 나눠 불러오기 too.
+        val daylistLocal = runCatching { daylistSongs() }
+            .getOrDefault(emptyList())
+            .let { quickBlocked.filter(it) }
+        val localRow = buildList {
+            if (quickLocal.isNotEmpty()) add(MusicSection(HomeMerge.QUICK, tracks = quickLocal))
+            if (daylistLocal.isNotEmpty()) add(MusicSection(daylistTitle(), tracks = daylistLocal))
+        }
         if (early && localRow.isNotEmpty()) publish(localRow)
         if (!early) {
             // 한 번에 모두: one page, drawn inside a few seconds, then filled in as the rest
@@ -586,6 +599,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val quick = runCatching { quickPickSongs() }.getOrDefault(emptyList())
             .let { quickBlocked.filter(it) }
         if (quick.isNotEmpty()) out.add(0, MusicSection(QuickPicks.TITLE, tracks = quick))
+        // 시간대·요일별 미니 믹스 (v1.1.10): 목요일 저녁이면 "목요일 저녁 · 하루를 정리하는
+        // 저녁 믹스", 아침이면 아침 믹스. 같은 날 같은 시간대에는 순서가 그대로다.
+        val dayTitle = daylistTitle()
+        if (out.none { it.title == dayTitle }) {
+            val daylist = runCatching { daylistSongs() }.getOrDefault(emptyList())
+                .let { quickBlocked.filter(it) }
+            if (daylist.isNotEmpty()) out.add(minOf(1, out.size), MusicSection(dayTitle, tracks = daylist))
+        }
         // 새로 들어보기: songs this listener has never played, from the artists and the
         // chart they already like (v2.11.0). It sits right under the picks, so the first
         // thing offered after the row of familiar songs is a door to something new. The
@@ -702,13 +723,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val signals = RecommendCenter.current()
         val state = library.state.value
         val profile = TasteCenter.profile.value
+        val sat = SatisfactionCenter.current()
 
         // What was heard lately, most recent first, the song that just played not repeated.
         // This is the pool that makes the row answer "what am I in the mood for now".
         val recent = state.recent
             .filter { it.kind == TrackKind.MUSIC }
             .distinctBy { SongIdentity.key(it) }
-            .let { if (signals != null) signals.rank(it) else it }
+            .let { Taste.orderTracks(profile, it, signals, sat) }
 
         // The songs that were liked, with the ones that are still being played first and
         // the ones that keep being skipped early last.
@@ -716,7 +738,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .filter { it.kind == TrackKind.MUSIC }
             .distinctBy { SongIdentity.key(it) }
             .sortedByDescending { profile?.trackScore(it) ?: 0.0 }
-            .let { if (signals != null) signals.rank(it) else it }
+            .let { Taste.orderTracks(profile, it, signals, sat) }
 
         // The rest of the library: playlists the listener made, and the songs of theirs that
         // are not already in the two pools above. This is what makes the row feel like it is
@@ -727,23 +749,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .filter { QueuePlan.isPlayable(it) }
             .distinctBy { SongIdentity.key(it) }
             .filter { SongIdentity.key(it) !in inPools }
-            .let { if (signals != null) signals.rank(it) else it }
+            .let { Taste.orderTracks(profile, it, signals, sat) }
 
-        val pools = ArrayList<QuickPicks.Pool>()
+        val familiarPools = ArrayList<QuickPicks.Pool>()
         // The row that filled this shelf the last time the app was open: a fresh install
         // has nothing else to start from until the rest answers (v2.8.0).
         val remembered = runCatching {
             HomeCache.load(context).firstOrNull { it.title == HomeMerge.QUICK }?.tracks.orEmpty()
         }.getOrDefault(emptyList())
-        if (remembered.isNotEmpty()) pools += QuickPicks.Pool("기억", remembered)
-        if (loved.isNotEmpty()) pools += QuickPicks.Pool("좋아요", loved)
-        if (recent.isNotEmpty()) pools += QuickPicks.Pool("최근", recent)
-        if (libraryRest.isNotEmpty()) pools += QuickPicks.Pool("보관함", libraryRest)
+        if (remembered.isNotEmpty()) familiarPools += QuickPicks.Pool("기억", remembered)
+        if (loved.isNotEmpty()) familiarPools += QuickPicks.Pool("좋아요", loved)
+        if (recent.isNotEmpty()) familiarPools += QuickPicks.Pool("최근", recent)
+        if (libraryRest.isNotEmpty()) familiarPools += QuickPicks.Pool("보관함", libraryRest)
+        val explorePools = ArrayList<QuickPicks.Pool>()
         if (network) {
             val chart = runCatching { cachedTop(settings.chartSource.value, 30) }.getOrDefault(emptyList())
-            if (chart.isNotEmpty()) pools += QuickPicks.Pool("차트", chart)
+            if (chart.isNotEmpty()) explorePools += QuickPicks.Pool("차트", chart)
         }
-        val mixed = QuickPicks.balanced(pools, limit = QuickPicks.PAGE)
+        // v1.1.10 70/30 탐색 비율: 익숙한 취향(좋아요·최근·보관함) 70% + 아직 덜 들은
+        // 새 곡/차트 30%. 차트가 없으면(오프라인) 기존처럼 익숙한 풀만으로 채운다.
+        val mixed = if (explorePools.isNotEmpty() && familiarPools.isNotEmpty()) {
+            val (famQuota, exQuota) = ExploreMix.quota(QuickPicks.PAGE)
+            val fam = QuickPicks.balanced(familiarPools, limit = famQuota)
+            val exp = QuickPicks.balanced(explorePools, limit = exQuota)
+            ExploreMix.mix(fam, exp, limit = QuickPicks.PAGE)
+        } else {
+            QuickPicks.balanced(familiarPools + explorePools, limit = QuickPicks.PAGE)
+        }
         // Nothing on this device at all: the chart alone is still a row to play from.
         if (mixed.isEmpty() && network) {
             return@coroutineScope runCatching { cachedTop(settings.chartSource.value, QuickPicks.PAGE) }
@@ -753,6 +785,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         mixed
     } }
+
+    /** The one-line title of the time-of-day mix the home shows now (v1.1.10). */
+    private fun daylistTitle(now: Long = System.currentTimeMillis()): String =
+        Daylist.title(Daylist.slot(now))
+
+    /**
+     * 시간대·요일별 미니 믹스 (Daylist 스타일, v1.1.10) - no request, works offline.
+     *
+     * The local clock picks one of the eight slots (아침/오후/저녁/심야 × 평일/주말) and the
+     * slot gives the row its one-line title. The songs are what this device already holds:
+     * liked songs and recent listens are the familiar 70%, the rest of the listener's own
+     * library is the exploring 30% ([ExploreMix]), ordered by taste, the sharp signals and
+     * the satisfaction proxy ([SatisfactionCenter]); the same slot on the same day is the
+     * same order. With fewer than [Daylist.MIN_TRACKS] local songs there is no row yet.
+     */
+    private suspend fun daylistSongs(now: Long = System.currentTimeMillis()): List<Track> = withContext(Dispatchers.Default) {
+        val slot = Daylist.slot(now)
+        val state = library.state.value
+        val profile = TasteCenter.profile.value ?: Taste.compute(state.playEvents)
+        val signals = RecommendCenter.current()
+        val sat = SatisfactionCenter.current()
+        val loved = state.favorites
+            .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
+            .distinctBy { SongIdentity.key(it) }
+        val recent = state.recent
+            .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
+            .distinctBy { SongIdentity.key(it) }
+        val inFamiliar = (loved + recent).mapTo(HashSet()) { SongIdentity.key(it) }
+        val rest = state.playlists.flatMap { it.tracks }
+            .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
+            .distinctBy { SongIdentity.key(it) }
+            .filter { SongIdentity.key(it) !in inFamiliar }
+        val familiar = Taste.orderTracks(profile, (loved + recent).distinctBy { SongIdentity.key(it) }, signals, sat)
+        val explore = Taste.orderTracks(profile, rest, signals, sat)
+        val composed = Daylist.compose(slot, familiar, emptyList(), explore, limit = Daylist.LIMIT)
+        if (composed.size < Daylist.MIN_TRACKS) emptyList() else composed
+    }
 
     /**
      * The songs of 새로 들어보기: never-heard songs from the artists this listener plays most,
@@ -775,11 +844,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // The chart of the moment fills the row when the artists' own catalogues are thin.
         candidates += runCatching { cachedTop(settings.chartSource.value, 40) }.getOrDefault(emptyList())
         val ranked = if (signals != null) signals.rank(candidates) else candidates
-        FreshPicks.select(
+        val picked = FreshPicks.select(
             candidates = ranked,
             heard = heard,
             limit = FreshPicks.LIMIT
         )
+        // v1.1.10 동일 아티스트 다양성 캡: never one artist back to back inside the row.
+        ArtistDiversity.fill(picked, FreshPicks.LIMIT)
     } }
 
     /** Every title and id this device's listens hold, when the signals are not ready yet. */
@@ -1484,9 +1555,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 val webDeferred = async {
-                    runCatchingCancellable {
+                    val primary = runCatchingCancellable {
                         withTimeout(SEARCH_WEB_TIMEOUT_MS) { InnerTube.webSearch(q, limit = 30) }
                     }.getOrDefault(emptyList())
+                    // v1.1.10 한글→영문 아티스트 검색: "시스템 서울" → "system seoul". The same
+                    // answer of the alias is asked in parallel (not after), so the Korean
+                    // search takes no longer than before; it only gives the store rows their
+                    // playable video ids (업로더는 목록에 나오지 않는다).
+                    val aliasTerms = ArtistAliases.dictionaryTerms(q)
+                    if (aliasTerms.isEmpty()) return@async primary
+                    val aliasAnswers = aliasTerms.map { term ->
+                        async {
+                            runCatchingCancellable {
+                                withTimeout(SEARCH_WEB_TIMEOUT_MS) { InnerTube.webSearch(term, limit = 20) }
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                    primary + aliasAnswers.awaitAll().flatten()
                 }
                 // The optional YouTube Music catalogue: short budget, breaker-gated, no retry.
                 val musicDeferred = async {

@@ -7,6 +7,7 @@ import com.velomusic.app.data.TrackKind
 import com.velomusic.app.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -177,7 +178,60 @@ object ITunes {
         // like a different search (v2.13.0).
         val cacheKey = "$limit|${q.lowercase()}"
         cache[cacheKey]?.let { return@withContext it }
-        var result = emptyList<Track>()
+        // v1.1.10 한글↔영문 아티스트 검색: "시스템 서울" is listed in the store as
+        // "system seoul". A Korean artist name with a known English spelling asks both in the
+        // same round (no added wait), and the English rows lead because they are the artist
+        // the listener named; a Korean query with no table entry asks its romanisation only
+        // when the store itself held nothing for it.
+        val aliasTerms = com.velomusic.app.data.ArtistAliases.dictionaryTerms(q)
+        var result: List<Track>
+        var failure: Throwable?
+        if (aliasTerms.isEmpty()) {
+            val primary = fetchAnswer(q, limit)
+            result = primary.rows
+            failure = primary.failure
+            if (result.isEmpty() && failure == null) {
+                val roman = com.velomusic.app.data.ArtistAliases.romanTerm(q)
+                if (roman != null) {
+                    val fallback = fetchAnswer(roman, limit)
+                    result = fallback.rows
+                    failure = fallback.failure ?: failure
+                }
+            }
+        } else {
+            val answers: List<Fetched> = coroutineScope {
+                val primary = async { fetchAnswer(q, limit) }
+                val aliases = aliasTerms.map { alias -> async { fetchAnswer(alias, limit) } }
+                (listOf(primary) + aliases).map { it.await() }
+            }
+            val primaryAnswer = answers.first()
+            val aliasAnswers = answers.drop(1)
+            val aliasRows = aliasAnswers.flatMap { it.rows }
+            failure = primaryAnswer.failure ?: aliasAnswers.firstNotNullOfOrNull { it.failure }
+            result = when {
+                aliasRows.isEmpty() -> primaryAnswer.rows
+                // A query that is only the Korean artist name: the alias answer is the
+                // artist; the store's own answer for the Korean letters is unrelated songs
+                // (10CM, Gaeko… for "시스템 서울"), so it is left out.
+                com.velomusic.app.data.ArtistAliases.isPureAlias(q) -> aliasRows
+                else -> (aliasRows + primaryAnswer.rows)
+                    .distinctBy { it.title.lowercase().trim() + "|" + it.artist.lowercase().trim() }
+            }
+        }
+        if (result.isNotEmpty()) cache[cacheKey] = result
+        // Nothing found and every store failed: that is a failure the caller may fall back
+        // from (to YouTube, which is where the song plays from anyway). Nothing found and
+        // the stores answered: that is simply an empty search.
+        if (result.isEmpty() && failure != null) {
+            throw IllegalStateException("iTunes 검색이 응답하지 않습니다", failure)
+        }
+        result
+    }
+
+    private data class Fetched(val rows: List<Track>, val failure: Throwable?)
+
+    /** One term over the storefronts (KR first, US when KR holds no music), already localised. */
+    private suspend fun fetchAnswer(q: String, limit: Int): Fetched {
         var failure: Throwable? = null
         for (country in storefronts(krStorefrontHasMusic)) {
             val answer = fetch(q, limit, country)
@@ -193,18 +247,10 @@ object ITunes {
             if (answer.rows.isNotEmpty()) {
                 // The Korean release before its Japanese version: both are in the store,
                 // and a search for the song means the original (v2.8.0).
-                result = OfficialAudio.preferOriginal(localize(answer.rows))
-                break
+                return Fetched(OfficialAudio.preferOriginal(localize(answer.rows)), null)
             }
         }
-        if (result.isNotEmpty()) cache[cacheKey] = result
-        // Nothing found and every store failed: that is a failure the caller may fall back
-        // from (to YouTube, which is where the song plays from anyway). Nothing found and
-        // the stores answered: that is simply an empty search.
-        if (result.isEmpty() && failure != null) {
-            throw IllegalStateException("iTunes 검색이 응답하지 않습니다", failure)
-        }
-        result
+        return Fetched(emptyList(), failure)
     }
 
     // ------------------------------------------------------------------
@@ -241,13 +287,17 @@ object ITunes {
         // The store's own answer first, then the names this build already knows: a row from
         // YouTube never goes through a lookup, and without the second step the same artist
         // stood twice on the home - "SUPADOPA" by 아야츠노 유니 and by Ayatsuno Yuni (v2.9.1).
-        return artistAliases[key] ?: com.velomusic.app.data.ArtistNames.korean(name)
+        artistAliases[key]?.let { return it }
+        val known = com.velomusic.app.data.ArtistNames.korean(name)
+        if (known != name) return known
+        // v1.1.10: the Korean↔English artist table (NewJeans → 뉴진스, System Seoul → 시스템 서울).
+        return com.velomusic.app.data.ArtistAliases.korean(name) ?: name
     }
 
     /** The Latin spelling an artist's Korean name was learned with, when there is one. */
     fun latinArtist(name: String): String {
         val key = name.trim().lowercase().replace(Regex("\\s+"), " ")
-        return artistLatin[key] ?: name
+        return artistLatin[key] ?: com.velomusic.app.data.ArtistAliases.latin(name) ?: name
     }
 
     /**
@@ -554,17 +604,35 @@ object ITunes {
     suspend fun artistSearch(term: String, limit: Int = 8): List<ArtistHit> = withContext(Dispatchers.IO) {
         val q = term.trim()
         if (q.length < 2) return@withContext emptyList()
-        val songs = runCatching {
-            Http.getSuspend(artistSearchUrl(q)).use { resp ->
-                if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
+        // v1.1.10: the same query in the other script (시스템 서울 → system seoul) is asked
+        // in parallel, so an artist chip shows up for the Korean spelling too.
+        val aliases = com.velomusic.app.data.ArtistAliases.dictionaryTerms(q)
+        val songs = coroutineScope {
+            val primary = async {
+                runCatching {
+                    Http.getSuspend(artistSearchUrl(q)).use { resp ->
+                        if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
+                    }
+                }.getOrDefault(emptyList())
             }
-        }.getOrDefault(emptyList())
-        hits(q, songs, limit)
+            val others = aliases.map { alias ->
+                async {
+                    runCatching {
+                        Http.getSuspend(artistSearchUrl(alias)).use { resp ->
+                            if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
+                        }
+                    }.getOrDefault(emptyList())
+                }
+            }
+            primary.await() + others.awaitAll().flatten()
+        }
+        hits(q, songs, limit, aliases)
     }
 
     /** Groups catalogue songs into artist rows. Pure, so the matching can be tested. */
-    fun hits(query: String, songs: List<Track>, limit: Int = 8): List<ArtistHit> {
-        val needle = normalize(query)
+    fun hits(query: String, songs: List<Track>, limit: Int = 8, aliases: List<String> = emptyList()): List<ArtistHit> {
+        val needles = (listOf(query) + aliases).map { normalize(it) }.filter { it.isNotEmpty() }
+        val needle = needles.firstOrNull().orEmpty()
         val byArtist = LinkedHashMap<String, MutableList<Track>>()
         songs.forEach { song ->
             val name = song.artist.trim()
@@ -576,7 +644,7 @@ object ITunes {
                 val key = normalize(name)
                 // The endpoint already filtered by artist; this keeps the exact and
                 // near-exact names ahead of the rest of the answer.
-                key.isNotEmpty() && (key.contains(needle) || needle.contains(key) || list.size >= 2)
+                key.isNotEmpty() && (needles.any { n -> key.contains(n) || n.contains(key) } || list.size >= 2)
             }
             .sortedByDescending { it.value.size }
             .take(limit)
@@ -1128,8 +1196,11 @@ object ITunes {
             // video (tier 1) or the artist's own audio upload (tier 2), then another official
             // upload such as the label's music video (tier 3). A live stage, a fancam, a
             // cover, a backing track and an unvouched re-upload (tier 4) are never the answer.
+            // v1.1.10: for a version-titled song ("Luo Lei (Douyin Remix)") its re-upload
+            // of that same version is allowed too ([OfficialAudio.allowsVersionUpload]).
             .filter {
-                OfficialAudio.playbackTier(it, channelOf(it), song.artist, song.title, song.durationSec) <= 3
+                OfficialAudio.playbackTier(it, channelOf(it), song.artist, song.title, song.durationSec) <= 3 ||
+                    OfficialAudio.allowsVersionUpload(song, it)
             }
             // The original recording of the song, not its Japanese or English release: a
             // translation is only the answer when the row itself is one (v2.8.0). The album
@@ -1274,6 +1345,33 @@ object ITunes {
             out.add((song.title + " " + song.artist + " official audio").trim())
         }
         return out.toList().take(4)
+    }
+
+    /**
+     * v1.1.10: another playable upload of the same song, leaving [excludeIds] out.
+     *
+     * When one videoId keeps failing with ERROR_CODE_IO_UNSPECIFIED the player asks for a
+     * different upload instead of retrying the same broken id for ever. It searches the same
+     * phrases as [match] and picks the best candidate that is not one of the ids already
+     * tried, so a version-titled song can fall back to its other re-uploads.
+     */
+    suspend fun matchAlternate(
+        song: Track,
+        excludeIds: Set<String>,
+        find: suspend (String) -> List<Track> = { phrase -> searchPhrase(phrase) }
+    ): Track? = withContext(Dispatchers.IO) {
+        val candidates = ArrayList<Track>()
+        var best: Track? = null
+        for (phrase in matchPhrases(song)) {
+            val rows = kotlinx.coroutines.withTimeoutOrNull(MATCH_PHRASE_TIMEOUT_MS) { find(phrase) }.orEmpty()
+                .filter { it.id !in excludeIds }
+            candidates += rows
+            best = pick(song, candidates)
+            if (best != null && matchScore(song, best) >= 46 &&
+                !OfficialAudio.isRework(best.title, best.artist, song.title)
+            ) break
+        }
+        best?.takeIf { it.id !in excludeIds }
     }
 
     fun forgetMatches() {

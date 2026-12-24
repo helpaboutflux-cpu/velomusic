@@ -356,6 +356,9 @@ object OfficialSources {
         // looked up again instead of being played for ever. A channel that only ever posts
         // stages is a performance too, whatever the title says.
         (OfficialAudio.isTopicChannel(entry.artist) ||
+            // v1.1.10: a version-titled song (Remix/Live/…) lives on re-uploads; keep the
+            // remembered upload of that version even though its title carries the word.
+            OfficialAudio.isVersionTitled(entry.title) ||
             (// v1.1.8: a lyric/audio upload is the listener's second rank and stays remembered.
                 (OfficialAudio.isLyricAudioVideo(entry.title, entry.artist, "", entry.durationSec) ||
                     (!OfficialAudio.isStage(entry.title, entry.artist) &&
@@ -473,10 +476,12 @@ object OfficialSources {
             return true
         }
         // The uploader's own words when the row was renamed to the song's (v2.14.4).
-        if (OfficialAudio.isStage(track.uploadTitle ?: track.title, channel)) return false
-        if (OfficialAudio.isInstrumental(track.title, channel)) return false
-        if (OfficialAudio.isRework(track.title, channel)) return false
-        if (OfficialAudio.isNonMusic(track.title)) return false
+        // v1.1.10: these compare against the row's own title: "Luo Lei (Douyin Remix)" is
+        // the song's name, not a remix of something else.
+        if (OfficialAudio.isStage(track.uploadTitle ?: track.title, channel, track.title)) return false
+        if (OfficialAudio.isInstrumental(track.title, channel, track.title)) return false
+        if (OfficialAudio.isRework(track.title, channel, track.title)) return false
+        if (OfficialAudio.isNonMusic(track.title, track.title)) return false
         // A music video is not the official audio (v2.15.5): only the label's audio counts.
         if (OfficialAudio.isMusicVideo(track.title)) return false
         val t = track.title.lowercase()
@@ -513,7 +518,8 @@ object OfficialSources {
             // re-upload the app cannot vouch for are never the answer (v2.0.2).
             // v1.1.8: a lyric/audio upload is the listener's second rank, ahead of a music video.
             .filter {
-                OfficialAudio.playbackTier(it, channelOf(it), song.artist, song.title, song.durationSec) <= 3
+                OfficialAudio.playbackTier(it, channelOf(it), song.artist, song.title, song.durationSec) <= 3 ||
+                    OfficialAudio.allowsVersionUpload(song, it)
             }
             // The original recording, not its Japanese or English release. The same filter
             // [ITunes.pick] applies: this path asks YouTube Music directly, and a catalogue

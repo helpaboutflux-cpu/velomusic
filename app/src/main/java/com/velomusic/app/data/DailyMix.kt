@@ -147,7 +147,7 @@ object DailyMix {
         } else {
             tail
         }
-        return (head + shuffled).distinctBy { it.id }.take(limit)
+        return ArtistDiversity.fill((head + shuffled).distinctBy { it.id }.take(limit), limit)
     }
 
     /**
