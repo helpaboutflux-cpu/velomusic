@@ -199,7 +199,10 @@ object YouTubeSource {
             ?: track.artist.takeIf { OfficialAudio.isTopicChannel(it) }.orEmpty()
         val uploader = (track.sourceChannel?.takeIf { it.isNotBlank() } ?: track.artist).lowercase()
         val title = track.title.lowercase()
-        if (!OfficialAudio.isOfficialMusic(track.title, channel, "", "")) {
+        // v2.15.11: released audio > studio-length lyric/audio video > other official upload;
+        // an M/V never scores above a lyric/audio video (the listener's rule).
+        val lyric = OfficialAudio.isLyricAudioVideo(track.title, channel, track.durationSec, "")
+        if (!OfficialAudio.isOfficialMusic(track.title, channel, "", "") && !lyric) {
             score -= 80
         }
         // v1.1.4: what the catalogue itself says the row is beats any title wording: an Art
@@ -207,18 +210,21 @@ object YouTubeSource {
         if (OfficialAudio.isArtTrackRow(track)) score += 60
         else if (OfficialAudio.isTopicChannel(uploader)) score += 50
         if (OfficialAudio.ownedAudio(track.title, channel, "")) score += 14
-        if (OfficialAudio.isMusicVideoType(track.videoType)) score -= 14
-        if (OfficialAudio.isMusicVideo(track.title)) score -= 8
+        if (OfficialAudio.isMusicVideoType(track.videoType)) score -= 40
+        if (OfficialAudio.isMusicVideo(track.title)) score -= 30
         if (uploader.endsWith(" - topic")) score += 40
         if (uploader.contains("topic")) score += 24
         if (title.contains("official audio")) score += 24
-        if (title.contains("official music video") || title.contains("official mv")) score += 8
+        if (title.contains("official music video") || title.contains("official mv")) score -= 30
         if (title.contains(" audio")) score += 10
-        if (title.contains("mv") || title.contains("m/v")) score += 4
         if (title.contains("cover") || title.contains("커버")) score -= 8
         if (title.contains("reaction") || title.contains("리액션")) score -= 40
-        // Lyric videos and fancams are not the song itself; official audio and MVs are.
-        if (title.contains("가사") || title.contains("lyrics") || title.contains("자막")) score -= 26
+        // v2.15.11: a studio-length lyric/audio video is the second choice, not a penalty;
+        // a lyric marker on a stage/long clip keeps its penalty.
+        if (title.contains("가사") || title.contains("lyrics") || title.contains("자막")) {
+            score += if (lyric) 16 else -26
+        }
+        if (lyric) score += 18
         if (title.contains("직캠") || title.contains("fancam") || title.contains("fan cam")) score -= 30
         if (title.contains("official")) score += 8
         if (title.contains("1시간") || title.contains("hour loop")) score -= 30

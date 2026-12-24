@@ -12,6 +12,7 @@ import com.velomusic.app.data.TrackKind
 import com.velomusic.app.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -833,6 +834,9 @@ object InnerTube {
             // handing the artist name to the stage-channel test dropped ordinary songs whose
             // singer happens to share a broadcaster's name (v2.15.10).
             .filter { !OfficialAudio.isStage(it.title, it.sourceChannel.orEmpty(), query) }
+            // v2.15.11: a backing track, a cover, a rework and a compilation are not the song
+            // either (a catalogue's SONGS answer holds instrumental editions too).
+            .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel.orEmpty(), query) }
         // The audio tracks first (v2.15.5): a SONGS answer can hold a music video (`OMV`)
         // beside the official audio (`ATV`), and the video is only a fallback when the
         // service holds no audio track for the song at all.
@@ -878,7 +882,12 @@ object InnerTube {
     ): List<Track> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isEmpty()) return@withContext emptyList()
-        val songs = runCatchingCancellable { musicSearch(q, SONGS) }.getOrDefault(emptyList())
+        // v2.15.11: WEB_REMIX is restricted in Korea and may hang or answer empty. The first
+        // catalogue is tried on a short budget only, then the general www.youtube.com WEB
+        // search answers (below); a slow Music host never holds the lookup.
+        val songs = withTimeoutOrNull(MUSIC_SEARCH_SHORT_MS) {
+            runCatchingCancellable { musicSearch(q, SONGS) }.getOrDefault(emptyList())
+        }.orEmpty()
             .filter { it.id.length == 11 }
             .distinctBy { it.id }
         if (songs.isNotEmpty()) return@withContext songs.take(limit)
@@ -895,20 +904,29 @@ object InnerTube {
             // only holds the M/V (v2.15.10: some songs played their MV instead of the official
             // audio when the Music catalogue could not be reached).
             val official = web.filter { OfficialAudio.isOfficialAudioUpload(it) }
-            if (official.isNotEmpty()) return@withContext (official + web).distinctBy { it.id }.take(limit)
+            if (official.isNotEmpty()) {
+                return@withContext OfficialAudio.orderCandidates(q, (official + web).distinctBy { it.id }).take(limit)
+            }
             val audioWeb = runCatchingCancellable { webSearch("$q official audio", limit = limit) }
                 .getOrDefault(emptyList())
                 .filter { it.id.length == 11 }
                 .filter { OfficialAudio.isOfficialAudioUpload(it) }
                 .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
                 .distinctBy { it.id }
-            if (audioWeb.isNotEmpty()) return@withContext (audioWeb + web).distinctBy { it.id }.take(limit)
-            return@withContext web.take(limit)
+            if (audioWeb.isNotEmpty()) {
+                return@withContext OfficialAudio.orderCandidates(q, (audioWeb + web).distinctBy { it.id }).take(limit)
+            }
+            // v2.15.11: no official audio in the general answer - a studio-length lyric/audio
+            // video comes before the official M/V (never the M/V first: the listener's rule).
+            return@withContext OfficialAudio.orderCandidates(q, web).take(limit)
         }
         runCatchingCancellable { fallback() }.getOrDefault(emptyList())
             .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
             .take(limit)
     }
+
+    /** How long the first YouTube Music catalogue attempt waits before the WEB fallback. */
+    private const val MUSIC_SEARCH_SHORT_MS = 2_500L
 
     suspend fun musicHome(signedIn: Boolean = false): List<MusicSection> = withContext(Dispatchers.IO) {
         val body = JSONObject()
@@ -1703,6 +1721,37 @@ object InnerTube {
                 .distinctBy { it.id }
                 .take(limit)
         }.getOrDefault(emptyList())
+    }
+
+    /**
+     * The general `www.youtube.com` WEB search as song candidates (v2.15.11).
+     *
+     * In Korea YouTube Music (WEB_REMIX) is restricted, so the search of the app cannot
+     * depend on it. This is the same general WEB search the YouTube tab uses, turned into
+     * songs: the rows of the query's title/artist, with live stages, broadcast/audition clips,
+     * dance clips, covers, backing tracks, reworks and music videos refused (the listener's
+     * rule: a lyrics video is welcome, an M/V or a stage is not), ordered released audio
+     * first and studio-length lyric/audio videos second.
+     */
+    suspend fun webSongSearch(query: String, limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty()) return@withContext emptyList()
+        val raw = runCatchingCancellable { webSearch(q, limit = limit.coerceAtLeast(30)) }
+            .getOrDefault(emptyList())
+        songRowsFromWeb(q, raw, limit)
+    }
+
+    /** The pure part of [webSongSearch], so the live WEB sample can be tested without network. */
+    fun songRowsFromWeb(query: String, raw: List<Track>, limit: Int = 25): List<Track> {
+        val rows = raw
+            .filter { it.id.length == 11 }
+            .filter { it.durationSec == 0L || it.durationSec in 45..600 }
+            .filter { com.velomusic.app.data.SearchFill.isRelevant(query, it.title, it.artist) }
+            .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel.orEmpty(), query) }
+            .filterNot { OfficialAudio.isMusicVideoRow(it, query) }
+            .map { it.copy(kind = TrackKind.MUSIC) }
+            .distinctBy { it.id }
+        return com.velomusic.app.data.SearchFill.rankCatalogue(query, rows).take(limit)
     }
 
     /**

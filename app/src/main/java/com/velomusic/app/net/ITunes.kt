@@ -1040,12 +1040,23 @@ object ITunes {
         // a fancam or a concert cut matches the title exactly (the stage words are even
         // stripped from the normalized title), which is how one of them used to be played
         // instead of the recording. It is now pushed far below every official upload.
-        score += OfficialAudio.score(
-            candidate.title,
-            uploaderOf(candidate),
-            song.title,
-            song.artist
-        )
+        // v2.15.11: a studio-length lyric/audio video whose title names the artist is the
+        // accepted second rank (after the released audio), not an unvouched upload.
+        val gateTitle = candidate.uploadTitle ?: candidate.title
+        val lyricVideo = OfficialAudio.lyricVideoForSong(song, candidate)
+        score += if (lyricVideo) {
+            OfficialAudio.lyricVideoScore(gateTitle)
+        } else {
+            OfficialAudio.score(
+                gateTitle,
+                uploaderOf(candidate),
+                song.title,
+                song.artist
+            )
+        }
+        if (lyricVideo && artist.isNotEmpty() && OfficialAudio.titleNamesArtist(song.artist, gateTitle)) {
+            score += 18
+        }
         // v1.1.4: the YouTube Music catalogue's own video type — an Art Track (ATV /
         // MUSIC_AUDIO) is the released audio and beats everything at the same title match;
         // an official music video (OMV) is the video of the song, never the audio itself.
@@ -1053,11 +1064,15 @@ object ITunes {
         if (OfficialAudio.isMusicVideoType(candidate.videoType)) score -= 18
         // The title is not the song: another artist's upload of the same name scored as the
         // exact match and played instead of it ("Monster", v2.10.0). An upload that names
-        // somebody else is pushed below every answer rather than ranked below them.
-        if (OfficialAudio.contradictedBy(song, candidate)) score -= 140
+        // somebody else is pushed below every answer rather than ranked below them. A
+        // lyric/audio video's channel is the lyrics channel, so its artist was already
+        // checked by its title in [OfficialAudio.lyricVideoForSong] (v2.15.11).
+        if (!lyricVideo && OfficialAudio.contradictedBy(song, candidate)) score -= 140
         // A lyric video, a cover or a reaction is the same song but not the recording the
-        // catalogue row describes; they were winning on a title match alone.
-        if (candidate.title.contains("가사", true) || candidate.title.contains("lyrics", true)) score -= 18
+        // catalogue row describes; they were winning on a title match alone. (v2.15.11: a
+        // lyric video that passed [lyricVideoForSong] is the accepted second rank, not
+        // penalised.)
+        if (!lyricVideo && (gateTitle.contains("가사", true) || gateTitle.contains("lyrics", true))) score -= 18
         if (candidate.title.contains("커버", true) || candidate.title.contains("cover", true)) score -= 14
         if (candidate.title.contains("리액션", true) || candidate.title.contains("reaction", true)) score -= 30
         if (candidate.title.contains("1시간", true) || candidate.title.contains("hour", true)) score -= 30
@@ -1116,22 +1131,24 @@ object ITunes {
             .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
             // The artist has to be this song's artist. A pop hit named "Monster" is not
             // eldon's "Monster", however exactly its title and its official audio match
-            // (v2.10.0).
-            .filterNot { OfficialAudio.contradictedBy(song, it) }
+            // (v2.10.0). A lyric/audio video's channel is the lyrics channel, not the
+            // singer, so its artist is witnessed by its title instead (v2.15.11).
+            .filterNot { OfficialAudio.contradictedBy(song, it) && !OfficialAudio.lyricVideoForSong(song, it) }
             // A stage recording is never the song: when the only uploads of it are stages,
             // the row is left unmatched and the queue moves on rather than playing a fan
             // recording of the song. The same goes for a backing track and, since 2.0.2,
             // for anything the app cannot vouch for at all - a cover, a re-upload, a clip
             // about the song. "유튜브에서 공식 음원만" is a filter, not a ranking: a live
             // stage used to be the fallback whenever the official audio was missing or
-            // second in the list.
+            // second in the list. v2.15.11: a studio-length lyric/audio video whose title
+            // names the artist is accepted (second rank, below the released audio).
             .filter {
                 OfficialAudio.isOfficialMusic(
                     it.title,
                     channelOf(it),
                     song.artist,
                     song.title
-                )
+                ) || OfficialAudio.lyricVideoForSong(song, it)
             }
             // The original recording of the song, not its Japanese or English release: a
             // translation is only the answer when the row itself is one (v2.8.0). The album
@@ -1149,10 +1166,15 @@ object ITunes {
             // then does the score decide. Passing the gate used to be enough, and an
             // artist-channel upload named after the song - a live clip, a performance cut -
             // passed it and scored above the plain audio of another upload.
+            // v2.15.11: the released audio (0) > a studio-length lyric/audio video (1) >
+            // another official upload (2) > the rest (3); a music video is never above them.
             .sortedWith(
                 compareBy<Pair<Track, Int>> { (row, _) ->
-                    OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)
+                    OfficialAudio.searchPriority(row, song.title)
                 }
+                    .thenBy { (row, _) ->
+                        OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)
+                    }
                     // v1.1.4: an Art Track (MUSIC_VIDEO_TYPE_ATV / MUSIC_AUDIO) leads its tier.
                     .thenByDescending { (row, _) -> OfficialAudio.isArtTrackRow(row) }
                     .thenByDescending {

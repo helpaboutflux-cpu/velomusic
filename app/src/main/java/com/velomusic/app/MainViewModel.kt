@@ -107,6 +107,11 @@ private const val SEARCH_DEBOUNCE_SUGGEST_MS = 120L
 private const val SEARCH_DEBOUNCE_API_MS = 180L
 private const val MUSIC_CATALOGUE_TIMEOUT_MS = 5_000L
 private const val MUSIC_CATALOGUE_RETRY_MS = 4_000L
+// v2.15.11: WEB_REMIX is restricted in Korea. It is given a short first wait only; the
+// general www.youtube.com WEB search answers the catalogue when it is empty.
+private const val MUSIC_CATALOGUE_FAST_MS = 2_000L
+private const val WEB_CATALOGUE_TIMEOUT_MS = 4_000L
+private const val WEB_CATALOGUE_LIMIT = 25
 private const val ITUNES_SEARCH_TIMEOUT_MS = 6_000L
 private const val ITUNES_ARTIST_TIMEOUT_MS = 3_500L
 private const val QUICK_STORE_TIMEOUT_MS = 5_000L
@@ -1494,10 +1499,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                         withTimeout(ITUNES_SEARCH_TIMEOUT_MS) { ITunes.search(q, 50) }
                                     }
                                 }
-                                var catalogueRows = catalogue.await()
+                                // v2.15.11: the Music catalogue (WEB_REMIX) is a bonus in Korea,
+                                // where it is restricted. It gets a short first wait; when it
+                                // is empty or slow, the general www.youtube.com WEB search
+                                // fills the catalogue instead (lyric/audio videos allowed,
+                                // M/V and live stages refused), so the Korean songs are never
+                                // lost behind the US store's fifty rows.
+                                val quickCatalogue = withTimeoutOrNull(MUSIC_CATALOGUE_FAST_MS) { catalogue.await() }
+                                if (quickCatalogue == null) catalogue.cancel()
+                                var catalogueRows = quickCatalogue.orEmpty()
                                 // v2.15.10: the page's continuation is kept for the early
                                 // pagination prefetch near the bottom of the list.
                                 InnerTube.continuationFor(q)?.let { searchContinuation = it }
+                                if (catalogueRows.isEmpty()) {
+                                    catalogueRows = runCatchingCancellable {
+                                        withTimeout(WEB_CATALOGUE_TIMEOUT_MS) {
+                                            InnerTube.webSongSearch(q, WEB_CATALOGUE_LIMIT)
+                                        }
+                                    }.getOrDefault(emptyList())
+                                }
                                 // One lost request is not an outage (v2.15.5): the YouTube
                                 // Music search is asked once more on a short budget before
                                 // anything falls back to the uploaders' videos.
@@ -1506,6 +1526,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                         withTimeout(MUSIC_CATALOGUE_RETRY_MS) { InnerTube.musicSearch(q) }
                                     }.getOrDefault(emptyList())
                                 }
+                                catalogueRows = com.velomusic.app.data.SearchFill.rankCatalogue(q, catalogueRows)
                                 if (catalogueRows.isNotEmpty()) publishEarly(catalogueRows)
                                 val storeResult = store.await()
                                 val fromStore = storeResult.getOrNull().orEmpty()

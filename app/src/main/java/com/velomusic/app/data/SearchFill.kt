@@ -136,6 +136,104 @@ object SearchFill {
      * The rows whose title *is* the words typed come first among the additions - that is the
      * song the listener asked for - and one row per song is kept, by [SongIdentity.key].
      */
+    // ------------------------------------------------------------------
+    // v2.15.11: the song's own name, the Korean songs the US store buries
+    // ------------------------------------------------------------------
+
+    /** "Artist - Title": the dash a YouTube upload puts between the two. */
+    private val titleSeparator = Regex("\\s+[-–—]\\s+")
+
+    /** Words left over from a lyric/audio upload's description, never part of a song's name. */
+    private val uploadNoiseTokens = setOf(
+        "lyrics", "lyric", "ㅣ", "|", "han", "rom", "eng", "kor", "가사", "번역", "해석"
+    )
+
+    private const val EXACT = 0
+    private const val PREFIX = 1
+    private const val RELATED = 2
+
+    /** Hangul in the typed words (the Korean songs a Korean listener is looking for). */
+    fun containsHangul(text: String): Boolean =
+        text.any { it in '\uAC00'..'\uD7A3' || it in '\u3131'..'\u318E' }
+
+    /**
+     * The song's own name as a key (v2.15.11): the artist credit before " - ", the bracket
+     * subtitles a release carries (`(feat. X)`, `(Prod. by X)`, `(with X)`, `(ft. X)`,
+     * `(Remastered)`, `(Ver. 2)`) and the words a lyrics/audio upload adds (`[가사/Lyrics]`,
+     * `[HAN|ROM|ENG Color Coded Lyrics]`) are all taken out, leaving the name itself.
+     *
+     *  - `"눈 (Feat. 이문세) (feat. 이문세)"` -> `"눈"`
+     *  - `"눈 (Prod. 기리보이)"` -> `"눈"`
+     *  - `"거리에서 (feat. ASH ISLAND)"` -> `"거리에서"`
+     *  - `"릴타치, 호치키스 - 눈 (Prod. 기리보이) [고등래퍼 3]ㅣLyrics/가사"` -> `"눈"`
+     *  - `"성시경 - 거리에서 [가사/Lyrics]"` -> `"거리에서"`
+     *
+     * The blocking tags (`(Inst.)`, `(Live)`, `(Cover)`, `(MR)`) are refused before this key
+     * decides anything ([com.velomusic.app.net.OfficialAudio.isSearchableSong]), so they are
+     * never promoted to an exact match just because the bracket came off here.
+     */
+    fun baseTitleKey(title: String): String {
+        val parts = titleSeparator.split(title, limit = 2)
+        val core = if (parts.size == 2 && parts[1].isNotBlank()) parts[1] else title
+        val key = titleKey(core)
+        if (key.isEmpty()) return key
+        // "ㅣLyrics/가사" leaves the bar joined to the word ("ㅣlyrics"): the bar is spacing,
+        // and the leftover lyric words are not part of the song's name.
+        return key
+            .replace(Regex("[ㅣ|]"), " ")
+            .split(' ')
+            .filter { it.isNotEmpty() && it !in uploadNoiseTokens }
+            .joinToString(" ")
+            .replace(Regex("\\b(lyrics?|color|coded|han|rom|eng|kor)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    /** How the song's own name meets the words typed: whole, a prefix, or just related. */
+    private fun titleMatchRank(typedKey: String, base: String): Int {
+        if (base.isEmpty()) return RELATED
+        if (base == typedKey) return EXACT
+        // A multi-word title written without a dash ("TWICE "What is Love?" M/V") is still
+        // the same song when it ends in the words typed. A one-word title is not: "첫 눈"
+        // is a different song from "눈".
+        if (typedKey.contains(' ') && base.endsWith(" $typedKey")) return EXACT
+        if (base.startsWith("$typedKey ")) return PREFIX
+        return RELATED
+    }
+
+    /** Whether a row's title or artist holds one of the words typed (the relevance gate). */
+    fun isRelevant(query: String, title: String, artist: String): Boolean {
+        val typedKey = titleKey(query)
+        if (typedKey.isEmpty()) return false
+        val typedWords = typedKey.split(' ').filter { it.isNotBlank() }
+        if (typedWords.isEmpty()) return false
+        val hay = titleKey(title) + " " + baseTitleKey(title) + " " + SongIdentity.artistKey(artist)
+        return typedWords.any { word -> hay.contains(word) }
+    }
+
+    /**
+     * The catalogue rows in the listener's order (v2.15.11): the released audio first, then
+     * studio-length lyric/audio videos, then everything else, and among one rank the rows
+     * whose own name is the words typed. The sort is stable, so the catalogue's own order
+     * stays inside one rank. Used for the early rows and for the general WEB fallback.
+     */
+    fun rankCatalogue(query: String, rows: List<Track>): List<Track> {
+        if (rows.size < 2) return rows
+        val typedKey = titleKey(query)
+        if (typedKey.isEmpty()) return rows
+        return rows.sortedWith(
+            compareBy<Track> { OfficialAudio.searchPriority(it, query) }
+                .thenBy { titleMatchRank(typedKey, baseTitleKey(it.title)) }
+        )
+    }
+
+    /** The match rank of one row's title as a number for [rankCatalogue] and tests. */
+    fun titleRank(query: String, title: String): Int {
+        val typedKey = titleKey(query)
+        if (typedKey.isEmpty()) return RELATED
+        return titleMatchRank(typedKey, baseTitleKey(title))
+    }
+
     fun mergeCatalogue(
         typed: String,
         store: List<Track>,
@@ -152,59 +250,79 @@ object SearchFill {
         val storeIds = store.mapTo(HashSet()) { it.id }
         val usedStore = HashSet<String>()
         val seenIds = HashSet<String>()
-        val head = ArrayList<Track>()
-        val related = ArrayList<Track>()
+        val head = ArrayList<Triple<Track, Int, Int>>()
+        val related = ArrayList<Triple<Track, Int, Int>>()
         var headRoom = minOf(MAX_EXACT_HEAD, limit)
         var relatedRoom = (limit - headRoom).coerceAtLeast(0)
         for (row in catalogue) {
             if (row.id.isBlank() || row.id in storeIds || !seenIds.add(row.id)) continue
+            // v2.15.11: a live stage, a broadcast/audition clip, a backing track, a cover, a
+            // rework and a music video are never among the catalogue's songs.
+            val channel = row.sourceChannel.orEmpty()
+            if (!OfficialAudio.isSearchableSong(row.title, channel, typed)) continue
+            if (OfficialAudio.isMusicVideoRow(row, typed)) continue
             val title = titleKey(row.title)
             // The title and the artist, not the album: a row called "Hanggang Kailan" on an
             // album named "Rebels Collection 1" is not a Rebels result.
-            val hay = title + " " + SongIdentity.artistKey(row.artist)
+            val hay = title + " " + baseTitleKey(row.title) + " " + SongIdentity.artistKey(row.artist)
             if (!typedWords.any { word -> hay.contains(word) }) continue
-            val exact = title == typedKey
-            if (exact) {
-                if (headRoom <= 0) continue
+            val base = baseTitleKey(row.title)
+            val matchRank = titleMatchRank(typedKey, base)
+            // The listener's order (v2.15.11): the released audio (0) and a studio-length
+            // lyric/audio video (1) lead; an upload nobody can vouch for closes the page.
+            val priority = OfficialAudio.searchPriority(row, typed)
+            val strong = priority <= 1 && matchRank <= PREFIX
+            if (strong && headRoom <= 0) continue
+            if (!strong && relatedRoom <= 0) continue
+            var added: Track? = null
+            if (strong) {
                 val sameSong = runCatching { storeFirst[SongIdentity.key(row)] }.getOrNull()
                 if (sameSong != null) {
                     // The song the store also holds, standing at the catalogue's own rank:
                     // the store's cover and album stay, the catalogue's playable id is what
                     // the player is handed (so the row needs no lookup to be tapped).
-                    if (!usedStore.add(sameSong.id)) continue
-                    head.add(
-                        sameSong.copy(
+                    if (usedStore.add(sameSong.id)) {
+                        added = sameSong.copy(
                             id = row.id,
                             durationSec = if (row.durationSec > 0) row.durationSec else sameSong.durationSec,
                             thumbnail = sameSong.thumbnail ?: row.thumbnail,
                             album = sameSong.album ?: row.album,
                             match = null
                         )
-                    )
+                    }
                 } else {
-                    head.add(row)
+                    added = row
                 }
+            } else {
+                if (!storeFirst.containsKey(runCatching { SongIdentity.key(row) }.getOrNull())) added = row
+            }
+            if (added == null) continue
+            if (strong) {
+                head.add(Triple(added, priority, matchRank))
                 headRoom--
-            } else if (relatedRoom > 0) {
-                if (storeFirst.containsKey(runCatching { SongIdentity.key(row) }.getOrNull())) continue
-                related.add(row)
+            } else {
+                related.add(Triple(added, priority, matchRank))
                 relatedRoom--
             }
         }
+        // Within the lead rows the released audio comes before a lyric/audio video, and the
+        // song's own name before a title that only begins with it.
+        head.sortWith(compareBy({ it.second }, { it.third }))
+        related.sortWith(compareBy({ it.second }, { it.third }))
         val rest = if (usedStore.isEmpty()) store else store.filterNot { it.id in usedStore }
         // The songs whose own name is the words typed come first, at the Korean catalogue's
         // own rank: a search for "rebels" is 이세계아이돌's REBELS for this listener, not the
         // eleventh most played "Rebels" of the US store (v2.14.4). Everything the store
         // answered keeps its order behind them, and the catalogue's related rows close the
         // page.
-        return head + rest + related
+        return head.map { it.first } + rest + related.map { it.first }
     }
 
     /** How many of the catalogue's exact-name rows one search may lift to the top. */
-    const val MAX_EXACT_HEAD = 6
+    const val MAX_EXACT_HEAD = 20
 
     /** How many catalogue rows one search may add to the store's own answer. */
-    const val MAX_CATALOGUE_ROWS = 14
+    const val MAX_CATALOGUE_ROWS = 30
 
     /**
      * A row the app should not show as a song result at all: a video about a song, a stage,

@@ -379,7 +379,17 @@ object OfficialSources {
      */
     fun entryFor(track: Track): Entry? = SongIdentity.keysOf(track).firstNotNullOfOrNull { k ->
         get(k)?.takeIf { e ->
-            !OfficialAudio.contradicts(track.artist, e.artist, track.durationSec, e.durationSec) &&
+            (
+                !OfficialAudio.contradicts(track.artist, e.artist, track.durationSec, e.durationSec) ||
+                    // v2.15.11: a remembered lyric/audio video names the lyrics channel as its
+                    // uploader; the artist is witnessed by its title instead.
+                    (OfficialAudio.isLyricAudioVideo(e.title, e.artist, e.durationSec, track.title) &&
+                        OfficialAudio.lyricWithinSong(e.durationSec, track.durationSec) &&
+                        OfficialAudio.titleNamesArtist(track.artist, e.title))
+                ) &&
+                // A music video is never a song's remembered recording (v2.15.11): an M/V
+                // saved by an older build is looked up again for the audio or lyrics video.
+                !OfficialAudio.isMusicVideo(e.title) &&
                 // A title that spells the song's name twice - "하루하루 Haru Haru" - is the
                 // catalogue's shape for the other language's release, so it is not the
                 // recording of the Korean row that asks for it (v2.14.7). Nothing else had
@@ -469,13 +479,17 @@ object OfficialSources {
         // does not carry one is judged by its own title and channel-shaped artist name.
         val channel = track.sourceChannel ?: track.artist
         if (OfficialAudio.isTopicChannel(channel)) return true
-        // The uploader's own words when the row was renamed to the song's (v2.14.4).
-        if (OfficialAudio.isStage(track.uploadTitle ?: track.title, channel)) return false
-        if (OfficialAudio.isInstrumental(track.title, channel)) return false
-        if (OfficialAudio.isRework(track.title, channel)) return false
-        if (OfficialAudio.isNonMusic(track.title)) return false
+        // The upload's own words when the row was renamed to the song's (v2.14.4).
+        val shown = track.uploadTitle ?: track.title
+        if (OfficialAudio.isStage(shown, channel)) return false
+        if (OfficialAudio.isInstrumental(shown, channel)) return false
+        if (OfficialAudio.isRework(shown, channel)) return false
+        if (OfficialAudio.isNonMusic(shown)) return false
         // A music video is not the official audio (v2.15.5): only the label's audio counts.
-        if (OfficialAudio.isMusicVideo(track.title)) return false
+        if (OfficialAudio.isMusicVideo(shown)) return false
+        // v2.15.11: a studio-length lyric/audio video is an accepted recording too, so a tap
+        // on one starts at once instead of looking it up again.
+        if (OfficialAudio.isLyricAudioVideo(shown, channel, track.durationSec, "")) return true
         val t = track.title.lowercase()
         return t.contains("official audio") || t.contains("audio only") ||
             t.contains("official music") || t.contains("topic")
@@ -505,16 +519,19 @@ object OfficialSources {
             .asSequence()
             .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
             // This song's artist, not somebody else's recording of the same title.
-            .filterNot { OfficialAudio.contradictedBy(song, it) }
+            // v2.15.11: a lyric/audio video's channel is the lyrics channel, so its artist
+            // is witnessed by its title instead.
+            .filterNot { OfficialAudio.contradictedBy(song, it) && !OfficialAudio.lyricVideoForSong(song, it) }
             // The recording itself, or nothing: a stage, a cover, an instrumental and a
-            // re-upload the app cannot vouch for are never the answer (v2.0.2).
+            // re-upload the app cannot vouch for are never the answer (v2.0.2). v2.15.11: a
+            // studio-length lyric/audio video naming the artist is the accepted second rank.
             .filter {
                 OfficialAudio.isOfficialMusic(
                     it.title,
                     channelOf(it),
                     song.artist,
                     song.title
-                )
+                ) || OfficialAudio.lyricVideoForSong(song, it)
             }
             // The original recording, not its Japanese or English release. The same filter
             // [ITunes.pick] applies: this path asks YouTube Music directly, and a catalogue
@@ -533,10 +550,15 @@ object OfficialSources {
             // catalogue's row, a Topic channel, the label's audio - and only then the
             // label's or the artist's own video of it. An artist-channel upload named after
             // the song passes every gate, and it used to win on score.
+            // v2.15.11: released audio (0) > studio-length lyric/audio video (1) > another
+            // official upload (2) > the rest (3); an M/V is never above them.
             .sortedWith(
                 compareBy<Pair<Track, Int>> { (row, _) ->
-                    OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)
+                    OfficialAudio.searchPriority(row, song.title)
                 }
+                    .thenBy { (row, _) ->
+                        OfficialAudio.sourceTierOf(row, channelOf(row), song.artist)
+                    }
                     // v1.1.4: an Art Track (MUSIC_VIDEO_TYPE_ATV / MUSIC_AUDIO) leads its tier.
                     .thenByDescending { (row, _) -> OfficialAudio.isArtTrackRow(row) }
                     .thenByDescending {
@@ -566,7 +588,7 @@ object OfficialSources {
                         channelOf(it),
                         song.artist,
                         song.title
-                    )
+                    ) || OfficialAudio.lyricVideoForSong(song, it)
                 }
                 .map { it to ITunes.matchScore(song, it) }
                 .filter { it.second >= 14 }
