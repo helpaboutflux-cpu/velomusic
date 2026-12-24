@@ -36,6 +36,13 @@ android {
         versionName = "1.0.0"
         buildConfigField("boolean", "VERBOSE_LOG", "false")
         buildConfigField("boolean", "GLASS_FLAGS", "false")
+
+        // Ship the phone ABI only (Galaxy S26 and every phone of the last decade is
+        // arm64-v8a). Without this the APK carries four ABIs of the HTTP/ML native
+        // libraries its dependencies bundle — 64 MB of .so that is never loaded.
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
