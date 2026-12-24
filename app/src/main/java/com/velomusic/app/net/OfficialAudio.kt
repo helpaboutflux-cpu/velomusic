@@ -70,7 +70,17 @@ object OfficialAudio {
         // Video", "Dance Practice", "Mirrored", "for ONCE Ver."). They are not the recording
         // and must not win the official-source pick over the label's own M/V (What Is Love).
         "dance video", "dance ver", "dance version", "dance practice", "dance performance",
-        "dance guide", "choreography video", "mirrored", "for once ver", "performance video"
+        "dance guide", "choreography video", "mirrored", "for once ver", "performance video",
+        // v1.1.9: the listener's report - official audio replaced too often by a YouTube live /
+        // variety stage. The shows and channels below publish a performance, not the song.
+        "리무진서비스", "잇츠라이브", "it's live", "킬링보이스", "killing voice", "딩고", "dingo",
+        "더 시즌즈", "the seasons", "유희열", "스케치북", "온스테이지", "onstage",
+        "the first take", "first take", "tiny desk", "npr music", "페스티벌", "festival",
+        "콘서트", "concert", "직캠", "fancam", "쇼케이스", "showcase", "앵콜", "encore",
+        "떼창", "열창", "무대", "방송", "m countdown", "엠카", "뮤직뱅크", "music bank",
+        "인기가요", "inkigayo", "음악중심", "music core", "불후의 명곡", "복면가왕",
+        "비긴어게인", "begin again", "노래자랑", "열린음악회", "가요대전", "가요대축제",
+        "멜론뮤직어워드", "mma", "mama", "골든디스크"
     )
 
     /** Channels that only ever post stage or broadcast footage. */
@@ -90,7 +100,11 @@ object OfficialAudio {
         "theseasons", "더시즌즈", "tinydesk", "nprmusic", "mcountdown", "musicbank",
         "inkigayo", "musiccore", "sketchbook", "열린음악회",
         // 2.14.4: the Korean spellings of the shows above, and the dance channels.
-        "잇츠라이브", "릴레이댄스", "스튜디오춤", "안무", "버스킹"
+        "잇츠라이브", "릴레이댄스", "스튜디오춤", "안무", "버스킹",
+        // v1.1.9: the variety / live channels the listener reported as live stages.
+        "dingo", "딩고", "온스테이지", "onstage", "firsttake", "thefirsttake", "킬링보이스",
+        "복면가왕", "비긴어게인", "beginafter", "가요대전", "가요대축제", "골든디스크",
+        "멜론뮤직어워드"
     )
 
     /**
@@ -824,6 +838,10 @@ object OfficialAudio {
         "교차편집", "무대영상", "라이브클립", "본방", "컴백무대", "데뷔무대",
         "풀캠", "안무", "댄스커버", "커버", "노래방", "반주", "리믹스", "열창", "현장", "생방송",
         "릴레이댄스", "잇츠라이브", "퍼포먼스", "쇼케이스", "버스킹", "원곡",
+        // v1.1.9: live / variety shows are a performance even when the upload says 가사/Lyrics.
+        "리무진서비스", "킬링보이스", "딩고", "더 시즌즈", "유희열", "온스테이지",
+        "쇼케이스", "앵콜", "떼창", "방송", "엠카", "복면가왕", "비긴어게인",
+        "노래자랑", "가요대전", "가요대축제", "멜론뮤직어워드", "골든디스크", "엠카운트다운",
         // English
         "live", "live stage", "live clip", "live performance", "stage", "stages", "fancam",
         "fan cam", "full cam", "concert", "in concert", "performance", "m countdown",
@@ -834,6 +852,9 @@ object OfficialAudio {
         "dance ver", "dance version", "dance guide", "choreography", "choreography video",
         "band live", "acoustic live", "encore", "on stage", "mr removed", "tiny desk",
         "the seasons", "cover", "karaoke", "instrumental",
+        // v1.1.9: the English names of the variety / live shows.
+        "killing voice", "dingo", "onstage", "the first take", "first take", "npr music",
+        "showcase", "begin again", "mma", "mama",
         "inst", "inst.", "remix", "slowed", "sped up", "speed up", "nightcore", "8d",
         "bass boosted", "1 hour", "1hour", "loop", "reaction", "teaser", "unboxing",
         "m/v", "mv", "music video", "official video", "official mv", "official m/v",

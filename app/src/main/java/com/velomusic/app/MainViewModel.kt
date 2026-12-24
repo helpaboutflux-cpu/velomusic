@@ -108,14 +108,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The launch's own page load and the migration pass behind it (v2.14.1). */
     private var bootJob: Job? = null
 
-    init {
-        // Nothing here may hold the first frame (v2.14.1). The two learned maps and the last
-        // home page are JSON read from preferences and from a file; they used to be parsed
-        // on the thread that was composing the shell, so the opening could not start until
-        // they were done. They now load on one background lane, and the page is filled in
-        // before the mark has finished flying.
-        bootHome()
-    }
+    // v1.1.9: the init block that starts the boot lives at the very end of this class.
+    // It starts on Dispatchers.Main.immediate, which ran publishCachedHome() synchronously
+    // while the `_home` StateFlow declared below was still null - the restart crash NPE in
+    // MainViewModel$publishCachedHome$1. Every property is initialised before it now.
 
     /** Which catalogue the 음악 search uses; mirrors the setting for the search screen. */
     val musicSearch: StateFlow<MusicSearch> = settings.musicSearch
@@ -137,6 +133,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val libraryNotice: StateFlow<String?> = _libraryNotice.asStateFlow()
 
     private var matchJob: Job? = null
+
+    /** v1.1.9: the light iTunes pass that fills official metadata for unmatched lyric uploads. */
+    private var officialSearchJob: Job? = null
     private var mixJob: Job? = null
     private var feedJob: Job? = null
     private var recsLoadedFor: String? = null
@@ -1314,6 +1313,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             searchJob = null
             matchJob?.cancel()
             localizeSearchJob?.cancel()
+            officialSearchJob?.cancel()
             _search.value = UiState.Idle
             return
         }
@@ -1323,6 +1323,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // the first search after an update fast, every one after it slow.
         matchJob?.cancel()
         localizeSearchJob?.cancel()
+        officialSearchJob?.cancel()
         val mode = _mode.value
         val method = settings.musicSearch.value
         // The artists of the listener's own shelves, read once per search: the rows they play
@@ -1360,6 +1361,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (payload.music.any { needsKorean(it.title) }) {
                 localizeSearchRows(q, payload.music)
+            }
+            if (payload.music.any { needsOfficialMetadata(it) }) {
+                enrichSearchRows(q, payload.music)
             }
             return
         }
@@ -1412,6 +1416,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     // when the store knows this recording, a few rows at a time (v2.0.0).
                     if (payload.music.any { needsKorean(it.title) }) {
                         localizeSearchRows(q, payload.music)
+                    }
+                    // v1.1.9: a lyric upload the store search did not carry still gets its
+                    // official title, artist and cover from a short cached iTunes lookup.
+                    if (payload.music.any { needsOfficialMetadata(it) }) {
+                        enrichSearchRows(q, payload.music)
                     }
                 }.onFailure { error ->
                     // A cancelled job (a newer search, a changed query) must not draw an error.
@@ -1509,18 +1518,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
                     .filter { com.velomusic.app.net.OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
                     .distinctBy { it.id }
-                // The store rows with their official upload id worked out in memory, and the
-                // songs only www.youtube.com carries. No extra request for either.
-                // v1.1.8: the www.youtube.com rows that are a song answer on their own - the
-                // official audio, a lyric video or an audio upload (never a music video or a
-                // stage). They are fed to the merge too, so when the YouTube Music catalogue
-                // answers nothing from a Korean address the lyric/official rows of the plain
-                // WEB search still stand at the top of the page.
-                val webCatalogue = CatalogueMerge.webCatalogue(q, webRows)
-                val base: List<Track> =
-                    if (fromStore.isNotEmpty()) CatalogueMerge.matchStoreRows(fromStore, webRows) + CatalogueMerge.webExtras(q, fromStore, webRows)
-                    else webRows.sortedByDescending { YouTubeSource.musicScore(it) }
-                if (base.isNotEmpty()) {
+                // v1.1.9 (final design): the visible search list is the official store answer
+                // (iTunes US with Korean lookup, Deezer as the second official store). The
+                // www.youtube.com rows are used only in memory to give each store row its
+                // playable video id ([CatalogueMerge.matchStoreRows]); a fan lyric upload
+                // (웅키, 알파, 트렌디 TRENDY) never becomes a row of the list.
+                if (fromStore.isNotEmpty()) {
+                    val base = CatalogueMerge.matchStoreRows(fromStore, webRows)
                     // Progressive rendering: the primary answer is on screen now, while the
                     // optional catalogue, the taste rows and the artists are still travelling.
                     val early = refineMusic(q, base, tasteKeys).take(60)
@@ -1533,44 +1537,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val extra = tasteRows
                         .filter { it.id.length == 11 && it.kind != TrackKind.SHORT }
                         .filter { com.velomusic.app.net.OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, q) }
-                    val exact = fillExact(q, base, extra)
-                    val catalogue = musicRows + webCatalogue + extra
-                    val withOptional = if (catalogue.isEmpty()) base else {
-                        com.velomusic.app.data.SearchFill.mergeCatalogue(
-                            q,
-                            store = base + exact,
-                            catalogue = catalogue
-                        )
-                    }
-                    SearchPayload(music = withOptional)
+                    // The optional YouTube Music catalogue and the taste pass may carry the
+                    // upload id of a store row the plain WEB answer did not have. They only
+                    // complete a store row's id: no YouTube row joins the list.
+                    val pool = webRows + musicRows + extra
+                    val completed = CatalogueMerge.matchStoreRows(base, pool)
+                    SearchPayload(music = refineMusic(q, completed, tasteKeys))
                 } else {
-                    // Neither iTunes nor www.youtube.com answered with a song: Deezer next,
-                    // then NewPipe's own YouTube search. Only when all of them are empty does
-                    // the search report the store's failure.
-                    val musicRows = musicDeferred.await()
-                    var official = musicRows
-                    if (official.isEmpty()) {
-                        official = runCatchingCancellable {
-                            withTimeout(SEARCH_DEEZER_TIMEOUT_MS) {
-                                com.velomusic.app.net.Deezer.search(q, 25)
-                            }
-                        }.getOrDefault(emptyList())
-                    }
-                    if (official.isNotEmpty()) {
-                        SearchPayload(music = official)
+                    // iTunes answered with nothing. Deezer is the second official store; only
+                    // when both official stores are empty does the YouTube fallback answer.
+                    val deezer = runCatchingCancellable {
+                        withTimeout(SEARCH_DEEZER_TIMEOUT_MS) {
+                            com.velomusic.app.net.Deezer.search(q, 25)
+                        }
+                    }.getOrDefault(emptyList())
+                    if (deezer.isNotEmpty()) {
+                        SearchPayload(music = deezer)
                     } else {
-                        val fromYouTube = runCatchingCancellable {
-                            withTimeout(SEARCH_WEB_TIMEOUT_MS) { YouTubeSource.musicSearch(q) }
-                        }.getOrDefault(emptyList())
-                        when {
-                            fromYouTube.isNotEmpty() -> {
-                                _searchNotice.value =
-                                    "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
-                                SearchPayload(music = fromYouTube)
+                        val musicRows = musicDeferred.await()
+                        val webFallback = CatalogueMerge.webCatalogue(q, webRows)
+                        val fallback = musicRows.ifEmpty { webFallback }
+                        if (fallback.isNotEmpty()) {
+                            SearchPayload(music = fallback)
+                        } else {
+                            val fromYouTube = runCatchingCancellable {
+                                withTimeout(SEARCH_WEB_TIMEOUT_MS) { YouTubeSource.musicSearch(q) }
+                            }.getOrDefault(emptyList())
+                            when {
+                                fromYouTube.isNotEmpty() -> {
+                                    _searchNotice.value =
+                                        "음원 DB가 응답하지 않아 유튜브에서 찾았습니다"
+                                    SearchPayload(music = fromYouTube)
+                                }
+                                store.isFailure -> throw store.exceptionOrNull()
+                                    ?: IllegalStateException("검색에 실패했습니다")
+                                else -> SearchPayload(music = emptyList())
                             }
-                            store.isFailure -> throw store.exceptionOrNull()
-                                ?: IllegalStateException("검색에 실패했습니다")
-                            else -> SearchPayload(music = emptyList())
                         }
                     }
                 }
@@ -1637,11 +1639,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // the studio recording (v2.0.2). v1.1.8: a lyric/audio upload stays even when its
             // title names the show it was released on ("[고등래퍼 3]ㅣLyrics/가사").
             .filter {
+                // v1.1.9: the officialised row's own title is the store's clean one; the
+                // upload's title (uploadTitle) is what the lyric/stage gate reads.
+                val gate = it.uploadTitle ?: it.title
                 com.velomusic.app.net.OfficialAudio.isLyricAudioVideo(
-                    it.title, it.sourceChannel ?: it.artist, q, it.durationSec
+                    gate, it.sourceChannel ?: it.artist, q, it.durationSec
                 ) ||
-                    (!com.velomusic.app.net.OfficialAudio.isStage(it.title, it.artist, q) &&
-                        !com.velomusic.app.net.OfficialAudio.isInstrumental(it.title, it.artist, q))
+                    (!com.velomusic.app.net.OfficialAudio.isStage(gate, it.artist, q) &&
+                        !com.velomusic.app.net.OfficialAudio.isInstrumental(gate, it.artist, q))
             }
             // The Korean original before a Japanese or English release of the same song
             // (v2.8.0).
@@ -1802,6 +1807,78 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         music = current.data.music.map { renamed[it.id] ?: it }
                     )
                 )
+            }
+        }
+    }
+
+    /** How many unmatched upload rows one search may ask the store about. */
+    private val SEARCH_ENRICH_TOP = 6
+
+    /** The short budget of one background official-metadata lookup (never holds the search). */
+    private val SEARCH_ENRICH_TIMEOUT_MS = 1_200L
+
+    /**
+     * True when a search row still shows an uploader's own title/artist and has no official
+     * album (v1.1.9): the rows [enrichSearchRows] may look up while the page is already on
+     * screen. A row the in-memory store merge already settled carries the store album.
+     */
+    private fun needsOfficialMetadata(row: Track): Boolean =
+        row.kind == TrackKind.VIDEO && !row.isLocal && !row.needsMatch && row.id.length == 11 &&
+            row.album.isNullOrBlank() && row.uploadTitle != null
+
+    /**
+     * v1.1.9: a light background pass that fills the official title, artist and cover of the
+     * www.youtube.com lyric/audio rows the store search did not carry.
+     *
+     * The search page is already drawn; nothing here is awaited by the search. Each row asks
+     * the iTunes store by its cleaned title and artist on a 1.2s budget ([ITunes.searchQuick],
+     * which caches the answer), keeps the result only when it is really the same song
+     * ([CatalogueMerge.matchStore]), and keeps the row's playable YouTube id. The uploader
+     * channel is never written back as the artist.
+     */
+    private fun enrichSearchRows(query: String, rows: List<Track>) {
+        officialSearchJob?.cancel()
+        officialSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            val targets = rows.filter { needsOfficialMetadata(it) }.take(SEARCH_ENRICH_TOP)
+            if (targets.isEmpty()) return@launch
+            val renamed = HashMap<String, Track>()
+            for (row in targets) {
+                if (!SearchGuard.isCurrent(query, _query.value)) return@launch
+                val term = listOf(row.title, row.artist).filter { it.isNotBlank() }.joinToString(" ")
+                if (term.isBlank()) continue
+                val hits = runCatchingCancellable {
+                    ITunes.searchQuick(term, limit = 5, timeoutMs = SEARCH_ENRICH_TIMEOUT_MS)
+                }.getOrNull().orEmpty()
+                if (hits.isEmpty()) continue
+                val matched = CatalogueMerge.matchStore(
+                    title = row.title,
+                    artist = row.artist.takeIf { it.isNotBlank() },
+                    durationSec = row.durationSec,
+                    rawTitle = row.uploadTitle ?: row.title,
+                    store = hits
+                ) ?: continue
+                renamed[row.id] = row.copy(
+                    title = CatalogueMerge.officialTitle(row.title, matched.title),
+                    artist = CatalogueMerge.officialArtist(row.artist.takeIf { it.isNotBlank() }, matched.artist),
+                    album = matched.album ?: row.album,
+                    thumbnail = matched.thumbnail ?: row.thumbnail,
+                    durationSec = if (matched.durationSec > 0L) matched.durationSec else row.durationSec,
+                    match = null
+                )
+                delay(80)
+            }
+            if (renamed.isEmpty() || !SearchGuard.isCurrent(query, _query.value)) return@launch
+            val current = _search.value
+            if (current is UiState.Ready && SearchGuard.isCurrent(current.data.forQuery, _query.value)) {
+                val updated = current.data.copy(
+                    music = current.data.music.map { renamed[it.id] ?: it }
+                )
+                _search.value = UiState.Ready(updated)
+                // A word revisited within five minutes comes back to the official rows too.
+                val mode = _mode.value
+                val method = settings.musicSearch.value
+                SearchCache.put(SearchCache.key(mode.name, method.name, query), updated)
+                SearchViewStates.put(mode.name, method.name, query, updated)
             }
         }
     }
@@ -2811,5 +2888,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (hangul.containsMatchIn(title)) return false
             return latin.containsMatchIn(title) || cjk.containsMatchIn(title)
         }
+    }
+
+    init {
+        // Nothing here may hold the first frame (v2.14.1). The two learned maps and the last
+        // home page are JSON read from preferences and from a file; they used to be parsed
+        // on the thread that was composing the shell, so the opening could not start until
+        // they were done. They now load on one background lane, and the page is filled in
+        // before the mark has finished flying.
+        // v1.1.9: this block must stay last in the class. Main.immediate runs the first
+        // lines synchronously, and _home (declared above) has to exist by then.
+        bootHome()
     }
 }

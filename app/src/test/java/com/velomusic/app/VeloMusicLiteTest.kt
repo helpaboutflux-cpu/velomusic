@@ -2614,10 +2614,20 @@ class VeloMusicLiteTest {
         assertTrue(music.contains("withTimeout(SEARCH_WEB_TIMEOUT_MS) { InnerTube.webSearch(q, limit = 30) }"))
         assertTrue(music.contains("if (!InnerTube.musicAllowed()) emptyList()"))
         assertTrue(music.contains("withTimeoutOrNull(SEARCH_MUSIC_TIMEOUT_MS) { InnerTube.musicSearch(q) }"))
-        assertTrue(music.contains("CatalogueMerge.matchStoreRows(fromStore, webRows) + CatalogueMerge.webExtras(q, fromStore, webRows)"))
-        assertTrue(music.contains("val webCatalogue = CatalogueMerge.webCatalogue(q, webRows)"))
-        assertTrue(music.contains("val catalogue = musicRows + webCatalogue + extra"))
-        assertTrue(music.contains("catalogue = catalogue"))
+        // v1.1.9 final design: official store rows are the list; www.youtube.com only supplies
+        // each store row's playable video id in memory. Fan uploads never join the list.
+        assertTrue(music.contains("val base = CatalogueMerge.matchStoreRows(fromStore, webRows)"))
+        assertTrue(music.contains("val pool = webRows + musicRows + extra"))
+        assertTrue(music.contains("val completed = CatalogueMerge.matchStoreRows(base, pool)"))
+        assertFalse("webExtras must not add YouTube rows to the list", music.contains("webExtras("))
+        assertFalse("no YouTube mergeCatalogue into the visible list", music.contains("mergeCatalogue("))
+        assertFalse(music.contains("CatalogueMerge.webCatalogue(q, webRows, fromStore)"))
+        // Deezer is the second official store, before the YouTube fallback (both 0 only).
+        val elsePart = music.substringAfter("} else {", "")
+        val deezerAt = music.indexOf("com.velomusic.app.net.Deezer.search(q, 25)")
+        val lastMusicAwait = music.lastIndexOf("val musicRows = musicDeferred.await()")
+        assertTrue("Deezer before the YouTube fallback", deezerAt > 0 && lastMusicAwait > deezerAt)
+        assertTrue(music.contains("val fallback = musicRows.ifEmpty { webFallback }"))
         assertTrue(music.contains("withTimeout(SEARCH_WEB_TIMEOUT_MS) { InnerTube.webSearch(phrase, limit = 12) }"))
         assertFalse(vm.contains("musicProxy"))
         assertEquals(1_200L, SearchPipeline.MUSIC_CATALOGUE_BUDGET_MS)
@@ -2903,7 +2913,10 @@ class VeloMusicLiteTest {
         assertEquals("Vu0gReIaqBk", mergedNun[2].id)   // 던말릭 - 눈 (EYE) ... Lyrics/가사
         assertEquals(3, mergedNun.indexOfFirst { it.id.startsWith("itunes:") })
         assertEquals(206L, mergedNun[0].durationSec)
-        assertEquals("알파", mergedNun[0].artist)
+        // v1.1.9: an upload the store did not carry is shown by the singer parsed from its
+        // title, never by the fan lyric channel (알파).
+        assertEquals("릴타치, 호치키스", mergedNun[0].artist)
+        assertTrue(mergedNun.none { it.artist == "알파" || it.artist == "웅키" })
 
         // "거리에서": the official audio rows first, then the lyric uploads, then the store rows.
         val webGeori = webRowsFromFixture("web_geori.json")
@@ -2934,7 +2947,7 @@ class VeloMusicLiteTest {
         val georiTop = mergedGeori.take(6).map { it.id }.toSet()
         assertTrue("XEfle_XvYiw" in georiTop)
         assertTrue("8WYz-UEcLks" in georiTop)
-        assertEquals(6, mergedGeori.indexOfFirst { it.id.startsWith("itunes:") })
+        assertEquals(4, mergedGeori.indexOfFirst { it.id.startsWith("itunes:") })
     }
 
     @Test
@@ -3118,5 +3131,327 @@ class VeloMusicLiteTest {
         assertTrue(search.contains("com.velomusic.app.PagerPrefetch.isNearEnd(last, totalItems)"))
         assertTrue(search.contains("com.velomusic.app.PagerPrefetch.nextShown(shownRows, rows)"))
         assertTrue(search.contains("val page = filtered.take(shownLimit.coerceAtLeast(1))"))
+    }
+
+    // ---- v1.1.9: official title / artist / cover on the lyric upload rows ----
+
+    /** The live Korean-localised iTunes rows for "거리에서" (lookup id=…&country=KR, 2026-12-24). */
+    private fun itunesLocalizedRowsForGeori(): List<Track> {
+        val cover = { name: String -> "https://is1-ssl.mzstatic.com/image/thumb/$name/600x600bb.jpg" }
+        return listOf(
+            Track(id = "itunes:1543850904", title = "거리에서", artist = "성시경", album = "The Ballads",
+                durationSec = 279, kind = TrackKind.MUSIC, match = "거리에서 성시경",
+                thumbnail = cover("Music124/217c88ed.jpg")),
+            Track(id = "itunes:1702123117", title = "거리에서 (feat. ASH ISLAND)", artist = "릴러말즈",
+                album = "거리에서 (feat. ASH ISLAND) - Single", durationSec = 209, kind = TrackKind.MUSIC,
+                match = "거리에서 (feat. ASH ISLAND) 릴러말즈", thumbnail = cover("Music116/eea730c4.jpg")),
+            Track(id = "itunes:1501134457", title = "거리에서 (2012 Remastered)", artist = "김광석",
+                album = "김광석 '나의 노래' BOX SET (Remastered) [2012 Remastered]", durationSec = 345,
+                kind = TrackKind.MUSIC, match = "거리에서 (2012 Remastered) 김광석",
+                thumbnail = cover("Music124/0313b2b9.jpg")),
+            Track(id = "itunes:1638682751", title = "거리에서", artist = "동물원", album = "동물원 1집",
+                durationSec = 300, kind = TrackKind.MUSIC, match = "거리에서 동물원",
+                thumbnail = cover("Music112/5c543f3b.jpg")),
+            Track(id = "itunes:1264979916", title = "거리에서", artist = "조장혁", album = "나는 가수다 2",
+                durationSec = 233, kind = TrackKind.MUSIC, match = "거리에서 조장혁",
+                thumbnail = cover("Music126/ba49a697.jpg")),
+            Track(id = "itunes:1754932836", title = "거리에서", artist = "윤종신", album = "Monthly Project 2013",
+                durationSec = 378, kind = TrackKind.MUSIC, match = "거리에서 윤종신",
+                thumbnail = cover("Music221/3b1bdb9d.jpg"))
+        )
+    }
+
+    @Test
+    fun georiLyricRowsTakeOfficialMetadataAndDuplicatesCollapse() {
+        val webGeori = webRowsFromFixture("web_geori.json")
+        val searchable = webGeori.filter {
+            OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, "거리에서")
+        }
+        val store = itunesLocalizedRowsForGeori()
+        val accepted = CatalogueMerge.webCatalogue("거리에서", searchable, store)
+        val byId = accepted.associateBy { it.id }
+
+        // 김광석: the official audio id stays, the row shows the store's title/artist/cover.
+        val kim = byId["oy9BSiKIY4E"]
+        assertNotNull(kim)
+        assertEquals("거리에서 (2012 Remastered)", kim!!.title)
+        assertEquals("김광석", kim.artist)
+        assertEquals("김광석 '나의 노래' BOX SET (Remastered) [2012 Remastered]", kim.album)
+        assertEquals(store.first { it.artist == "김광석" }.thumbnail, kim.thumbnail)
+        assertTrue(kim.thumbnail!!.endsWith("600x600bb.jpg"))
+        assertEquals(345L, kim.durationSec)
+        assertEquals("김광석", kim.sourceChannel)
+        assertTrue("upload evidence stays", kim.uploadTitle.orEmpty().contains("Official Audio"))
+
+        // 성시경: the lyric video on 웅키 becomes the official 성시경 / 거리에서 row.
+        val sung = byId["8WYz-UEcLks"]
+        assertNotNull(sung)
+        assertEquals("거리에서", sung!!.title)
+        assertEquals("성시경", sung.artist)
+        assertEquals(store.first { it.artist == "성시경" }.thumbnail, sung.thumbnail)
+        assertEquals(279L, sung.durationSec)
+
+        // 릴러말즈: 알파·웅키·트렌디 TRENDY uploads collapse into the one official-audio row.
+        assertEquals(1, accepted.count { it.artist == "릴러말즈" })
+        val lee = accepted.first { it.artist == "릴러말즈" }
+        assertEquals("fuz2F8GGQKI", lee.id)
+        assertEquals("거리에서 (feat. ASH ISLAND)", lee.title)
+        assertEquals("거리에서 (feat. ASH ISLAND) - Single", lee.album)
+        assertEquals(store.first { it.artist == "릴러말즈" }.thumbnail, lee.thumbnail)
+        assertEquals(209L, lee.durationSec)
+        for (dup in listOf("XEfle_XvYiw", "YV0oAeRoVbc", "He8K2zlYOO4")) {
+            assertTrue("duplicate lyric upload $dup collapsed", dup !in byId)
+        }
+        // No uploader channel (알파, 웅키, 트렌디 TRENDY) is left as the artist.
+        for (bad in listOf("알파", "웅키", "트렌디 TRENDY", "Ambition Musik")) {
+            assertTrue("no $bad artist", accepted.none { it.artist == bad })
+        }
+        // Every row is still playable: its YouTube id is untouched.
+        assertTrue(accepted.all { it.id.length == 11 })
+        assertEquals(3, accepted.size)
+
+        // The whole search merge: store rows + web extras + catalogue rows.
+        val base = CatalogueMerge.matchStoreRows(store, searchable) +
+            CatalogueMerge.webExtras("거리에서", store, searchable)
+        assertTrue("store songs are not repeated as extras", CatalogueMerge.webExtras("거리에서", store, searchable).isEmpty())
+        val merged = com.velomusic.app.data.SearchFill.mergeCatalogue(
+            "거리에서", store = base, catalogue = accepted
+        )
+        assertEquals(1, merged.count { it.artist == "릴러말즈" })
+        for (bad in listOf("알파", "웅키", "트렌디 TRENDY")) {
+            assertTrue("$bad gone from merged rows", merged.none { it.artist == bad })
+        }
+        val top = merged.take(3)
+        assertEquals(setOf("fuz2F8GGQKI", "oy9BSiKIY4E", "8WYz-UEcLks"), top.map { it.id }.toSet())
+        assertTrue(top.all { it.id.length == 11 && !it.album.isNullOrBlank() })
+        assertTrue(top.all { it.thumbnail.orEmpty().endsWith("600x600bb.jpg") })
+        // What the player / lyrics lookup receives is the official title and artist.
+        val sungRow = merged.first { it.id == "8WYz-UEcLks" }
+        assertEquals("성시경", sungRow.artist)
+        assertEquals("거리에서", sungRow.title)
+        val lyricQueries = com.velomusic.app.net.LyricsRepository.candidates(sungRow)
+        assertTrue("lyrics asks 성시경 / 거리에서", lyricQueries.any { (t, a) -> t == "거리에서" && a == "성시경" })
+        assertTrue("lyrics never asks the uploader", lyricQueries.none { it.second == "웅키" || it.second == "알파" })
+    }
+
+    @Test
+    fun unmatchedLyricUploadsAreCleanedAndUploaderIsNeverAnArtist() {
+        // The store answered nothing: the row is cleaned and the parsed singer is used.
+        val sung = Track(
+            id = "AAAAAAAAAA1", title = "성시경 - 거리에서 [가사/Lyrics]", artist = "웅키",
+            sourceChannel = "웅키", kind = TrackKind.VIDEO, durationSec = 280,
+            thumbnail = "https://i.ytimg.com/vi/AAAAAAAAAA1/hqdefault.jpg"
+        )
+        val cleaned = CatalogueMerge.webCatalogue("거리에서", listOf(sung))
+        assertEquals(1, cleaned.size)
+        assertEquals("AAAAAAAAAA1", cleaned[0].id)
+        assertEquals("거리에서", cleaned[0].title)
+        assertEquals("성시경", cleaned[0].artist)
+        assertTrue("unmatched keeps the YouTube cover until the store answers", cleaned[0].thumbnail!!.contains("ytimg.com"))
+        assertEquals("성시경 - 거리에서 [가사/Lyrics]", cleaned[0].uploadTitle)
+
+        // An emotional hook with no song credit is not a result row.
+        val emotional = Track(
+            id = "AAAAAAAAAA2",
+            title = "🖤여태껏 쓴 곡이 모두 한 사람을 위한 것이었다는 애쉬🖤",
+            artist = "트렌디 TRENDY", sourceChannel = "트렌디 TRENDY", kind = TrackKind.VIDEO, durationSec = 200
+        )
+        assertTrue(CatalogueMerge.looksEmotionalPhrase(emotional.title))
+        assertTrue(CatalogueMerge.webCatalogue("거리에서", listOf(emotional)).isEmpty())
+
+        // A hook with the song credit after `|` is still that song, by its parsed artist.
+        val piped = Track(
+            id = "AAAAAAAAAA3",
+            title = "🖤여태껏 쓴 곡이 모두 한 사람을 위한 것이었다는 애쉬🖤 | 릴러말즈 (Leellamarz) - 거리에서 (Feat. ASH ISLAND) [Lyrics/가사/번역]",
+            artist = "트렌디 TRENDY", sourceChannel = "트렌디 TRENDY", kind = TrackKind.VIDEO, durationSec = 209
+        )
+        val pipedOut = CatalogueMerge.webCatalogue("거리에서", listOf(piped))
+        assertEquals(1, pipedOut.size)
+        assertEquals("거리에서 (Feat. ASH ISLAND)", pipedOut[0].title)
+        assertEquals("릴러말즈", pipedOut[0].artist)
+
+        // No `가수 - 제목` in the title: the uploader channel is NOT written as the artist.
+        val noCredit = Track(
+            id = "AAAAAAAAAA4", title = "거리에서 [가사/Lyrics]", artist = "krystalized",
+            sourceChannel = "krystalized", kind = TrackKind.VIDEO, durationSec = 279
+        )
+        val noCreditOut = CatalogueMerge.webCatalogue("거리에서", listOf(noCredit))
+        assertEquals("noCredit rows=$noCreditOut", 1, noCreditOut.size)
+        assertEquals("거리에서", noCreditOut[0].title)
+        assertEquals("", noCreditOut[0].artist)
+
+        // The search artist row, taste keys and library recommendations never see uploaders.
+        val artists = com.velomusic.app.data.SearchArrangement.artists(
+            emptyList(), listOf(emotional, noCredit, sung)
+        )
+        assertTrue(artists.none { it.name in setOf("트렌디 TRENDY", "krystalized", "웅키") })
+        assertTrue(com.velomusic.app.data.SearchArrangement.artists(emptyList(), cleaned).any { it.name == "성시경" })
+        assertTrue(com.velomusic.app.data.SearchFill.isUploaderCredit(noCredit))
+        assertFalse(com.velomusic.app.data.SearchFill.isUploaderCredit(cleaned[0]))
+        val taste = com.velomusic.app.data.SearchFill.tasteKeys(listOf(noCredit, emotional), emptyList())
+        assertTrue("uploader taste key skipped", taste.isEmpty())
+
+        // Store gives the English artist (US storefront): the Korean name in the upload title wins.
+        val usStore = itunesUsRowsForGeori()
+        val usRow = usStore.first { it.artist == "Sung Si Kyung" }.copy(
+            album = "The Ballads",
+            thumbnail = "https://is1-ssl.mzstatic.com/image/thumb/Music124/217c88ed.jpg/600x600bb.jpg"
+        )
+        val usOut = CatalogueMerge.webCatalogue("거리에서", listOf(sung), listOf(usRow))
+        assertEquals(1, usOut.size)
+        assertEquals("성시경", usOut[0].artist)
+        assertEquals("거리에서", usOut[0].title)
+        assertEquals(usRow.thumbnail, usOut[0].thumbnail)
+        assertEquals(279L, usOut[0].durationSec)
+    }
+
+    @Test
+    fun searchEnrichesUnmatchedUploadsInTheBackgroundWithoutHoldingTheAnswer() {
+        val vm = source("MainViewModel.kt")
+        val musicBlock = vm.substringAfter("private suspend fun musicSearch(")
+            .substringBefore("The one order and filter every music answer")
+        assertTrue(musicBlock.contains("CatalogueMerge.matchStoreRows(fromStore, webRows)"))
+        assertFalse(musicBlock.contains("webExtras("))
+        assertTrue(vm.contains("enrichSearchRows(q, payload.music)"))
+        assertTrue(vm.contains("officialSearchJob?.cancel()"))
+        assertTrue(vm.contains("ITunes.searchQuick(term, limit = 5, timeoutMs = SEARCH_ENRICH_TIMEOUT_MS)"))
+        assertTrue(vm.contains("SEARCH_ENRICH_TIMEOUT_MS = 1_200L"))
+        assertTrue(vm.contains(".take(6)"))
+        assertTrue(vm.contains("CatalogueMerge.matchStore("))
+        // The gate reads the upload's own title after the row was renamed to the official one.
+        assertTrue(source("data/SearchFill.kt").contains("val gateTitle = row.uploadTitle ?: row.title"))
+        assertTrue(source("data/SearchFill.kt").contains("fun isUploaderCredit(row: Track): Boolean"))
+        assertTrue(source("data/SearchArrangement.kt").contains("SearchFill.isUploaderCredit(track)"))
+        // The play path hands the row's own (official) title/artist to the player and lyrics.
+        val app = source("ui/App.kt")
+        assertTrue(app.contains("PlaybackManager.play(context, queue, queueStart, title, radio = single, source = source)"))
+        val sync = source("player/LyricsSync.kt")
+        assertTrue(sync.contains("LyricsRepository.load(track, captions, want)"))
+        // The enrichment matches the same official song only.
+        val store = itunesLocalizedRowsForGeori()
+        val shadow = Track(
+            id = "AAAAAAAAAA9", title = "거리에서", artist = "성시경", sourceChannel = "웅키",
+            kind = TrackKind.VIDEO, durationSec = 279, uploadTitle = "성시경 - 거리에서 [가사/Lyrics]"
+        )
+        val hit = CatalogueMerge.matchStore(shadow.title, shadow.artist, shadow.durationSec, shadow.uploadTitle!!, store)
+        assertEquals("성시경", hit?.artist)
+        // Another titled song of a different length and artist is not matched.
+        val other = Track(id = "AAAAAAAAAAB", title = "거리에서", artist = "누군가", kind = TrackKind.VIDEO, durationSec = 120)
+        assertNull(CatalogueMerge.matchStore(other.title, other.artist, other.durationSec, other.title, store))
+    }
+
+    // ---- v1.1.9 urgent crash fixes (v1.1.8 reports, 2026-12-24 17:05) ----
+
+    @Test
+    fun upcomingQueueNeverHandsThePlayerDuplicateLazyKeys() {
+        val current = Track(id = "curren00001", title = "현재 곡", artist = "가수", kind = TrackKind.MUSIC)
+        // The same video id twice with different title/artist: the song key differs, so the
+        // old dedupe let both through and LazyColumn crashed with duplicate "up-<id>".
+        val dupA = Track(id = "k6vOOHIZhvw", title = "거리에서", artist = "성시경", kind = TrackKind.MUSIC)
+        val dupB = Track(id = "k6vOOHIZhvw", title = "거리에서 (2012 Remastered)", artist = "김광석", kind = TrackKind.MUSIC)
+        val next = Track(id = "nextnext001", title = "다음 곡", artist = "가수", kind = TrackKind.MUSIC)
+        val upcoming = com.velomusic.app.player.QueuePlan.visibleUpcoming(listOf(current, dupA, dupB, next), 0, 80)
+        val ids = upcoming.map { it.second.id }
+        assertEquals(ids.distinct(), ids)
+        assertEquals(2, upcoming.size)
+        assertTrue("k6vOOHIZhvw" in ids && "nextnext001" in ids)
+
+        // The composable keys are unique and still follow a row when it is dragged.
+        val player = source("ui/PlayerScreen.kt")
+        assertTrue(player.contains("val cleanUpcoming = remember(upcoming) { upcoming.distinctBy { it.second.id } }"))
+        assertTrue(player.contains("val base = \"up-\" + pair.second.id + \"-\" + pair.first"))
+        assertTrue(player.contains("items(order.size, key = { rowKeys[it] })"))
+        assertFalse(player.contains("key = { \"up-\" + order[it].second.id }"))
+    }
+
+    @Test
+    fun mainViewModelInitialisesHomeStateBeforeBootStarts() {
+        val vm = source("MainViewModel.kt")
+        val homeFlow = vm.indexOf("private val _home = MutableStateFlow")
+        val initBlock = vm.lastIndexOf("init {")
+        assertTrue("_home is declared in MainViewModel", homeFlow > 0)
+        assertTrue("init block exists at the end of the class", initBlock > homeFlow)
+        assertTrue(vm.indexOf("bootHome()") > homeFlow)
+        // No eager boot from the top of the class (before _home exists).
+        assertFalse(vm.substring(0, homeFlow).contains("bootHome()"))
+        assertTrue(vm.substring(initBlock).contains("bootHome()"))
+        assertTrue(vm.contains("which ran publishCachedHome() synchronously"))
+    }
+
+    @Test
+    fun officialSearchListIsItunesStoreRowsAndYoutubeOnlyMatchesIds() {
+        val store = itunesLocalizedRowsForGeori()
+        val webGeori = webRowsFromFixture("web_geori.json")
+            .filter { OfficialAudio.isSearchableSong(it.title, it.sourceChannel ?: it.artist, "거리에서") }
+        val matched = CatalogueMerge.matchStoreRows(store, webGeori)
+        // Every visible row is the official store answer: same count, official metadata.
+        assertEquals(store.size, matched.size)
+        for (uploader in listOf("알파", "웅키", "트렌디 TRENDY", "Ambition Musik")) {
+            assertTrue("$uploader never appears as a row artist", matched.none { it.artist == uploader })
+        }
+        assertTrue(matched.none { it.title.contains("가사") || it.title.contains("Lyrics") || it.title.contains("Official Audio") })
+        assertTrue(matched.none { it.album.isNullOrBlank() || it.thumbnail.isNullOrBlank() })
+        assertTrue(matched.all { it.thumbnail!!.endsWith("600x600bb.jpg") })
+        // The match only fills the playable video id; the store title/artist stay.
+        val kim = matched.first { it.artist == "김광석" }
+        assertEquals("거리에서 (2012 Remastered)", kim.title)
+        assertEquals("oy9BSiKIY4E", kim.id)
+        val sung = matched.first { it.artist == "성시경" }
+        assertEquals("거리에서", sung.title)
+        assertEquals("8WYz-UEcLks", sung.id)
+        val lee = matched.first { it.artist == "릴러말즈" }
+        assertEquals("거리에서 (feat. ASH ISLAND)", lee.title)
+        assertTrue(lee.id.length == 11 && lee.id != "itunes:1702123117")
+        // The source (fan upload id) is evidence only; it is not shown as the artist.
+        assertTrue(matched.all { it.title != it.uploadTitle })
+        for (row in matched.filter { !it.needsMatch }) assertTrue(row.id.length == 11)
+    }
+
+    @Test
+    fun liveAndVarietyStagesAreBlockedEvenWhenTheTitleSaysLyrics() {
+        // v1.1.9: the listener reported YouTube live/variety stages replacing the official audio.
+        val blocked = listOf(
+            "릴러말즈 - 거리에서 | 딩고 킬링보이스",
+            "성시경 - 거리에서 | 리무진서비스",
+            "Leellamarz - 거리에서 | it's Live",
+            "성시경 - 거리에서 | 더 시즌즈",
+            "거리에서 | THE FIRST TAKE",
+            "거리에서 - 온스테이지 ONSTAGE",
+            "거리에서 (Live at 콘서트)",
+            "거리에서 [가사/Lyrics] | 뮤직뱅크",
+            "거리에서 - 엠카운트다운",
+            "거리에서 | 복면가왕",
+            "거리에서 | 비긴어게인 Begin Again",
+            "거리에서 | 가요대전",
+            "거리에서 | 골든디스크",
+            "거리에서 | 쇼케이스 Showcase",
+            "거리에서 | 직캠 Fancam",
+            "거리에서 | 앵콜 Encore",
+            "거리에서 | 떼창",
+            "거리에서 | 방송",
+            "거리에서 | 노래자랑",
+            "거리에서 | 페스티벌 Festival"
+        )
+        for (title in blocked) {
+            val channel = "어떤 채널"
+            assertTrue("stage: $title", OfficialAudio.isStage(title, channel, "거리에서"))
+            assertFalse("not a lyric row: $title", OfficialAudio.isLyricAudioVideo(title, channel, "거리에서", 210))
+            val row = Track(id = "AAAAAAAAAAA", title = title, artist = channel, sourceChannel = channel, kind = TrackKind.VIDEO, durationSec = 210)
+            assertTrue("tier 4: $title", OfficialAudio.playbackTier(row, channel, "릴러말즈", "거리에서", 210) >= 4)
+            assertFalse("not searchable: $title", OfficialAudio.isSearchableSong(title, channel, "거리에서"))
+        }
+        // The variety channels themselves are stage channels.
+        for (channel in listOf("딩고 킬링보이스", "Dingo Music", "리무진서비스", "it's Live", "THE FIRST TAKE", "온스테이지", "더 시즌즈")) {
+            assertTrue("stage channel: $channel", OfficialAudio.isStageChannel(channel))
+        }
+        // The lyric/studio upload the listener asked for ([고등래퍼 3]ㅣLyrics/가사) still passes.
+        val lyric = "릴타치, 호치키스 - 눈 (Prod. 기리보이) [고등래퍼 3]ㅣLyrics/가사"
+        assertTrue(OfficialAudio.isLyricAudioVideo(lyric, "알파", "눈", 206))
+        assertTrue(OfficialAudio.isSearchableSong(lyric, "알파", "눈"))
+        val lyricRow = Track(id = "u9Hr8g7cKzc", title = lyric, artist = "알파", sourceChannel = "알파", kind = TrackKind.VIDEO, durationSec = 206)
+        assertEquals(1, OfficialAudio.playbackTier(lyricRow, "알파", "", "눈", 0))
+        // A plain official audio stays tier 0.
+        val official = Track(id = "oy9BSiKIY4E", title = "김광석 - 거리에서 (Official Audio)", artist = "김광석", sourceChannel = "김광석", kind = TrackKind.VIDEO, durationSec = 346)
+        assertEquals(0, OfficialAudio.playbackTier(official, "김광석", "김광석", "거리에서", 345))
     }
 }

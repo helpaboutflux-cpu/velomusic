@@ -115,10 +115,29 @@ object SearchFill {
         val out = LinkedHashSet<String>()
         (liked + recent).forEach { row ->
             if (out.size >= limit) return@forEach
+            // v1.1.9: a fan's lyric/audio uploader (웅키, 알파…) is the channel that uploaded
+            // the video, not the listener's artist. It must not steer the taste rank.
+            if (isUploaderCredit(row)) return@forEach
             val key = SongIdentity.artistKey(row.artist)
             if (key.isNotBlank()) out.add(key)
         }
         return out
+    }
+
+    /**
+     * True when a row's artist is only the channel that uploaded it (v1.1.9).
+     *
+     * A general YouTube row carries the uploader in both `artist` and `sourceChannel` and
+     * has no store album. That name is never the singer: the search artist row, the taste
+     * rank and the library's recommendations read [Track.artist], so this keeps 웅키·알파·
+     * 트렌디 TRENDY out of them. A row that was given its iTunes official metadata has the
+     * store album, and a parsed `가수 - 제목` row has the singer's own name, so neither is it.
+     */
+    fun isUploaderCredit(row: Track): Boolean {
+        val channel = row.sourceChannel?.trim().orEmpty()
+        if (channel.isEmpty()) return false
+        if (!row.artist.trim().equals(channel, ignoreCase = true)) return false
+        return row.album.isNullOrBlank()
     }
 
     // ------------------------------------------------------------------
@@ -187,11 +206,15 @@ object SearchFill {
     private fun promotableRow(row: Track, typed: String): Boolean {
         if (hasProtectedTag(row.title)) return false
         val channel = row.sourceChannel ?: row.artist
-        if (OfficialAudio.isLyricAudioVideo(row.title, channel, typed, row.durationSec)) return true
-        if (OfficialAudio.isMusicVideo(row.title, typed)) return false
-        if (OfficialAudio.isStage(row.title, channel, typed)) return false
-        if (OfficialAudio.isInstrumental(row.title, channel, typed)) return false
-        if (OfficialAudio.isRework(row.title, channel, typed)) return false
+        // v1.1.9: an officialised row shows the store's clean title; the upload's own title
+        // ([Track.uploadTitle] - "[가사/Lyrics]", "[고등래퍼 3]ㅣLyrics/가사") is what the
+        // lyric/audio gate has to read.
+        val gateTitle = row.uploadTitle ?: row.title
+        if (OfficialAudio.isLyricAudioVideo(gateTitle, channel, typed, row.durationSec)) return true
+        if (OfficialAudio.isMusicVideo(gateTitle, typed)) return false
+        if (OfficialAudio.isStage(gateTitle, channel, typed)) return false
+        if (OfficialAudio.isInstrumental(gateTitle, channel, typed)) return false
+        if (OfficialAudio.isRework(gateTitle, channel, typed)) return false
         return true
     }
 
@@ -309,7 +332,8 @@ object SearchFill {
                         // Only an official audio (0), a lyric upload (1) or an audio upload (2)
                         // is lifted by a word of the title; a music video or a stage never is.
                         val channel = row.sourceChannel ?: row.artist
-                        val tier = OfficialAudio.playbackTier(row, channel, "", typed, 0L)
+                        val gateRow = if (row.uploadTitle != null) row.copy(title = row.uploadTitle) else row
+                        val tier = OfficialAudio.playbackTier(gateRow, channel, "", typed, 0L)
                         placed = when (tier) {
                             0 -> takeHead(row, wordOfficial)
                             1 -> takeHead(row, wordLyric)
@@ -351,6 +375,6 @@ object SearchFill {
         if (row.isLocal) return true
         if (row.kind == TrackKind.SHORT) return false
         val channel = row.sourceChannel ?: row.artist
-        return OfficialAudio.isOfficialMusic(row.title, channel, row.artist, "")
+        return OfficialAudio.isOfficialMusic(row.uploadTitle ?: row.title, channel, row.artist, "")
     }
 }

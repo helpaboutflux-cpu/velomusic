@@ -4497,18 +4497,30 @@ private fun QueueReorderList(
     var dragStartSlot by remember { mutableIntStateOf(-1) }
     var dragTargetSlot by remember { mutableIntStateOf(-1) }
     var dragTravel by remember { mutableFloatStateOf(0f) }
+    // v1.1.9: one key per row, always. A repeated video id in the queue crashed the player
+    // with "Key \"up-…\" was already used"; the queue row position (pair.first) and, only
+    // for a genuine repeat, the slot keep the key unique while still following the row when
+    // it is dragged to a new slot.
+    val cleanUpcoming = remember(upcoming) { upcoming.distinctBy { it.second.id } }
     // The order on screen. It keeps the list's slots while a row is in the air and only
     // takes the new permutation when the finger lets go (v2.15.5).
-    var order by remember { mutableStateOf(upcoming) }
-    LaunchedEffect(upcoming, draggingId) {
-        if (draggingId == null) order = upcoming
+    var order by remember { mutableStateOf(cleanUpcoming) }
+    LaunchedEffect(cleanUpcoming, draggingId) {
+        if (draggingId == null) order = cleanUpcoming
+    }
+    val rowKeys = remember(order) {
+        val seen = HashSet<String>()
+        order.mapIndexed { slot, pair ->
+            val base = "up-" + pair.second.id + "-" + pair.first
+            if (seen.add(base)) base else base + "-" + slot
+        }
     }
 
     LazyColumn(
         modifier,
         contentPadding = PaddingValues(top = contentTopPadding, bottom = contentBottomPadding)
     ) {
-        items(order.size, key = { "up-" + order[it].second.id }) { index ->
+        items(order.size, key = { rowKeys[it] }) { index ->
             val (rowIndex, item) = order[index]
             val dragging = item.id == draggingId
             val lift by animateFloatAsState(

@@ -89,10 +89,15 @@ object QueuePlan {
             .filter { isPlayable(it.value) }
             .mapTo(HashSet()) { songKey(it.value) }
         val out = ArrayList<Pair<Int, Track>>(count)
+        // v1.1.9: one Lazy key per row. Two queue entries can carry the same video id with
+        // different title/artist (a settled row and a catalogue copy), which the song key
+        // alone did not collapse - and the player then crashed with a duplicate "up-<id>" key.
+        val seenIds = HashSet<String>()
         for (i in (index + 1) until queue.size) {
             if (out.size >= count) break
             val row = queue[i]
             if (!isPlayable(row) && (songKey(row) in resolved || songKey(row) == currentKey)) continue
+            if (!seenIds.add(row.id)) continue
             // The same song listed twice within the rows still to come collapses too.
             if (out.any { songKey(it.second) == songKey(row) }) continue
             out.add(i to row)
