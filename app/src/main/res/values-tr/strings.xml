@@ -136,7 +136,7 @@
     <string name="add_failed">%1$s listesine eklenemedi. Liste senin değilse değiştiremezsin.</string>
     <string name="like_failed">Beğenilen Şarkılar\'a eklenemedi.</string>
     <string name="unlike_failed">Beğenilen Şarkılar\'dan çıkarılamadı.</string>
-    <string name="permission_needed">VeloMusic Glass\'in verilmemiş bir izne ihtiyacı var. Hesabı ayarlardan yeniden bağlayın.</string>
+    <string name="permission_needed">Haze\'in verilmemiş bir izne ihtiyacı var. Hesabı ayarlardan yeniden bağlayın.</string>
     <string name="remove_failed">%1$s değiştirilemedi. Birazdan tekrar dene.</string>
     <!-- Player -->
     <string name="play_on">Şurada çal</string>
@@ -245,7 +245,7 @@
     <string name="onboarding_step_of">Adım %1$d / %2$d</string>
     <string name="onboarding_login_title">Spotify\'a giriş yap</string>
     <string name="onboarding_login_1">Tarayıcı Spotify\'ın sayfasında açılır. İzin verirsin ve buraya geri döner.</string>
-    <string name="onboarding_login_2">Şifreni yalnızca Spotify\'ın kendi sayfasına yazarsın: VeloMusic Glass onu hiç görmez.</string>
+    <string name="onboarding_login_2">Şifreni yalnızca Spotify\'ın kendi sayfasına yazarsın: Haze onu hiç görmez.</string>
     <string name="onboarding_login_done">Giriş yapıldı</string>
     <string name="onboarding_open_dashboard">Paneli aç</string>
     <string name="onboarding_done_title">Her şey hazır</string>
@@ -267,7 +267,7 @@
     <string name="update_installing">Onayın bekleniyor</string>
     <string name="update_needs_permission">Yüklemeye izin ver — dokun</string>
     <string name="update_failed">Şimdi olmadı — yeniden denemek için dokun</string>
-    <string name="update_signed_differently">VeloMusic Glass\'ın bu kopyası GitHub\'daki sürümlerden farklı imzalanmış, bu yüzden Android güncellemeyi reddediyor. VeloMusic Glass\'ı bir kez kaldırın, ardından en son sürümü sürümler sayfasından yükleyin. Bundan sonra güncellemeler çalışır.</string>
+    <string name="update_signed_differently">Haze\'ın bu kopyası GitHub\'daki sürümlerden farklı imzalanmış, bu yüzden Android güncellemeyi reddediyor. Haze\'ı bir kez kaldırın, ardından en son sürümü sürümler sayfasından yükleyin. Bundan sonra güncellemeler çalışır.</string>
     <string name="update_no_space">Güncellemeyi yüklemek için telefonda yeterli alan yok.</string>
     <string name="update_did_not_install">Android güncellemeyi yüklemedi. Yeniden deneyin ya da sürümler sayfasından yükleyin.</string>
     <string name="update_open_releases">Sürümleri aç</string>
@@ -301,7 +301,7 @@
     <string name="quality_low">Düşük</string>
     <string name="quality_auto_note">Otomatik, bağlantının tahminiyle başlar ve sonra müziği izler: takılan ya da geç başlayan bir parça bir kademe düşürür, arka arkaya birkaç hızlı parça yeniden yükseltir.</string>
     <string name="quality_restarts">Bunu değiştirmek çalan parçayı yeniden yükler.</string>
-    <string name="premium_required">VeloMusic Glass, Spotify Premium gerektirir. Ücretsiz hesap giriş yapabilir ama Spotify böyle bir istemciye yayın vermez.</string>
+    <string name="premium_required">Haze, Spotify Premium gerektirir. Ücretsiz hesap giriş yapabilir ama Spotify böyle bir istemciye yayın vermez.</string>
     <string name="new_playlist">Yeni çalma listesi</string>
     <string name="rename">Yeniden adlandır</string>
     <string name="delete">Sil</string>
@@ -341,7 +341,7 @@
     <string name="settings_group_help_summary">Topluluk, tartışmalar ve sorunlar</string>
     <string name="settings_group_permissions_summary">Uygulamanın Spotify’dan istedikleri</string>
     <string name="youtube_sign_in_required">Bu şarkı yalnızca YouTube Music’te oturum açıkken çalar</string>
-    <string name="youtube_signed_in_unplayable">YouTube bu şarkıyı yalnızca oturum açmış hesaplara veriyor ve VeloMusic Glass henüz okuyamıyor</string>
+    <string name="youtube_signed_in_unplayable">YouTube bu şarkıyı yalnızca oturum açmış hesaplara veriyor ve Haze henüz okuyamıyor</string>
     <string name="page_app_summary">Dil, çubuk, sistem ve bağlantılar</string>
     <string name="page_downloads">İndirmeler ve depolama</string>
     <string name="storage_cleanup">Temizlik</string>
@@ -352,9 +352,9 @@
     <string name="storage_caches">Uygulama önbellekleri</string>
     <string name="page_downloads_summary">Telefonda ne var ve ne indiriliyor</string>
     <string name="keep_playing_on_close">Uygulama kapatılınca çalmaya devam et</string>
-    <string name="keep_playing_on_close_note">VeloMusic Glass\'i son kullanılanlardan kaydırmak müziği çalar bırakır. Bildirimden yine durdurulur.</string>
+    <string name="keep_playing_on_close_note">Haze\'i son kullanılanlardan kaydırmak müziği çalar bırakır. Bildirimden yine durdurulur.</string>
     <string name="pause_for_other_apps">Başka bir uygulama çalınca duraklat</string>
-    <string name="pause_for_other_apps_note">Başka bir uygulama sesi devralırsa VeloMusic Glass duraklar. Müzik kendi kendine duruyorsa kapatın: videoların ve sesli mesajların üzerinde de çalmaya devam eder.</string>
+    <string name="pause_for_other_apps_note">Başka bir uygulama sesi devralırsa Haze duraklar. Müzik kendi kendine duruyorsa kapatın: videoların ve sesli mesajların üzerinde de çalmaya devam eder.</string>
     <string name="sponsor_block">Müzik olmayan kısımları atla</string>
     <string name="sponsor_block_note">Klip içindeki girişler, skeçler ve konuşmalar, SponsorBlock topluluğunun işaretlediği gibi. Yalnızca video kimliği gönderilir.</string>
     <string name="page_app_bar">Alt çubuk</string>
@@ -375,7 +375,7 @@
     <string name="effect_quality_light_note">İşi telefon yapar. Eski cihazlara nazik, vuruşlarda daha kaba.</string>
     <string name="liked_songs">Beğenilen Şarkılar</string>
     <string name="local_files">Yerel dosyalar</string>
-    <string name="local_files_needs_permission">İzin verirsen VeloMusic Glass bu telefondaki müziği görebilir.</string>
+    <string name="local_files_needs_permission">İzin verirsen Haze bu telefondaki müziği görebilir.</string>
     <string name="local_files_allow">İzin ver</string>
     <string name="pinned">Sabitlendi</string>
     <string name="pin">Yukarı sabitle</string>
@@ -425,7 +425,7 @@
     <string name="remove_download">İndirmeyi kaldır</string>
     <string name="cancel_download">İndirmeyi iptal et</string>
     <string name="playback_refused">Spotify şu anda şarkı çalmaya izin vermiyor. Birkaç dakika sonra tekrar dene. Devam ederse çıkış yapıp yeniden giriş yap.</string>
-    <string name="playback_refused_account">Spotify bu hesabın VeloMusic Glass gibi uygulamalarda şarkı çalmasına izin vermiyor. Bu uygulamadan kaynaklanmıyor; başka bir Premium hesapla çalışabilir.</string>
+    <string name="playback_refused_account">Spotify bu hesabın Haze gibi uygulamalarda şarkı çalmasına izin vermiyor. Bu uygulamadan kaynaklanmıyor; başka bir Premium hesapla çalışabilir.</string>
     <string name="downloaded">İndirildi</string>
     <string name="local_file">Yerel dosya</string>
     <string name="imported_file">İçe aktarılan dosya</string>
@@ -567,14 +567,14 @@
     <string name="connected_device_label">Bağlı cihazı göster</string>
     <string name="recap_title">Müzikle geçen ayın</string>
     <string name="recap_plays">%1$d dinleme</string>
-    <string name="recap_minutes">VeloMusic Glass içinde %1$d dakika</string>
+    <string name="recap_minutes">Haze içinde %1$d dakika</string>
     <string name="recap_details">Favorilerini gör</string>
     <string name="recap_hide">Ayrıntıları gizle</string>
     <string name="recap_previous">Önceki ay</string>
     <string name="recap_next">Sonraki ay</string>
     <string name="recap_tracks">En çok dinlenen şarkılar</string>
     <string name="recap_artists">En çok dinlenen sanatçılar</string>
-    <string name="recap_partial">Kaydedilen dinlemeler ve yakın tarihli Spotify geçmişi dahildir. Eski veya eşitlenmemiş dinlemeler eksik olabilir. Dakikalar yalnızca VeloMusic Glass içinde ölçülür.</string>
+    <string name="recap_partial">Kaydedilen dinlemeler ve yakın tarihli Spotify geçmişi dahildir. Eski veya eşitlenmemiş dinlemeler eksik olabilir. Dakikalar yalnızca Haze içinde ölçülür.</string>
     <string name="telegram_community">Telegram topluluğu</string>
     <string name="login_in_progress">Spotify’da oturum açılıyor…</string>
     <string name="login_channel">Oturum açma</string>
@@ -598,12 +598,12 @@
     <string name="new_release_followed_tag">Sanatçılarından</string>
     <string name="recap_song_of_month">Ayın şarkısı</string>
     <string name="recap_stat_plays">dinleme</string>
-    <string name="recap_stat_minutes">VeloMusic Glass’de dakika</string>
+    <string name="recap_stat_minutes">Haze’de dakika</string>
     <string name="recap_empty">Bu ay henüz dinleme yok.</string>
-    <string name="recap_partial_youtube">VeloMusic Glass’de dinlediklerini ve VeloMusic Glass açıkken YouTube Music geçmişini içerir. Diğer uygulama ve cihazlardaki dinlemeler yaklaşıktır: YouTube saati değil, yalnızca günü verir.</string>
+    <string name="recap_partial_youtube">Haze’de dinlediklerini ve Haze açıkken YouTube Music geçmişini içerir. Diğer uygulama ve cihazlardaki dinlemeler yaklaşıktır: YouTube saati değil, yalnızca günü verir.</string>
     <string name="widget_description">Çalan şarkı, kontrolleri ve son çalma listelerin</string>
     <string name="widget_nothing_playing">Hiçbir şey çalmıyor</string>
-    <string name="widget_open_app">VeloMusic Glass’i aç</string>
+    <string name="widget_open_app">Haze’i aç</string>
     <string name="animated_cover_source">Kaynak</string>
     <string name="animated_cover_spotify">Spotify (Canvas)</string>
     <string name="animated_cover_apple">Apple Music</string>
@@ -633,7 +633,7 @@
     <string name="lyrics_uploaded_by">yükleyen</string>
     <string name="lyrics_made_by">hazırlayan</string>
     <string name="spicy_lyrics_title">Spicy Lyrics</string>
-    <string name="spicy_lyrics_note">İsteğe bağlı. Kendi anahtarınla Spicy Lyrics de sorgulanır, çoğu zaman hece hece senkronize. Anahtarı Spicy Lyrics üzerindeki VeloMusic Glass sayfasından al.</string>
+    <string name="spicy_lyrics_note">İsteğe bağlı. Kendi anahtarınla Spicy Lyrics de sorgulanır, çoğu zaman hece hece senkronize. Anahtarı Spicy Lyrics üzerindeki Haze sayfasından al.</string>
     <string name="spicy_lyrics_key">Spicy Lyrics anahtarı</string>
     <string name="spicy_lyrics_get_key">Anahtar al</string>
     <string name="spicy_lyrics_remove">Anahtarı kaldır</string>
@@ -650,7 +650,7 @@
     <string name="spotify_dj_talking">konuşuyor</string>
     <string name="link_copied_open_browser">Tarayıcı açılamadı. Bağlantı kopyalandı: oraya yapıştır.</string>
     <string name="youtube_signing_in">Giriş yapılıyor…</string>
-    <string name="youtube_sign_in_private">Şifren yalnızca Google\'a gider. VeloMusic Glass, Google\'ın verdiği oturumu saklar.</string>
+    <string name="youtube_sign_in_private">Şifren yalnızca Google\'a gider. Haze, Google\'ın verdiği oturumu saklar.</string>
     <string name="equalizer">Ekolayzer</string>
     <string name="page_equalizer_summary">Her kulaklık için ayrı eğri</string>
     <string name="eq_speaker">Telefon hoparlörü</string>
@@ -667,7 +667,7 @@
     <string name="eq_save_preset">Ön ayar olarak kaydet</string>
     <string name="eq_reset">Sıfırla</string>
     <string name="eq_hint">Bantlara dokunup sürükleyin</string>
-    <string name="eq_note">Her çıkışın kendi eğrisi vardır. Başka bir kulaklık bağladığınızda VeloMusic Glass onunkine geçer. Yükseltmeler genel seviyeyi aynı miktarda düşürür, böylece hiçbir şey bozulmaz.</string>
+    <string name="eq_note">Her çıkışın kendi eğrisi vardır. Başka bir kulaklık bağladığınızda Haze onunkine geçer. Yükseltmeler genel seviyeyi aynı miktarda düşürür, böylece hiçbir şey bozulmaz.</string>
     <string name="eq_flat">Düz</string>
     <string name="eq_bass_boost">Bas artırıcı</string>
     <string name="eq_bass_reducer">Bas azaltıcı</string>
@@ -696,7 +696,7 @@
     <string name="lyrics_folder_title">Şarkı sözü dosyaları</string>
     <string name="lyrics_folder_choose">Müzik klasörünü seç</string>
     <string name="lyrics_folder_forget">Klasörü unut</string>
-    <string name="lyrics_folder_note">VeloMusic Glass, şarkının yanındaki aynı adlı .lrc dosyasını gösterir; örneğin sarki.mp3 ve sarki.lrc. Android 13\'ten itibaren müziğinin bulunduğu klasörü bilmesi gerekir. Şarkının etiketlerine yazılmış sözler onsuz da okunur.</string>
+    <string name="lyrics_folder_note">Haze, şarkının yanındaki aynı adlı .lrc dosyasını gösterir; örneğin sarki.mp3 ve sarki.lrc. Android 13\'ten itibaren müziğinin bulunduğu klasörü bilmesi gerekir. Şarkının etiketlerine yazılmış sözler onsuz da okunur.</string>
     <string name="stream_quality">Akış kalitesi</string>
     <string name="stream_quality_lossless">Kayıpsız</string>
     <string name="stream_quality_very_high">Çok yüksek</string>
@@ -711,7 +711,7 @@
     <string name="soloist_key">Soloist anahtarı</string>
     <string name="soloist_get_key">Anahtar al</string>
     <string name="soloist_step_download">2. Soloist\'i indir</string>
-    <string name="soloist_download_note">Soloist Spotify\'dan indirilir, yaklaşık 13 MB. Her sürüm yaklaşık 90 gün çalışır, VeloMusic Glass yenisini kendisi indirir.</string>
+    <string name="soloist_download_note">Soloist Spotify\'dan indirilir, yaklaşık 13 MB. Her sürüm yaklaşık 90 gün çalışır, Haze yenisini kendisi indirir.</string>
     <string name="soloist_download">Soloist\'i indir</string>
     <string name="soloist_check_update">Yeni sürüm ara</string>
     <string name="soloist_downloaded">İndirildi</string>
@@ -723,7 +723,7 @@
     <string name="soloist_account_pair">Bu Wi-Fi ağındaki bir cihazda Spotify uygulamasını aç, cihazlar düğmesine dokun ve %1$s\'i seç. Yalnızca bir kez gerekir.</string>
     <string name="soloist_account_done">%1$s olarak giriş yapıldı</string>
     <string name="soloist_error">Soloist diyor ki: %1$s</string>
-    <string name="onboarding_engine_intro">VeloMusic Glass, Spotify\'ı iki oynatıcıdan biriyle çalabilir. librespot hemen çalışır. Soloist, kayıpsız sese sahip resmi Spotify oynatıcısıdır ve birkaç dakikada kurulur.</string>
+    <string name="onboarding_engine_intro">Haze, Spotify\'ı iki oynatıcıdan biriyle çalabilir. librespot hemen çalışır. Soloist, kayıpsız sese sahip resmi Spotify oynatıcısıdır ve birkaç dakikada kurulur.</string>
     <string name="onboarding_engine_librespot">Hemen hazır, kurulacak bir şey yok. İndirmeler her zaman bunu kullanır.</string>
     <string name="onboarding_engine_soloist">Spotify\'ın resmi oynatıcısı, kayıpsız ses. Premium, bir anahtar ve bir kez giriş gerekir.</string>
     <string name="onboarding_engine_later">Soloist\'e daha sonra Ayarlar › Oynatma › Ses bölümünden geçebilirsin.</string>
@@ -736,7 +736,7 @@
     <string name="soloist_setup">Soloist\'i kur</string>
     <string name="jam_title">Jam</string>
     <string name="jam_start">Jam başlat</string>
-    <string name="jam_start_note">VeloMusic Glass\'da birlikte dinleyin: katılan herkes aynı sıraya şarkı ekler.</string>
+    <string name="jam_start_note">Haze\'da birlikte dinleyin: katılan herkes aynı sıraya şarkı ekler.</string>
     <string name="jam_needs_soloist">Jam\'ler oynatıcı olarak Soloist ile çalışır.</string>
     <string name="jam_join">Katıl</string>
     <string name="jam_join_link">Jam bağlantısı</string>
@@ -795,5 +795,5 @@
     <string name="create_blend_note">Senin ve bir arkadaşının zevki tek listede</string>
     <string name="create_jam_note">Nerede olursanız olun birlikte dinleyin</string>
     <string name="web_api_optional">KENDİ ANAHTARIN (İSTEĞE BAĞLI)</string>
-    <string name="web_api_fallback_explainer">VeloMusic Glass yalnızca Spotify girişinle çalışır. Bir şey yüklenmezse, uygulama başına istekleri sınırlayan Spotify web API\'sine de sorabilir: geliştirici panelinde kendi uygulamanı kaydet ve client ID\'sini buraya yapıştır, o sınır yalnızca senin olur.</string>
+    <string name="web_api_fallback_explainer">Haze yalnızca Spotify girişinle çalışır. Bir şey yüklenmezse, uygulama başına istekleri sınırlayan Spotify web API\'sine de sorabilir: geliştirici panelinde kendi uygulamanı kaydet ve client ID\'sini buraya yapıştır, o sınır yalnızca senin olur.</string>
 </resources>

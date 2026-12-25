@@ -1114,7 +1114,7 @@ private fun WrappedHero(background: dev.lelonio.square.data.SpotifyWrapped.Anima
 private fun FeedCard(item: SearchItem, onClick: () -> Unit) {
     dev.lelonio.square.ui.perf.PrefetchPageTint(item.uri, item.title)
     val shape = RoundedCornerShape(28.dp)
-    PageCard { card ->
+    dev.lelonio.square.ui.haze.HazeContainerTransform(corner = 28.dp, whole = true) { card ->
         Box(
             Modifier
                 .padding(horizontal = 20.dp, vertical = 8.dp)
@@ -1265,7 +1265,7 @@ private fun PlaylistTile(playlist: CatalogPlaylist, onClick: () -> Unit) {
     // A portrait among covers: the one shape difference a shelf of people
     // needs, and the reason an artist row reads as people at a glance.
     val corner = if (playlist.isArtist) 76.dp else 20.dp
-    PageCard { card ->
+    dev.lelonio.square.ui.haze.HazeContainerTransform(corner = corner, whole = true) { card ->
         Column(
             Modifier
                 .width(152.dp)
@@ -1417,7 +1417,7 @@ private fun TrackRow(tracks: List<CatalogTrack>, onPlay: (Int) -> Unit) {
 @Composable
 private fun FeedTile(item: SearchItem, onClick: () -> Unit) {
     dev.lelonio.square.ui.perf.PrefetchPageTint(item.uri, item.title)
-    PageCard { card ->
+    dev.lelonio.square.ui.haze.HazeContainerTransform(corner = 20.dp, whole = true) { card ->
         Column(
             Modifier
                 .width(152.dp)

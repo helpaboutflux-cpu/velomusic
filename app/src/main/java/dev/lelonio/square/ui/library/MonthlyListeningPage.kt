@@ -82,7 +82,18 @@ fun MonthlyListeningPage(
     contentPadding: PaddingValues,
     onBack: () -> Unit,
 ) {
-    BackHandler(onBack = onBack)
+    var hazeOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = !hazeOpen, onBack = onBack)
+    BackHandler(enabled = hazeOpen) { hazeOpen = false }
+    if (hazeOpen) {
+        dev.lelonio.square.ui.haze.HazeRecapStoryPage(
+            events = events,
+            backdrop = backdrop,
+            contentPadding = contentPadding,
+            onBack = { hazeOpen = false },
+        )
+        return
+    }
     val current = YearMonth.now()
     var month by remember { mutableStateOf(current) }
     val first = remember(events) {
@@ -120,6 +131,12 @@ fun MonthlyListeningPage(
             canGoForward = month < current,
             onBack = { month = month.minusMonths(1) },
             onForward = { month = month.plusMonths(1) },
+        )
+        // Haze Recap — White Labs' recap story, built from the same real history.
+        dev.lelonio.square.ui.haze.HazeRecapEntryCard(
+            events = events,
+            onOpen = { hazeOpen = true },
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
         )
         AnimatedContent(
             targetState = month,

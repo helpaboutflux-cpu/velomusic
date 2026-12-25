@@ -86,6 +86,7 @@ import dev.lelonio.square.ui.glass.LocalGlassFrozen
 import dev.lelonio.square.ui.glass.LocalGlassHeldWhileMoving
 import dev.lelonio.square.ui.glass.backdrop.Backdrop
 import dev.lelonio.square.ui.glass.liquidGlass
+import dev.lelonio.square.ui.haze.HazeMotion
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -107,16 +108,16 @@ import kotlinx.coroutines.flow.collectLatest
  * over before it could be followed.
  */
 object PlayerMotion : FloatAnimationSpec {
-    private val open = FloatTweenSpec(OPEN_MS, 0, CubicBezierEasing(0.6f, 0f, 0.1f, 1f))
-    private val carryOn = FloatSpringSpec(Spring.DampingRatioNoBouncy, 300f, 0.0005f)
-    private val shut = FloatSpringSpec(0.76f, 300f, 0.0005f)
-    private val shutFromOpen = FloatSpringSpec(0.76f, 150f, 0.0005f)
+    /**
+     * Haze v1.1.0: the mini player ↔ full player sheet runs on one spring for
+     * every direction — dampingRatio 0.96f, stiffness 80f, as in Mochy Music's
+     * sheet physics (`HazeMotion.SHEET_SPRING`). Almost critically damped and
+     * low stiffness: it gathers slowly, breathes past its mark by a hair and
+     * settles, carrying whatever velocity a finger let go with.
+     */
+    private val sheet = HazeMotion.SHEET_SPRING
 
-    private fun pick(from: Float, to: Float, velocity: Float): FloatAnimationSpec = when {
-        to < from -> if (velocity == 0f && from > 1f - FROM_REST) shutFromOpen else shut
-        velocity == 0f && from < FROM_REST -> open
-        else -> carryOn
-    }
+    private fun pick(from: Float, to: Float, velocity: Float): FloatAnimationSpec = sheet
 
     override fun getValueFromNanos(
         playTimeNanos: Long,

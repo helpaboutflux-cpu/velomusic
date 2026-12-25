@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-  The mark itself, from app/icon-src/wave-square.svg.
-
-  The same path the launcher art was drawn from, rather than the stroked
-  approximation of it that used to stand in for it here: a square wave with the
-  weights and the corners the artwork has, at any size.
+  The Haze mark: three frosted bars, the middle one tallest, on its 256 grid.
+  Same geometry as app/icon-src/haze-foreground.png (bars at x 90.5 / 128 / 165.5,
+  stroke 24, centred on y 128).
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
@@ -11,6 +9,24 @@
     android:viewportWidth="256"
     android:viewportHeight="256">
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M240,128v56a8,8,0,0,1,-8,8H128a8,8,0,0,1,-8,-8V80H32v48a8,8,0,0,1,-16,0V72a8,8,0,0,1,8,-8H128a8,8,0,0,1,8,8V176h88V128a8,8,0,0,1,16,0Z" />
+        android:fillColor="#00000000"
+        android:pathData="M90.5,95.5 L90.5,160.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="24"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M128,73 L128,183"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="24"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M165.5,87 L165.5,169"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="24"
+        android:strokeLineJoin="round" />
 </vector>

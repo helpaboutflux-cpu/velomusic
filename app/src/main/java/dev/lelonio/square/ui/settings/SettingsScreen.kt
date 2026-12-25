@@ -1083,9 +1083,14 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    "VeloMusic Glass ${BuildConfig.VERSION_NAME}",
+                    "Haze ${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    stringResource(R.string.haze_byline),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkDim,
                 )
                 Text(
                     BuildConfig.BUILD_TYPE,
@@ -1507,7 +1512,7 @@ private fun StorageChart() {
 @Composable
 private fun IndexFooter() {
     Text(
-        "VeloMusic Glass ${BuildConfig.VERSION_NAME}",
+        "Haze ${BuildConfig.VERSION_NAME}",
         style = MaterialTheme.typography.bodySmall,
         color = InkDim,
         modifier = Modifier.arrives("caption").fillMaxWidth().padding(top = 8.dp),

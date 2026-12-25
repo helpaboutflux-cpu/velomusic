@@ -21,8 +21,8 @@ data class GlassRelease(
  * network: only tags that begin with `glass-v` count (the repository also
  * releases the ordinary VeloMusic as `v2.15.x`, and offering one of those to
  * this app would install a different app's build), the asset is the
- * `VeloMusicGlass-*.apk` one, and the newest version wins by numeric order
- * rather than by date or by string.
+ * `Haze-*.apk` one (or the older `VeloMusicGlass-*.apk`), and the newest
+ * version wins by numeric order rather than by date or by string.
  */
 object GlassReleases {
 
@@ -45,7 +45,9 @@ object GlassReleases {
                 val name = asset["name"]?.jsonPrimitive?.content.orEmpty()
                 predicate(name)
             }
-            val chosen = assetNamed { it.startsWith(Updater.GLASS_ASSET_PREFIX) && it.endsWith(".apk") }
+            val chosen = Updater.GLASS_ASSET_PREFIXES.asSequence()
+                .mapNotNull { prefix -> assetNamed { it.startsWith(prefix) && it.endsWith(".apk") } }
+                .firstOrNull()
                 ?: assetNamed { it.endsWith(".apk") }
                 ?: continue
             val url = chosen["browser_download_url"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }

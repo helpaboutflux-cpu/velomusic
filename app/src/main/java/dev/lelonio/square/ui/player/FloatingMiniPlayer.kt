@@ -219,7 +219,7 @@ fun FloatingMiniPlayer(
             } else Artwork(
                 url = state.artworkUrl,
                 title = state.title,
-                modifier = Modifier.size(artSize).morphThumbnail(),
+                modifier = Modifier.size(artSize).hazeSlot(HazeSlot.Cover).morphThumbnail(),
                 corner = 9.dp,
                 decodeSize = ArtSize,
             )
@@ -244,7 +244,7 @@ fun FloatingMiniPlayer(
                     color = contentColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.hazeSlot(HazeSlot.Title).weight(1f, fill = false),
                 )
                 // Lossless, said where the song is named: the player's
                 // quality button, small.
@@ -305,7 +305,7 @@ fun FloatingMiniPlayer(
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = if (remoteLabel != null) 4.dp else 0.dp),
+                        modifier = Modifier.hazeSlot(HazeSlot.Artist).padding(start = if (remoteLabel != null) 4.dp else 0.dp),
                     )
                 }
             }
@@ -327,7 +327,7 @@ fun FloatingMiniPlayer(
 
             IconButton(
                 onClick = onTogglePlay,
-                modifier = Modifier.size(controlSize),
+                modifier = Modifier.hazeSlot(HazeSlot.Play).size(controlSize),
             ) {
                 // The same ring the full player draws, for the same reason: a
                 // track being fetched can take long enough that a tap on play

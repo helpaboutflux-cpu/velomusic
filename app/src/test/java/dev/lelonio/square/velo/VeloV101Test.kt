@@ -275,13 +275,28 @@ class VeloV101Test {
     }
 
     @Test
-    fun appTextSaysVeloMusicGlassNotSquare() {
+    fun appTextSaysHazeNotSquareOrOldName() {
         for (name in listOf("values/strings.xml", "values-ko/strings.xml")) {
             val xml = resFile(name).readText()
             assertFalse("$name still says Square", xml.contains("Square"))
-            assertTrue(xml.contains("<string name=\"app_name\">VeloMusic Glass</string>"))
+            assertFalse("$name still says VeloMusic Glass", xml.contains("VeloMusic Glass"))
+            assertTrue(xml.contains("<string name=\"app_name\">Haze</string>"))
             assertTrue(xml.contains("name=\"lk_sign_in_hint\""))
             assertTrue(xml.contains("name=\"lk_sign_in\""))
+            assertTrue(xml.contains("name=\"haze_byline\""))
+        }
+    }
+
+    @Test
+    fun everyLocaleThatNamesTheAppCallsItHaze() {
+        for (name in listOf(
+            "values/strings.xml", "values-ko/strings.xml", "values-ja/strings.xml",
+            "values-fr/strings.xml", "values-ru/strings.xml", "values-vi/strings.xml",
+            "values-b+zh+CN/strings.xml",
+        )) {
+            val xml = resFile(name).readText()
+            assertTrue("$name app_name", xml.contains("<string name=\"app_name\">Haze</string>"))
+            assertFalse("$name leftover", xml.contains("VeloMusic Glass"))
         }
     }
 }

@@ -22,8 +22,8 @@ class VeloPipelineTest {
     @Test
     fun glassIsItsOwnApp() {
         assertEquals("com.velomusic.glass", BuildConfig.APPLICATION_ID)
-        assertEquals("1.0.2", BuildConfig.VERSION_NAME)
-        assertEquals(3, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.0", BuildConfig.VERSION_NAME)
+        assertEquals(4, BuildConfig.VERSION_CODE)
     }
 
     @Test

@@ -19,6 +19,16 @@ class GlassReleasesTest {
             "assets": [{ "name": "VeloMusic-v2.15.14.apk", "browser_download_url": "https://example.com/velomusic.apk", "size": 8000000 }]
           },
           {
+            "tag_name": "glass-v1.1.0",
+            "name": "Haze v1.1.0",
+            "body": "1.1.0 — Haze, White Labs' first work",
+            "prerelease": false,
+            "assets": [
+              { "name": "app-release.apk", "browser_download_url": "https://example.com/other.apk", "size": 1 },
+              { "name": "Haze-v1.1.0.apk", "browser_download_url": "https://example.com/Haze-v1.1.0.apk", "size": 29000000 }
+            ]
+          },
+          {
             "tag_name": "glass-v1.0.1",
             "name": "VeloMusic Glass v1.0.1",
             "body": "1.0.1 — glass rebrand",
@@ -43,15 +53,22 @@ class GlassReleasesTest {
     @Test fun newestGlassReleaseWins() {
         val newest = GlassReleases.newest(releases)
         assertNotNull(newest)
-        assertEquals("1.0.1", newest!!.version)
-        assertEquals("https://example.com/VeloMusicGlass-v1.0.1.apk", newest.url)
-        assertEquals(28000000L, newest.bytes)
-        assertTrue(newest.notes.contains("1.0.1"))
+        assertEquals("1.1.0", newest!!.version)
+        assertEquals("https://example.com/Haze-v1.1.0.apk", newest.url)
+        assertEquals(29000000L, newest.bytes)
+        assertTrue(newest.notes.contains("1.1.0"))
+    }
+
+    @Test fun legacyVeloMusicGlassAssetsStillResolve() {
+        val parsed = GlassReleases.parseReleases(releases)
+        val legacy = parsed.first { it.version == "1.0.1" }
+        assertEquals("https://example.com/VeloMusicGlass-v1.0.1.apk", legacy.url)
+        assertEquals(28000000L, legacy.bytes)
     }
 
     @Test fun ordinaryVeloMusicTagsAreIgnored() {
         val parsed = GlassReleases.parseReleases(releases)
-        assertEquals(listOf("1.0.1", "1.0.0"), parsed.map { it.version })
+        assertEquals(listOf("1.1.0", "1.0.1", "1.0.0"), parsed.map { it.version })
         assertTrue(parsed.none { it.url.contains("velomusic.apk") || it.url.contains("lite.apk") })
     }
 
@@ -89,6 +106,7 @@ class GlassReleasesTest {
         assertEquals("helpaboutflux-cpu/velomusic", Updater.REPO)
         assertTrue(Updater.RELEASES_URL.startsWith("https://github.com/helpaboutflux-cpu/velomusic/releases"))
         assertEquals("glass-v", Updater.GLASS_TAG)
-        assertEquals("VeloMusicGlass-", Updater.GLASS_ASSET_PREFIX)
+        assertEquals("Haze-", Updater.GLASS_ASSET_PREFIX)
+        assertEquals(listOf("Haze-", "VeloMusicGlass-"), Updater.GLASS_ASSET_PREFIXES)
     }
 }

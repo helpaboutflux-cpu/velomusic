@@ -5,7 +5,7 @@
     through Crowdin (see crowdin.yml).
 -->
 <resources>
-    <string name="app_name">VeloMusic Glass</string>
+    <string name="app_name">Haze</string>
     <!-- Shared -->
     <string name="back">戻る</string>
     <string name="close">閉じる</string>
@@ -137,7 +137,7 @@
     <string name="add_failed">%1$sに追加できませんでした。自分が所有していないプレイリストは編集できません。</string>
     <string name="like_failed">「お気に入りの曲」に追加できませんでした。</string>
     <string name="unlike_failed">「お気に入りの曲」から削除できませんでした。</string>
-    <string name="permission_needed">VeloMusic Glassに必要な権限が許可されていません。設定からSpotifyアカウントを再接続してください。</string>
+    <string name="permission_needed">Hazeに必要な権限が許可されていません。設定からSpotifyアカウントを再接続してください。</string>
     <string name="remove_failed">%1$sを変更できませんでした。しばらくしてから再試行してください。</string>
     <!-- Player -->
     <string name="play_on">再生先</string>
@@ -246,7 +246,7 @@
     <string name="onboarding_step_of">ステップ %1$d / %2$d</string>
     <string name="onboarding_login_title">Spotifyにログイン</string>
     <string name="onboarding_login_1">ブラウザでSpotifyのページが開きます。認証すると、このアプリに戻ります。</string>
-    <string name="onboarding_login_2">パスワードを入力するのはSpotify公式ページだけです。VeloMusic Glassがパスワードを見ることはありません。</string>
+    <string name="onboarding_login_2">パスワードを入力するのはSpotify公式ページだけです。Hazeがパスワードを見ることはありません。</string>
     <string name="onboarding_login_done">ログイン済み</string>
     <string name="onboarding_open_dashboard">ダッシュボードを開く</string>
     <string name="onboarding_done_title">準備完了</string>
@@ -268,7 +268,7 @@
     <string name="update_installing">確認待ち</string>
     <string name="update_needs_permission">インストールを許可 — タップ</string>
     <string name="update_failed">今は更新できません — タップして再試行</string>
-    <string name="update_signed_differently">この VeloMusic Glass は GitHub のリリースとは異なる署名のため、Android が更新を拒否しています。VeloMusic Glass を一度アンインストールしてから、リリースページから最新版をインストールしてください。以降は更新できるようになります。</string>
+    <string name="update_signed_differently">この Haze は GitHub のリリースとは異なる署名のため、Android が更新を拒否しています。Haze を一度アンインストールしてから、リリースページから最新版をインストールしてください。以降は更新できるようになります。</string>
     <string name="update_no_space">更新をインストールするための空き容量が足りません。</string>
     <string name="update_did_not_install">Android が更新をインストールしませんでした。もう一度試すか、リリースページからインストールしてください。</string>
     <string name="update_open_releases">リリースを開く</string>
@@ -302,7 +302,7 @@
     <string name="quality_low">低</string>
     <string name="quality_auto_note">自動では、まず接続状況から音質を決め、その後も再生状況に合わせて調整します。曲の再生が止まったり開始が遅れたりすると音質を下げ、再生が安定すると段階的に上げます。</string>
     <string name="quality_restarts">変更すると再生中の曲を読み込み直します。</string>
-    <string name="premium_required">VeloMusic GlassにはSpotify Premiumが必要です。無料アカウントでもログインできますが、Spotifyはこのようなクライアントへのストリーミングに対応していません。</string>
+    <string name="premium_required">HazeにはSpotify Premiumが必要です。無料アカウントでもログインできますが、Spotifyはこのようなクライアントへのストリーミングに対応していません。</string>
     <string name="new_playlist">新しいプレイリスト</string>
     <string name="rename">名前を変更</string>
     <string name="delete">削除</string>
@@ -342,7 +342,7 @@
     <string name="settings_group_help_summary">コミュニティ、ディスカッション、問題</string>
     <string name="settings_group_permissions_summary">アプリが Spotify に求めるもの</string>
     <string name="youtube_sign_in_required">この曲は YouTube Music にログインしている場合のみ再生できます</string>
-    <string name="youtube_signed_in_unplayable">YouTube はこの曲をログイン中のアカウントにしか提供せず、VeloMusic Glass はまだ読み込めません</string>
+    <string name="youtube_signed_in_unplayable">YouTube はこの曲をログイン中のアカウントにしか提供せず、Haze はまだ読み込めません</string>
     <string name="page_app_summary">言語、下部バー、システム、リンク</string>
     <string name="page_downloads">ダウンロードとストレージ</string>
     <string name="storage_cleanup">クリーンアップ</string>
@@ -353,9 +353,9 @@
     <string name="storage_caches">アプリのキャッシュ</string>
     <string name="page_downloads_summary">端末に保存済みの項目と取得する項目</string>
     <string name="keep_playing_on_close">アプリを閉じても再生を続ける</string>
-    <string name="keep_playing_on_close_note">最近使ったアプリの画面でVeloMusic Glassをスワイプして終了しても、音楽の再生は続きます。通知から停止できます。</string>
+    <string name="keep_playing_on_close_note">最近使ったアプリの画面でHazeをスワイプして終了しても、音楽の再生は続きます。通知から停止できます。</string>
     <string name="pause_for_other_apps">他のアプリの再生中は一時停止</string>
-    <string name="pause_for_other_apps_note">他のアプリが音声を使い始めると、VeloMusic Glassは一時停止します。音楽が勝手に止まる場合はオフにしてください。動画やボイスメッセージの上でも再生が続きます。</string>
+    <string name="pause_for_other_apps_note">他のアプリが音声を使い始めると、Hazeは一時停止します。音楽が勝手に止まる場合はオフにしてください。動画やボイスメッセージの上でも再生が続きます。</string>
     <string name="sponsor_block">音楽以外の部分をスキップ</string>
     <string name="sponsor_block_note">SponsorBlockコミュニティが登録した、ミュージックビデオのイントロ、寸劇、トークをスキップします。送信されるのは動画IDのみです。</string>
     <string name="page_app_bar">下部バー</string>
@@ -376,7 +376,7 @@
     <string name="effect_quality_light_note">端末側で処理します。古い端末でも軽快ですが、音の立ち上がりは粗くなります。</string>
     <string name="liked_songs">お気に入りの曲</string>
     <string name="local_files">ローカルファイル</string>
-    <string name="local_files_needs_permission">許可すると、VeloMusic Glassからこの端末の音楽にアクセスできます。</string>
+    <string name="local_files_needs_permission">許可すると、Hazeからこの端末の音楽にアクセスできます。</string>
     <string name="local_files_allow">許可</string>
     <string name="pinned">ピン留め済み</string>
     <string name="pin">上部にピン留め</string>
@@ -426,7 +426,7 @@
     <string name="remove_download">ダウンロードを削除</string>
     <string name="cancel_download">ダウンロードをキャンセル</string>
     <string name="playback_refused">現在Spotifyで曲を再生できません。数分後にもう一度お試しください。解決しない場合は、一度ログアウトしてから再ログインしてください。</string>
-    <string name="playback_refused_account">このアカウントではVeloMusic Glassのようなアプリで曲を再生できません。アプリ側では解決できませんが、別のPremiumアカウントなら再生できる場合があります。</string>
+    <string name="playback_refused_account">このアカウントではHazeのようなアプリで曲を再生できません。アプリ側では解決できませんが、別のPremiumアカウントなら再生できる場合があります。</string>
     <string name="downloaded">ダウンロード済み</string>
     <string name="local_file">ローカルファイル</string>
     <string name="imported_file">インポートしたファイル</string>
@@ -581,7 +581,7 @@
     <string name="web_sdk_play_error">プレーヤーの接続または再生に失敗しました。テストを停止して再接続してください。</string>
     <string name="web_sdk_failed">プレーヤーを利用できません</string>
     <string name="web_sdk_recovery_title">Spotifyの再生を有効にする</string>
-    <string name="web_sdk_recovery_explainer">Spotifyはこのアカウントの曲をVeloMusic Glassの通常のプレーヤーで再生できません。開発者アプリからログインすると、Spotify公式Webプレーヤーで再生できます。</string>
+    <string name="web_sdk_recovery_explainer">Spotifyはこのアカウントの曲をHazeの通常のプレーヤーで再生できません。開発者アプリからログインすると、Spotify公式Webプレーヤーで再生できます。</string>
     <string name="web_sdk_enable">再生を有効にする</string>
     <string name="web_sdk_settings_title">Spotifyの代替再生方法</string>
     <string name="web_sdk_limits">このプレーヤーでは、クロスフェード、オーディオエフェクト、カラオケ、音質設定、ダウンロードを利用できません。</string>
@@ -612,14 +612,14 @@
     <string name="connected_device_label">接続中のデバイスを表示</string>
     <string name="recap_title">月間音楽まとめ</string>
     <string name="recap_plays">%1$d回再生</string>
-    <string name="recap_minutes">VeloMusic Glassで%1$d分再生</string>
+    <string name="recap_minutes">Hazeで%1$d分再生</string>
     <string name="recap_details">詳細を見る</string>
     <string name="recap_hide">詳細を非表示</string>
     <string name="recap_previous">前の月</string>
     <string name="recap_next">次の月</string>
     <string name="recap_tracks">よく聴いた曲</string>
     <string name="recap_artists">よく聴いたアーティスト</string>
-    <string name="recap_partial">保存された再生履歴とSpotifyの最近の履歴を表示します。古い履歴や同期されていない再生は含まれない場合があります。再生時間はVeloMusic Glass内で聴いた時間のみです。</string>
+    <string name="recap_partial">保存された再生履歴とSpotifyの最近の履歴を表示します。古い履歴や同期されていない再生は含まれない場合があります。再生時間はHaze内で聴いた時間のみです。</string>
     <string name="smart_shuffle">スマートシャッフル</string>
     <string name="smart_shuffle_unavailable">現在、このプレイリストではスマートシャッフルを利用できません。</string>
     <string name="telegram_community">Telegramコミュニティ</string>
@@ -644,12 +644,12 @@
     <string name="new_release_followed_tag">フォロー中のアーティスト</string>
     <string name="recap_song_of_month">この月の1曲</string>
     <string name="recap_stat_plays">回再生</string>
-    <string name="recap_stat_minutes">VeloMusic Glassでの再生時間（分）</string>
+    <string name="recap_stat_minutes">Hazeでの再生時間（分）</string>
     <string name="recap_empty">この月の再生履歴はまだありません。</string>
-    <string name="recap_partial_youtube">VeloMusic Glassでの再生履歴と、VeloMusic Glassを開いている間のYouTube Musicの履歴を表示します。他のアプリやデバイスでの再生回数は概算です。YouTubeでは時刻ではなく日付のみ記録されます。</string>
+    <string name="recap_partial_youtube">Hazeでの再生履歴と、Hazeを開いている間のYouTube Musicの履歴を表示します。他のアプリやデバイスでの再生回数は概算です。YouTubeでは時刻ではなく日付のみ記録されます。</string>
     <string name="widget_description">再生中の曲と操作ボタン、最近のプレイリスト</string>
     <string name="widget_nothing_playing">再生中の曲はありません</string>
-    <string name="widget_open_app">VeloMusic Glassを開く</string>
+    <string name="widget_open_app">Hazeを開く</string>
     <string name="animated_cover_source">取得元</string>
     <string name="animated_cover_spotify">Spotify（Canvas）</string>
     <string name="animated_cover_apple">Apple Music</string>
@@ -679,7 +679,7 @@
     <string name="lyrics_uploaded_by">アップロード</string>
     <string name="lyrics_made_by">作成</string>
     <string name="spicy_lyrics_title">Spicy Lyrics</string>
-    <string name="spicy_lyrics_note">任意。自分のキーがあれば、Spicy Lyricsからも歌詞を取得します（音節単位で同期されていることが多いです）。キーはSpicy LyricsのVeloMusic Glassのページから取得できます。</string>
+    <string name="spicy_lyrics_note">任意。自分のキーがあれば、Spicy Lyricsからも歌詞を取得します（音節単位で同期されていることが多いです）。キーはSpicy LyricsのHazeのページから取得できます。</string>
     <string name="spicy_lyrics_key">Spicy Lyricsのキー</string>
     <string name="spicy_lyrics_get_key">キーを取得</string>
     <string name="spicy_lyrics_remove">キーを削除</string>
@@ -696,7 +696,7 @@
     <string name="spotify_dj_talking">話しています</string>
     <string name="link_copied_open_browser">ブラウザを開けませんでした。リンクをコピーしたので、ブラウザに貼り付けてください。</string>
     <string name="youtube_signing_in">ログインしています…</string>
-    <string name="youtube_sign_in_private">パスワードは Google にのみ送られます。VeloMusic Glass は Google から返されたセッションだけを保存します。</string>
+    <string name="youtube_sign_in_private">パスワードは Google にのみ送られます。Haze は Google から返されたセッションだけを保存します。</string>
     <string name="equalizer">イコライザー</string>
     <string name="page_equalizer_summary">ヘッドホンごとのカーブ</string>
     <string name="eq_speaker">本体スピーカー</string>
@@ -713,7 +713,7 @@
     <string name="eq_save_preset">プリセットとして保存</string>
     <string name="eq_reset">リセット</string>
     <string name="eq_hint">バンドをタッチしてドラッグ</string>
-    <string name="eq_note">出力ごとに専用のカーブを保持します。別のヘッドホンを接続すると、VeloMusic Glass はそのカーブに切り替えます。ブーストした分だけ全体の音量を下げるので、音割れしません。</string>
+    <string name="eq_note">出力ごとに専用のカーブを保持します。別のヘッドホンを接続すると、Haze はそのカーブに切り替えます。ブーストした分だけ全体の音量を下げるので、音割れしません。</string>
     <string name="eq_flat">フラット</string>
     <string name="eq_bass_boost">低音強調</string>
     <string name="eq_bass_reducer">低音カット</string>
@@ -742,7 +742,7 @@
     <string name="lyrics_folder_title">歌詞ファイル</string>
     <string name="lyrics_folder_choose">音楽フォルダを選ぶ</string>
     <string name="lyrics_folder_forget">フォルダを解除</string>
-    <string name="lyrics_folder_note">VeloMusic Glass は曲の隣にある同じ名前の .lrc ファイル(song.mp3 と song.lrc など)を表示します。Android 13 以降は音楽のあるフォルダを指定する必要があります。曲のタグに書き込まれた歌詞は指定しなくても読み込まれます。</string>
+    <string name="lyrics_folder_note">Haze は曲の隣にある同じ名前の .lrc ファイル(song.mp3 と song.lrc など)を表示します。Android 13 以降は音楽のあるフォルダを指定する必要があります。曲のタグに書き込まれた歌詞は指定しなくても読み込まれます。</string>
     <string name="stream_quality">ストリーミング音質</string>
     <string name="stream_quality_lossless">ロスレス</string>
     <string name="stream_quality_very_high">最高音質</string>
@@ -757,7 +757,7 @@
     <string name="soloist_key">Soloistキー</string>
     <string name="soloist_get_key">キーを取得</string>
     <string name="soloist_step_download">2. Soloistをダウンロード</string>
-    <string name="soloist_download_note">SoloistはSpotifyから約13MBをダウンロードします。各ビルドは約90日間使え、新しいビルドはVeloMusic Glassが自動で取得します。</string>
+    <string name="soloist_download_note">SoloistはSpotifyから約13MBをダウンロードします。各ビルドは約90日間使え、新しいビルドはHazeが自動で取得します。</string>
     <string name="soloist_download">Soloistをダウンロード</string>
     <string name="soloist_check_update">新しいビルドを確認</string>
     <string name="soloist_downloaded">ダウンロード済み</string>
@@ -769,7 +769,7 @@
     <string name="soloist_account_pair">同じWi-Fiにある端末でSpotifyアプリを開き、デバイスボタンから%1$sを選んでください。最初の1回だけ必要です。</string>
     <string name="soloist_account_done">%1$sでサインイン済み</string>
     <string name="soloist_error">Soloistのメッセージ: %1$s</string>
-    <string name="onboarding_engine_intro">VeloMusic GlassはSpotifyを2種類のプレーヤーで再生できます。librespotはすぐに使えます。SoloistはSpotify公式のプレーヤーでロスレス再生に対応し、数分で設定できます。</string>
+    <string name="onboarding_engine_intro">HazeはSpotifyを2種類のプレーヤーで再生できます。librespotはすぐに使えます。SoloistはSpotify公式のプレーヤーでロスレス再生に対応し、数分で設定できます。</string>
     <string name="onboarding_engine_librespot">すぐ使え、設定は不要です。ダウンロードは常にこちらを使います。</string>
     <string name="onboarding_engine_soloist">Spotify公式プレーヤー、ロスレス音質。Premium、キー、1回のサインインが必要です。</string>
     <string name="onboarding_engine_later">あとから 設定 › 再生 › オーディオ でSoloistに切り替えられます。</string>
@@ -782,7 +782,7 @@
     <string name="soloist_setup">Soloist を設定</string>
     <string name="jam_title">Jam</string>
     <string name="jam_start">Jamを始める</string>
-    <string name="jam_start_note">VeloMusic Glassで一緒に聴こう：参加した人が同じキューに曲を追加できます。</string>
+    <string name="jam_start_note">Hazeで一緒に聴こう：参加した人が同じキューに曲を追加できます。</string>
     <string name="jam_needs_soloist">JamはプレーヤーがSoloistのときに使えます。</string>
     <string name="jam_join">参加</string>
     <string name="jam_join_link">Jamのリンク</string>
@@ -841,5 +841,5 @@
     <string name="create_blend_note">あなたと友だちの好みをひとつのプレイリストに</string>
     <string name="create_jam_note">どこにいても一緒に聴こう</string>
     <string name="web_api_optional">自分のキー（任意）</string>
-    <string name="web_api_fallback_explainer">VeloMusic Glass は Spotify へのログインだけで使えます。読み込めないものがあれば、アプリごとにリクエスト数を制限する Spotify の Web API にも問い合わせます。デベロッパーダッシュボードで自分のアプリを登録してクライアント ID をここに貼り付けると、その上限はあなただけのものになります。</string>
+    <string name="web_api_fallback_explainer">Haze は Spotify へのログインだけで使えます。読み込めないものがあれば、アプリごとにリクエスト数を制限する Spotify の Web API にも問い合わせます。デベロッパーダッシュボードで自分のアプリを登録してクライアント ID をここに貼り付けると、その上限はあなただけのものになります。</string>
 </resources>

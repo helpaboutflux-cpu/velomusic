@@ -367,11 +367,17 @@ fun LyricsView(
     val lines = remember(lyrics) { prepareAnimatedLines(lyrics) }
     val listState = remember(lyrics) { LazyListState() }
     var autoScrollPaused by remember(lyrics) { mutableStateOf(false) }
+    // Haze's LyricsStagger wave: every manual scroll release sends one wave down
+    // the list, 55 ms per line; see HazeMotion.
+    var scrollWave by remember(lyrics) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val staggerEnabled = !dev.lelonio.square.ui.haze.rememberHazeQuiet()
 
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect { interaction ->
-            if (interaction is DragInteraction.Start) {
-                autoScrollPaused = true
+            when (interaction) {
+                is DragInteraction.Start -> autoScrollPaused = true
+                is DragInteraction.Stop, is DragInteraction.Cancel -> scrollWave++
+                else -> Unit
             }
         }
     }
@@ -523,6 +529,8 @@ fun LyricsView(
                             progressProvider = { smoothProgressState.value },
                             lineChangeTrigger = targetIndex,
                             itemIndex = itemIndex,
+                            scrollWave = scrollWave,
+                            staggerEnabled = staggerEnabled,
                             onLineClick = { targetTimeMs ->
                                 autoScrollPaused = false
                                 onSeek(targetTimeMs)
@@ -947,6 +955,8 @@ private fun LyricLineItem(
     progressProvider: () -> Long,
     lineChangeTrigger: Int,
     itemIndex: Int,
+    scrollWave: Int = 0,
+    staggerEnabled: Boolean = true,
     onLineClick: (Long) -> Unit,
     onLineHold: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -970,14 +980,28 @@ private fun LyricLineItem(
         label = "lyricAlpha",
     )
 
-    // Gentle staggered wave ripple across lines on line change
+    // Haze LyricsStagger: a wave across the lines, 55 ms per line, both when
+    // the active line changes and when a manual scroll is let go.
     val staggeredVerticalOffset = remember { Animatable(0f) }
-    LaunchedEffect(lineChangeTrigger) {
-        if (unsynced || lineChangeTrigger <= 0) return@LaunchedEffect
-        val distance = abs(itemIndex - lineChangeTrigger)
-        delay((distance * 60L).coerceAtMost(600L))
-        staggeredVerticalOffset.animateTo(-8f * visualSettings.lyricsSize, tween(550, easing = AppleEase))
-        staggeredVerticalOffset.animateTo(0f, tween(950, easing = AppleSmooth))
+    var lastScrollWave by remember { androidx.compose.runtime.mutableIntStateOf(scrollWave) }
+    LaunchedEffect(lineChangeTrigger, scrollWave) {
+        if (unsynced || !staggerEnabled) return@LaunchedEffect
+        val scrolled = scrollWave != lastScrollWave
+        lastScrollWave = scrollWave
+        val delayMs = if (scrolled) {
+            dev.lelonio.square.ui.haze.HazeMotion.lyricsScrollDelay(itemIndex)
+        } else {
+            dev.lelonio.square.ui.haze.HazeMotion.lyricsStaggerDelay(itemIndex, lineChangeTrigger.coerceAtLeast(0))
+        }
+        delay(delayMs)
+        staggeredVerticalOffset.animateTo(
+            -dev.lelonio.square.ui.haze.HazeMotion.LYRICS_LIFT_DP * visualSettings.lyricsSize,
+            tween(dev.lelonio.square.ui.haze.HazeMotion.LYRICS_PEAK_MS, easing = AppleEase),
+        )
+        staggeredVerticalOffset.animateTo(
+            0f,
+            tween(dev.lelonio.square.ui.haze.HazeMotion.LYRICS_SETTLE_MS, easing = AppleSmooth),
+        )
     }
 
     val animatedScale by animateFloatAsState(

@@ -3,6 +3,9 @@ package dev.lelonio.square.ui.player
 import dev.lelonio.square.ui.components.GlassChoiceMenu
 import dev.lelonio.square.ui.components.copyFrame
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.AnimatedVisibility
@@ -712,6 +715,22 @@ fun PlayerScreen(
     var lastTouch by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     // Set by the stage as a press arrives, read by the column after it.
     var pressOnLyrics by remember { mutableStateOf(false) }
+    // Haze: the player's views in the order the tabs show them, so a sideways
+    // swipe on the lyrics or the queue steps to the next / previous one.
+    val stageOrder = remember(sdkPlayback, sideways) {
+        listOfNotNull(
+            PlayerPanel.NONE.takeIf { !sideways },
+            PlayerPanel.LYRICS,
+            PlayerPanel.QUEUE,
+            PlayerPanel.EFFECTS.takeUnless { sdkPlayback },
+            PlayerPanel.INFO,
+        )
+    }
+    fun stepStage(direction: Int) {
+        val at = stageOrder.indexOf(panel)
+        if (at < 0) return
+        panel = stageOrder[(at + direction + stageOrder.size) % stageOrder.size]
+    }
     var lyricsAlone by remember { mutableStateOf(false) }
     val lyricsReading = (panel == PlayerPanel.LYRICS || (sideways && panel == PlayerPanel.NONE)) &&
         lyrics != null && !lyricsLoading
@@ -1029,6 +1048,13 @@ fun PlayerScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .morphPicture(coverFlies),
+                )
+                // Haze's quiet mirror reflection under the cover.
+                HazeCoverMirror(
+                    url = coverHeroUrl ?: coverSquareUrl ?: state.artworkUrl.takeIf { !coverPending },
+                    aspect = DETAIL_ASPECT,
+                    enabled = LocalPlayerSettled.current && !rememberLightPlayer() &&
+                        !dev.lelonio.square.ui.haze.rememberHazeQuiet(),
                 )
                 if (coverHeroUrl == null && coverSquareUrl == null &&
                     state.artworkUrl == null
@@ -1460,6 +1486,26 @@ fun PlayerScreen(
                                             }
                                         }
                                     }
+                                }
+                                // Haze: a sideways swipe on the lyrics or the queue
+                                // glides to the neighbouring view; the tabs do the same on tap.
+                                .pointerInput(panel, stageOrder) {
+                                    if (panel != PlayerPanel.LYRICS && panel != PlayerPanel.QUEUE) return@pointerInput
+                                    val threshold = 72.dp.toPx()
+                                    var total = 0f
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { total = 0f },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            total += dragAmount
+                                            change.consume()
+                                        },
+                                        onDragEnd = {
+                                            if (total <= -threshold) stepStage(1)
+                                            else if (total >= threshold) stepStage(-1)
+                                            total = 0f
+                                        },
+                                        onDragCancel = { total = 0f },
+                                    )
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -1555,8 +1601,23 @@ fun PlayerScreen(
                             // or from the cover it is held at nothing until its
                             // turn: the second half of `phase`, below.
                             transitionSpec = {
-                                fadeIn(tween(STAGE_FADE_MS)) togetherWith
-                                    fadeOut(tween(STAGE_FADE_MS)) using null
+                                // Haze: lyrics ↔ queue (and the other tabs) glide sideways
+                                // with a short fade, so a swipe reads as turning a page
+                                // rather than a cut. The cover cross-fade stays plain.
+                                val glide = (targetState == Stage.LYRICS || initialState == Stage.LYRICS ||
+                                    targetState == Stage.QUEUE || initialState == Stage.QUEUE) &&
+                                    initialState != Stage.COVER && targetState != Stage.COVER
+                                if (glide) {
+                                    val forward = targetState.ordinal > initialState.ordinal
+                                    val dir = if (forward) 1 else -1
+                                    (slideInHorizontally(tween(STAGE_FADE_MS + 40)) { dir * it / 7 } + fadeIn(tween(STAGE_FADE_MS)))
+                                        .togetherWith(
+                                            slideOutHorizontally(tween(STAGE_FADE_MS)) { -dir * it / 7 } + fadeOut(tween(STAGE_FADE_MS)),
+                                        ) using null
+                                } else {
+                                    fadeIn(tween(STAGE_FADE_MS)) togetherWith
+                                        fadeOut(tween(STAGE_FADE_MS)) using null
+                                }
                             },
                             label = "stage",
                             modifier = Modifier
@@ -2787,11 +2848,13 @@ private fun TitleBlock(
                 style = MaterialTheme.typography.titleLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = if (onOpenAlbum != null) {
-                    Modifier.pressable(onOpenAlbum, pressedScale = 0.98f)
-                } else {
-                    Modifier
-                },
+                modifier = Modifier.hazeSlot(HazeSlot.TitleTarget).then(
+                    if (onOpenAlbum != null) {
+                        Modifier.pressable(onOpenAlbum, pressedScale = 0.98f)
+                    } else {
+                        Modifier
+                    },
+                ),
             )
             }
             // The rating beside the names rather than on its own line: it is
@@ -2841,7 +2904,7 @@ private fun ArtistLine(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         onTextLayout = { layout = it },
-        modifier = if (!openable) {
+        modifier = Modifier.hazeSlot(HazeSlot.ArtistTarget).then(if (!openable) {
             Modifier
         } else {
             Modifier.pointerInput(credits, label) {
@@ -2862,7 +2925,7 @@ private fun ArtistLine(
                     onOpenArtist(uri, hit?.name ?: artist)
                 }
             }
-        },
+        }),
     )
 }
 
@@ -2955,7 +3018,7 @@ internal fun Controls(
             // Ringed while a playlist plays as a Spotify Mix, as the official
             // player's button is; see Mixes.playing.
             val mixPlaying by dev.lelonio.square.playback.Mixes.playing.collectAsStateWithLifecycle()
-            Box {
+            Box(Modifier.hazeSlot(HazeSlot.PlayTarget)) {
             RoundGlassButton(backdrop = backdrop, size = 76.dp, onClick = onTogglePlay) {
                 // A ring around the icon while the track is still being fetched.
                 //

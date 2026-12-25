@@ -386,6 +386,19 @@ class PreferencesStore(context: Context) {
         prefs.edit().putString(KEY_COVER_SOURCE, value.name).apply()
     }
 
+    /**
+     * Haze's own quiet-motion switch: the intro, the stagger wave and the
+     * flying cover elements are skipped when on, and the system's own
+     * "Remove animations" setting does the same; see HazeAccessibility.
+     */
+    private val _reduceMotion = MutableStateFlow(prefs.getBoolean(KEY_REDUCE_MOTION, false))
+    val reduceMotion: StateFlow<Boolean> = _reduceMotion.asStateFlow()
+
+    fun setReduceMotion(value: Boolean) {
+        _reduceMotion.value = value
+        prefs.edit().putBoolean(KEY_REDUCE_MOTION, value).apply()
+    }
+
     private val _keepPlayingOnClose = MutableStateFlow(prefs.getBoolean(KEY_KEEP_PLAYING, false))
 
     /**
@@ -628,6 +641,7 @@ class PreferencesStore(context: Context) {
         const val KEY_LYRICS_OFFSET_PREFIX = "lyrics_offset:"
         const val KEY_SPICY_LYRICS = "spicy_lyrics_key"
         const val KEY_PREFERRED_LYRICS = "preferred_lyrics_source"
+        const val KEY_REDUCE_MOTION = "reduce_motion"
         const val KEY_KEEP_PLAYING = "keep_playing_on_close"
         const val KEY_PAUSE_FOR_OTHER_APPS = "pause_for_other_apps"
         const val KEY_NORMALISATION_DB = "normalisation_db"

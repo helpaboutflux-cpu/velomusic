@@ -136,7 +136,7 @@
     <string name="add_failed">%1$s में नहीं जोड़ा जा सका। अगर प्लेलिस्ट आपकी नहीं है तो आप उसे बदल नहीं सकते।</string>
     <string name="like_failed">पसंद किए गए गानों में नहीं जोड़ा जा सका।</string>
     <string name="unlike_failed">पसंद किए गए गानों से नहीं हटाया जा सका।</string>
-    <string name="permission_needed">VeloMusic Glass को एक अनुमति चाहिए जो उसे नहीं मिली। सेटिंग्स में खाता दोबारा जोड़ें।</string>
+    <string name="permission_needed">Haze को एक अनुमति चाहिए जो उसे नहीं मिली। सेटिंग्स में खाता दोबारा जोड़ें।</string>
     <string name="remove_failed">%1$s को बदला नहीं जा सका। थोड़ी देर बाद फिर कोशिश करें।</string>
     <!-- Player -->
     <string name="play_on">यहाँ चलाएँ</string>
@@ -245,7 +245,7 @@
     <string name="onboarding_step_of">चरण %1$d / %2$d</string>
     <string name="onboarding_login_title">Spotify में लॉग इन करें</string>
     <string name="onboarding_login_1">ब्राउज़र Spotify के पेज पर खुलता है। आप अनुमति देते हैं और वह आपको यहाँ लौटा देता है।</string>
-    <string name="onboarding_login_2">पासवर्ड आप सिर्फ़ Spotify के अपने पेज पर लिखते हैं: VeloMusic Glass उसे कभी नहीं देखता।</string>
+    <string name="onboarding_login_2">पासवर्ड आप सिर्फ़ Spotify के अपने पेज पर लिखते हैं: Haze उसे कभी नहीं देखता।</string>
     <string name="onboarding_login_done">लॉग इन हो गया</string>
     <string name="onboarding_open_dashboard">डैशबोर्ड खोलें</string>
     <string name="onboarding_done_title">सब तैयार</string>
@@ -267,7 +267,7 @@
     <string name="update_installing">आपकी पुष्टि का इंतज़ार</string>
     <string name="update_needs_permission">इंस्टॉल की अनुमति दें — टैप करें</string>
     <string name="update_failed">अभी नहीं — फिर कोशिश के लिए टैप करें</string>
-    <string name="update_signed_differently">VeloMusic Glass की यह कॉपी GitHub के रिलीज़ से अलग तरीके से साइन की गई है, इसलिए Android इसे अपडेट नहीं करता। VeloMusic Glass को एक बार अनइंस्टॉल करें, फिर रिलीज़ पेज से नया वर्शन इंस्टॉल करें। उसके बाद अपडेट काम करेंगे।</string>
+    <string name="update_signed_differently">Haze की यह कॉपी GitHub के रिलीज़ से अलग तरीके से साइन की गई है, इसलिए Android इसे अपडेट नहीं करता। Haze को एक बार अनइंस्टॉल करें, फिर रिलीज़ पेज से नया वर्शन इंस्टॉल करें। उसके बाद अपडेट काम करेंगे।</string>
     <string name="update_no_space">अपडेट इंस्टॉल करने के लिए फ़ोन में पर्याप्त जगह नहीं है।</string>
     <string name="update_did_not_install">Android ने अपडेट इंस्टॉल नहीं किया। फिर कोशिश करें, या रिलीज़ पेज से इंस्टॉल करें।</string>
     <string name="update_open_releases">रिलीज़ खोलें</string>
@@ -301,7 +301,7 @@
     <string name="quality_low">कम</string>
     <string name="quality_auto_note">स्वचालित कनेक्शन के अनुमान से शुरू होता है और फिर संगीत का अनुसरण करता है: कोई गाना अटके या देर से शुरू हो तो एक कदम नीचे, और लगातार कई तेज़ गाने फिर से ऊपर।</string>
     <string name="quality_restarts">इसे बदलने पर जो चल रहा है वह फिर से लोड होता है।</string>
-    <string name="premium_required">VeloMusic Glass को Spotify Premium चाहिए। मुफ़्त खाता लॉग इन तो कर सकता है, पर Spotify ऐसे क्लाइंट को स्ट्रीम नहीं देता।</string>
+    <string name="premium_required">Haze को Spotify Premium चाहिए। मुफ़्त खाता लॉग इन तो कर सकता है, पर Spotify ऐसे क्लाइंट को स्ट्रीम नहीं देता।</string>
     <string name="new_playlist">नई प्लेलिस्ट</string>
     <string name="rename">नाम बदलें</string>
     <string name="delete">मिटाएँ</string>
@@ -341,7 +341,7 @@
     <string name="settings_group_help_summary">समुदाय, चर्चाएँ और समस्याएँ</string>
     <string name="settings_group_permissions_summary">ऐप Spotify से क्या माँगता है</string>
     <string name="youtube_sign_in_required">यह गाना सिर्फ़ YouTube Music में साइन इन करने पर चलता है</string>
-    <string name="youtube_signed_in_unplayable">YouTube यह गाना सिर्फ़ साइन इन किए खातों को देता है, और VeloMusic Glass अभी इसे नहीं पढ़ पाता</string>
+    <string name="youtube_signed_in_unplayable">YouTube यह गाना सिर्फ़ साइन इन किए खातों को देता है, और Haze अभी इसे नहीं पढ़ पाता</string>
     <string name="page_app_summary">भाषा, पट्टी, सिस्टम और लिंक</string>
     <string name="page_downloads">डाउनलोड और स्टोरेज</string>
     <string name="storage_cleanup">सफ़ाई</string>
@@ -352,9 +352,9 @@
     <string name="storage_caches">ऐप कैश</string>
     <string name="page_downloads_summary">फ़ोन में क्या है और क्या डाउनलोड होता है</string>
     <string name="keep_playing_on_close">ऐप बंद करने पर भी बजता रहे</string>
-    <string name="keep_playing_on_close_note">VeloMusic Glass को हाल की ऐप्स से हटाने पर संगीत चलता रहता है। नोटिफिकेशन से बंद किया जा सकता है।</string>
+    <string name="keep_playing_on_close_note">Haze को हाल की ऐप्स से हटाने पर संगीत चलता रहता है। नोटिफिकेशन से बंद किया जा सकता है।</string>
     <string name="pause_for_other_apps">दूसरा ऐप चलने पर रोकें</string>
-    <string name="pause_for_other_apps_note">अगर कोई दूसरा ऐप आवाज़ ले लेता है, तो VeloMusic Glass रुक जाता है। अगर संगीत अपने आप रुकता है तो इसे बंद करें: यह चलता रहेगा, वीडियो और वॉइस मैसेज के ऊपर भी।</string>
+    <string name="pause_for_other_apps_note">अगर कोई दूसरा ऐप आवाज़ ले लेता है, तो Haze रुक जाता है। अगर संगीत अपने आप रुकता है तो इसे बंद करें: यह चलता रहेगा, वीडियो और वॉइस मैसेज के ऊपर भी।</string>
     <string name="sponsor_block">बिना संगीत वाले हिस्से छोड़ें</string>
     <string name="sponsor_block_note">म्यूज़िक वीडियो के इंट्रो, स्किट और बातचीत, जिन्हें SponsorBlock समुदाय ने चिह्नित किया है। सिर्फ़ वीडियो id भेजी जाती है।</string>
     <string name="page_app_bar">नीचे की पट्टी</string>
@@ -375,7 +375,7 @@
     <string name="effect_quality_light_note">काम फ़ोन करता है। पुराने डिवाइस के लिए आसान, तेज़ आघातों पर थोड़ा खुरदरा।</string>
     <string name="liked_songs">पसंद किए गए गाने</string>
     <string name="local_files">स्थानीय फ़ाइलें</string>
-    <string name="local_files_needs_permission">अनुमति देने पर VeloMusic Glass इस फ़ोन का संगीत देख सकता है।</string>
+    <string name="local_files_needs_permission">अनुमति देने पर Haze इस फ़ोन का संगीत देख सकता है।</string>
     <string name="local_files_allow">अनुमति दें</string>
     <string name="pinned">पिन किया</string>
     <string name="pin">ऊपर पिन करें</string>
@@ -425,7 +425,7 @@
     <string name="remove_download">डाउनलोड हटाएँ</string>
     <string name="cancel_download">डाउनलोड रद्द करें</string>
     <string name="playback_refused">Spotify अभी गाने चलाने नहीं दे रहा है। कुछ मिनट बाद फिर कोशिश करें। अगर ऐसा होता रहे, तो साइन आउट करके फिर से साइन इन करें।</string>
-    <string name="playback_refused_account">Spotify इस खाते को VeloMusic Glass जैसे ऐप में गाने चलाने नहीं देता। यह ऐप की वजह से नहीं है; किसी दूसरे Premium खाते से चल सकता है।</string>
+    <string name="playback_refused_account">Spotify इस खाते को Haze जैसे ऐप में गाने चलाने नहीं देता। यह ऐप की वजह से नहीं है; किसी दूसरे Premium खाते से चल सकता है।</string>
     <string name="downloaded">डाउनलोड किया</string>
     <string name="local_file">स्थानीय फ़ाइल</string>
     <string name="imported_file">आयात की गई फ़ाइल</string>
@@ -575,14 +575,14 @@
     <string name="connected_device_label">कनेक्ट किया गया डिवाइस दिखाएँ</string>
     <string name="recap_title">संगीत के साथ आपका महीना</string>
     <string name="recap_plays">%1$d बार सुना</string>
-    <string name="recap_minutes">VeloMusic Glass में %1$d मिनट</string>
+    <string name="recap_minutes">Haze में %1$d मिनट</string>
     <string name="recap_details">पसंदीदा देखें</string>
     <string name="recap_hide">विवरण छिपाएँ</string>
     <string name="recap_previous">पिछला महीना</string>
     <string name="recap_next">अगला महीना</string>
     <string name="recap_tracks">सबसे अधिक सुने गए गाने</string>
     <string name="recap_artists">सबसे अधिक सुने गए कलाकार</string>
-    <string name="recap_partial">सहेजी गई सुनने की गतिविधि और Spotify का हाल का इतिहास शामिल है। पुरानी या सिंक नहीं हुई गतिविधि छूट सकती है। मिनट केवल VeloMusic Glass में मापे जाते हैं।</string>
+    <string name="recap_partial">सहेजी गई सुनने की गतिविधि और Spotify का हाल का इतिहास शामिल है। पुरानी या सिंक नहीं हुई गतिविधि छूट सकती है। मिनट केवल Haze में मापे जाते हैं।</string>
     <string name="telegram_community">Telegram समुदाय</string>
     <string name="login_in_progress">Spotify में साइन इन हो रहा है…</string>
     <string name="login_channel">साइन इन</string>
@@ -606,12 +606,12 @@
     <string name="new_release_followed_tag">आपके कलाकारों से</string>
     <string name="recap_song_of_month">महीने का गाना</string>
     <string name="recap_stat_plays">बार सुना</string>
-    <string name="recap_stat_minutes">VeloMusic Glass में मिनट</string>
+    <string name="recap_stat_minutes">Haze में मिनट</string>
     <string name="recap_empty">इस महीने अभी तक कुछ नहीं सुना।</string>
-    <string name="recap_partial_youtube">इसमें VeloMusic Glass में सुने गए गाने और, जब तक VeloMusic Glass खुला है, आपका YouTube Music इतिहास शामिल है। दूसरे ऐप और डिवाइस पर सुने गए गाने अनुमानित हैं: YouTube समय नहीं, सिर्फ़ दिन बताता है।</string>
+    <string name="recap_partial_youtube">इसमें Haze में सुने गए गाने और, जब तक Haze खुला है, आपका YouTube Music इतिहास शामिल है। दूसरे ऐप और डिवाइस पर सुने गए गाने अनुमानित हैं: YouTube समय नहीं, सिर्फ़ दिन बताता है।</string>
     <string name="widget_description">अभी चल रहा गाना, उसके कंट्रोल और आपकी हाल की प्लेलिस्ट</string>
     <string name="widget_nothing_playing">कुछ नहीं चल रहा</string>
-    <string name="widget_open_app">VeloMusic Glass खोलें</string>
+    <string name="widget_open_app">Haze खोलें</string>
     <string name="animated_cover_source">स्रोत</string>
     <string name="animated_cover_spotify">Spotify (Canvas)</string>
     <string name="animated_cover_apple">Apple Music</string>
@@ -641,7 +641,7 @@
     <string name="lyrics_uploaded_by">अपलोड किया</string>
     <string name="lyrics_made_by">बनाया</string>
     <string name="spicy_lyrics_title">Spicy Lyrics</string>
-    <string name="spicy_lyrics_note">वैकल्पिक। अपनी कुंजी से Spicy Lyrics से भी बोल लिए जाते हैं, अक्सर अक्षर-स्तर पर सिंक। कुंजी Spicy Lyrics पर VeloMusic Glass के पेज से लें।</string>
+    <string name="spicy_lyrics_note">वैकल्पिक। अपनी कुंजी से Spicy Lyrics से भी बोल लिए जाते हैं, अक्सर अक्षर-स्तर पर सिंक। कुंजी Spicy Lyrics पर Haze के पेज से लें।</string>
     <string name="spicy_lyrics_key">Spicy Lyrics कुंजी</string>
     <string name="spicy_lyrics_get_key">कुंजी पाएँ</string>
     <string name="spicy_lyrics_remove">कुंजी हटाएँ</string>
@@ -658,7 +658,7 @@
     <string name="spotify_dj_talking">बोल रहा है</string>
     <string name="link_copied_open_browser">ब्राउज़र नहीं खुल सका। लिंक कॉपी हो गया है: उसे वहाँ पेस्ट करें।</string>
     <string name="youtube_signing_in">साइन इन हो रहा है…</string>
-    <string name="youtube_sign_in_private">आपका पासवर्ड सिर्फ़ Google को जाता है। VeloMusic Glass वही सेशन रखता है जो Google लौटाता है।</string>
+    <string name="youtube_sign_in_private">आपका पासवर्ड सिर्फ़ Google को जाता है। Haze वही सेशन रखता है जो Google लौटाता है।</string>
     <string name="equalizer">इक्वलाइज़र</string>
     <string name="page_equalizer_summary">हर हेडफ़ोन के लिए अलग कर्व</string>
     <string name="eq_speaker">फ़ोन का स्पीकर</string>
@@ -675,7 +675,7 @@
     <string name="eq_save_preset">प्रीसेट के रूप में सहेजें</string>
     <string name="eq_reset">रीसेट करें</string>
     <string name="eq_hint">बैंड को छूकर खींचें</string>
-    <string name="eq_note">हर आउटपुट का अपना कर्व होता है। दूसरे हेडफ़ोन जोड़ने पर VeloMusic Glass उनका कर्व इस्तेमाल करता है। बूस्ट करने पर कुल आवाज़ उतनी ही कम हो जाती है, ताकि कुछ भी न फटे।</string>
+    <string name="eq_note">हर आउटपुट का अपना कर्व होता है। दूसरे हेडफ़ोन जोड़ने पर Haze उनका कर्व इस्तेमाल करता है। बूस्ट करने पर कुल आवाज़ उतनी ही कम हो जाती है, ताकि कुछ भी न फटे।</string>
     <string name="eq_flat">फ़्लैट</string>
     <string name="eq_bass_boost">बास बढ़ाएँ</string>
     <string name="eq_bass_reducer">बास घटाएँ</string>
@@ -704,7 +704,7 @@
     <string name="lyrics_folder_title">बोल की फ़ाइलें</string>
     <string name="lyrics_folder_choose">संगीत फ़ोल्डर चुनें</string>
     <string name="lyrics_folder_forget">फ़ोल्डर भूल जाएँ</string>
-    <string name="lyrics_folder_note">VeloMusic Glass गाने के बगल में उसी नाम की .lrc फ़ाइल दिखाता है, जैसे song.mp3 और song.lrc। Android 13 से उसे आपके संगीत का फ़ोल्डर बताना पड़ता है। गाने के टैग में लिखे बोल इसके बिना भी पढ़े जाते हैं।</string>
+    <string name="lyrics_folder_note">Haze गाने के बगल में उसी नाम की .lrc फ़ाइल दिखाता है, जैसे song.mp3 और song.lrc। Android 13 से उसे आपके संगीत का फ़ोल्डर बताना पड़ता है। गाने के टैग में लिखे बोल इसके बिना भी पढ़े जाते हैं।</string>
     <string name="stream_quality">स्ट्रीम गुणवत्ता</string>
     <string name="stream_quality_lossless">लॉसलेस</string>
     <string name="stream_quality_very_high">बहुत उच्च</string>
@@ -719,7 +719,7 @@
     <string name="soloist_key">Soloist कुंजी</string>
     <string name="soloist_get_key">कुंजी पाएं</string>
     <string name="soloist_step_download">2. Soloist डाउनलोड करें</string>
-    <string name="soloist_download_note">Soloist, Spotify से डाउनलोड होता है, लगभग 13 MB। हर बिल्ड लगभग 90 दिन चलता है और VeloMusic Glass अगला खुद ले आता है।</string>
+    <string name="soloist_download_note">Soloist, Spotify से डाउनलोड होता है, लगभग 13 MB। हर बिल्ड लगभग 90 दिन चलता है और Haze अगला खुद ले आता है।</string>
     <string name="soloist_download">Soloist डाउनलोड करें</string>
     <string name="soloist_check_update">नया बिल्ड देखें</string>
     <string name="soloist_downloaded">डाउनलोड हो गया</string>
@@ -731,7 +731,7 @@
     <string name="soloist_account_pair">इसी Wi-Fi पर किसी डिवाइस में Spotify ऐप खोलें, डिवाइस बटन दबाएं और %1$s चुनें। यह सिर्फ़ एक बार करना है।</string>
     <string name="soloist_account_done">%1$s के रूप में साइन इन</string>
     <string name="soloist_error">Soloist का संदेश: %1$s</string>
-    <string name="onboarding_engine_intro">VeloMusic Glass दो में से किसी एक प्लेयर से Spotify चला सकता है। librespot तुरंत काम करता है। Soloist, Spotify का आधिकारिक प्लेयर है, लॉसलेस ऑडियो के साथ, और कुछ मिनटों में सेट हो जाता है।</string>
+    <string name="onboarding_engine_intro">Haze दो में से किसी एक प्लेयर से Spotify चला सकता है। librespot तुरंत काम करता है। Soloist, Spotify का आधिकारिक प्लेयर है, लॉसलेस ऑडियो के साथ, और कुछ मिनटों में सेट हो जाता है।</string>
     <string name="onboarding_engine_librespot">तुरंत तैयार, कुछ सेट नहीं करना। डाउनलोड हमेशा इसी से होते हैं।</string>
     <string name="onboarding_engine_soloist">Spotify का आधिकारिक प्लेयर, लॉसलेस ऑडियो। Premium, एक कुंजी और एक बार साइन इन चाहिए।</string>
     <string name="onboarding_engine_later">आप बाद में सेटिंग्स › प्लेबैक › ऑडियो में Soloist पर जा सकते हैं।</string>
@@ -744,7 +744,7 @@
     <string name="soloist_setup">Soloist सेट करें</string>
     <string name="jam_title">Jam</string>
     <string name="jam_start">Jam शुरू करें</string>
-    <string name="jam_start_note">VeloMusic Glass पर साथ सुनें: जो भी जुड़ता है वह उसी कतार में जोड़ता है।</string>
+    <string name="jam_start_note">Haze पर साथ सुनें: जो भी जुड़ता है वह उसी कतार में जोड़ता है।</string>
     <string name="jam_needs_soloist">Jam, Soloist को प्लेयर बनाने पर काम करते हैं।</string>
     <string name="jam_join">जुड़ें</string>
     <string name="jam_join_link">Jam लिंक</string>
@@ -803,5 +803,5 @@
     <string name="create_blend_note">आपकी और एक दोस्त की पसंद, एक प्लेलिस्ट में</string>
     <string name="create_jam_note">जहाँ भी हों, साथ सुनें</string>
     <string name="web_api_optional">आपकी अपनी कुंजी (वैकल्पिक)</string>
-    <string name="web_api_fallback_explainer">VeloMusic Glass केवल आपके Spotify साइन-इन से काम करता है। अगर कुछ लोड न हो, तो यह Spotify की वेब API से भी पूछ सकता है, जो हर ऐप्लिकेशन के अनुरोध सीमित करती है: डेवलपर डैशबोर्ड में अपना ऐप रजिस्टर करें और उसका client ID यहाँ चिपकाएँ, तब वह सीमा सिर्फ़ आपकी होगी।</string>
+    <string name="web_api_fallback_explainer">Haze केवल आपके Spotify साइन-इन से काम करता है। अगर कुछ लोड न हो, तो यह Spotify की वेब API से भी पूछ सकता है, जो हर ऐप्लिकेशन के अनुरोध सीमित करती है: डेवलपर डैशबोर्ड में अपना ऐप रजिस्टर करें और उसका client ID यहाँ चिपकाएँ, तब वह सीमा सिर्फ़ आपकी होगी।</string>
 </resources>

@@ -13,6 +13,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
@@ -99,6 +102,12 @@ class MainActivity : ComponentActivity() {
                 openPlayer++
             }
             intent?.let(::takeLink)
+            // Haze's 660 ms launch intro: a fresh start from the launcher,
+            // not a deep link or a reopened player.
+            val prefs = (application as dev.lelonio.square.SquareApplication).preferences
+            if (link == null && openPlayer == 0 && !prefs.playerWasOpen()) {
+                dev.lelonio.square.ui.haze.HazeIntro.request()
+            }
         }
 
         lifecycleScope.launch {
@@ -116,14 +125,20 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             dev.lelonio.square.ui.theme.ChosenTheme {
-                SquareApp(
-                    player = controller,
-                    onPlay = ::play,
-                    onEnqueue = ::enqueue,
-                    onEnqueueAll = ::enqueueAll,
-                    openPlayer = openPlayer,
-                    link = link,
-                )
+                val reduceMotion by (application as dev.lelonio.square.SquareApplication)
+                    .preferences.reduceMotion.collectAsStateWithLifecycle()
+                val quiet = dev.lelonio.square.ui.haze.HazeAccessibility.quiet(this@MainActivity, reduceMotion)
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                    SquareApp(
+                        player = controller,
+                        onPlay = ::play,
+                        onEnqueue = ::enqueue,
+                        onEnqueueAll = ::enqueueAll,
+                        openPlayer = openPlayer,
+                        link = link,
+                    )
+                    dev.lelonio.square.ui.haze.HazeLaunchIntroHost(quiet = quiet)
+                }
             }
         }
     }

@@ -26,14 +26,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.lelonio.square.R
 import dev.lelonio.square.ui.theme.Ink
+import dev.lelonio.square.ui.haze.hazeLaunchTarget
 
 /**
- * VeloMusic Glass, set the way the glass is: a heavy word and a lighter one
+ * Haze — White Labs' first work — set the way the glass is: one heavy word
  * under a soft vertical sheen, so the lockup reads as the material itself
  * rather than as a flat logo pasted beside it.
  *
- * Sized by its cap height like the wordmark it replaces: callers give this a
- * height and let it measure itself.
+ * Sized by its cap height: callers give this a height and let it measure itself.
  */
 @Composable
 fun VeloWordmark(
@@ -41,38 +41,32 @@ fun VeloWordmark(
     modifier: Modifier = Modifier,
     color: Color = Ink,
 ) {
-    val size = with(androidx.compose.ui.platform.LocalDensity.current) { (height * 0.82f).toSp() }
+    val size = with(androidx.compose.ui.platform.LocalDensity.current) { (height * 0.86f).toSp() }
     val sheen = androidx.compose.ui.graphics.Brush.verticalGradient(
-        listOf(color, color.copy(alpha = 0.66f)),
+        listOf(color, color.copy(alpha = 0.68f)),
     )
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "VeloMusic",
+            "Haze",
             maxLines = 1,
             softWrap = false,
             style = androidx.compose.ui.text.TextStyle(
                 fontSize = size,
                 fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.4).sp,
+                letterSpacing = (-0.6).sp,
                 brush = sheen,
-            ),
-        )
-        Spacer(Modifier.width(height * 0.24f))
-        Text(
-            "Glass",
-            maxLines = 1,
-            softWrap = false,
-            style = androidx.compose.ui.text.TextStyle(
-                fontSize = size * 0.94f,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.4.sp,
-                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(color.copy(alpha = 0.86f), color.copy(alpha = 0.5f)),
-                ),
             ),
         )
     }
 }
+
+/** Haze's own name for the wordmark; [VeloWordmark] stays for older callers. */
+@Composable
+fun HazeWordmark(
+    height: Dp,
+    modifier: Modifier = Modifier,
+    color: Color = Ink,
+) = VeloWordmark(height = height, modifier = modifier, color = color)
 
 /**
  * The launcher art beside the name.
@@ -95,9 +89,9 @@ fun AppLockup(
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (plate == null) {
-            AppGlyph(iconSize)
+            AppGlyph(iconSize, Modifier.hazeLaunchTarget())
         } else {
-            AppPlate(iconSize, plate)
+            AppPlate(iconSize, plate, Modifier.hazeLaunchTarget())
         }
         Spacer(Modifier.width(iconSize * 0.32f))
         VeloWordmark(nameHeight)

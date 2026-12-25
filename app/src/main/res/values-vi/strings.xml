@@ -5,7 +5,7 @@
     through Crowdin (see crowdin.yml).
 -->
 <resources>
-    <string name="app_name">VeloMusic Glass</string>
+    <string name="app_name">Haze</string>
     <!-- Shared -->
     <string name="back">Quay lại</string>
     <string name="close">Đóng</string>
@@ -137,7 +137,7 @@
     <string name="add_failed">Không thể thêm bài vào %1$s. Bạn không thể chỉnh sửa danh sách phát của người khác.</string>
     <string name="like_failed">Không thể thêm vào Bài hát đã thích.</string>
     <string name="unlike_failed">Không thể xóa khỏi Bài hát đã thích.</string>
-    <string name="permission_needed">VeloMusic Glass cần một quyền chưa được cấp. Hãy kết nối lại tài khoản trong Cài đặt.</string>
+    <string name="permission_needed">Haze cần một quyền chưa được cấp. Hãy kết nối lại tài khoản trong Cài đặt.</string>
     <string name="remove_failed">Không thể thay đổi %1$s. Thử lại sau giây lát.</string>
     <!-- Player -->
     <string name="play_on">Phát trên</string>
@@ -246,7 +246,7 @@
     <string name="onboarding_step_of">Bước %1$d / %2$d</string>
     <string name="onboarding_login_title">Đăng nhập Spotify</string>
     <string name="onboarding_login_1">Trình duyệt sẽ mở trang của Spotify. Sau khi bạn cấp quyền, ứng dụng sẽ tự động đưa bạn quay lại đây.</string>
-    <string name="onboarding_login_2">Bạn chỉ nhập mật khẩu trên trang của chính Spotify: VeloMusic Glass không bao giờ thấy nó.</string>
+    <string name="onboarding_login_2">Bạn chỉ nhập mật khẩu trên trang của chính Spotify: Haze không bao giờ thấy nó.</string>
     <string name="onboarding_login_done">Đã đăng nhập</string>
     <string name="onboarding_open_dashboard">Mở bảng điều khiển</string>
     <string name="onboarding_done_title">Đã hoàn tất</string>
@@ -268,7 +268,7 @@
     <string name="update_installing">Đang chờ bạn xác nhận</string>
     <string name="update_needs_permission">Cho phép cài đặt — chạm để cấp quyền</string>
     <string name="update_failed">Chưa cập nhật được — chạm để thử lại</string>
-    <string name="update_signed_differently">Bản VeloMusic Glass này được ký khác với các bản phát hành trên GitHub, nên Android từ chối cập nhật. Hãy gỡ VeloMusic Glass một lần, rồi cài bản mới nhất từ trang phát hành. Từ đó trở đi, cập nhật sẽ hoạt động.</string>
+    <string name="update_signed_differently">Bản Haze này được ký khác với các bản phát hành trên GitHub, nên Android từ chối cập nhật. Hãy gỡ Haze một lần, rồi cài bản mới nhất từ trang phát hành. Từ đó trở đi, cập nhật sẽ hoạt động.</string>
     <string name="update_no_space">Điện thoại không đủ dung lượng để cài bản cập nhật.</string>
     <string name="update_did_not_install">Android không cài bản cập nhật. Hãy thử lại, hoặc cài từ trang phát hành.</string>
     <string name="update_open_releases">Mở trang phát hành</string>
@@ -302,7 +302,7 @@
     <string name="quality_low">Thấp</string>
     <string name="quality_auto_note">Chế độ tự động ước lượng từ tốc độ mạng rồi tự điều chỉnh: nếu bài hát bị ngắt quãng hoặc tải chậm sẽ tự giảm một bậc, nếu nhiều bài phát mượt liên tiếp sẽ tự tăng trở lại.</string>
     <string name="quality_restarts">Thay đổi tùy chọn này sẽ tải lại bài đang phát.</string>
-    <string name="premium_required">VeloMusic Glass yêu cầu tài khoản Spotify Premium. Tài khoản miễn phí vẫn đăng nhập được, nhưng Spotify không hỗ trợ phát nhạc qua các ứng dụng bên thứ ba như VeloMusic Glass.</string>
+    <string name="premium_required">Haze yêu cầu tài khoản Spotify Premium. Tài khoản miễn phí vẫn đăng nhập được, nhưng Spotify không hỗ trợ phát nhạc qua các ứng dụng bên thứ ba như Haze.</string>
     <string name="new_playlist">Danh sách phát mới</string>
     <string name="rename">Đổi tên</string>
     <string name="delete">Xóa</string>
@@ -342,7 +342,7 @@
     <string name="settings_group_help_summary">Cộng đồng, thảo luận và sự cố</string>
     <string name="settings_group_permissions_summary">Các quyền ứng dụng yêu cầu từ Spotify</string>
     <string name="youtube_sign_in_required">Bài này chỉ phát được khi đã đăng nhập YouTube Music</string>
-    <string name="youtube_signed_in_unplayable">YouTube chỉ phát bài này cho tài khoản đã đăng nhập, và VeloMusic Glass chưa đọc được nó</string>
+    <string name="youtube_signed_in_unplayable">YouTube chỉ phát bài này cho tài khoản đã đăng nhập, và Haze chưa đọc được nó</string>
     <string name="page_app_summary">Ngôn ngữ, thanh dưới, hệ thống và liên kết</string>
     <string name="page_downloads">Tải xuống, bộ nhớ</string>
     <string name="storage_cleanup">Dọn dẹp</string>
@@ -353,9 +353,9 @@
     <string name="storage_caches">Bộ nhớ đệm của ứng dụng</string>
     <string name="page_downloads_summary">Những gì có trên máy và những gì đang được tải</string>
     <string name="keep_playing_on_close">Tiếp tục phát khi đóng ứng dụng</string>
-    <string name="keep_playing_on_close_note">Khi gạt VeloMusic Glass khỏi danh sách ứng dụng gần đây, nhạc vẫn tiếp tục phát. Bạn vẫn có thể dừng nhạc từ thanh thông báo.</string>
+    <string name="keep_playing_on_close_note">Khi gạt Haze khỏi danh sách ứng dụng gần đây, nhạc vẫn tiếp tục phát. Bạn vẫn có thể dừng nhạc từ thanh thông báo.</string>
     <string name="pause_for_other_apps">Tạm dừng khi ứng dụng khác phát</string>
-    <string name="pause_for_other_apps_note">Nếu một ứng dụng khác chiếm âm thanh, VeloMusic Glass sẽ tạm dừng. Hãy tắt mục này nếu nhạc cứ tự dừng: nhạc sẽ tiếp tục phát, kể cả khi có video và tin nhắn thoại.</string>
+    <string name="pause_for_other_apps_note">Nếu một ứng dụng khác chiếm âm thanh, Haze sẽ tạm dừng. Hãy tắt mục này nếu nhạc cứ tự dừng: nhạc sẽ tiếp tục phát, kể cả khi có video và tin nhắn thoại.</string>
     <string name="sponsor_block">Bỏ qua phần không phải nhạc</string>
     <string name="sponsor_block_note">Đoạn giới thiệu, tiểu phẩm và phần trò chuyện trong video ca nhạc, theo đánh dấu từ cộng đồng SponsorBlock. Chỉ ID video được gửi đi.</string>
     <string name="page_app_bar">Thanh dưới</string>
@@ -376,7 +376,7 @@
     <string name="effect_quality_light_note">Xử lý trực tiếp trên thiết bị. Tiết kiệm tài nguyên cho máy cũ, nhưng các đoạn chuyển âm nhanh (transients) sẽ kém chi tiết hơn.</string>
     <string name="liked_songs">Bài hát đã thích</string>
     <string name="local_files">Tệp trên máy</string>
-    <string name="local_files_needs_permission">VeloMusic Glass xem được nhạc trên điện thoại này sau khi bạn cho phép.</string>
+    <string name="local_files_needs_permission">Haze xem được nhạc trên điện thoại này sau khi bạn cho phép.</string>
     <string name="local_files_allow">Cho phép</string>
     <string name="pinned">Đã ghim</string>
     <string name="pin">Ghim lên đầu</string>
@@ -426,7 +426,7 @@
     <string name="remove_download">Xóa bản tải xuống</string>
     <string name="cancel_download">Hủy tải xuống</string>
     <string name="playback_refused">Spotify hiện không cho phép phát nhạc. Hãy thử lại sau vài phút. Nếu sự cố vẫn tiếp diễn, hãy đăng xuất rồi đăng nhập lại.</string>
-    <string name="playback_refused_account">Spotify không cho phép tài khoản này phát nhạc qua các ứng dụng như VeloMusic Glass. Đây là giới hạn từ Spotify mà ứng dụng không thể can thiệp; bạn có thể thử một tài khoản Premium khác.</string>
+    <string name="playback_refused_account">Spotify không cho phép tài khoản này phát nhạc qua các ứng dụng như Haze. Đây là giới hạn từ Spotify mà ứng dụng không thể can thiệp; bạn có thể thử một tài khoản Premium khác.</string>
     <string name="downloaded">Đã tải xuống</string>
     <string name="local_file">Tệp trên máy</string>
     <string name="imported_file">Tệp đã nhập</string>
@@ -581,7 +581,7 @@
     <string name="web_sdk_play_error">Kết nối trình phát hoặc việc phát nhạc gặp lỗi. Hãy dừng kiểm tra và kết nối lại.</string>
     <string name="web_sdk_failed">Trình phát không dùng được</string>
     <string name="web_sdk_recovery_title">Bật phát nhạc Spotify</string>
-    <string name="web_sdk_recovery_explainer">Spotify không cho phép phát bài hát của tài khoản này qua trình phát thông thường của VeloMusic Glass. VeloMusic Glass có thể dùng trình phát web chính thức của Spotify để thay thế, đăng nhập qua ứng dụng nhà phát triển của bạn.</string>
+    <string name="web_sdk_recovery_explainer">Spotify không cho phép phát bài hát của tài khoản này qua trình phát thông thường của Haze. Haze có thể dùng trình phát web chính thức của Spotify để thay thế, đăng nhập qua ứng dụng nhà phát triển của bạn.</string>
     <string name="web_sdk_enable">Bật phát nhạc</string>
     <string name="web_sdk_settings_title">Cách phát Spotify thay thế</string>
     <string name="web_sdk_limits">Với trình phát này, chuyển bài mượt, hiệu ứng âm thanh, karaoke, chất lượng âm thanh và tải xuống đều không có.</string>
@@ -612,14 +612,14 @@
     <string name="connected_device_label">Hiện thiết bị đang kết nối</string>
     <string name="recap_title">Nhìn lại âm nhạc tháng này</string>
     <string name="recap_plays">%1$d lượt phát</string>
-    <string name="recap_minutes">%1$d phút trong VeloMusic Glass</string>
+    <string name="recap_minutes">%1$d phút trong Haze</string>
     <string name="recap_details">Xem bài yêu thích</string>
     <string name="recap_hide">Ẩn chi tiết</string>
     <string name="recap_previous">Tháng trước</string>
     <string name="recap_next">Tháng sau</string>
     <string name="recap_tracks">Bài hát phát nhiều nhất</string>
     <string name="recap_artists">Nghệ sĩ phát nhiều nhất</string>
-    <string name="recap_partial">Gồm những lượt nghe đã lưu và lịch sử Spotify gần đây. Những lượt nghe sớm hơn hoặc chưa đồng bộ có thể bị thiếu. Số phút chỉ tính trong VeloMusic Glass.</string>
+    <string name="recap_partial">Gồm những lượt nghe đã lưu và lịch sử Spotify gần đây. Những lượt nghe sớm hơn hoặc chưa đồng bộ có thể bị thiếu. Số phút chỉ tính trong Haze.</string>
     <string name="smart_shuffle">Trộn bài thông minh</string>
     <string name="smart_shuffle_unavailable">Hiện chưa dùng được Trộn bài thông minh cho danh sách phát này.</string>
     <string name="telegram_community">Cộng đồng Telegram</string>
@@ -644,12 +644,12 @@
     <string name="new_release_followed_tag">Từ nghệ sĩ của bạn</string>
     <string name="recap_song_of_month">Bài hát của tháng</string>
     <string name="recap_stat_plays">lượt phát</string>
-    <string name="recap_stat_minutes">phút trong VeloMusic Glass</string>
+    <string name="recap_stat_minutes">phút trong Haze</string>
     <string name="recap_empty">Tháng này chưa có lượt nghe nào.</string>
-    <string name="recap_partial_youtube">Bao gồm những gì bạn phát trong VeloMusic Glass và lịch sử YouTube Music khi VeloMusic Glass đang mở. Lượt phát từ các ứng dụng và thiết bị khác chỉ mang tính ước lượng do YouTube chỉ ghi nhận theo ngày chứ không lưu mốc thời gian cụ thể.</string>
+    <string name="recap_partial_youtube">Bao gồm những gì bạn phát trong Haze và lịch sử YouTube Music khi Haze đang mở. Lượt phát từ các ứng dụng và thiết bị khác chỉ mang tính ước lượng do YouTube chỉ ghi nhận theo ngày chứ không lưu mốc thời gian cụ thể.</string>
     <string name="widget_description">Bài đang phát, các nút điều khiển và danh sách phát gần đây của bạn</string>
     <string name="widget_nothing_playing">Không có gì đang phát</string>
-    <string name="widget_open_app">Mở VeloMusic Glass</string>
+    <string name="widget_open_app">Mở Haze</string>
     <string name="animated_cover_source">Nguồn</string>
     <string name="animated_cover_spotify">Spotify (Canvas)</string>
     <string name="animated_cover_apple">Apple Music</string>
@@ -679,7 +679,7 @@
     <string name="lyrics_uploaded_by">đăng bởi</string>
     <string name="lyrics_made_by">tạo bởi</string>
     <string name="spicy_lyrics_title">Spicy Lyrics</string>
-    <string name="spicy_lyrics_note">Không bắt buộc. Khi cấu hình khóa API riêng, ứng dụng có thể lấy thêm lời bài hát từ Spicy Lyrics, thường đồng bộ chuẩn xác tới từng âm tiết. Bạn có thể lấy khóa từ trang của VeloMusic Glass trên Spicy Lyrics.</string>
+    <string name="spicy_lyrics_note">Không bắt buộc. Khi cấu hình khóa API riêng, ứng dụng có thể lấy thêm lời bài hát từ Spicy Lyrics, thường đồng bộ chuẩn xác tới từng âm tiết. Bạn có thể lấy khóa từ trang của Haze trên Spicy Lyrics.</string>
     <string name="spicy_lyrics_key">Khóa Spicy Lyrics</string>
     <string name="spicy_lyrics_get_key">Lấy khóa</string>
     <string name="spicy_lyrics_remove">Xóa khóa</string>
@@ -696,7 +696,7 @@
     <string name="spotify_dj_talking">đang nói</string>
     <string name="link_copied_open_browser">Không mở được trình duyệt. Liên kết đã được sao chép: hãy dán vào đó.</string>
     <string name="youtube_signing_in">Đang đăng nhập…</string>
-    <string name="youtube_sign_in_private">Mật khẩu chỉ được gửi trực tiếp đến Google. VeloMusic Glass chỉ lưu lại phiên đăng nhập do Google trả về.</string>
+    <string name="youtube_sign_in_private">Mật khẩu chỉ được gửi trực tiếp đến Google. Haze chỉ lưu lại phiên đăng nhập do Google trả về.</string>
     <string name="equalizer">Bộ cân bằng</string>
     <string name="page_equalizer_summary">Đường cong EQ riêng cho từng tai nghe</string>
     <string name="eq_speaker">Loa điện thoại</string>
@@ -713,7 +713,7 @@
     <string name="eq_save_preset">Lưu thành cấu hình sẵn</string>
     <string name="eq_reset">Đặt lại đường phẳng (Flat)</string>
     <string name="eq_hint">Chạm và kéo các dải</string>
-    <string name="eq_note">Mỗi đầu ra âm thanh lưu một đường cong EQ riêng. Khi bạn cắm tai nghe khác, VeloMusic Glass sẽ chuyển sang cấu hình tương ứng. Khi tăng các dải tần, mức âm lượng tổng sẽ tự động hạ tương ứng để tránh bị méo tiếng (clipping).</string>
+    <string name="eq_note">Mỗi đầu ra âm thanh lưu một đường cong EQ riêng. Khi bạn cắm tai nghe khác, Haze sẽ chuyển sang cấu hình tương ứng. Khi tăng các dải tần, mức âm lượng tổng sẽ tự động hạ tương ứng để tránh bị méo tiếng (clipping).</string>
     <string name="eq_flat">Phẳng</string>
     <string name="eq_bass_boost">Tăng bass</string>
     <string name="eq_bass_reducer">Giảm bass</string>
@@ -742,7 +742,7 @@
     <string name="lyrics_folder_title">Tệp lời bài hát</string>
     <string name="lyrics_folder_choose">Chọn thư mục nhạc</string>
     <string name="lyrics_folder_forget">Quên thư mục</string>
-    <string name="lyrics_folder_note">VeloMusic Glass hiển thị tệp .lrc cùng tên với bài hát nằm cạnh nó, như baihat.mp3 và baihat.lrc. Từ Android 13, ứng dụng cần biết thư mục chứa nhạc của bạn. Lời được ghi trong thẻ của bài hát vẫn được đọc mà không cần.</string>
+    <string name="lyrics_folder_note">Haze hiển thị tệp .lrc cùng tên với bài hát nằm cạnh nó, như baihat.mp3 và baihat.lrc. Từ Android 13, ứng dụng cần biết thư mục chứa nhạc của bạn. Lời được ghi trong thẻ của bài hát vẫn được đọc mà không cần.</string>
     <string name="stream_quality">Chất lượng phát trực tuyến</string>
     <string name="stream_quality_lossless">Lossless</string>
     <string name="stream_quality_very_high">Rất cao</string>
@@ -757,7 +757,7 @@
     <string name="soloist_key">Khóa Soloist</string>
     <string name="soloist_get_key">Lấy khóa</string>
     <string name="soloist_step_download">2. Tải Soloist</string>
-    <string name="soloist_download_note">Soloist được tải từ Spotify, khoảng 13 MB. Mỗi bản dùng được khoảng 90 ngày và VeloMusic Glass tự tải bản mới.</string>
+    <string name="soloist_download_note">Soloist được tải từ Spotify, khoảng 13 MB. Mỗi bản dùng được khoảng 90 ngày và Haze tự tải bản mới.</string>
     <string name="soloist_download">Tải Soloist</string>
     <string name="soloist_check_update">Kiểm tra bản mới</string>
     <string name="soloist_downloaded">Đã tải</string>
@@ -769,7 +769,7 @@
     <string name="soloist_account_pair">Mở ứng dụng Spotify trên thiết bị cùng mạng Wi-Fi, nhấn nút thiết bị và chọn %1$s. Chỉ cần làm một lần.</string>
     <string name="soloist_account_done">Đã đăng nhập: %1$s</string>
     <string name="soloist_error">Soloist báo: %1$s</string>
-    <string name="onboarding_engine_intro">VeloMusic Glass có thể phát Spotify bằng một trong hai trình phát. librespot dùng được ngay. Soloist là trình phát chính thức của Spotify, âm thanh lossless, cài đặt trong vài phút.</string>
+    <string name="onboarding_engine_intro">Haze có thể phát Spotify bằng một trong hai trình phát. librespot dùng được ngay. Soloist là trình phát chính thức của Spotify, âm thanh lossless, cài đặt trong vài phút.</string>
     <string name="onboarding_engine_librespot">Sẵn sàng ngay, không cần cài đặt. Tải xuống luôn dùng trình này.</string>
     <string name="onboarding_engine_soloist">Trình phát chính thức của Spotify, âm thanh lossless. Cần Premium, một khóa và đăng nhập một lần.</string>
     <string name="onboarding_engine_later">Bạn có thể chuyển sang Soloist sau trong Cài đặt › Phát nhạc › Âm thanh.</string>
@@ -782,7 +782,7 @@
     <string name="soloist_setup">Thiết lập Soloist</string>
     <string name="jam_title">Jam</string>
     <string name="jam_start">Bắt đầu Jam</string>
-    <string name="jam_start_note">Cùng nghe trên VeloMusic Glass: ai tham gia cũng thêm bài vào cùng hàng đợi.</string>
+    <string name="jam_start_note">Cùng nghe trên Haze: ai tham gia cũng thêm bài vào cùng hàng đợi.</string>
     <string name="jam_needs_soloist">Jam hoạt động khi trình phát là Soloist.</string>
     <string name="jam_join">Tham gia</string>
     <string name="jam_join_link">Liên kết Jam</string>
@@ -841,5 +841,5 @@
     <string name="create_blend_note">Gu của bạn và một người bạn, trong một danh sách</string>
     <string name="create_jam_note">Cùng nghe, dù ở đâu</string>
     <string name="web_api_optional">KHÓA RIÊNG CỦA BẠN (TÙY CHỌN)</string>
-    <string name="web_api_fallback_explainer">VeloMusic Glass hoạt động chỉ với đăng nhập Spotify của bạn. Nếu có gì không tải được, nó cũng có thể hỏi web API của Spotify, vốn giới hạn yêu cầu theo từng ứng dụng: hãy đăng ký một ứng dụng riêng trong bảng điều khiển nhà phát triển và dán client ID vào đây, giới hạn đó sẽ chỉ của riêng bạn.</string>
+    <string name="web_api_fallback_explainer">Haze hoạt động chỉ với đăng nhập Spotify của bạn. Nếu có gì không tải được, nó cũng có thể hỏi web API của Spotify, vốn giới hạn yêu cầu theo từng ứng dụng: hãy đăng ký một ứng dụng riêng trong bảng điều khiển nhà phát triển và dán client ID vào đây, giới hạn đó sẽ chỉ của riêng bạn.</string>
 </resources>

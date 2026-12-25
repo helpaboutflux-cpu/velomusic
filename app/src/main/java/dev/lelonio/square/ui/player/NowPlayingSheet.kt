@@ -81,6 +81,10 @@ fun NowPlayingSheet(
      */
     background: @Composable () -> Unit,
     expandedContent: @Composable () -> Unit,
+    /** What the pill is playing, for the title/artist that fly to the player. */
+    morphTitle: String = "",
+    morphArtist: String = "",
+    morphPlaying: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -114,6 +118,7 @@ fun NowPlayingSheet(
     val host = LocalView.current
     SideEffect {
         PlayerMorph.progress = { progress.value }
+        HazeMorph.progress = { progress.value }
         // What the window's corners are rounded to, so that the player on its
         // way, or held by a finger, is rounded as the phone itself is.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -279,12 +284,25 @@ fun NowPlayingSheet(
                     }
                 }
                 // The pill's title and buttons, riding the top of the opening
-                // as they leave.
+                // as they leave — the fallback when the four-element morph has
+                // not seen every slot yet.
                 Box(
                     Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = PlayerMorph.wordsAlpha() }
-                        .drawBehind { drawPillWords(progress.value.coerceIn(0f, 1f)) },
+                        .drawBehind {
+                            if (!HazeMorph.ready()) {
+                                drawPillWords(progress.value.coerceIn(0f, 1f))
+                            }
+                        },
+                )
+                // Haze's MorphingCover: cover, title, artist and play button
+                // each fly from the pill's own coordinates into the player.
+                HazeMorphOverlay(
+                    title = morphTitle,
+                    artist = morphArtist,
+                    playing = morphPlaying,
+                    ink = dev.lelonio.square.ui.theme.Ink,
                 )
             }
         }

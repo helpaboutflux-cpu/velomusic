@@ -3705,6 +3705,9 @@ fun SquareApp(
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = chrome.coerceIn(0f, 1f) }) {
                     NowPlayingSheet(
                         progress = expand,
+                        morphTitle = playback.title,
+                        morphArtist = playback.artist,
+                        morphPlaying = playback.wantsPlay,
                         background = {
                           if (dev.lelonio.square.ui.perf.FrameRate.diag == "bgsolid") {
                               Box(Modifier.fillMaxSize().layerBackdrop(playerBackdrop).background(Color(0xFF402020)))

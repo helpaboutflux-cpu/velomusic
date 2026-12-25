@@ -359,8 +359,17 @@ class Updater(context: Context) {
         /** What a glass release's tag starts with; the ordinary VeloMusic is `v2.15.x`. */
         const val GLASS_TAG = "glass-v"
 
-        /** The release asset this app installs. */
-        const val GLASS_ASSET_PREFIX = "VeloMusicGlass-"
+        /** The release asset this app installs (Haze from v1.1.0 on). */
+        const val GLASS_ASSET_PREFIX = "Haze-"
+
+        /**
+         * Older releases called the same app VeloMusic Glass and named the
+         * asset `VeloMusicGlass-*.apk`; still accepted so an install sitting on
+         * 1.0.x can find its way to a Haze release.
+         */
+        const val GLASS_LEGACY_ASSET_PREFIX = "VeloMusicGlass-"
+
+        val GLASS_ASSET_PREFIXES = listOf(GLASS_ASSET_PREFIX, GLASS_LEGACY_ASSET_PREFIX)
 
         /** Told apart from a network failure so the UI can offer the way out. */
         const val REASON_PERMISSION = "permission"

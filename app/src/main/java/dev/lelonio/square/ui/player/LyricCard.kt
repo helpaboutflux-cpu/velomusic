@@ -68,25 +68,36 @@ object LyricCard {
         )
     }
 
-    /** The mark, then the wordmark, standing on [baseline] from [left]. */
+    /** The Haze mark, then the wordmark, standing on [baseline] from [left]. */
     private fun drawLockup(canvas: Canvas, left: Float, baseline: Float, color: Int) {
         val markSize = 64f
-        val mark = androidx.core.graphics.PathParser.createPathFromPathData(MARK_PATH)
-        val scale = android.graphics.Matrix().apply {
-            setScale(markSize / 256f, markSize / 256f)
-            postTranslate(left, baseline - markSize)
+        val unit = markSize / 256f
+        val top = baseline - markSize
+        // Three frosted bars — the middle one tallest — like res/drawable/ic_app_mark.xml.
+        val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = 30f * unit
+            strokeCap = Paint.Cap.ROUND
         }
-        mark.transform(scale)
-        canvas.drawPath(mark, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
+        val bars = arrayOf(
+            floatArrayOf(78f, 104f, 156f),
+            floatArrayOf(128f, 76f, 184f),
+            floatArrayOf(178f, 96f, 164f),
+        )
+        for (spec in bars) {
+            val cx = left + spec[0] * unit
+            canvas.drawLine(cx, top + spec[1] * unit, cx, top + spec[2] * unit, bar)
+        }
 
-        // VeloMusic Glass, set beside the wave in the card's own ink.
+        // Haze, set beside the mark in the card's own ink.
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = color
-            textSize = 34f
+            textSize = 38f
             typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
         }
         canvas.drawText(
-            "VeloMusic Glass",
+            "Haze",
             left + markSize + 18f,
             baseline - markSize / 2f + paint.textSize * 0.36f,
             paint,
@@ -101,10 +112,6 @@ object LyricCard {
         hsv[2] = hsv[2].coerceAtLeast(0.92f)
         return android.graphics.Color.HSVToColor(hsv)
     }
-
-    /** The mark's outline, from res/drawable/ic_app_mark.xml, on its 256 grid. */
-    private const val MARK_PATH =
-        "M240,128v56a8,8,0,0,1,-8,8H128a8,8,0,0,1,-8,-8V80H32v48a8,8,0,0,1,-16,0V72a8,8,0,0,1,8,-8H128a8,8,0,0,1,8,8V176h88V128a8,8,0,0,1,16,0Z"
 
     private suspend fun loadCover(context: Context, url: String): Bitmap? {
         val request = ImageRequest.Builder(context)
