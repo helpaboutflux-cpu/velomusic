@@ -93,6 +93,7 @@ import dev.lelonio.square.ui.components.AppGlyph
 import dev.lelonio.square.ui.components.AppLockup
 import dev.lelonio.square.ui.components.Artwork
 import dev.lelonio.square.ui.components.VeloWordmark
+import dev.lelonio.square.ui.haze.hazeLaunchTarget
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import dev.lelonio.square.ui.glass.LiquidButton
@@ -240,7 +241,7 @@ fun HomeScreen(
 
     when (state) {
         MainViewModel.UiState.LoggedOut -> Centered {
-            AppGlyph(64.dp)
+            AppGlyph(64.dp, Modifier.hazeLaunchTarget())
             VeloWordmark(height = 28.dp)
             Text(
                 stringResource(R.string.unofficial_client),
@@ -1638,7 +1639,7 @@ private fun YouTubeHome(
                 if (home.loading) {
                     CircularProgressIndicator(color = Ink, strokeWidth = 2.dp)
                 } else {
-                    AppGlyph(64.dp)
+                    AppGlyph(64.dp, Modifier.hazeLaunchTarget())
                     VeloWordmark(height = 28.dp)
                     Text(
                         stringResource(R.string.youtube_home_empty),

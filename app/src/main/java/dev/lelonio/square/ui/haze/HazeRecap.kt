@@ -671,11 +671,12 @@ fun HazeRecapStoryPage(
                     modifier = Modifier.weight(1f),
                 ) {
                     scope.launch {
-                        withContext(Dispatchers.Default) {
-                            val bitmap = HazeRecapPoster.render(data, labels)
-                            runCatching { HazeRecapStore.share(context, bitmap) }
-                            bitmap.recycle()
+                        val bitmap = withContext(Dispatchers.Default) {
+                            HazeRecapPoster.render(data, labels)
                         }
+                        // The chooser is started from the main thread.
+                        runCatching { HazeRecapStore.share(context, bitmap) }
+                        bitmap.recycle()
                     }
                 }
             }
