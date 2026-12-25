@@ -201,8 +201,7 @@ fun VideoScreen(
                 playing = state.playing,
                 controlsVisible = controlsVisible,
                 fullscreen = true,
-                playhead = { playhead.ms },
-                second = playhead.second,
+                playhead = playhead,
                 duration = duration,
                 onToggleControls = { controlsVisible = !controlsVisible },
                 onClose = { fullscreen = false },
@@ -231,8 +230,7 @@ fun VideoScreen(
                     playing = state.playing,
                     controlsVisible = controlsVisible,
                     fullscreen = false,
-                    playhead = { playhead.ms },
-                    second = playhead.second,
+                    playhead = playhead,
                     duration = duration,
                     onToggleControls = { controlsVisible = !controlsVisible },
                     onClose = onClose,
@@ -520,8 +518,7 @@ private fun VideoStage(
     playing: Boolean,
     controlsVisible: Boolean,
     fullscreen: Boolean,
-    playhead: () -> Long,
-    second: Long,
+    playhead: Playhead,
     duration: Long,
     onToggleControls: () -> Unit,
     onClose: () -> Unit,
@@ -618,7 +615,7 @@ private fun VideoStage(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     VeloSeekBar(
-                        position = playhead,
+                        position = { playhead.ms },
                         duration = duration,
                         onSeek = onSeek,
                         activeColor = YouTubeRed,
@@ -630,7 +627,7 @@ private fun VideoStage(
                     )
                     Row(Modifier.fillMaxWidth().padding(top = 0.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            formatTime(second),
+                            formatTime(playhead.second),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.92f)
                         )
