@@ -584,17 +584,63 @@ class V21514Test {
 
     @Test
     fun musicPlaylistPageParsesItsShelfRows() {
-        val json = JSONObject(
-            """
-            {"contents":{"twoColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[{"musicPlaylistShelfRenderer":{"contents":[{"musicResponsiveListItemRenderer":{
-              "overlay":{"musicItemThumbnailOverlayRenderer":{"content":{"musicPlayButtonRenderer":{"playNavigationEndpoint":{"watchEndpoint":{"videoId":"ddddddddddd"}}}}}}},
-              "flexColumns":[
-                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"KISS N TELL"}]}}},
-                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"aespa"}]}}}
-              ],
-              "fixedColumns":[{"musicResponsiveListItemFixedColumnRenderer":{"text":{"runs":[{"text":"2:46"}]}}}]
-            }}]}}]}}}}]}}}}
-            """.trimIndent()
+        fun runs(text: String) = JSONObject().put("runs", JSONArray().put(JSONObject().put("text", text)))
+        fun flex(text: String) = JSONObject().put("musicResponsiveListItemFlexColumnRenderer", JSONObject().put("text", runs(text)))
+        val item = JSONObject()
+            .put(
+                "overlay",
+                JSONObject().put(
+                    "musicItemThumbnailOverlayRenderer",
+                    JSONObject().put(
+                        "content",
+                        JSONObject().put(
+                            "musicPlayButtonRenderer",
+                            JSONObject().put(
+                                "playNavigationEndpoint",
+                                JSONObject().put("watchEndpoint", JSONObject().put("videoId", "ddddddddddd"))
+                            )
+                        )
+                    )
+                )
+            )
+            .put("flexColumns", JSONArray().put(flex("KISS N TELL")).put(flex("aespa")))
+            .put(
+                "fixedColumns",
+                JSONArray().put(
+                    JSONObject().put("musicResponsiveListItemFixedColumnRenderer", JSONObject().put("text", runs("2:46")))
+                )
+            )
+        val json = JSONObject().put(
+            "contents",
+            JSONObject().put(
+                "twoColumnBrowseResultsRenderer",
+                JSONObject().put(
+                    "tabs",
+                    JSONArray().put(
+                        JSONObject().put(
+                            "tabRenderer",
+                            JSONObject().put(
+                                "content",
+                                JSONObject().put(
+                                    "sectionListRenderer",
+                                    JSONObject().put(
+                                        "contents",
+                                        JSONArray().put(
+                                            JSONObject().put(
+                                                "musicPlaylistShelfRenderer",
+                                                JSONObject().put(
+                                                    "contents",
+                                                    JSONArray().put(JSONObject().put("musicResponsiveListItemRenderer", item))
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
         )
         val rows = InnerTube.parseMusicPlaylistPage(json)
         assertEquals(1, rows.size)
