@@ -116,6 +116,10 @@ fun NowPlayingSheet(
     }
 
     val host = LocalView.current
+    // Haze's motion guards: quiet motion or a mid-range phone keeps the pill's
+    // original layer carry instead of laying out text every frame on the way.
+    val quietMorph = dev.lelonio.square.ui.haze.rememberHazeQuiet() ||
+        dev.lelonio.square.ui.perf.DeviceTier.midRange
     SideEffect {
         PlayerMorph.progress = { progress.value }
         HazeMorph.progress = { progress.value }
@@ -291,7 +295,7 @@ fun NowPlayingSheet(
                         .fillMaxSize()
                         .graphicsLayer { alpha = PlayerMorph.wordsAlpha() }
                         .drawBehind {
-                            if (!HazeMorph.ready()) {
+                            if (quietMorph || !HazeMorph.ready()) {
                                 drawPillWords(progress.value.coerceIn(0f, 1f))
                             }
                         },
@@ -303,6 +307,7 @@ fun NowPlayingSheet(
                     artist = morphArtist,
                     playing = morphPlaying,
                     ink = dev.lelonio.square.ui.theme.Ink,
+                    enabled = !quietMorph,
                 )
             }
         }

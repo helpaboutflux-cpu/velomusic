@@ -110,8 +110,9 @@ internal fun HazeMorphOverlay(
     playing: Boolean,
     ink: Color,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
-    if (!HazeMorph.ready()) return
+    if (!enabled || !HazeMorph.ready()) return
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     Canvas(modifier.fillMaxSize()) {
@@ -237,7 +238,7 @@ internal fun HazeCoverMirror(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    if (!enabled || url == null) return
+    if (!enabled || url == null || dev.lelonio.square.ui.perf.DeviceTier.midRange) return
     val context = LocalContext.current
     val image by produceState<ImageBitmap?>(null, url) {
         value = runCatching {

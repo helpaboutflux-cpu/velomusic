@@ -67,9 +67,13 @@ class HazeMotionTest {
         val to = floatArrayOf(200f, 100f, 500f, 300f)
         val mid = HazeMorphMath.lerpRect(from, to, 0.5f)
         assertEquals(100f, mid[0], 0.001f)
+        assertEquals(50f, mid[1], 0.001f)
+        assertEquals(300f, mid[2], 0.001f)
+        assertEquals(175f, mid[3], 0.001f)
         assertEquals(200f, HazeMorphMath.centerX(mid), 0.001f)
-        assertEquals(100f, HazeMorphMath.height(mid), 0.001f)
-        assertEquals(300f, HazeMorphMath.width(mid), 0.001f)
+        assertEquals(112.5f, HazeMorphMath.centerY(mid), 0.001f)
+        assertEquals(125f, HazeMorphMath.height(mid), 0.001f)
+        assertEquals(200f, HazeMorphMath.width(mid), 0.001f)
     }
 
     @Test
