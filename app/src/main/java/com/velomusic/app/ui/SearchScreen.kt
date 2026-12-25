@@ -1739,6 +1739,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.youtubeResults(
                         else onPlayVideo(videos, videos.indexOf(track).coerceAtLeast(0))
                     },
                     onMore = { onTrackMore(track) },
+                    onChannelClick = {
+                        onOpenChannel(
+                            ChannelCard(
+                                name = track.sourceChannel?.takeIf { it.isNotBlank() } ?: track.artist,
+                                url = track.channelUrl.orEmpty(),
+                                thumbnail = null
+                            )
+                        )
+                    },
                     onLongPress = { selection.toggle(track) },
                     selected = if (selection.active) selection.holds(track) else null
                 )

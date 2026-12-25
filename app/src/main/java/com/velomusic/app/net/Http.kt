@@ -29,8 +29,9 @@ object Http {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    /** Korean UI and Korean titles, whatever the device locale is. */
+    /** Korean UI and Korean titles, whatever the device locale is (v2.15.14: en-US is only a weak fallback). */
     const val ACCEPT_LANGUAGE = "Accept-Language"
+    const val ACCEPT_LANGUAGE_KOREAN = "ko-KR,ko;q=0.9,en-US;q=0.3"
 
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
@@ -217,7 +218,7 @@ object Http {
         // language of the titles they answer from this header; without it the phone's own
         // locale can come back as English ("Through the Night" instead of "밤편지").
         if (headers.keys.none { it.equals("Accept-Language", ignoreCase = true) }) {
-            builder.header(ACCEPT_LANGUAGE, "ko-KR,ko;q=0.9,en;q=0.7")
+            builder.header(ACCEPT_LANGUAGE, ACCEPT_LANGUAGE_KOREAN)
         }
         headers.forEach { (name, value) ->
             if (!name.equals("User-Agent", ignoreCase = true)) builder.header(name, value)

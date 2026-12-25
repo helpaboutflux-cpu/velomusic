@@ -455,4 +455,58 @@ object VeloIcons {
             "M16 15v4"
         )
     }
+
+    // ---- YouTube watch screen (v2.15.14) ---------------------------------
+
+    /** Four corners outward: enter fullscreen. */
+    val Fullscreen by lazy {
+        strokeIcon(
+            "fullscreen",
+            "M4 9V4h5",
+            "M20 9V4h-5",
+            "M4 15v5h5",
+            "M20 15v5h-5"
+        )
+    }
+
+    /** Four corners inward: leave fullscreen. */
+    val FullscreenExit by lazy {
+        strokeIcon(
+            "fullscreen_exit",
+            "M9 4v5H4",
+            "M15 4v5h5",
+            "M9 20v-5H4",
+            "M15 20v-5h5"
+        )
+    }
+
+    /** A round arrow with the number inside it, as YouTube's 10-second keys. */
+    val Replay10 by lazy {
+        strokeIcon(
+            "replay10",
+            "M4.5 12a7.5 7.5 0 1 0 2.4 -5.5",
+            "M4 4v4h4",
+            "M10 9.5v5",
+            "M13.8 10.2c0.5 -0.5 1.1 -0.7 1.7 -0.7 1 0 1.6 0.8 1.6 2.5s-0.6 2.5 -1.6 2.5c-0.6 0 -1.2 -0.2 -1.7 -0.7"
+        )
+    }
+
+    val Forward10 by lazy {
+        strokeIcon(
+            "forward10",
+            "M19.5 12a7.5 7.5 0 1 1 -2.4 -5.5",
+            "M20 4v4h-4",
+            "M9 9.5v5",
+            "M12.8 10.2c0.5 -0.5 1.1 -0.7 1.7 -0.7 1 0 1.6 0.8 1.6 2.5s-0.6 2.5 -1.6 2.5c-0.6 0 -1.2 -0.2 -1.7 -0.7"
+        )
+    }
+
+    /** A filled thumb-up, for the watch screen's 좋아요 chip. */
+    val ThumbUp by lazy {
+        strokeIcon(
+            "thumb_up",
+            "M7 10.5v9H4.5v-9z",
+            "M7 10.5l4 -6.5c1.3 0 2.1 0.9 2.1 2.2V9h4.6c1.2 0 2.1 1.1 1.9 2.3l-1.3 6.6c-0.2 0.9 -1 1.6 -1.9 1.6H7"
+        )
+    }
 }

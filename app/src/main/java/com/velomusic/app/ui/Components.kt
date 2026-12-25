@@ -464,6 +464,8 @@ fun VideoCard(
     onClick: () -> Unit,
     onMore: (() -> Unit)? = null,
     showArrow: Boolean = true,
+    /** v2.15.14: the channel name opens the channel's own YouTube page, not the artist page. */
+    onChannelClick: (() -> Unit)? = null,
     /** A long press starts a selection of several rows (v2.7.0). */
     onLongPress: (() -> Unit)? = null,
     /** null when no selection is active; true/false once one is. */
@@ -541,7 +543,12 @@ fun VideoCard(
                 fontSize = 12.sp,
                 color = Velo.Muted2,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (onChannelClick != null && track.artist.isNotBlank()) {
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onChannelClick)
+                } else Modifier
             )
         }
         if (onMore != null) {

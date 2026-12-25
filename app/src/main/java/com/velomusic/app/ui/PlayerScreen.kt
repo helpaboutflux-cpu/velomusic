@@ -2399,8 +2399,14 @@ object LyricsSpec {
     /** Centre-to-centre distance between two lines, as chosen on the design prototype. */
     const val LINE_GAP_DP = 54f
     const val FONT_SP = 27f
-    /** The line box: 1.22× the 27sp words, so two-line lyrics sit close and even (v2.15.5). */
-    const val LINE_HEIGHT_SP = 33f
+    /** The line box: 1.41× the 27sp words, airy enough to read (v2.15.14). */
+    const val LINE_HEIGHT_SP = 38f
+    /** v2.15.14: a light positive tracking - tight negative spacing glued Hangul together. */
+    const val LETTER_SPACING_SP = 0.3f
+    /** The translation line under a lyric: 15sp, 1.47× line height, normal weight. */
+    const val TRANSLATION_FONT_SP = 15f
+    const val TRANSLATION_LINE_HEIGHT_SP = 22f
+    const val TRANSLATION_LETTER_SPACING_SP = 0.2f
     const val TRANSLATION_GAP_DP = 6f
     /**
      * The active line's emphasis. Drawn as a layer scale of the line laid out at its normal
@@ -2488,15 +2494,19 @@ private fun LyricText(
             Text(
                 annotated ?: AnnotatedString(text),
                 style = MaterialTheme.typography.headlineMedium.copy(
+                    // v2.15.14 가사 가독성: clean Pretendard gothic (Regular/Medium/SemiBold),
+                    // positive letter spacing, a roomier line box, and SemiBold only for the
+                    // line that is singing.
+                    fontFamily = com.velomusic.app.ui.theme.VeloFont,
                     fontSize = (LyricsSpec.FONT_SP * textScale).sp,
                     lineHeight = (LyricsSpec.LINE_HEIGHT_SP * textScale).sp,
-                    letterSpacing = (-0.85).sp,
+                    letterSpacing = LyricsSpec.LETTER_SPACING_SP.sp,
                     shadow = if (active && Velo.isDark) {
                         Shadow(color = ink.copy(alpha = 0.22f), blurRadius = 18f)
                     } else null
                 ),
                 color = ink.copy(alpha = if (active) 1f else alpha),
-                fontWeight = FontWeight.Bold,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 textAlign = TextAlign.Start
             )
             if (!translation.isNullOrBlank()) {
@@ -2504,12 +2514,13 @@ private fun LyricText(
                 Text(
                     translation,
                     style = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = (15 * textScale).sp,
-                        lineHeight = (18 * textScale).sp,
-                        letterSpacing = (-0.35).sp
+                        fontFamily = com.velomusic.app.ui.theme.VeloFont,
+                        fontSize = (LyricsSpec.TRANSLATION_FONT_SP * textScale).sp,
+                        lineHeight = (LyricsSpec.TRANSLATION_LINE_HEIGHT_SP * textScale).sp,
+                        letterSpacing = LyricsSpec.TRANSLATION_LETTER_SPACING_SP.sp
                     ),
                     color = ink.copy(alpha = if (active) 0.86f else (alpha * 0.7f).coerceAtLeast(0.2f)),
-                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = FontWeight.Normal,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis
                 )

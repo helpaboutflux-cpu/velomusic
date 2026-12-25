@@ -1119,6 +1119,30 @@ object OfficialAudio {
      * penalty for a stage or a rework, a bonus for the channels that carry the official
      * audio. Anything that is not the recording is pushed below every official row.
      */
+    /** True when [text] carries Japanese kana (hiragana/katakana) - v2.15.14. */
+    fun hasKana(text: String): Boolean = text.isNotEmpty() && kanaRegex.containsMatchIn(text)
+
+    /**
+     * v2.15.14: a Japanese-styled upload is not the answer to a Korean/English request.
+     *
+     * aespa's "KISS N TELL" came up as "aespa エスパ 'KISS N TELL' MV" (SMTOWN's Japanese
+     * upload) because it carried the song's name and the artist's Latin spelling too. When
+     * neither the song's name nor its artist is written in kana, a candidate whose title or
+     * channel is kana-styled (a Japanese upload / Japanese release) is pushed far down.
+     * A song that itself asks for Japanese (kana in the title or artist) keeps its answer.
+     */
+    fun japaneseStylingPenalty(
+        title: String,
+        channel: String = "",
+        songTitle: String = "",
+        artist: String = ""
+    ): Int {
+        if (songTitle.isNotBlank() && hasKana(songTitle)) return 0
+        if (artist.isNotBlank() && hasKana(artist)) return 0
+        if (!hasKana(title) && !hasKana(channel)) return 0
+        return -70
+    }
+
     fun score(
         title: String,
         channel: String = "",
@@ -1130,6 +1154,9 @@ object OfficialAudio {
         val t = title.lowercase()
         val c = channel.lowercase()
         var score = 0
+        // v2.15.14: a kana-styled (Japanese) upload of a non-Japanese song is penalised in
+        // the official-audio score itself, so every picker that calls [score] ranks it last.
+        score += japaneseStylingPenalty(title, channel, songTitle, artist)
         if (c.endsWith("- topic")) score += 18
         if (audioWords.any { hasWord(t, it) }) score += 10
         if (c.contains("vevo")) score += 6

@@ -137,12 +137,15 @@ fun CollectionScreen(
                         signedIn = YouTubeAuth.isSignedIn()
                     )
                     is Route.YtPlaylist -> {
-                        // The account's own playlist opens with the session attached, which is
-                        // what makes a private or unlisted one play at all. The extractor is
-                        // the fallback for every other playlist and for a signed-out app.
+                        // v2.15.14 (ported from Lite v1.1.5): every playlist goes through
+                        // InnerTube.playlistTracks first - the web page (signed in when the
+                        // app is), then the Music browse page (public YouTube Music playlists
+                        // answer the web page with no rows - the search playlist that would
+                        // not play), then the NewPipe extractor. The same chain runs
+                        // anonymously when signed out.
                         val id = InnerTube.playlistIdOf(route.url)
-                        val signed = if (id.isNotBlank() && YouTubeAuth.isSignedIn()) {
-                            val rows = InnerTube.playlistTracks(id)
+                        val browsed = if (id.isNotBlank()) {
+                            val rows = runCatching { InnerTube.playlistTracks(id) }.getOrDefault(emptyList())
                             if (rows.isEmpty()) null else {
                                 val known = (vm.ytLibrary.value as? UiState.Ready)?.data
                                     ?.playlists?.firstOrNull { InnerTube.playlistIdOf(it.url) == id }
@@ -163,7 +166,7 @@ fun CollectionScreen(
                                 )
                             }
                         } else null
-                        signed ?: YouTubeSource.playlist(route.url)
+                        browsed ?: YouTubeSource.playlist(route.url)
                     }
                     is Route.YtChannel -> YouTubeSource.channel(route.url)
                     is Route.LocalPlaylist -> {

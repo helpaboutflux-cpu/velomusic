@@ -19,6 +19,7 @@ import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.InfoItem
+import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
@@ -62,7 +63,10 @@ object YouTubeSource {
     fun init() {
         if (ready) return
         runCatching {
-            NewPipe.init(NpeDownloader(), Localization("ko", "KR"))
+            // v2.15.14: both the UI language (hl) and the content country (gl) are Korean.
+            // Without the second one NewPipe's WEB requests went out as gl=US, and a
+            // translated title came back under its English spelling.
+            NewPipe.init(NpeDownloader(), Localization("ko", "KR"), ContentCountry("KR"))
         }
         ready = true
     }
@@ -93,24 +97,62 @@ object YouTubeSource {
         }
         if (filter == Filter.ALL) {
             // "전체" shows the shorts too, so the one search fills every section at once.
-            val (base, shorts) = coroutineScope {
+            // v2.15.14: the same query is also asked through the Korean WEB client; its
+            // titles overwrite the extractor's rows for the same video ids, so a video with
+            // translated titles shows the Korean one.
+            val (base, shorts, korean) = coroutineScope {
                 val videos = async { searchInternal(q, emptyList()) }
                 val clips = async { InnerTube.searchShorts(q) }
-                videos.await() to clips.await()
+                val web = async { runCatching { InnerTube.webSearch(q, limit = 30) }.getOrDefault(emptyList()) }
+                Triple(videos.await(), clips.await(), web.await())
             }
             val seen = base.videos.map { it.id }.toSet()
             return@withContext SearchResults(
-                videos = base.videos + shorts.filterNot { it.id in seen },
+                videos = koreanize(base.videos, korean) + shorts.filterNot { it.id in seen },
                 channels = base.channels,
                 playlists = base.playlists
             )
         }
+        if (filter == Filter.VIDEOS) {
+            val base = searchInternal(q, listOf("videos"))
+            val korean = runCatching { InnerTube.webSearch(q, limit = 30) }.getOrDefault(emptyList())
+            return@withContext SearchResults(
+                videos = koreanize(base.videos, korean).filter { it.kind != TrackKind.SHORT }
+            )
+        }
         val base = searchInternal(q, filter.contentFilters)
         SearchResults(
-            videos = if (filter == Filter.VIDEOS) base.videos.filter { it.kind != TrackKind.SHORT } else emptyList(),
+            videos = emptyList(),
             channels = if (filter == Filter.CHANNELS) base.channels else emptyList(),
             playlists = if (filter == Filter.PLAYLISTS) base.playlists else emptyList()
         )
+    }
+
+    /**
+     * The Korean WEB answer's title for every row it knows (v2.15.14).
+     *
+     * NewPipe's extractor returns what the uploader wrote, and a video with translated
+     * titles came back in English. The same query asked with `hl=ko`/`gl=KR` carries the
+     * Korean title for the same video id; the extractor's row keeps its uploader and
+     * length, and only its title (and a missing channel/view line) is filled from the
+     * Korean answer.
+     */
+    fun koreanize(rows: List<Track>, korean: List<Track>): List<Track> {
+        if (rows.isEmpty() || korean.isEmpty()) return rows
+        val byId = korean.associateBy { it.id }
+        return rows.map { row ->
+            val ko = byId[row.id] ?: return@map row
+            row.copy(
+                title = ko.title.takeIf { it.isNotBlank() } ?: row.title,
+                artist = row.artist.ifBlank { ko.artist },
+                thumbnail = row.thumbnail ?: ko.thumbnail,
+                durationSec = if (row.durationSec > 0) row.durationSec else ko.durationSec,
+                sourceChannel = row.sourceChannel ?: ko.sourceChannel,
+                channelUrl = row.channelUrl ?: ko.channelUrl,
+                views = if (row.views > 0L) row.views else ko.views,
+                uploadedAt = if (row.uploadedAt > 0L) row.uploadedAt else ko.uploadedAt
+            )
+        }
     }
 
     private fun searchInternal(query: String, filters: List<String>): SearchResults {
@@ -270,9 +312,26 @@ object YouTubeSource {
      */
     suspend fun channelDetails(url: String): ChannelDetails = withContext(Dispatchers.IO) {
         init()
-        val info = ChannelInfo.getInfo(service, url)
+        // A row that only knew the channel's name (a card without a link) finds its page
+        // by a channel search; a blank url is never handed to the extractor.
+        var target = url.trim()
+        if (target.isEmpty() || (!target.contains("/channel/") && !target.contains("/@") &&
+                !target.contains("/c/") && !target.contains("/user/"))
+        ) {
+            if (target.isNotBlank() && !target.startsWith("http")) {
+                val hit = runCatching { searchInternal(target, listOf("channels")).channels.firstOrNull() }.getOrNull()
+                if (hit != null) target = hit.url
+            }
+            if (target.isBlank() || (!target.contains("/channel/") && !target.contains("/@") &&
+                    !target.contains("/c/") && !target.contains("/user/"))
+            ) {
+                throw IllegalStateException("채널 페이지 주소를 찾지 못했습니다")
+            }
+        }
+        val info = ChannelInfo.getInfo(service, target)
         val name = info.name.orEmpty().ifEmpty { "채널" }
-        val channelId = info.id.orEmpty()
+        val channelId = InnerTube.channelIdOf(target) ?: info.id.orEmpty()
+        val header = if (channelId.isNotBlank()) runCatching { InnerTube.channelHeader(channelId) }.getOrNull() else null
         val tabs = coroutineScope {
             val videos = async {
                 if (channelId.isBlank()) emptyList() else InnerTube.channelTabVideos(channelId, false, name)
@@ -290,13 +349,16 @@ object YouTubeSource {
             )
         }
         ChannelDetails(
-            url = url,
+            url = target,
             name = name,
-            avatar = largest(info.avatars),
-            banner = largest(info.banners),
-            subscriberText = if (info.subscriberCount >= 0) "구독자 " + formatCount(info.subscriberCount) + "명" else "",
-            description = info.description.orEmpty(),
-            tabs = tabs.filter { it.tracks.isNotEmpty() || it.playlists.isNotEmpty() }
+            avatar = largest(info.avatars) ?: header?.avatar,
+            banner = largest(info.banners) ?: header?.banner,
+            subscriberText = if (info.subscriberCount >= 0) "구독자 " + formatCount(info.subscriberCount) + "명"
+            else header?.subscriberText.orEmpty(),
+            description = info.description.orEmpty().ifBlank { header?.description.orEmpty() },
+            tabs = tabs.filter { it.tracks.isNotEmpty() || it.playlists.isNotEmpty() },
+            handle = header?.handle,
+            channelId = channelId.takeIf { it.isNotBlank() }
         )
     }
 
@@ -421,6 +483,7 @@ object YouTubeSource {
         durationSec = item.duration,
         kind = if (isShort(item)) TrackKind.SHORT else TrackKind.VIDEO,
         sourceChannel = item.uploaderName.orEmpty().takeIf { it.isNotBlank() },
+        channelUrl = absoluteChannelUrl(runCatching { item.uploaderUrl }.getOrNull()).takeIf { it.isNotBlank() },
         // The search's 인기/최신 orders read these two; a source that does not say leaves
         // them at zero rather than guessing (v2.7.0).
         views = runCatching { item.viewCount }.getOrDefault(-1L).coerceAtLeast(0L),
@@ -428,6 +491,17 @@ object YouTubeSource {
             item.uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() ?: 0L
         }.getOrDefault(0L)
     )
+
+    /** The extractor's uploader url as a full YouTube channel link (`/channel/UC…` or `/@handle`). */
+    fun absoluteChannelUrl(url: String?): String {
+        val u = url?.trim().orEmpty()
+        if (u.isEmpty()) return ""
+        return when {
+            u.startsWith("https://") || u.startsWith("http://") -> u
+            u.startsWith("/") -> "https://www.youtube.com$u"
+            else -> "https://www.youtube.com/$u"
+        }
+    }
 
     /**
      * A short is whatever YouTube files under /shorts/, which NewPipe reports, plus the

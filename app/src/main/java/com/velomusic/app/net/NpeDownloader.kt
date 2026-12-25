@@ -18,14 +18,19 @@ class NpeDownloader : Downloader() {
     override fun execute(request: NpeRequest): NpeResponse {
         val builder = Request.Builder().url(request.url())
         var hasAgent = false
+        var hasLanguage = false
         request.headers().forEach { (name, values) ->
             if (name.equals("User-Agent", ignoreCase = true)) hasAgent = true
+            if (name.equals("Accept-Language", ignoreCase = true)) hasLanguage = true
             values.forEach { value -> builder.addHeader(name, value) }
         }
         // The extractor leaves the agent to the downloader. Sending none gets the
         // player call answered without a usably signed stream url, so use one agent
         // for everything that goes through here.
         if (!hasAgent) builder.header("User-Agent", YouTubeSource.NPE_USER_AGENT)
+        // v2.15.14: Korean first on every extractor call, so a translated title comes back
+        // in Korean instead of its English spelling.
+        if (!hasLanguage) builder.header("Accept-Language", InnerTube.KOREAN_ACCEPT_LANGUAGE)
         val data = request.dataToSend()
         val method = request.httpMethod().uppercase()
         when {

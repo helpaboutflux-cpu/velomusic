@@ -255,8 +255,17 @@ object SearchFill {
         // The song's own name first (an exact match of the words typed), then the released
         // audio before a lyric/audio video. A different song that merely shares a word
         // ("What's Love??" by Rod Wave for "What Is Love") never leads the page.
+        // v2.15.14: a Japanese-styled upload (kana in the title/channel) never leads a
+        // Korean/English search - "KISS N TELL" must not open on "aespa エスパ" uploads.
+        val japaneseQuery = OfficialAudio.hasKana(query)
         return rows.sortedWith(
-            compareBy<Track> { titleMatchRank(typedKey, baseTitleKey(it.title)) }
+            compareBy<Track> {
+                if (!japaneseQuery && OfficialAudio.japaneseStylingPenalty(
+                        it.title, it.sourceChannel.orEmpty(), query, ""
+                    ) < 0
+                ) 1 else 0
+            }
+                .thenBy { titleMatchRank(typedKey, baseTitleKey(it.title)) }
                 .thenBy { OfficialAudio.searchPriority(it, query) }
         )
     }

@@ -55,6 +55,14 @@ data class Track(
      */
     val sourceChannel: String? = null,
     /**
+     * The uploader's YouTube channel page, when the source gave it (v2.15.14).
+     *
+     * A video row opened from the YouTube tab goes to the channel's own YouTube page
+     * (videos, shorts, playlists), never to the music artist page. Both `/channel/UC…`
+     * and the `/@handle` form are accepted.
+     */
+    val channelUrl: String? = null,
+    /**
      * How many people watched it, when the source said (v2.7.0). Zero means the source did
      * not say; the YouTube search's 인기 order reads this and never invents it.
      */
@@ -134,6 +142,7 @@ data class Track(
         if (match != null) put("match", match)
         if (alias != null) put("alias", alias)
         if (sourceChannel != null) put("ch", sourceChannel)
+        if (channelUrl != null) put("curl", channelUrl)
         if (releasedAt > 0L) put("rel", releasedAt)
         if (views > 0L) put("views", views)
         if (uploadedAt > 0L) put("up", uploadedAt)
@@ -169,6 +178,7 @@ data class Track(
             match = o.optString("match").takeIf { it.isNotEmpty() },
             alias = HtmlText.decode(o.optString("alias")).takeIf { it.isNotEmpty() },
             sourceChannel = HtmlText.decode(o.optString("ch")).takeIf { it.isNotEmpty() },
+            channelUrl = o.optString("curl").takeIf { it.isNotEmpty() },
             releasedAt = o.optLong("rel", 0L),
             views = o.optLong("views", 0L),
             uploadedAt = o.optLong("up", 0L),
@@ -307,7 +317,41 @@ data class ChannelDetails(
     val banner: String?,
     val subscriberText: String,
     val description: String,
-    val tabs: List<ChannelTab>
+    val tabs: List<ChannelTab>,
+    /** The channel's `@handle`, when YouTube printed one (v2.15.14). */
+    val handle: String? = null,
+    /** The `UC…` id, which the channel's own browse endpoint takes. */
+    val channelId: String? = null
+)
+
+/**
+ * The YouTube watch page's own information for a video (v2.15.14): what the /next answer
+ * carries above the related videos — the title, view and date line, description and the
+ * channel that uploaded it — plus the algorithm's related videos.
+ */
+data class WatchMeta(
+    val videoId: String,
+    val title: String = "",
+    val viewsText: String = "",
+    val dateText: String = "",
+    val description: String = "",
+    val channelName: String = "",
+    val channelUrl: String? = null,
+    val channelAvatar: String? = null,
+    val subscriberText: String = "",
+    val related: List<Track> = emptyList()
+)
+
+/** The channel header YouTube's browse answer prints: name, handle, subscribers, banner. */
+data class ChannelHeaderInfo(
+    val channelId: String,
+    val name: String,
+    val handle: String? = null,
+    val avatar: String? = null,
+    val banner: String? = null,
+    val subscriberText: String = "",
+    val description: String = "",
+    val url: String? = null
 )
 
 /** What the signed-in YouTube account contributes to the library screens. */

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,13 +60,16 @@ fun ChannelScreen(
     name: String,
     onBack: () -> Unit,
     onPlayVideo: (List<Track>, Int) -> Unit,
+    onOpenShorts: (List<Track>, Int) -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onTrackMore: (Track) -> Unit
 ) {
     var reload by remember { mutableStateOf(0) }
     val async by produceState<Result<ChannelDetails>?>(initialValue = null, url, reload) {
         value = null
-        value = runCatching { YouTubeSource.channelDetails(url) }
+        // v2.15.14: a card that only knew the channel's name hands the name in; the
+        // extractor finds its channel page with a channel search.
+        value = runCatching { YouTubeSource.channelDetails(url.ifBlank { name }) }
     }
     val player = rememberNowPlaying()
     // Rows of this channel can be handled a few at a time, like a search's (v2.7.0).
@@ -163,56 +167,57 @@ fun ChannelScreen(
                             }
                         }
                         ChannelTabKind.SHORTS -> {
-                            items(active.tracks.distinctBy { it.id }, key = { it.id }) { track ->
+                            // Shorts as a vertical grid (2 columns), as the channel page does.
+                            val shorts = active.tracks.distinctBy { it.id }
+                            items(shorts.chunked(2), key = { row -> "sg-" + row.joinToString("-") { it.id } }) { row ->
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .pressScale(
-                                            onClick = {
-                                                if (selection.active) {
-                                                    selection.toggle(track)
-                                                } else {
-                                                    val index = active.tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                                                    onPlayVideo(active.tracks, index)
-                                                }
-                                            },
-                                            scale = 0.985f,
-                                            onLongClick = { selection.toggle(track) }
-                                        )
-                                        .padding(horizontal = ScreenPad, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(horizontal = ScreenPad, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Box {
-                                        ArtImage(track.thumbnail, Modifier.size(62.dp, 84.dp), corner = 12.dp)
-                                        TextStyleChip("쇼츠", Modifier.align(Alignment.TopStart).padding(4.dp))
+                                    row.forEach { track ->
+                                        val index = active.tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                        Column(
+                                            Modifier
+                                                .weight(1f)
+                                                .pressScale(
+                                                    onClick = {
+                                                        if (selection.active) selection.toggle(track)
+                                                        else onOpenShorts(shorts, index)
+                                                    },
+                                                    scale = 0.985f,
+                                                    onLongClick = { selection.toggle(track) }
+                                                )
+                                        ) {
+                                            Box {
+                                                ArtImage(
+                                                    track.thumbnail,
+                                                    Modifier.fillMaxWidth().aspectRatio(9f / 16f),
+                                                    corner = 12.dp
+                                                )
+                                                TextStyleChip("쇼츠", Modifier.align(Alignment.TopStart).padding(6.dp))
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                track.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Velo.Text,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
-                                    Spacer(Modifier.width(13.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            track.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = Velo.Text,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            track.artist,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = Velo.Muted,
-                                            maxLines = 1
-                                        )
-                                    }
-                                    IconAction(VeloIcons.More, "더보기", { onTrackMore(track) }, size = 18.dp, tint = Velo.Muted2)
+                                    if (row.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
                         else -> {
                             items(active.tracks.distinctBy { it.id }, key = { it.id }) { track ->
                                 val current = player.current?.id == track.id
-                                TrackRow(
+                                ChannelVideoRow(
                                     track = track,
                                     current = current,
-                                    playing = player.playing,
                                     onClick = {
                                         if (selection.active) {
                                             selection.toggle(track)
@@ -375,12 +380,17 @@ private fun ChannelHeader(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val subs = details?.subscriberText.orEmpty()
-                    if (subs.isNotEmpty()) {
+                    val subLine = listOfNotNull(
+                        details?.handle?.takeIf { it.isNotBlank() },
+                        details?.subscriberText?.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ")
+                    if (subLine.isNotEmpty()) {
                         Text(
-                            subs,
+                            subLine,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.76f)
+                            color = Color.White.copy(alpha = 0.76f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     val count = details?.tabs?.sumOf { it.tracks.size } ?: 0
@@ -439,6 +449,81 @@ private fun ChannelHeader(
             }
         }
     }
+}
+
+@Composable
+private fun ChannelVideoRow(
+    track: Track,
+    current: Boolean,
+    onClick: () -> Unit,
+    onMore: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressScale(onClick = onClick, scale = 0.985f, onLongClick = onLongClick)
+            .padding(horizontal = ScreenPad, vertical = 8.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            Modifier
+                .width(146.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Velo.Surface2)
+        ) {
+            ArtImage(track.thumbnail, Modifier.fillMaxSize(), corner = 11.dp, iconSize = 24.dp)
+            if (track.durationSec > 0) {
+                Text(
+                    com.velomusic.app.util.formatTime(track.durationSec * 1000L),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.74f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                track.title,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, lineHeight = 19.sp),
+                color = if (current) Velo.AccentSoft else Velo.Text,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(3.dp))
+            val metaLine = listOfNotNull(
+                track.artist.takeIf { it.isNotBlank() },
+                if (track.views > 0L) "조회수 " + YouTubeSource.formatCount(track.views) + "회" else null,
+                if (track.uploadedAt > 0L) dateOf(track.uploadedAt) else null
+            ).joinToString(" · ")
+            if (metaLine.isNotBlank()) {
+                Text(
+                    metaLine,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                    color = Velo.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        IconAction(VeloIcons.More, "더보기", onMore, size = 18.dp, tint = Velo.Muted2)
+    }
+}
+
+/** Epoch millis as the short Korean date the channel page prints ("2026. 12. 1."). */
+fun dateOf(millis: Long): String {
+    if (millis <= 0L) return ""
+    return runCatching {
+        java.text.SimpleDateFormat("yyyy. M. d.", java.util.Locale.KOREA).format(java.util.Date(millis))
+    }.getOrDefault("")
 }
 
 @Composable

@@ -182,6 +182,9 @@ fun YouTubeScreen(
                                 onPlayVideo(state.data, idx)
                             },
                             onMore = { onTrackMore(track) },
+                            onChannelClick = {
+                                onOpenChannel(track.channelUrl.orEmpty(), track.sourceChannel ?: track.artist)
+                            },
                             showArrow = false
                         )
                     }
@@ -241,6 +244,9 @@ fun YouTubeScreen(
                                     onPlayVideo(data.liked, index)
                                 },
                                 onMore = { onTrackMore(track) },
+                                onChannelClick = {
+                                    onOpenChannel(track.channelUrl.orEmpty(), track.sourceChannel ?: track.artist)
+                                },
                                 showArrow = false
                             )
                         }
@@ -264,6 +270,9 @@ fun YouTubeScreen(
                             onPlayVideo(recentVideos, idx)
                         },
                         onMore = { onTrackMore(track) },
+                        onChannelClick = {
+                            onOpenChannel(track.channelUrl.orEmpty(), track.sourceChannel ?: track.artist)
+                        },
                         showArrow = false
                     )
                 }

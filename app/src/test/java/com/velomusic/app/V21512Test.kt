@@ -74,11 +74,11 @@ class V21512Test {
 
     @Test
     fun versionIs21512() {
-        assertEquals("2.15.13", BuildConfig.VERSION_NAME)
-        assertEquals(68, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.14", BuildConfig.VERSION_NAME)
+        assertEquals(69, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 68"))
-        assertTrue(gradle.contains("versionName = \"2.15.13\""))
+        assertTrue(gradle.contains("versionCode = 69"))
+        assertTrue(gradle.contains("versionName = \"2.15.14\""))
         assertTrue(
             File(app, "release-notes-2.15.12.md").isFile ||
                 File("release-notes-2.15.12.md").isFile ||

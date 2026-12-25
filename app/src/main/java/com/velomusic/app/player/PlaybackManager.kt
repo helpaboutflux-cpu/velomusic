@@ -46,6 +46,13 @@ data class PlayerState(
     val playing: Boolean = false,
     val buffering: Boolean = false,
     val videoMode: Boolean = false,
+    /**
+     * The queue that is playing is a YouTube video queue (v2.15.14): it started from the
+     * YouTube tab / the video player, or it is Loop's feed. Every row it moves to is a
+     * picture, the watch screen stays open across transitions, and the refill asks
+     * YouTube's own related videos - never VeloMusic's music recommendation.
+     */
+    val videoContext: Boolean = false,
     val durationMs: Long = 0L,
     /** Playhead of the item that is playing, refreshed with the player's own reports. */
     val positionMs: Long = 0L,
@@ -87,6 +94,14 @@ object PlaybackManager {
     @Volatile private var currentSource: ListenSource = ListenSource.Other
     /** A single-song play: recommendations belong behind it and the queue refills. */
     @Volatile private var radioMode: Boolean = false
+    /**
+     * v2.15.14: inside a video queue the listener pressed "오디오로 듣기" - the queue is
+     * still YouTube videos, but the picture stays off until they turn it back on.
+     */
+    @Volatile private var videoAudioOnly: Boolean = false
+    /** Plain-language check for the transition handler and tests. */
+    fun showsPictureFor(st: PlayerState): Boolean =
+        VideoPictureRule.showsPicture(st.videoContext, videoMode = st.videoMode, audioOnly = videoAudioOnly, loopFeed = loopFeed)
     /** A chart, a playlist or the library: its own order runs first, then recommendations. */
     @Volatile private var listMode: Boolean = false
     private var refillJob: Job? = null
@@ -691,7 +706,14 @@ object PlaybackManager {
         val st = _state.value
         val item = p.currentMediaItem
         val id = item?.mediaId
-        val videoMode = StreamResolver.isVideoHost(item?.localConfiguration?.uri?.host)
+        val uriVideo = StreamResolver.isVideoHost(item?.localConfiguration?.uri?.host)
+        // v2.15.14: inside a video queue the picture stays on across transitions. The
+        // old rule read only the current item's uri, and a transition that momentarily
+        // carried an audio uri (or the moment before a video item was re-bound) flipped
+        // videoMode off - closing the watch screen and leaving a thumbnail on the audio
+        // player for the next recommended video. Only an explicit "오디오로 듣기" turns
+        // the picture off while the queue is still a video queue.
+        val videoMode = if (st.videoContext) !videoAudioOnly else uriVideo
         // A track that is not in the in-memory map (the process was restarted, or the row
         // came from the player's own timeline) is rebuilt from the item's metadata.
         val track = id?.let { mediaId ->
@@ -741,6 +763,7 @@ object PlaybackManager {
             repeatMode = p.repeatMode,
             shuffle = p.shuffleModeEnabled,
             videoMode = videoMode,
+            videoContext = st.videoContext || uriVideo,
             error = if (healthy) null else st.error
         )
         if (id != null && id != lastMediaId) {
@@ -833,6 +856,8 @@ object PlaybackManager {
                 val currentId = p.currentMediaItem?.mediaId
                 val index = PlaybackRestore.indexOf(tracks, currentId).coerceAtLeast(0)
                 val st = _state.value
+                val inVideo = video || loopFeed
+                if (inVideo) videoAudioOnly = false
                 _state.value = st.copy(
                     queue = tracks,
                     index = index,
@@ -842,6 +867,7 @@ object PlaybackManager {
                     durationMs = if (p.duration > 0 && p.duration != C.TIME_UNSET) p.duration else st.durationMs,
                     positionMs = runCatching { p.currentPosition }.getOrDefault(st.positionMs),
                     videoMode = video,
+                    videoContext = inVideo,
                     error = null
                 )
             }
@@ -1008,12 +1034,17 @@ object PlaybackManager {
         plan.queue.forEach { tracksById[it.id] = it }
         ArtworkCache.request(track.thumbnail)
         val video = videoItemIndex != null
+        // v2.15.14: a new play decides the context. A play from the YouTube tab / video
+        // screen is a video queue (every row and every recommendation is a picture); a
+        // play from the music tab is not, even if the previous queue was a video.
+        videoAudioOnly = false
         _state.value = _state.value.copy(
             queue = plan.queue,
             index = plan.startIndex,
             current = track,
             queueTitle = title,
             videoMode = video,
+            videoContext = video || loopFeed,
             buffering = true,
             // The play key shows what was asked for (it will play as soon as it is ready),
             // not a paused song that needs a second tap (v2.15.5).
@@ -1098,7 +1129,7 @@ object PlaybackManager {
      */
     fun startRadio(track: Track, queueIndex: Int) {
         if (track.isLocal || track.needsMatch || track.id.isBlank()) return
-        if (_state.value.videoMode) return
+        if (_state.value.videoMode || _state.value.videoContext) return
         // Marked before the lookup starts: the player's own transition event can arrive
         // first and would otherwise append the same recommendations a second time.
         radioAsked.add(track.id)
@@ -1193,7 +1224,7 @@ object PlaybackManager {
         val st = _state.value
         val track = st.current ?: return
         if (track.isLocal || track.id.isBlank()) return
-        if (st.videoMode) return
+        if (st.videoMode || st.videoContext) return
         // A chart or a playlist keeps its own rows; only a single-song queue asks for
         // recommendations once its last row is reached.
         if (!QueuePolicy.startsRecommendations(radioMode)) {
@@ -1239,6 +1270,8 @@ object PlaybackManager {
         listMode = false
         lastPositionMs = 0L
         pendingSeek = null
+        // v2.15.14: the pending display already knows whether this tap is a YouTube video.
+        videoAudioOnly = false
         tracksById[track.id] = track
         ArtworkCache.request(track.thumbnail)
         _state.value = _state.value.copy(
@@ -1247,6 +1280,7 @@ object PlaybackManager {
             current = track,
             queueTitle = title,
             videoMode = video,
+            videoContext = video,
             buffering = true,
             playing = false,
             durationMs = (track.durationSec * 1000L).coerceAtLeast(0L),
@@ -1286,7 +1320,9 @@ object PlaybackManager {
                     buffering = false,
                     playing = false,
                     durationMs = 0L,
-                    positionMs = 0L
+                    positionMs = 0L,
+                    videoMode = false,
+                    videoContext = false
                 )
             }
         }
@@ -1344,7 +1380,8 @@ object PlaybackManager {
             return
         }
         tracksById[track.id] = track
-        withController { c -> guarded("대기열에 넣지 못했습니다") { c.addMediaItem(buildItem(track, video = false)) } }
+        val enq = _state.value
+        withController { c -> guarded("대기열에 넣지 못했습니다") { c.addMediaItem(buildItem(track, video = enq.videoMode && !track.isLocal)) } }
         val st = _state.value
         if (st.queue.none { it.id == track.id }) {
             _state.value = st.copy(queue = st.queue + track)
@@ -1369,8 +1406,11 @@ object PlaybackManager {
             guarded("추천을 대기열에 넣지 못했습니다") {
                 val existing = (0 until c.mediaItemCount)
                     .mapTo(HashSet()) { c.getMediaItemAt(it).mediaId }
+                // v2.15.14: every recommended row added inside a video queue is a picture
+                // item (video+audio), never a plain audio Song.
+                val wantVideo = st.videoMode && !videoAudioOnly && (st.videoContext || st.videoMode)
                 val items = add.filter { it.id !in existing }
-                    .map { buildItem(it, video = st.videoMode && !it.isLocal) }
+                    .map { buildItem(it, video = wantVideo && !it.isLocal) }
                 if (items.isNotEmpty()) c.addMediaItems(items)
             }
         }
@@ -1900,6 +1940,15 @@ object PlaybackManager {
         withController { c ->
             if (position in 0 until c.mediaItemCount) {
                 guarded("그 곡으로 이동하지 못했습니다") {
+                    // v2.15.14: a recommendation tapped in the watch screen's list moves to
+                    // a picture item. If that row was still an audio item (queued in audio
+                    // mode), it is turned back into video+audio before seeking to it.
+                    val item = c.getMediaItemAt(position)
+                    if (st.videoContext && st.videoMode && !track.isLocal && QueuePlan.isPlayable(track) &&
+                        !StreamResolver.isVideoHost(item.localConfiguration?.uri?.host)
+                    ) {
+                        c.replaceMediaItem(position, buildItem(track, video = true))
+                    }
                     c.seekTo(position, 0)
                     c.play()
                 }
@@ -2111,9 +2160,13 @@ object PlaybackManager {
                 _state.value = st.copy(notice = "이 영상은 아직 준비되지 않았습니다")
                 return
             }
+            // Turning the picture on for a YouTube video (from the player or a menu) makes
+            // this a video queue from here on: the next recommendation is a picture too.
+            videoAudioOnly = false
+            if (track.kind != TrackKind.MUSIC) _state.value = st.copy(videoContext = true)
             val cached = StreamResolver.cached(track.id)
             if (cached == null) {
-                _state.value = st.copy(buffering = true)
+                _state.value = st.copy(buffering = true, videoContext = track.kind != TrackKind.MUSIC || st.videoContext)
                 scope.launch {
                     val data = runCatching {
                         kotlinx.coroutines.withContext(Dispatchers.IO) { StreamResolver.player(track.id, needVideo = true) }
@@ -2131,6 +2184,10 @@ object PlaybackManager {
             // playing keeps going and only its video track is switched off. Replacing the
             // item here used to re-prepare at 0:00, which is what left the notification
             // spinning while the audio had already stopped.
+            // v2.15.14: inside a video queue this is "listen to it as audio", not leaving
+            // the video context: the recommendations stay YouTube videos, the picture
+            // just stays off until the listener turns it back on.
+            if (st.videoContext) videoAudioOnly = true
             runCatching {
                 c.trackSelectionParameters = c.trackSelectionParameters
                     .buildUpon()
@@ -2141,6 +2198,54 @@ object PlaybackManager {
             return
         }
         applyVideoMode(context, track, on, true)
+    }
+
+    /**
+     * Every waiting item of a video queue is a picture item (v2.15.14).
+     *
+     * Turning the picture back on converts the rows already queued behind the current one,
+     * so the next recommended video opens its frame at once instead of playing as the audio
+     * item it was while the listener was listening only.
+     */
+    private fun convertPendingToVideo(c: Player) {
+        val st = _state.value
+        if (!st.videoContext) return
+        val current = runCatching { c.currentMediaItemIndex }.getOrDefault(-1)
+        val count = runCatching { c.mediaItemCount }.getOrDefault(0)
+        for (i in 0 until count) {
+            if (i == current) continue
+            val item = runCatching { c.getMediaItemAt(i) }.getOrNull() ?: continue
+            if (StreamResolver.isVideoHost(item.localConfiguration?.uri?.host)) continue
+            val track = tracksById[item.mediaId] ?: continue
+            if (track.isLocal || !QueuePlan.isPlayable(track)) continue
+            runCatching { c.replaceMediaItem(i, buildItem(track, video = true)) }
+        }
+    }
+
+    /**
+     * Makes the item that just became current a picture item when it was still audio.
+     *
+     * The watch screen stays mounted across a video transition only while the current
+     * item really carries video; if a recommendation entered the timeline as an audio
+     * item (it was queued before the picture was turned back on, or while the listener
+     * was in audio mode) this re-binds it as video+audio and starts it from the top.
+     */
+    private fun ensureVideoItem(p: Player, track: Track): Boolean {
+        val item = p.currentMediaItem ?: return false
+        if (StreamResolver.isVideoHost(item.localConfiguration?.uri?.host)) return false
+        if (track.isLocal || !QueuePlan.isPlayable(track)) return false
+        val index = runCatching { p.currentMediaItemIndex }.getOrDefault(-1)
+        if (index !in 0 until runCatching { p.mediaItemCount }.getOrDefault(0)) return false
+        val at = runCatching { p.currentPosition }.getOrDefault(0L)
+        val ok = runCatching {
+            p.replaceMediaItem(index, buildItem(track, video = true))
+            p.prepare()
+            if (at > 0L) p.seekTo(index, at)
+            p.play()
+        }.isSuccess
+        if (ok) _state.value = _state.value.copy(videoMode = true, buffering = true)
+        PlaybackLog.note("영상", if (ok) "전환된 영상을 화면 항목으로 다시 붙임 · ${track.title.take(20)}" else "영상 항목 재바인딩 실패")
+        return ok
     }
 
     private fun applyVideoMode(context: Context, track: Track, on: Boolean, supported: Boolean) {
@@ -2174,6 +2279,7 @@ object PlaybackManager {
                     .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !on)
                     .build()
             }
+            if (on) convertPendingToVideo(c)
             _state.value = _state.value.copy(videoMode = on, buffering = false)
             return
         }
@@ -2182,6 +2288,15 @@ object PlaybackManager {
             c.prepare()
             c.seekTo(index, position)
             if (wasPlaying) c.play()
+        }
+        if (on) {
+            runCatching {
+                c.trackSelectionParameters = c.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                    .build()
+            }
+            convertPendingToVideo(c)
         }
         _state.value = _state.value.copy(videoMode = on, buffering = true)
     }
@@ -2621,7 +2736,10 @@ object PlaybackManager {
     private suspend fun refillNow(st: PlayerState, need: Int = EndlessQueue.REFILL_SIZE): List<Track> {
         val ctx = appContext ?: return emptyList()
         val seed = st.current ?: return emptyList()
-        val video = st.videoMode
+        // v2.15.14: a YouTube video queue asks YouTube's algorithm for the next videos and
+        // nothing else. VeloMusic's music pools (device library, iTunes chart, music
+        // radio) never fill a video queue.
+        val video = st.videoContext
         val recent = runCatching {
             LibraryStore.get(ctx).state.value.recent.take(30).mapTo(HashSet()) { it.id }
         }.getOrDefault(emptySet())
@@ -2678,8 +2796,9 @@ object PlaybackManager {
             rows = pick()
         }
 
-        // 3. The device's own music, which plays with no network at all.
-        if (rows.size < need) {
+        // 3. The device's own music, which plays with no network at all. Not for a video
+        //    queue: its next row has to be a YouTube recommendation, not a song.
+        if (!video && rows.size < need) {
             val library = LibraryStore.get(ctx).state.value.let { lib ->
                 (lib.favorites + lib.recent)
                     .filter { it.kind == TrackKind.MUSIC && QueuePlan.isPlayable(it) }
@@ -2697,7 +2816,7 @@ object PlaybackManager {
         }
 
         // 4. The chart, matched to a stream: the last real answer before a repeat.
-        if (rows.size < need) {
+        if (!video && rows.size < need) {
             val chart = runCatching {
                 ITunes.topSongs(20).mapNotNull { song -> runCatching { ITunes.match(song) }.getOrNull() }
                     .filter { it.id.isNotBlank() && !it.needsMatch }
@@ -2705,6 +2824,11 @@ object PlaybackManager {
             }.getOrDefault(emptyList())
             pools += EndlessQueue.Pool(chart)
             rows = pick()
+        }
+        if (video) {
+            // A video queue ends where YouTube's answer ends: no repeats, no music. The
+            // watch screen retries and asks again for this video's recommendations.
+            return rows
         }
         if (rows.isEmpty()) {
             // Nothing new anywhere. The music still goes on: every pool is asked again
@@ -3319,10 +3443,19 @@ object PlaybackManager {
                 }
                 val track = item?.mediaId?.let { tracksById[it] }
                 if (track != null) {
-                    if (_state.value.videoMode && !loopFeed) {
-                        // Video mode applies to the item the user asked for only - except in
-                        // Loop, where every row of the feed is a picture (v2.10.0).
-                        _state.value = _state.value.copy(videoMode = false)
+                    val now = _state.value
+                    if (showsPictureFor(now)) {
+                        // v2.15.14: inside a video queue (YouTube tab, the video screen,
+                        // Loop) every transition keeps the picture on. Before, this set
+                        // videoMode = false on the first transition, which closed the
+                        // watch screen and left the next recommended video showing only
+                        // its thumbnail in the audio player.
+                        if (!now.videoMode) _state.value = now.copy(videoMode = true)
+                        ensureVideoItem(player, track)
+                    } else if (now.videoMode && !loopFeed) {
+                        // A music queue where the listener turned the picture on for one
+                        // song only: the next song is audio again, as before (v2.10.0).
+                        _state.value = now.copy(videoMode = false)
                     }
                     // The player's timeline index is not the queue's row when the queue holds
                     // catalogue rows the timeline skipped: the app's index is the row that
@@ -3412,6 +3545,19 @@ object PlaybackManager {
             runCatching { handleFailure(error) }
         }
     }
+}
+
+/**
+ * The one rule that decides whether the player shows the picture (v2.15.14).
+ *
+ * Inside a YouTube video queue the picture stays across transitions unless the listener
+ * explicitly chose "오디오로 듣기"; Loop's feed is always pictures; a music queue only shows
+ * the picture for the one song the listener turned it on for. Kept separate from
+ * PlaybackManager so the rule can be tested without the Android player attached.
+ */
+object VideoPictureRule {
+    fun showsPicture(videoContext: Boolean, videoMode: Boolean, audioOnly: Boolean, loopFeed: Boolean): Boolean =
+        loopFeed || (videoContext && !audioOnly)
 }
 
 /**

@@ -1346,6 +1346,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         name = route.name,
                         onBack = { detail = null },
                         onPlayVideo = { list, index -> playVideos(list, index) },
+                        onOpenShorts = { list, index ->
+                            runCatching { PlaybackManager.controller()?.pause() }
+                            shorts = list to index
+                        },
                         onOpenPlaylist = { url -> detail = Route.YtPlaylist(url) },
                         onTrackMore = { actionTrack = it }
                     )
@@ -1739,9 +1743,18 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     videoOpen = false
                     playerOpen = true
                 },
+                onOpenChannel = { url, channelName ->
+                    // The watch screen's channel row opens the channel's own YouTube page
+                    // (v2.15.14). The picture is turned off so the page is what shows, and
+                    // the sound keeps playing as audio.
+                    runCatching { PlaybackManager.setVideoMode(context, false) }
+                    videoOpen = false
+                    detail = Route.YtChannel(url, channelName)
+                },
                 onTrackMore = { actionTrack = it },
                 onAddToPlaylist = { actionTrack = it },
-                onDownload = { vm.download(it) }
+                onDownload = { vm.download(it) },
+                onToggleFavorite = { vm.toggleFavorite(it) }
             )
         }
 

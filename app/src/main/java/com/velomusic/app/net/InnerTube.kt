@@ -3,12 +3,14 @@ package com.velomusic.app.net
 import com.velomusic.app.data.ArtistMusic
 import com.velomusic.app.data.BrowseCard
 import com.velomusic.app.data.ChannelCard
+import com.velomusic.app.data.ChannelHeaderInfo
 import com.velomusic.app.data.Collection
 import com.velomusic.app.data.MusicSection
 import com.velomusic.app.data.PlaylistCard
 import com.velomusic.app.data.RelatedArtist
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
+import com.velomusic.app.data.WatchMeta
 import com.velomusic.app.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -225,12 +227,16 @@ object InnerTube {
         .put("hl", "ko")
         .put("gl", "KR")
 
+    /** Korean first, English only as the weak fallback (v2.15.14). */
+    const val KOREAN_ACCEPT_LANGUAGE = "ko-KR,ko;q=0.9,en-US;q=0.3"
+
     private val remixHeaders = mapOf(
         "Content-Type" to "application/json",
         "X-Youtube-Client-Name" to "67",
         "X-Youtube-Client-Version" to "1.20250401.01.00",
         "Origin" to "https://music.youtube.com",
-        "Referer" to "https://music.youtube.com/"
+        "Referer" to "https://music.youtube.com/",
+        "Accept-Language" to KOREAN_ACCEPT_LANGUAGE
     )
 
     /**
@@ -255,7 +261,8 @@ object InnerTube {
         "X-Youtube-Client-Name" to "1",
         "X-Youtube-Client-Version" to "2.20250620.00.00",
         "Origin" to "https://www.youtube.com",
-        "Referer" to "https://www.youtube.com/"
+        "Referer" to "https://www.youtube.com/",
+        "Accept-Language" to KOREAN_ACCEPT_LANGUAGE
     )
 
     /** Settings: keep Korean home/chart answers (gl=KR, hl=ko) even over a VPN. */
@@ -1514,52 +1521,159 @@ object InnerTube {
     fun playlistIdOf(url: String): String =
         Regex("[?&]list=([A-Za-z0-9_-]+)").find(url)?.groupValues?.get(1).orEmpty()
 
+    /** The plain id of a playlist: trimmed, with any `VL` prefix removed (v2.15.14, from Lite v1.1.5). */
+    fun plainPlaylistId(playlistId: String): String =
+        playlistId.trim().removePrefix("VL").trim()
+
+    fun playlistBrowseId(playlistId: String): String {
+        val id = plainPlaylistId(playlistId)
+        return if (id.isBlank()) "" else "VL$id"
+    }
+
     /**
-     * Every track of one playlist, read with the signed-in web client so private and
-     * unlisted playlists of the account are included. Follows the page continuations: a
-     * playlist longer than one page is read to [limit] songs rather than cut at the first
-     * hundred.
+     * The rows of a www.youtube.com playlist page: `playlistVideoRenderer` rows and the
+     * newer `lockupViewModel` rows, in page order, de-duplicated.
+     */
+    fun parseWebPlaylistPage(json: JSONObject, limit: Int = Int.MAX_VALUE): List<Track> {
+        val rows = ArrayList<JSONObject>()
+        collect(json, "playlistVideoRenderer", rows)
+        val lockups = ArrayList<JSONObject>()
+        collect(json, "lockupViewModel", lockups)
+        return (rows.mapNotNull { playlistVideoTrack(it) } + lockups.mapNotNull { lockupTrack(it, "") })
+            .filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+            .take(limit)
+    }
+
+    /**
+     * The rows of a music.youtube.com playlist page: a public YouTube Music playlist
+     * answers its songs as `musicResponsiveListItemRenderer` rows inside a
+     * `musicPlaylistShelfRenderer`, which the web parser never read.
+     */
+    fun parseMusicPlaylistPage(json: JSONObject, limit: Int = Int.MAX_VALUE): List<Track> {
+        val shelves = ArrayList<JSONObject>()
+        collect(json, "musicPlaylistShelfRenderer", shelves)
+        val items = ArrayList<JSONObject>()
+        if (shelves.isEmpty()) {
+            collect(json, "musicResponsiveListItemRenderer", items)
+        } else {
+            shelves.forEach { shelf -> collect(shelf, "musicResponsiveListItemRenderer", items) }
+        }
+        return items.mapNotNull { musicItemToTrack(it) }
+            .filter { it.id.length == 11 }
+            .distinctBy { it.id }
+            .take(limit)
+    }
+
+    /**
+     * v2.15.14 (ported from Lite v1.1.5): the three playlist sources in the order they are
+     * tried, stopping at the first one that answers with rows: the www.youtube.com page
+     * (signed in when the app is), then YouTube Music's browse page, then the NewPipe
+     * extractor. 搜索 결과의 YouTube Music 플레이리스트(「ILLIT ON AIR」 등)는 웹 페이지가
+     * 빈 목록을 주던 것이 "플레이리스트를 눌러도 음악이 안 뜸"의 원인이었습니다.
+     */
+    internal suspend fun playlistTracksFrom(
+        playlistId: String,
+        limit: Int = 500,
+        web: suspend (String) -> List<Track>,
+        music: suspend (String) -> List<Track>,
+        extractor: suspend (String) -> List<Track>
+    ): List<Track> {
+        val id = plainPlaylistId(playlistId)
+        if (id.isBlank()) return emptyList()
+        val first = runCatching { web(id) }.getOrDefault(emptyList())
+        if (first.isNotEmpty()) return first.take(limit)
+        val second = runCatching { music(id) }.getOrDefault(emptyList())
+        if (second.isNotEmpty()) return second.take(limit)
+        return runCatching { extractor(id) }.getOrDefault(emptyList()).take(limit)
+    }
+
+    /**
+     * Every track of one playlist.
+     *
+     * The signed-in www.youtube.com page is read first so private and unlisted playlists
+     * of the account are included. A public YouTube Music playlist answers the web page
+     * with no playlist rows at all, so the Music browse endpoint (WEB_REMIX) is asked next
+     * and its `musicResponsiveListItemRenderer` rows are read. If that is empty too, the
+     * extractor (YouTubeSource.playlist) is the last try. Each source follows the page
+     * continuations to [limit] songs.
      */
     suspend fun playlistTracks(playlistId: String, limit: Int = 500): List<Track> =
         withContext(Dispatchers.IO) {
-            if (playlistId.isBlank()) return@withContext emptyList()
-            runCatching {
-                val out = ArrayList<Track>()
-                var json = post(
-                    "www.youtube.com",
-                    "browse",
-                    JSONObject()
-                        .put("browseId", "VL$playlistId")
-                        .put("context", context(webClient.json)),
-                    webHeaders,
-                    Http.USER_AGENT,
-                    withAuth = true
-                )
-                var pages = 0
-                while (pages < 6) {
-                    val rows = ArrayList<JSONObject>()
-                    collect(json, "playlistVideoRenderer", rows)
-                    val lockups = ArrayList<JSONObject>()
-                    collect(json, "lockupViewModel", lockups)
-                    rows.mapNotNull { playlistVideoTrack(it) }
-                        .plus(lockups.mapNotNull { lockupTrack(it, "") })
-                        .forEach { track -> if (out.size < limit && out.none { it.id == track.id }) out.add(track) }
-                    val token = continuationToken(json) ?: break
-                    json = post(
-                        "www.youtube.com",
-                        "browse",
-                        JSONObject()
-                            .put("continuation", token)
-                            .put("context", context(webClient.json)),
-                        webHeaders,
-                        Http.USER_AGENT,
-                        withAuth = true
-                    )
-                    pages++
+            playlistTracksFrom(
+                playlistId = playlistId,
+                limit = limit,
+                web = { id -> playlistTracksWeb(id, limit) },
+                music = { id -> playlistTracksMusic(id, limit) },
+                extractor = { id ->
+                    YouTubeSource.playlist("https://www.youtube.com/playlist?list=$id").tracks
                 }
-                out
-            }.getOrDefault(emptyList())
+            )
         }
+
+    /** The signed-in www.youtube.com playlist pages, to [limit] rows. */
+    private suspend fun playlistTracksWeb(playlistId: String, limit: Int): List<Track> {
+        val out = ArrayList<Track>()
+        var json = post(
+            "www.youtube.com",
+            "browse",
+            JSONObject()
+                .put("browseId", playlistBrowseId(playlistId))
+                .put("context", context(webClient.json)),
+            webHeaders,
+            Http.USER_AGENT,
+            withAuth = true
+        )
+        var pages = 0
+        while (pages < 6) {
+            parseWebPlaylistPage(json).forEach { track ->
+                if (out.size < limit && out.none { it.id == track.id }) out.add(track)
+            }
+            if (out.size >= limit) break
+            val token = continuationToken(json) ?: break
+            json = post(
+                "www.youtube.com",
+                "browse",
+                JSONObject()
+                    .put("continuation", token)
+                    .put("context", context(webClient.json)),
+                webHeaders,
+                Http.USER_AGENT,
+                withAuth = true
+            )
+            pages++
+        }
+        return out
+    }
+
+    /** The YouTube Music (WEB_REMIX) playlist pages, to [limit] rows (v2.15.14). */
+    private suspend fun playlistTracksMusic(playlistId: String, limit: Int): List<Track> {
+        val out = ArrayList<Track>()
+        var json = musicPost(
+            "browse",
+            JSONObject()
+                .put("browseId", playlistBrowseId(playlistId))
+                .put("context", context(remixClient)),
+            auth = true
+        )
+        var pages = 0
+        while (pages < 6) {
+            parseMusicPlaylistPage(json).forEach { track ->
+                if (out.size < limit && out.none { it.id == track.id }) out.add(track)
+            }
+            if (out.size >= limit) break
+            val token = continuationToken(json) ?: break
+            json = musicPost(
+                "browse",
+                JSONObject()
+                    .put("continuation", token)
+                    .put("context", context(remixClient)),
+                auth = true
+            )
+            pages++
+        }
+        return out
+    }
 
     private fun playlistVideoTrack(node: JSONObject): Track? {
         val id = node.optString("videoId").takeIf { it.length == 11 } ?: return null
@@ -1813,12 +1927,20 @@ object InnerTube {
         val title = textOf(node.optJSONObject("title")?.optJSONArray("runs"))
             ?: node.optJSONObject("title")?.optString("simpleText")
             ?: return null
-        val owner = textOf(node.optJSONObject("ownerText")?.optJSONArray("runs"))
-            ?: textOf(node.optJSONObject("longBylineText")?.optJSONArray("runs"))
-            ?: ""
+        val ownerRuns = node.optJSONObject("ownerText")?.optJSONArray("runs")
+            ?: node.optJSONObject("longBylineText")?.optJSONArray("runs")
+        val owner = textOf(ownerRuns) ?: ""
         val thumb = largestThumb(node.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
             ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
         val length = node.optJSONObject("lengthText")?.let {
+            textOf(it.optJSONArray("runs")) ?: it.optString("simpleText")
+        }
+        val viewsText = node.optJSONObject("shortViewCountText")?.let {
+            textOf(it.optJSONArray("runs")) ?: it.optString("simpleText")
+        } ?: node.optJSONObject("viewCountText")?.let {
+            textOf(it.optJSONArray("runs")) ?: it.optString("simpleText")
+        }
+        val published = node.optJSONObject("publishedTimeText")?.let {
             textOf(it.optJSONArray("runs")) ?: it.optString("simpleText")
         }
         return Track(
@@ -1830,8 +1952,317 @@ object InnerTube {
             kind = TrackKind.VIDEO,
             // The uploader, kept beside the artist name: a search row can be a
             // broadcaster's stage cut, and the official-audio gate has to see that.
-            sourceChannel = owner.takeIf { it.isNotBlank() }
+            sourceChannel = owner.takeIf { it.isNotBlank() },
+            channelUrl = channelUrlFromRuns(ownerRuns),
+            views = parseViewCount(viewsText),
+            uploadedAt = parseRelativeTime(published)
         )
+    }
+
+    // ------------------------------------------------------------------
+    // YouTube watch page: metadata + algorithm related videos (v2.15.14)
+    // ------------------------------------------------------------------
+
+    /**
+     * The channel page url a byline run points to: `/channel/UC…` or the `/@handle` form.
+     *
+     * Both open the same channel page; the handle form is what YouTube itself prints.
+     */
+    fun channelUrlFromRuns(runs: JSONArray?): String? {
+        if (runs == null) return null
+        for (i in 0 until runs.length()) {
+            val run = runs.optJSONObject(i) ?: continue
+            val endpoint = run.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                ?: continue
+            val canonical = endpoint.optString("canonicalBaseUrl").takeIf { it.isNotBlank() }
+            if (canonical != null) {
+                return if (canonical.startsWith("http")) canonical
+                else "https://www.youtube.com" + (if (canonical.startsWith("/")) canonical else "/$canonical")
+            }
+            val id = endpoint.optString("browseId")
+            if (id.startsWith("UC") && id.length > 2) return "https://www.youtube.com/channel/$id"
+        }
+        return null
+    }
+
+    /** "1.2만회" / "1,234,567회" / "1.2M views" -> the number; 0 when unreadable. */
+    fun parseViewCount(text: String?): Long {
+        val raw = text?.trim().orEmpty()
+        if (raw.isEmpty()) return 0L
+        val number = Regex("([0-9][0-9,\\.]*)\\s*(억|만|천|K|M|B)?").find(raw) ?: return 0L
+        val base = number.groupValues[1].replace(",", "").toDoubleOrNull() ?: return 0L
+        val unit = number.groupValues[2]
+        val scale = when (unit) {
+            "억" -> 100_000_000.0
+            "만" -> 10_000.0
+            "천" -> 1_000.0
+            "K", "k" -> 1_000.0
+            "M", "m" -> 1_000_000.0
+            "B", "b" -> 1_000_000_000.0
+            else -> 1.0
+        }
+        return (base * scale).toLong().coerceAtLeast(0L)
+    }
+
+    /** "3개월 전" / "2 weeks ago" -> epoch millis, relative to [now]. 0 when unreadable. */
+    fun parseRelativeTime(text: String?, now: Long = System.currentTimeMillis()): Long {
+        val raw = text?.trim().orEmpty()
+        if (raw.isEmpty()) return 0L
+        if (raw.contains("방금") || raw.contains("just now", true)) return now
+        if (raw.contains("오늘") || raw.contains("today", true)) return now
+        val m = Regex("(\\d+)\\s*(초|분|시간|일|주|개월|달|년|second|minute|hour|day|week|month|year)", RegexOption.IGNORE_CASE)
+            .find(raw) ?: return 0L
+        val n = m.groupValues[1].toLongOrNull() ?: return 0L
+        val unit = m.groupValues[2].lowercase()
+        val ms = when (unit) {
+            "초", "second", "seconds" -> 1_000L
+            "분", "minute", "minutes" -> 60_000L
+            "시간", "hour", "hours" -> 3_600_000L
+            "일", "day", "days" -> 86_400_000L
+            "주", "week", "weeks" -> 7L * 86_400_000L
+            "개월", "달", "month", "months" -> 30L * 86_400_000L
+            "년", "year", "years" -> 365L * 86_400_000L
+            else -> return 0L
+        }
+        return (now - n * ms).coerceAtLeast(0L)
+    }
+
+    /** A badge YouTube prints on a row that is not a plain video to recommend. */
+    fun isExcludedBadgeLabel(label: String?): Boolean {
+        val l = label?.trim()?.lowercase().orEmpty()
+        if (l.isEmpty()) return false
+        val words = listOf(
+            "ad", "sponsored", "sponsor", "paid", "promotion", "promoted", "member", "premiere", "premieres",
+            "광고", "스폰서", "유료", "구매", "멤버", "프리미어", "예약", "공개 예정", "라이브", "live now"
+        )
+        return words.any { l == it || l.contains(it) }
+    }
+
+    /** One `compactVideoRenderer` (the watch page's related list) as a track, or null to skip. */
+    fun compactVideoTrack(node: JSONObject): Track? {
+        if (node.optJSONObject("upcomingEventData") != null) return null
+        val id = node.optString("videoId")
+        if (id.length != 11) return null
+        val nav = node.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")
+            ?: return null
+        // A mix/radio (RD…) or a playlist run is not a single recommended video.
+        val playlistId = nav.optString("playlistId")
+        if (playlistId.startsWith("RD") || playlistId.startsWith("OLAK") || playlistId.startsWith("OL")) return null
+        val badges = node.optJSONArray("badges")
+        if (badges != null) {
+            for (i in 0 until badges.length()) {
+                val label = badges.optJSONObject(i)?.optJSONObject("metadataBadgeRenderer")?.optString("label")
+                if (isExcludedBadgeLabel(label)) return null
+            }
+        }
+        val title = textOf(node.optJSONObject("title")?.optJSONArray("runs"))
+            ?: node.optJSONObject("title")?.optString("simpleText")?.takeIf { it.isNotBlank() }
+            ?: return null
+        val bylineRuns = node.optJSONObject("longBylineText")?.optJSONArray("runs")
+            ?: node.optJSONObject("shortBylineText")?.optJSONArray("runs")
+        val owner = textOf(bylineRuns).orEmpty()
+        val length = node.optJSONObject("lengthText")?.let {
+            textOf(it.optJSONArray("runs")) ?: it.optString("simpleText")
+        }
+        val viewsText = node.optJSONObject("shortViewCountText")?.let {
+            textOf(it.optJSONArray("runs")) ?: it.optString("simpleText")
+        }
+        val published = node.optJSONObject("publishedTimeText")?.let {
+            textOf(it.optJSONArray("runs")) ?: it.optString("simpleText")
+        }
+        val thumb = largestThumb(node.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
+            ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+        return Track(
+            id = id,
+            title = title,
+            artist = owner,
+            thumbnail = thumb,
+            durationSec = parseDuration(length),
+            kind = TrackKind.VIDEO,
+            sourceChannel = owner.takeIf { it.isNotBlank() },
+            channelUrl = channelUrlFromRuns(bylineRuns),
+            views = parseViewCount(viewsText),
+            uploadedAt = parseRelativeTime(published)
+        )
+    }
+
+    /**
+     * The watch page's `next` answer as metadata + the algorithm's own related videos.
+     *
+     * Everything here is read from the real `watchNext` / `secondaryResults` renderers, with
+     * the Korean web context (`hl=ko`, `gl=KR`), so translated titles come back Korean.
+     */
+    fun parseWatchMeta(videoId: String, json: JSONObject): WatchMeta {
+        val primary = findFirst(json, "videoPrimaryInfoRenderer")
+        val secondary = findFirst(json, "videoSecondaryInfoRenderer")
+        val title = textOf(primary?.optJSONObject("title")?.optJSONArray("runs"))
+            ?: primary?.optJSONObject("title")?.optString("simpleText").orEmpty()
+        val views = primary?.optJSONObject("viewCount")?.optJSONObject("videoViewCountRenderer")
+            ?.let { v -> textOf(v.optJSONObject("viewCount")?.optJSONArray("runs")) ?: v.optJSONObject("viewCount")?.optString("simpleText") }
+            ?: primary?.optJSONObject("viewCount")?.let { textOf(it.optJSONArray("runs")) ?: it.optString("simpleText") }
+            ?: ""
+        val date = primary?.optJSONObject("dateText")?.let {
+            textOf(it.optJSONArray("runs")) ?: it.optString("simpleText")
+        }.orEmpty()
+        val description = secondary?.optJSONObject("attributedDescription")?.optString("content")?.takeIf { it.isNotBlank() }
+            ?: textOf(secondary?.optJSONObject("description")?.optJSONArray("runs")).orEmpty()
+        val owner = secondary?.optJSONObject("owner")?.optJSONObject("videoOwnerRenderer")
+        val ownerRuns = owner?.optJSONObject("title")?.optJSONArray("runs")
+        val channelName = textOf(ownerRuns).orEmpty()
+        val channelUrl = channelUrlFromRuns(ownerRuns)
+            ?: owner?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.let { ep ->
+                val id = ep.optString("browseId")
+                if (id.startsWith("UC")) "https://www.youtube.com/channel/$id"
+                else ep.optString("canonicalBaseUrl").takeIf { it.isNotBlank() }?.let { "https://www.youtube.com" + it }
+            }
+        val avatar = largestThumb(owner?.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
+        val subscribers = owner?.optJSONObject("subscriberCountText")?.let {
+            textOf(it.optJSONArray("runs")) ?: it.optString("simpleText")
+        }.orEmpty()
+        return WatchMeta(
+            videoId = videoId,
+            title = title,
+            viewsText = views,
+            dateText = date,
+            description = description,
+            channelName = channelName,
+            channelUrl = channelUrl,
+            channelAvatar = avatar,
+            subscriberText = subscribers,
+            related = relatedFromNext(videoId, json)
+        )
+    }
+
+    /** The algorithm's related videos out of a `next` answer. Current video, mixes and dupes out. */
+    fun relatedFromNext(videoId: String, json: JSONObject): List<Track> {
+        // The secondary replenishment shelf first; an answer that renamed it falls back to
+        // every matching renderer in the document.
+        val secondary = findFirst(json, "secondaryResults")
+        val roots = listOfNotNull(secondary, json)
+        val out = LinkedHashMap<String, Track>()
+        for (root in roots) {
+            val compact = ArrayList<JSONObject>()
+            collect(root, "compactVideoRenderer", compact)
+            for (node in compact) {
+                val t = compactVideoTrack(node) ?: continue
+                if (t.id != videoId) out.putIfAbsent(t.id, t)
+            }
+            if (out.isNotEmpty()) break
+        }
+        if (out.isEmpty()) {
+            for (root in roots) {
+                val lockups = ArrayList<JSONObject>()
+                collect(root, "lockupViewModel", lockups)
+                for (node in lockups) {
+                    val t = lockupTrack(node, "") ?: continue
+                    if (t.id == videoId) continue
+                    if (isLockupMix(node)) continue
+                    out.putIfAbsent(t.id, t)
+                }
+                if (out.isNotEmpty()) break
+            }
+        }
+        return out.values.filter { it.id.length == 11 && it.kind != TrackKind.SHORT && it.id != videoId }
+    }
+
+    /** A lockup row whose command opens a mix/playlist instead of one video. */
+    private fun isLockupMix(node: JSONObject): Boolean {
+        val command = node.optJSONObject("rendererContext")?.optJSONObject("commandContext")
+            ?.optJSONObject("onTap")?.optJSONObject("innertubeCommand") ?: return false
+        val playlistId = command.optJSONObject("watchEndpoint")?.optString("playlistId")
+            ?: command.optJSONObject("watchPlaylistEndpoint")?.optString("playlistId")
+            ?: command.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+        return playlistId.startsWith("RD") || playlistId.startsWith("VL") || playlistId.startsWith("PL")
+    }
+
+    /** The watch page's algorithm related videos for [videoId], Korean context. */
+    suspend fun nextRelatedVideos(videoId: String, limit: Int = 24): List<Track> = withContext(Dispatchers.IO) {
+        if (videoId.length != 11) return@withContext emptyList()
+        runCatchingCancellable {
+            val body = JSONObject()
+                .put("context", context(webClient.json))
+                .put("videoId", videoId)
+            val json = postCancellable("www.youtube.com", "next", body, webHeaders, Http.USER_AGENT)
+            relatedFromNext(videoId, json).take(limit)
+        }.getOrDefault(emptyList())
+    }
+
+    /** Title, views, date, description, channel row and related videos in one /next call. */
+    suspend fun watchMeta(videoId: String): WatchMeta? = withContext(Dispatchers.IO) {
+        if (videoId.length != 11) return@withContext null
+        runCatchingCancellable {
+            val body = JSONObject()
+                .put("context", context(webClient.json))
+                .put("videoId", videoId)
+            val json = postCancellable("www.youtube.com", "next", body, webHeaders, Http.USER_AGENT)
+            parseWatchMeta(videoId, json)
+        }.getOrNull()
+    }
+
+    // ------------------------------------------------------------------
+    // Channel header (v2.15.14): handle, subscribers, banner, description
+    // ------------------------------------------------------------------
+
+    fun channelIdOf(url: String?): String? {
+        val raw = url?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        if (raw.startsWith("UC") && raw.length > 2) return raw
+        Regex("/channel/(UC[A-Za-z0-9_-]+)").find(raw)?.let { return it.groupValues[1] }
+        return null
+    }
+
+    /** Reads the `browseId` header of a channel page (`pageHeaderViewModel` + metadata). */
+    fun parseChannelHeader(channelId: String, json: JSONObject): ChannelHeaderInfo {
+        val meta = json.optJSONObject("metadata")?.optJSONObject("channelMetadataRenderer")
+        val header = findFirst(json, "pageHeaderViewModel")
+        val content = header?.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")
+        val rows = content?.optJSONArray("metadataRows")
+        val parts = ArrayList<String>()
+        if (rows != null) {
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i)?.optJSONArray("metadataParts") ?: continue
+                for (j in 0 until row.length()) {
+                    val text = row.optJSONObject(j)?.optJSONObject("text")?.optString("content")
+                    if (!text.isNullOrBlank()) parts.add(text.trim())
+                }
+            }
+        }
+        val name = meta?.optString("title")?.takeIf { it.isNotBlank() }
+            ?: header?.optJSONObject("title")?.optJSONObject("dynamicTextViewModel")?.optJSONObject("text")?.optString("content")
+                .orEmpty()
+        val vanity = meta?.optString("vanityChannelUrl").orEmpty()
+        val handle = parts.firstOrNull { it.startsWith("@") }
+            ?: if (vanity.contains("/@")) vanity.substringAfter('/') else null
+        val subs = parts.firstOrNull { it.contains("구독자") || it.contains("subscriber", true) } ?: ""
+        val description = meta?.optString("description").orEmpty()
+            .ifBlank { parts.firstOrNull { it.length > subs.length && !it.contains("동영상") && !it.startsWith("@") && !it.contains("구독자") }.orEmpty() }
+        val avatar = largestThumb(meta?.optJSONObject("avatar")?.optJSONArray("thumbnails"))
+            ?: header?.optJSONObject("image")?.optJSONObject("decoratedAvatarViewModel")
+                ?.optJSONObject("avatar")?.optJSONObject("avatarViewModel")
+                ?.optJSONObject("image")?.optJSONArray("sources")?.let { largestThumb(it) }
+        val banner = header?.optJSONObject("banner")?.optJSONObject("imageBannerViewModel")
+            ?.optJSONObject("image")?.optJSONArray("sources")?.let { largestThumb(it) }
+        return ChannelHeaderInfo(
+            channelId = channelId,
+            name = name,
+            handle = handle,
+            avatar = avatar,
+            banner = banner,
+            subscriberText = subs,
+            description = description,
+            url = handle?.let { "https://www.youtube.com/$it" }
+        )
+    }
+
+    suspend fun channelHeader(channelId: String): ChannelHeaderInfo? = withContext(Dispatchers.IO) {
+        if (channelId.isBlank()) return@withContext null
+        runCatchingCancellable {
+            val body = JSONObject()
+                .put("browseId", channelId)
+                .put("context", context(webClient.json))
+            val json = postCancellable("www.youtube.com", "browse", body, webHeaders, Http.USER_AGENT)
+            parseChannelHeader(channelId, json)
+        }.getOrNull()
     }
 
     data class AccountSummary(val name: String, val avatar: String?, val channelUrl: String?)
@@ -1921,7 +2352,7 @@ object InnerTube {
         }.getOrDefault(emptyList())
     }
 
-    private fun lockupTrack(node: JSONObject, channelName: String): Track? {
+    fun lockupTrack(node: JSONObject, channelName: String): Track? {
         val id = node.optString("contentId").takeIf { it.isNotEmpty() }
             ?: node.optJSONObject("rendererContext")?.optJSONObject("commandContext")
                 ?.optJSONObject("onTap")?.optJSONObject("innertubeCommand")
@@ -1934,24 +2365,45 @@ object InnerTube {
         ).takeIf { it.isNotBlank() } ?: return null
         val thumbnail = lockupThumbnail(node)
         val duration = badgeText(node, "thumbnailBottomOverlayViewModel")?.let { parseDuration(it) } ?: 0L
-        val views = meta?.optJSONObject("metadata")
+        val rows = meta?.optJSONObject("metadata")
             ?.optJSONObject("contentMetadataViewModel")
-            ?.optJSONArray("metadataRows")?.optJSONObject(0)
-            ?.optJSONArray("metadataParts")?.optJSONObject(0)
+            ?.optJSONArray("metadataRows")
+        val firstRowParts = rows?.optJSONObject(0)?.optJSONArray("metadataParts")
+        val views = firstRowParts?.optJSONObject(0)
             ?.optJSONObject("text")?.optString("content")
             ?.takeIf { it.isNotBlank() }
+        val published = firstRowParts?.optJSONObject(1)
+            ?.optJSONObject("text")?.optString("content")
+            ?.takeIf { it.isNotBlank() }
+        val secondRow = rows?.optJSONObject(1)?.optJSONArray("metadataParts")
+        val channelNameFromRow = secondRow?.optJSONObject(0)
+            ?.optJSONObject("text")?.optString("content")
+            ?.takeIf { it.isNotBlank() }
+        val channelUrl = secondRow?.let { parts ->
+            val endpoints = ArrayList<JSONObject>()
+            collect(parts, "browseEndpoint", endpoints)
+            endpoints.firstNotNullOfOrNull { ep ->
+                val canonical = ep.optString("canonicalBaseUrl").takeIf { it.isNotBlank() }
+                if (canonical != null) "https://www.youtube.com" + (if (canonical.startsWith("/")) canonical else "/$canonical")
+                else ep.optString("browseId").takeIf { it.startsWith("UC") }?.let { "https://www.youtube.com/channel/$it" }
+            }
+        }
+        val channel = channelName.ifBlank { channelNameFromRow.orEmpty() }
         return Track(
             id = id,
             title = title,
-            artist = channelName.ifBlank { views.orEmpty() },
+            artist = channel.ifBlank { views.orEmpty() },
             thumbnail = thumbnail ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg",
             durationSec = duration,
             kind = TrackKind.VIDEO,
-            sourceChannel = channelName.takeIf { it.isNotBlank() }
+            sourceChannel = channel.takeIf { it.isNotBlank() },
+            channelUrl = channelUrl,
+            views = parseViewCount(views),
+            uploadedAt = parseRelativeTime(published)
         )
     }
 
-    private fun shortsTrack(node: JSONObject, channelName: String): Track? {
+    fun shortsTrack(node: JSONObject, channelName: String): Track? {
         val endpoint = node.optJSONObject("onTap")
             ?.optJSONObject("innertubeCommand")
             ?.optJSONObject("reelWatchEndpoint")

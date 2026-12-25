@@ -74,13 +74,16 @@ class V2155Test {
     fun theLyricsTypeIsTighterAndBold() {
         val player = source("ui/PlayerScreen.kt")
         val spec = player.substringAfter("object LyricsSpec {").substringBefore("object PlayerPill")
-        assertTrue(spec.contains("const val LINE_HEIGHT_SP = 33f"))
+        // v2.15.14 가사 가독성: 33sp → 38sp (1.41×), positive tracking 0.3sp, SemiBold active.
+        assertTrue(spec.contains("const val LINE_HEIGHT_SP = 38f"))
+        assertTrue(spec.contains("const val LETTER_SPACING_SP = 0.3f"))
         val lyric = player.substringAfter("private fun LyricText(")
             .substringBefore("private fun SyncedLyrics(")
-        assertTrue(lyric.contains("letterSpacing = (-0.85).sp"))
-        assertTrue(lyric.contains("fontWeight = FontWeight.Bold"))
+        assertTrue(lyric.contains("letterSpacing = LyricsSpec.LETTER_SPACING_SP.sp"))
+        assertTrue(lyric.contains("fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal"))
         assertFalse(lyric.contains("FontWeight.ExtraBold"))
-        assertTrue(lyric.contains("letterSpacing = (-0.35).sp"))
+        assertFalse("no negative tracking on lyrics any more", lyric.contains("(-0.85).sp"))
+        assertTrue(lyric.contains("letterSpacing = LyricsSpec.TRANSLATION_LETTER_SPACING_SP.sp"))
     }
 
     // ---- 3. the Chinese credit labels of Kugou / QQ / NetEase ----------------------
@@ -455,7 +458,7 @@ class V2155Test {
     fun theReleaseCarriesV2_15_5WithVersionCode60() {
         val text = File("app/build.gradle.kts").takeIf { it.isFile }?.readText()
             ?: File("build.gradle.kts").readText()
-        assertTrue(text.contains("versionCode = 68"))
-        assertTrue(text.contains("versionName = \"2.15.13\""))
+        assertTrue(text.contains("versionCode = 69"))
+        assertTrue(text.contains("versionName = \"2.15.14\""))
     }
 }

@@ -3,6 +3,9 @@ package com.velomusic.app.ui
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.os.Build
 import android.util.Rational
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -36,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,23 +48,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.PlayerView
-import coil.compose.AsyncImage
+import com.velomusic.app.data.LibraryStore
 import com.velomusic.app.data.Track
+import com.velomusic.app.data.WatchMeta
 import com.velomusic.app.net.YouTubeSource
+import com.velomusic.app.net.YouTubeWatch
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.ui.theme.Velo
 import com.velomusic.app.util.ExportCenter
@@ -67,25 +74,37 @@ import com.velomusic.app.util.ExportFormat
 import com.velomusic.app.util.formatTime
 import kotlinx.coroutines.delay
 
+/** YouTube's own red (v2.15.14): the played part of the watch screen's seek bar. */
+val YouTubeRed = Color(0xFFFF0000)
+
 /**
- * The watch screen.
+ * The watch screen, drawn like YouTube's mobile app (v2.15.14).
  *
- * It is its own dark room whatever the app theme is: the artwork of the video sits behind
- * everything, blurred and dimmed, the picture keeps a black surface with no white system
- * controller over it, and the controls it does have are the app's own keys drawn in the
- * same language as the music player.
+ * Above the fold a 16:9 full-width picture with the YouTube overlay (tap to show the keys:
+ * play/pause, 10 seconds back and forward, fullscreen, audio mode, close, and the red seek
+ * line with its times). Below it: the bold title that opens the description, the view and
+ * date line, the channel row that opens the channel's own YouTube page, the row of action
+ * pills (like, save, add, comment, share, audio mode, MP3/MP4, more), and the "다음 동영상"
+ * feed of the algorithm's related videos, each a 16:9 card that switches straight to it.
+ *
+ * The player state is the same single owner as before; the recommendations are the watch
+ * page's own `/next` answer ([YouTubeWatch]), appended to the queue as video items so a
+ * transition keeps its picture.
  */
 @Composable
 fun VideoScreen(
     onClose: () -> Unit,
     onOpenPlayer: () -> Unit,
+    onOpenChannel: (String, String) -> Unit,
     onTrackMore: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
-    onDownload: (Track) -> Unit
+    onDownload: (Track) -> Unit,
+    onToggleFavorite: (Track) -> Unit
 ) {
     val state by PlaybackManager.state.collectAsStateWithLifecycle()
     val exo by PlaybackManager.servicePlayerFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val library by LibraryStore.get(context).state.collectAsStateWithLifecycle()
     val track = state.current
     val inPip = PipFlags.inPip
     var pendingFormat by remember { mutableStateOf<ExportFormat?>(null) }
@@ -105,339 +124,651 @@ fun VideoScreen(
         }
     }
 
-    var related by remember(track?.id) { mutableStateOf<List<Track>>(emptyList()) }
-    // The comments of the video on screen: the same sheet the audio player opens (v2.7.0).
+    var meta by remember(track?.id) { mutableStateOf<WatchMeta?>(null) }
     var commentsOpen by remember(track?.id) { mutableStateOf(false) }
     var relatedLoading by remember(track?.id) { mutableStateOf(false) }
-    LaunchedEffect(track?.id) {
+    var expanded by remember(track?.id) { mutableStateOf(false) }
+    var fullscreen by remember { mutableStateOf(false) }
+    var reloadKey by remember(track?.id) { mutableStateOf(0) }
+
+    LaunchedEffect(track?.id, reloadKey) {
         val t = track ?: return@LaunchedEffect
         if (t.isLocal) return@LaunchedEffect
         relatedLoading = true
-        val items = runCatching { YouTubeSource.related(t.id) }.getOrDefault(emptyList())
-        related = items
+        // v2.15.14: the watch page's own /next answer - Korean title, views, date, description,
+        // channel row and YouTube's algorithm related videos - replaces the extractor shelf.
+        val loaded = runCatching { YouTubeWatch.load(t.id, 20) }.getOrNull() ?: WatchMeta(t.id)
+        meta = loaded
         relatedLoading = false
-        if (items.isNotEmpty()) PlaybackManager.appendQueue(items)
+        if (loaded.related.isNotEmpty()) {
+            // Every row is appended as a picture item while the video queue is in video
+            // mode, so the next recommended video keeps its frame (v2.15.14 fix).
+            PlaybackManager.appendQueue(loaded.related)
+        }
     }
 
-    // The clock is an object here too (v2.14.5): the seek line reads it in its own draw
-    // pass and the two times read the whole second, so a playing video no longer rebuilds
-    // this screen - the surface, the keys and the list under it - every frame.
+    // Fullscreen: landscape and the system bars hidden, restored when left.
+    DisposableEffect(fullscreen) {
+        val activity = context as? Activity
+        val controller = activity?.let { WindowInsetsControllerCompat(it.window, it.window.decorView) }
+        if (activity != null) {
+            runCatching {
+                activity.requestedOrientation = if (fullscreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            if (fullscreen) {
+                controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller?.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (fullscreen && activity != null) {
+                runCatching { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
     val playhead = rememberPlayhead(state.playing, track?.id, smooth = true)
     val duration = state.durationMs.takeIf { it > 0 } ?: (track?.durationSec ?: 0L) * 1000
-    var controlsVisible by remember { mutableStateOf(true) }
-    LaunchedEffect(state.playing, controlsVisible) {
+    var controlsVisible by remember(track?.id) { mutableStateOf(true) }
+    LaunchedEffect(state.playing, controlsVisible, track?.id) {
         if (state.playing && controlsVisible) {
-            delay(3600)
+            delay(3400)
             controlsVisible = false
         }
     }
 
-    Box(Modifier.fillMaxSize().blockTaps().background(Color(0xFF07070A))) {
-        if (inPip) {
+    if (inPip) {
+        Box(Modifier.fillMaxSize().blockTaps().background(Color.Black)) {
             VideoSurface(exo, Modifier.fillMaxSize())
-            return@Box
         }
+        return
+    }
 
-        // The video's own still behind everything, so the room changes colour with it.
-        if (track?.thumbnail != null) {
-            AsyncImage(
-                model = track.thumbnail,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(70.dp)
-                    .background(Color(0xFF07070A).copy(alpha = 0.4f))
-            )
-        }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.42f),
-                        0.45f to Color.Black.copy(alpha = 0.72f),
-                        1f to Color(0xFF07070A)
-                    )
-                )
-        )
+    val favorite = track != null && library.favorites.any { it.id == track.id }
+    val channelName = meta?.channelName?.takeIf { it.isNotBlank() } ?: track?.artist.orEmpty()
+    val channelUrl = meta?.channelUrl?.takeIf { it.isNotBlank() } ?: track?.channelUrl.orEmpty()
+    val channelAvatar = meta?.channelAvatar ?: track?.thumbnail
+    val viewsLine = buildViewsLine(meta, track)
 
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GlassIconButton(
-                    VeloIcons.Back,
-                    "닫기",
-                    onClose,
-                    size = 40.dp,
-                    iconSize = 20.dp,
-                    fill = Color.White.copy(alpha = 0.12f)
-                )
-                Spacer(Modifier.weight(1f))
-                GlassIconButton(
-                    VeloIcons.Pip,
-                    "작은 화면",
-                    { enterPip(context) },
-                    size = 40.dp,
-                    iconSize = 19.dp,
-                    fill = Color.White.copy(alpha = 0.12f)
-                )
-                Spacer(Modifier.width(8.dp))
-                GlassIconButton(
-                    VeloIcons.Lyrics,
-                    "오디오 플레이어",
-                    onOpenPlayer,
-                    size = 40.dp,
-                    iconSize = 19.dp,
-                    fill = Color.White.copy(alpha = 0.12f)
-                )
-            }
-
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .aspectRatio(16f / 9f)
-                    .background(Color.Black)
-                    .clickable { controlsVisible = !controlsVisible }
-            ) {
-                VideoSurface(exo, Modifier.fillMaxSize())
-                if (exo == null) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.align(Alignment.Center).size(26.dp)
-                    )
-                }
-
-                // The overlay keys: white on a soft scrim instead of the platform's
-                // white-on-white controller strip.
-                val controlsAlpha by animateFloatAsState(
-                    targetValue = if (controlsVisible) 1f else 0f,
-                    animationSpec = tween(220),
-                    label = "videoControls"
-                )
-                if (controlsAlpha > 0.01f) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = controlsAlpha }
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.Black.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.46f))
-                                )
-                            )
-                    ) {
-                        Row(
-                            Modifier.align(Alignment.Center),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            VideoKey(VeloIcons.Previous, 30.dp) { PlaybackManager.previous() }
-                            Spacer(Modifier.width(26.dp))
-                            Box(
-                                Modifier
-                                    .size(62.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.42f))
-                                    .clickable { PlaybackManager.playPause(context) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    if (state.playing) VeloIcons.Pause else VeloIcons.Play,
-                                    contentDescription = if (state.playing) "일시정지" else "재생",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(26.dp))
-                            VideoKey(VeloIcons.Next, 30.dp) { PlaybackManager.next() }
-                        }
-
-                        Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            VeloSeekBar(
-                                position = { playhead.ms },
-                                duration = duration,
-                                onSeek = { PlaybackManager.seekToPosition(it) },
-                                restHeight = 3.dp,
-                                activeHeight = 5.dp,
-                                showThumb = true,
-                                thumbSize = 11.dp
-                            )
-                            Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
-                                Text(
-                                    formatTime(playhead.second),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.86f)
-                                )
-                                Spacer(Modifier.weight(1f))
-                                Text(
-                                    formatTime(duration),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.86f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        track?.title.orEmpty(),
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, lineHeight = 23.sp),
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        track?.artist.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
-                        color = Color.White.copy(alpha = 0.56f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Icon(
-                    VeloIcons.More,
-                    contentDescription = "더보기",
-                    tint = Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.10f))
-                        .clickable { track?.let(onTrackMore) }
-                        .padding(8.dp)
-                )
-            }
-
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                VideoChip(VeloIcons.Lyrics, "오디오로 듣기", true) {
+    if (fullscreen) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            VideoStage(
+                exo = exo,
+                playing = state.playing,
+                controlsVisible = controlsVisible,
+                fullscreen = true,
+                playhead = { playhead.ms },
+                second = playhead.second,
+                duration = duration,
+                onToggleControls = { controlsVisible = !controlsVisible },
+                onClose = { fullscreen = false },
+                onTogglePlay = { PlaybackManager.playPause(context) },
+                onSeekBy = { delta -> PlaybackManager.seekToPosition((playhead.ms + delta).coerceAtLeast(0L)) },
+                onSeek = { PlaybackManager.seekToPosition(it) },
+                onToggleFullscreen = { fullscreen = false },
+                onOpenPlayer = {
+                    fullscreen = false
                     PlaybackManager.setVideoMode(context, false)
                     onOpenPlayer()
-                }
-                VideoChip(VeloIcons.Queue, "댓글", false) {
-                    if (track != null) commentsOpen = true
-                }
-                VideoChip(VeloIcons.Plus, "담기", false) { track?.let(onAddToPlaylist) }
-                VideoChip(VeloIcons.Download, "저장", false) { track?.let(onDownload) }
-                VideoChip(VeloIcons.Music, "MP3", false) { save(ExportFormat.MP3) }
-                VideoChip(VeloIcons.Video, "MP4", false) { save(ExportFormat.MP4) }
-            }
+                },
+                onPip = { enterPip(context) }
+            )
+        }
+        return
+    }
 
-            state.error?.let { error ->
-                Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
-                    NoticeBar(error) { PlaybackManager.clearError() }
-                }
-            }
-            state.notice?.let { notice ->
-                Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
-                    NoticeBar(notice) { PlaybackManager.clearNotice() }
-                }
-            }
-
-            val queue = state.queue
-            Row(
-                Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "추천 영상",
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold
+    Box(Modifier.fillMaxSize().blockTaps().background(Velo.Bg)) {
+        Column(Modifier.fillMaxSize()) {
+            // The 16:9 picture runs edge to edge at the top, under the status bar like
+            // YouTube's own watch screen.
+            Box(Modifier.fillMaxWidth().background(Color.Black)) {
+                VideoStage(
+                    exo = exo,
+                    playing = state.playing,
+                    controlsVisible = controlsVisible,
+                    fullscreen = false,
+                    playhead = { playhead.ms },
+                    second = playhead.second,
+                    duration = duration,
+                    onToggleControls = { controlsVisible = !controlsVisible },
+                    onClose = onClose,
+                    onTogglePlay = { PlaybackManager.playPause(context) },
+                    onSeekBy = { delta -> PlaybackManager.seekToPosition((playhead.ms + delta).coerceAtLeast(0L)) },
+                    onSeek = { PlaybackManager.seekToPosition(it) },
+                    onToggleFullscreen = { fullscreen = true },
+                    onOpenPlayer = {
+                        PlaybackManager.setVideoMode(context, false)
+                        onOpenPlayer()
+                    },
+                    onPip = { enterPip(context) }
                 )
-                Spacer(Modifier.weight(1f))
-                if (relatedLoading) {
-                    CircularProgressIndicator(
-                        color = Color.White.copy(alpha = 0.5f),
-                        strokeWidth = 1.6.dp,
-                        modifier = Modifier.size(13.dp)
-                    )
-                } else if (queue.size > 1) {
-                    Text(
-                        "${queue.size - 1}개",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.44f)
-                    )
-                }
             }
 
-            if (queue.size > 1) {
-                LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding()) {
-                    itemsIndexed(queue) { index, item ->
-                        if (index == state.index) return@itemsIndexed
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .pressScale(onClick = { PlaybackManager.seekTo(index) }, scale = 0.985f)
-                                .padding(horizontal = 18.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box {
-                                ArtImage(item.thumbnail, Modifier.size(112.dp, 63.dp), corner = 10.dp)
-                                if (item.durationSec > 0) {
-                                    Text(
-                                        formatTime(item.durationSec * 1000),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                        color = Color.White,
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(5.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(Color.Black.copy(alpha = 0.72f))
-                                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.width(11.dp))
-                            Column(Modifier.weight(1f)) {
+            // The queue snapshot: one immutable list read for the whole list (no index
+            // crash when the queue shrinks while it is drawn).
+            val queueSnapshot = state.queue
+            val currentIndex = state.index.coerceIn(0, (queueSnapshot.size - 1).coerceAtLeast(0))
+            val recs = queueSnapshot.filterIndexed { index, t -> index != currentIndex && t.id != track?.id }
+            val recIndices = queueSnapshot.indices.filter { it != currentIndex && queueSnapshot[it].id != track?.id }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                item(key = "info") {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+                        Text(
+                            track?.title.orEmpty().ifBlank { "영상" },
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, lineHeight = 23.sp),
+                            color = Velo.Text,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = if (expanded) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { expanded = !expanded }
+                        )
+                        if (viewsLine.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                viewsLine,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
+                                color = Velo.Muted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (expanded) {
+                            val description = meta?.description.orEmpty()
+                            if (description.isNotBlank()) {
+                                Spacer(Modifier.height(10.dp))
                                 Text(
-                                    item.title,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                                    color = Color.White.copy(alpha = 0.94f),
-                                    maxLines = 2,
+                                    description,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 19.sp),
+                                    color = Velo.Muted,
+                                    maxLines = 60,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Velo.Surface)
+                                        .padding(12.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "설명 접기",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Velo.Muted2,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { expanded = false }
+                                    .padding(vertical = 6.dp)
+                            )
+                        } else {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "더보기",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Velo.Muted2,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { expanded = true }
+                                    .padding(vertical = 5.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+
+                item(key = "channel") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = channelName.isNotBlank()) {
+                                onOpenChannel(channelUrl, channelName)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ArtImage(channelAvatar, Modifier.size(38.dp), corner = 19.dp, iconSize = 18.dp)
+                        Spacer(Modifier.width(11.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                channelName.ifBlank { "채널" },
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                                color = Velo.Text,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subs = meta?.subscriberText.orEmpty()
+                            if (subs.isNotBlank()) {
+                                Text(
+                                    subs,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                                    color = Velo.Muted,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(Modifier.height(2.dp))
+                            }
+                        }
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Velo.Surface)
+                                .padding(horizontal = 13.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("채널", style = MaterialTheme.typography.labelLarge, color = Velo.Text)
+                            Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+
+                item(key = "chips") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        WatchChip(
+                            icon = VeloIcons.Heart,
+                            label = "좋아요",
+                            filled = favorite
+                        ) { track?.let(onToggleFavorite) }
+                        WatchChip(VeloIcons.Plus, "담기", false) { track?.let(onAddToPlaylist) }
+                        WatchChip(VeloIcons.Comment, "댓글", false) {
+                            if (track != null) commentsOpen = true
+                        }
+                        WatchChip(VeloIcons.Share, "공유", false) { shareVideo(context, track) }
+                        WatchChip(VeloIcons.Lyrics, "오디오로 듣기", false) {
+                            PlaybackManager.setVideoMode(context, false)
+                            onOpenPlayer()
+                        }
+                        WatchChip(VeloIcons.Download, "MP3", false) { save(ExportFormat.MP3) }
+                        WatchChip(VeloIcons.Video, "MP4", false) { save(ExportFormat.MP4) }
+                        WatchChip(VeloIcons.More, "더보기", false) { track?.let(onTrackMore) }
+                    }
+                }
+
+                state.error?.let { error ->
+                    item(key = "error") {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            NoticeBar(error) { PlaybackManager.clearError() }
+                        }
+                    }
+                }
+                state.notice?.let { notice ->
+                    item(key = "notice") {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            NoticeBar(notice) { PlaybackManager.clearNotice() }
+                        }
+                    }
+                }
+
+                item(key = "next-header") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "다음 동영상",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
+                            color = Velo.Text,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (relatedLoading) {
+                            CircularProgressIndicator(
+                                color = Velo.Muted2,
+                                strokeWidth = 1.6.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else if (recs.isNotEmpty()) {
+                            Text(
+                                "${recs.size}개",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Velo.Muted2
+                            )
+                        }
+                    }
+                }
+
+                if (recs.isEmpty()) {
+                    item(key = "next-empty") {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Text(
+                                if (relatedLoading) "이 영상과 이어지는 다음 동영상을 찾는 중"
+                                else "추천 동영상을 가져오지 못했습니다",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Velo.Muted
+                            )
+                            if (!relatedLoading) {
                                 Text(
-                                    item.artist,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.46f),
-                                    maxLines = 1
+                                    "다시 불러오기",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Velo.Text,
+                                    modifier = Modifier
+                                        .padding(top = 8.dp)
+                                        .clip(CircleShape)
+                                        .background(Velo.Surface)
+                                        .clickable {
+                                        val id = track?.id ?: return@clickable
+                                        if (id.isNotBlank()) reloadKey++
+                                    }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
                                 )
                             }
                         }
                     }
                 }
-            } else {
-                Text(
-                    if (relatedLoading) "이 영상과 이어지는 영상을 찾는 중" else "추천 영상을 가져오지 못했습니다",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.4f),
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
-                )
+
+                itemsIndexed(recs, key = { _, item -> "rec-" + item.id }) { position, item ->
+                    val queueIndex = recIndices.getOrNull(position) ?: -1
+                    NextVideoCard(
+                        item = item,
+                        onClick = {
+                            if (queueIndex >= 0) PlaybackManager.seekTo(queueIndex)
+                        },
+                        onMore = { onTrackMore(item) }
+                    )
+                }
             }
         }
     }
 
     if (commentsOpen && track != null) {
         CommentsSheet(track = track, onDismiss = { commentsOpen = false })
+    }
+}
+
+/** "조회수 12만회 · 3개월 전" from the watch page, or a count built from the row's own numbers. */
+fun buildViewsLine(meta: WatchMeta?, track: Track?): String {
+    if (meta != null && (meta.viewsText.isNotBlank() || meta.dateText.isNotBlank())) {
+        return listOf(meta.viewsText, meta.dateText).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+    val views = track?.views ?: 0L
+    if (views > 0L) return "조회수 " + YouTubeSource.formatCount(views) + "회"
+    return ""
+}
+
+private fun shareVideo(context: Context, track: Track?) {
+    val item = track ?: return
+    val url = "https://www.youtube.com/watch?v=${item.id}"
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, item.title)
+        putExtra(Intent.EXTRA_TEXT, if (item.title.isBlank()) url else "${item.title}\n$url")
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, "동영상 공유").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+/**
+ * The 16:9 picture with the YouTube control layer. Used both in the page and in fullscreen.
+ */
+@Composable
+private fun VideoStage(
+    exo: androidx.media3.common.Player?,
+    playing: Boolean,
+    controlsVisible: Boolean,
+    fullscreen: Boolean,
+    playhead: () -> Long,
+    second: Long,
+    duration: Long,
+    onToggleControls: () -> Unit,
+    onClose: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onSeek: (Long) -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    onPip: () -> Unit
+) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .then(if (fullscreen) Modifier.fillMaxSize() else Modifier.aspectRatio(16f / 9f))
+            .background(Color.Black)
+            .clickable(onClick = onToggleControls)
+    ) {
+        VideoSurface(exo, Modifier.fillMaxSize())
+        if (exo == null) {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 2.dp,
+                modifier = Modifier.align(Alignment.Center).size(26.dp)
+            )
+        }
+
+        val controlsAlpha by animateFloatAsState(
+            targetValue = if (controlsVisible) 1f else 0f,
+            animationSpec = tween(200),
+            label = "watchControls"
+        )
+        if (controlsAlpha > 0.01f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = controlsAlpha }
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.46f),
+                            0.35f to Color.Transparent,
+                            0.65f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.56f)
+                        )
+                    )
+            ) {
+                // Top key row: close, title, pip.
+                Row(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .then(if (fullscreen) Modifier.padding(horizontal = 8.dp) else Modifier.statusBarsPadding().padding(horizontal = 4.dp)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    WatchKey(VeloIcons.ChevronDown, "닫기", onClose)
+                    Spacer(Modifier.weight(1f))
+                    WatchKey(VeloIcons.Pip, "작은 화면", onPip)
+                    if (fullscreen) {
+                        WatchKey(VeloIcons.Lyrics, "오디오로 듣기", onOpenPlayer)
+                    }
+                }
+
+                // Centre transport: 10s back, play/pause, 10s forward.
+                Row(
+                    Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    WatchKey(VeloIcons.Replay10, "10초 뒤로", { onSeekBy(-10_000L) }, big = true)
+                    Spacer(Modifier.width(26.dp))
+                    Box(
+                        Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.38f))
+                            .clickable(onClick = onTogglePlay),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (playing) VeloIcons.Pause else VeloIcons.Play,
+                            contentDescription = if (playing) "일시정지" else "재생",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(26.dp))
+                    WatchKey(VeloIcons.Forward10, "10초 앞으로", { onSeekBy(10_000L) }, big = true)
+                }
+
+                // Bottom: the red seek line, its times, fullscreen and audio keys.
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    VeloSeekBar(
+                        position = playhead,
+                        duration = duration,
+                        onSeek = onSeek,
+                        activeColor = YouTubeRed,
+                        inactiveColor = Color.White.copy(alpha = 0.32f),
+                        restHeight = 3.dp,
+                        activeHeight = 5.dp,
+                        showThumb = true,
+                        thumbSize = 12.dp
+                    )
+                    Row(Modifier.fillMaxWidth().padding(top = 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            formatTime(second),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.92f)
+                        )
+                        Text(
+                            " / " + formatTime(duration),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.62f)
+                        )
+                        Spacer(Modifier.weight(1f))
+                        WatchKey(VeloIcons.Lyrics, "오디오로 듣기", onOpenPlayer, size = 34.dp)
+                        WatchKey(
+                            if (fullscreen) VeloIcons.FullscreenExit else VeloIcons.Fullscreen,
+                            if (fullscreen) "전체화면 끄기" else "전체화면",
+                            onToggleFullscreen,
+                            size = 34.dp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchKey(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    size: androidx.compose.ui.unit.Dp = 42.dp,
+    big: Boolean = false
+) {
+    Box(
+        Modifier
+            .size(size)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = Color.White,
+            modifier = Modifier.size(if (big) 32.dp else 21.dp)
+        )
+    }
+}
+
+/** A YouTube-style pill action under the title (v2.15.14). Every one is a real action. */
+@Composable
+private fun WatchChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    filled: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(if (filled) Velo.Text else Velo.Surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (filled) Velo.Bg else Velo.Text,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (filled) Velo.Bg else Velo.Text,
+            maxLines = 1
+        )
+    }
+}
+
+/** One algorithm recommendation as YouTube's mobile feed card: 16:9 still, then title + meta. */
+@Composable
+private fun NextVideoCard(item: Track, onClick: () -> Unit, onMore: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .pressScale(onClick = onClick, scale = 0.99f)
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Velo.Surface2)
+        ) {
+            ArtImage(item.thumbnail, Modifier.fillMaxSize(), corner = 12.dp, iconSize = 30.dp)
+            if (item.durationSec > 0) {
+                Text(
+                    formatTime(item.durationSec * 1000L),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.Black.copy(alpha = 0.76f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp, lineHeight = 20.sp),
+                    color = Velo.Text,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                val sub = listOfNotNull(
+                    item.sourceChannel?.takeIf { it.isNotBlank() } ?: item.artist.takeIf { it.isNotBlank() },
+                    if (item.views > 0L) "조회수 " + YouTubeSource.formatCount(item.views) + "회" else null
+                ).joinToString(" · ")
+                if (sub.isNotBlank()) {
+                    Text(
+                        sub,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                        color = Velo.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            IconAction(VeloIcons.More, "더보기", onMore, size = 18.dp, tint = Velo.Muted2)
+        }
     }
 }
 
@@ -463,53 +794,6 @@ internal fun VideoSurface(player: androidx.media3.common.Player?, modifier: Modi
         Box(modifier, contentAlignment = Alignment.Center) {
             Text("영상을 준비하는 중", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.6f))
         }
-    }
-}
-
-@Composable
-private fun VideoKey(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    size: androidx.compose.ui.unit.Dp,
-    onClick: () -> Unit
-) {
-    Box(
-        Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(size))
-    }
-}
-
-@Composable
-private fun VideoChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    primary: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        Modifier
-            .clip(CircleShape)
-            .background(if (primary) Color.White else Color.White.copy(alpha = 0.12f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = if (primary) Color.Black else Color.White.copy(alpha = 0.9f),
-            modifier = Modifier.size(15.dp)
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (primary) Color.Black else Color.White.copy(alpha = 0.9f)
-        )
     }
 }
 

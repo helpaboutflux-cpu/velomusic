@@ -212,15 +212,47 @@ object Radio {
         if (!com.velomusic.app.data.SettingsStore.excludesInstrumentalNow()) rows
         else rows.filterNot { OfficialAudio.isInstrumentalRow(it) }
 
-    /** YouTube video playback only: YouTube's own related videos. */
-    suspend fun relatedVideos(track: Track, limit: Int = 20): List<Track> {
-        if (track.id.isBlank() || track.isLocal) return emptyList()
-        val list = runCatching { YouTubeSource.related(track.id, limit * 2) }
-            .getOrDefault(emptyList())
-        return list.filter { it.id.isNotBlank() && it.id != track.id }
-            .filter { it.kind != com.velomusic.app.data.TrackKind.SHORT }
-            .distinctBy { it.id }
-            .take(limit)
+    /** YouTube video playback only: YouTube's own algorithm related videos (v2.15.14). */
+    suspend fun relatedVideos(track: Track, limit: Int = 20): List<Track> =
+        relatedVideosFrom(track.id, limit, next = { id, n -> InnerTube.nextRelatedVideos(id, n) })
+
+    /**
+     * The related list of a video: the watch page's `/next` `secondaryResults` first (the
+     * real recommendation algorithm, Korean context), and only when that answer is empty
+     * the extractor's watch-page shelf as a fallback. Mixes, paid/upcoming rows, shorts,
+     * the current video and duplicates are dropped, and the input order is kept.
+     */
+    suspend fun relatedVideosFrom(
+        videoId: String,
+        limit: Int = 20,
+        next: suspend (String, Int) -> List<Track>,
+        fallback: suspend (String, Int) -> List<Track> = { id, n -> YouTubeSource.related(id, n) }
+    ): List<Track> {
+        if (videoId.isBlank()) return emptyList()
+        val primary = runCatching { next(videoId, limit * 2) }.getOrDefault(emptyList())
+        val merged = if (primary.isNotEmpty()) primary else
+            runCatching { fallback(videoId, limit * 2) }.getOrDefault(emptyList())
+        return filterRelatedVideos(videoId, merged, limit)
+    }
+
+    fun filterRelatedVideos(videoId: String, rows: List<Track>, limit: Int = 20): List<Track> {
+        val seen = HashSet<String>()
+        val out = ArrayList<Track>()
+        for (row in rows) {
+            if (out.size >= limit) break
+            if (row.id.isBlank() || row.id == videoId) continue
+            if (row.id.length != 11) continue
+            if (row.kind == TrackKind.SHORT) continue
+            if (row.isLocal) continue
+            val t = row.title.trim()
+            if (t.isEmpty() || t == "[Private video]" || t == "[Deleted video]" ||
+                t == "비공개 동영상" || t == "삭제된 동영상"
+            ) continue
+            if (row.kind != TrackKind.VIDEO) continue
+            if (!seen.add(row.id)) continue
+            out.add(row.copy(kind = TrackKind.VIDEO))
+        }
+        return out
     }
 
     /**
