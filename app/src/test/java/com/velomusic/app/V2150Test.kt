@@ -151,10 +151,18 @@ class V2150Test {
             setOf("default", "p_x"),
             SyncProfiles.profilesOf(both).map { it.id }.toSet()
         )
+        // The top of the document is the first profile's own share (v2.15.15): the web folds
+        // the top level into `default` when its `savedAt` is newer, so the profile that wrote
+        // last must not put its own library there.
         val topFavorites = both.optJSONArray("favorites")!!
         assertEquals(
-            "y1",
+            "x1",
             topFavorites.optJSONObject(0)!!.optString("id")
+        )
+        assertEquals(
+            "the top savedAt matches the first profile's share, so nothing is folded into it",
+            both.optLong("savedAt"),
+            both.optJSONObject("profileData")!!.optJSONObject("default")!!.optLong("savedAt")
         )
         assertEquals(3, both.optInt("v"))
     }

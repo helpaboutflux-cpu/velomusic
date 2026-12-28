@@ -39,11 +39,11 @@ class V21514Test {
 
     @Test
     fun versionIs21514() {
-        assertEquals("2.15.14", BuildConfig.VERSION_NAME)
-        assertEquals(69, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.15", BuildConfig.VERSION_NAME)
+        assertEquals(70, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 69"))
-        assertTrue(gradle.contains("versionName = \"2.15.14\""))
+        assertTrue(gradle.contains("versionCode = 70"))
+        assertTrue(gradle.contains("versionName = \"2.15.15\""))
         assertTrue(
             File(app, "release-notes-2.15.14.md").isFile ||
                 File("release-notes-2.15.14.md").isFile ||
@@ -692,29 +692,31 @@ class V21514Test {
                 OfficialAudio.score(koreanAudio.title, "aespa - Topic", song.title, song.artist))
     }
 
-    // ---- 10. Velo Soft rebrand launcher icon -------------------------------------------------
+    // ---- 10. launcher icon: the v2.15.13 icon is back (v2.15.15) -----------------------------
 
     @Test
-    fun launcherIconIsWhiteWithKleinBlueAndGoldenYellow() {
+    fun launcherIconIsThePreviousOffWhiteWithPurpleBar() {
         val res = File(app, "src/main/res")
         val bg = File(res, "drawable/ic_launcher_background.xml").readText()
-        assertTrue("white background", bg.contains("#FFFFFF"))
-        assertFalse(bg.contains("#FDFCF9"))
+        assertTrue("off-white background", bg.contains("#FDFCF9"))
         val fg = File(res, "drawable/ic_launcher_foreground.xml").readText()
-        assertEquals(2, Regex("#0000F6").findAll(fg).count())
-        assertEquals(1, Regex("#FECB02").findAll(fg).count())
-        assertFalse(fg.contains("#22252C"))
-        assertFalse(fg.contains("#8465EC"))
+        assertEquals(2, Regex("#22252C").findAll(fg).count())
+        assertEquals(1, Regex("#8465EC").findAll(fg).count())
+        assertFalse(fg.contains("#0000F6"))
+        assertFalse(fg.contains("#FECB02"))
         for (name in listOf("ic_launcher.xml", "ic_launcher_round.xml")) {
             val xml = File(res, "mipmap-anydpi-v26/$name").readText()
-            assertTrue("$name uses the glow foreground", xml.contains("@drawable/ic_launcher_fg_glow"))
+            assertTrue("$name uses the vector foreground again", xml.contains("@drawable/ic_launcher_foreground"))
         }
-        assertTrue(File(res, "drawable-nodpi/ic_launcher_fg_glow.png").isFile)
+        assertFalse(
+            "the glow foreground of v2.15.14 is gone",
+            File(res, "drawable-nodpi/ic_launcher_fg_glow.png").isFile
+        )
         for (d in listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")) {
             assertTrue(File(res, "mipmap-$d/ic_launcher.png").isFile)
             assertTrue(File(res, "mipmap-$d/ic_launcher_round.png").isFile)
         }
-        assertTrue(File(res, "values/colors.xml").readText().contains("#FFFFFF"))
+        assertTrue(File(res, "values/colors.xml").readText().contains("#FDFCF9"))
     }
 
     // ---- small data checks -----------------------------------------------------------------

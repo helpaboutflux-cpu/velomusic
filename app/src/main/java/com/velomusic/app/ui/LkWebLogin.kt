@@ -78,14 +78,24 @@ fun LkWebLoginDialog(
     }
 
     suspend fun harvest(view: WebView): Boolean {
-        val key = "sb-${LkAuth.PROJECT_URL.substringAfter("https://").substringBefore('.')}-auth-token"
+        // The LK sign-in page keeps its session with LemonCloud (`lemon_cloud_session`,
+        // v2.15.15). The name below it is what a supabase-js page writes, kept as a fallback
+        // for any other sign-in page the dialog is pointed at. The version before this one
+        // only asked for the supabase-js key, which the live page never writes, so the
+        // harvest could never find a session and the dialog sat on the page for ever.
         fun jsString(s: String) = "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+        val sbKey = "sb-${LkAuth.PROJECT_URL.substringAfter("https://").substringBefore('.')}-auth-token"
         val js = """
             (function(){
               try {
-                var raw = window.localStorage.getItem(${jsString(key)});
-                if (!raw) return '';
-                return raw;
+                var keys = ['lemon_cloud_session', ${jsString(sbKey)}];
+                for (var i = 0; i < keys.length; i++) {
+                  var raw = window.localStorage.getItem(keys[i]);
+                  if (raw) {
+                    try { var o = JSON.parse(raw); if (o && o.access_token) return keys[i] + '|' + raw; } catch (e) {}
+                  }
+                }
+                return '';
               } catch (e) { return ''; }
             })()
         """.trimIndent()
@@ -97,14 +107,21 @@ fun LkWebLoginDialog(
         }
         runCatching { done.await(2, java.util.concurrent.TimeUnit.SECONDS) }
         val raw = result ?: return false
-        val text = raw.trim().trim('"').replace("\\\"", "\"")
-        if (text.isBlank() || text == "null" || text == "''") return false
+        // evaluateJavascript answers a JSON string literal: "<item>|<raw json>" (or '').
+        val out = runCatching { JSONObject("{\"v\":$raw}").optString("v") }.getOrNull() ?: return false
+        val text = out.substringAfter('|', "")
+        if (text.isBlank() || text == "null") return false
         val json = runCatching { JSONObject(text) }.getOrNull() ?: return false
         val access = json.optString("access_token")
         if (access.isBlank()) return false
         val refresh = json.optString("refresh_token")
+        // supabase-js stores `expires_at` in seconds, LemonCloud stores it in milliseconds.
         val expiresAt = json.optLong("expires_at", 0L)
-        val left = if (expiresAt > 0) (expiresAt - System.currentTimeMillis() / 1000L).coerceAtLeast(60L) else 3600L
+        val left = when {
+            expiresAt <= 0L -> 3600L
+            expiresAt > 10_000_000_000L -> ((expiresAt - System.currentTimeMillis()) / 1000L).coerceAtLeast(60L)
+            else -> (expiresAt - System.currentTimeMillis() / 1000L).coerceAtLeast(60L)
+        }
         status = "로그인한 계정을 확인하는 중…"
         val outcome = LkAuth.adoptWebSession(access, refresh, left)
         return outcome.fold(

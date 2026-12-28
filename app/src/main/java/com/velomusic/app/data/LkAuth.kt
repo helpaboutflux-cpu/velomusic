@@ -350,9 +350,21 @@ object LkAuth {
      * listener out every time the app was updated (the old access token had expired, the
      * first refresh attempt failed for a moment, and the account was gone for good).
      */
-    suspend fun token(): String? = withContext(Dispatchers.IO) {
+    suspend fun token(): String? = token(force = false)
+
+    /**
+     * Renews the access token right now, whatever its stored expiry says (v2.15.15).
+     *
+     * A REST call can answer 401 while the stored expiry is still in the future: the
+     * project rotated its signing keys, the session was ended on another device, or the
+     * token was issued against a key that no longer verifies. The sync asks for one new
+     * token here and retries the request once, instead of counting the account as empty.
+     */
+    suspend fun renew(): String? = token(force = true)
+
+    private suspend fun token(force: Boolean): String? = withContext(Dispatchers.IO) {
         val current = currentSession() ?: return@withContext null
-        if (current.isFresh()) return@withContext current.accessToken
+        if (!force && current.isFresh()) return@withContext current.accessToken
         if (!refreshing.compareAndSet(false, true)) {
             // Another coroutine is already refreshing: wait for it instead of racing. The
             // wait is longer than one request may take; a stale token is never handed out.
@@ -367,9 +379,9 @@ object LkAuth {
         try {
             // Read again: the session may have been renewed or signed out while waiting.
             val active = currentSession() ?: return@withContext null
-            if (active.isFresh()) return@withContext active.accessToken
+            if (!force && active.isFresh()) return@withContext active.accessToken
             if (active.refreshToken.isBlank()) {
-                store(null)
+                if (!force) store(null)
                 return@withContext null
             }
             val body = JSONObject().put("refresh_token", active.refreshToken)
@@ -420,11 +432,31 @@ object LkAuth {
         }
     }
 
+    /**
+     * How one `user_sync_data` request ended (v2.15.15).
+     *
+     * A failed read used to look exactly like an account with no document yet: the request
+     * error was swallowed into an empty list, the sync then merged nothing and wrote this
+     * phone's library over the cloud copy, and it reported success whether the write landed
+     * or not. The caller can now tell "there is no row yet" ([Ok] with no rows) from "the
+     * account did not answer" ([Failed]).
+     */
+    sealed class RowResult {
+        data class Ok(val rows: List<JSONObject>) : RowResult()
+        data class Failed(val status: Int, val message: String) : RowResult()
+    }
+
+    /** The account's document with its outcome: [RowResult.Ok] with no row means there is none yet. */
+    suspend fun fetchStateResult(): RowResult = queryRowsResult("eq", STATE_KEY)
+
     /** The stored payload of this account, or null when there is none yet. */
-    suspend fun fetchState(): JSONObject? = fetchRow(STATE_KEY)
+    suspend fun fetchState(): JSONObject? = (fetchStateResult() as? RowResult.Ok)?.rows?.firstOrNull()
+
+    /** Writes the merged payload as this account's one row, with the outcome the sync reports. */
+    suspend fun putStateResult(payload: JSONObject): RowResult = putRowResult(STATE_KEY, payload)
 
     /** Writes the merged payload as this account's one row. */
-    suspend fun putState(payload: JSONObject): Boolean = putRow(STATE_KEY, payload)
+    suspend fun putState(payload: JSONObject): Boolean = putStateResult(payload) is RowResult.Ok
 
     /**
      * One row of `user_sync_data` by its key. Every device reads and writes rows of its own
@@ -444,67 +476,92 @@ object LkAuth {
         queryRows("like", "$prefix*")
     }
 
-    private suspend fun queryRows(op: String, raw: String): List<JSONObject> {
-        val token = token() ?: return emptyList()
-        return runCatching {
-            val encoded = java.net.URLEncoder.encode(raw, "UTF-8")
-            val url = "$PROJECT_URL/rest/v1/user_sync_data" +
-                "?select=key,value,updated_at&key=${op}." + encoded
-            Http.get(
-                url,
-                mapOf(
-                    "apikey" to ANON_KEY,
-                    "Authorization" to "Bearer $token",
-                    "Accept" to "application/json"
-                )
-            ).use { resp ->
-                val text = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException(messageOf(text, resp.code))
-                }
-                val arr = JSONArray(text)
-                val out = ArrayList<JSONObject>(arr.length())
-                for (i in 0 until arr.length()) {
-                    val row = arr.optJSONObject(i) ?: continue
-                    val value = row.optJSONObject("value") ?: continue
-                    value.put("__key", row.optString("key"))
-                    value.put("_remoteUpdatedAt", row.optString("updated_at"))
-                    out.add(value)
-                }
-                out
-            }
-        }.getOrDefault(emptyList())
+    private suspend fun queryRows(op: String, raw: String): List<JSONObject> =
+        (queryRowsResult(op, raw) as? RowResult.Ok)?.rows ?: emptyList()
+
+    private suspend fun queryRowsResult(op: String, raw: String): RowResult {
+        if (raw.isBlank()) return RowResult.Ok(emptyList())
+        val token = token()
+            ?: return RowResult.Failed(401, "로그인이 만료되었습니다. 다시 로그인해 주세요")
+        val first = getRows(op, raw, token)
+        if (first is RowResult.Failed && first.status == 401) {
+            val renewed = renew() ?: return first
+            return getRows(op, raw, renewed)
+        }
+        return first
     }
 
-    /** Writes one row by key. Nothing else of this account is touched. */
-    suspend fun putRow(key: String, payload: JSONObject): Boolean = withContext(Dispatchers.IO) {
-        val session = currentSession() ?: return@withContext false
-        val token = token() ?: return@withContext false
-        runCatching {
-            val value = JSONObject(payload.toString())
-            value.remove("_remoteUpdatedAt")
-            value.remove("__key")
-            val row = JSONObject()
-                .put("user_id", session.userId)
-                .put("key", key)
-                .put("value", value)
-            val body = JSONArray().put(row)
-            Http.postJson(
-                "$PROJECT_URL/rest/v1/user_sync_data?on_conflict=user_id,key",
-                body.toString(),
-                mapOf(
-                    "apikey" to ANON_KEY,
-                    "Authorization" to "Bearer $token",
-                    "Prefer" to "resolution=merge-duplicates,return=minimal"
-                )
-            ).use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException(messageOf(resp.body?.string().orEmpty(), resp.code))
-                }
+    private fun getRows(op: String, raw: String, token: String): RowResult = runCatching {
+        val encoded = java.net.URLEncoder.encode(raw, "UTF-8")
+        val url = "$PROJECT_URL/rest/v1/user_sync_data" +
+            "?select=key,value,updated_at&key=${op}." + encoded
+        Http.get(
+            url,
+            mapOf(
+                "apikey" to ANON_KEY,
+                "Authorization" to "Bearer $token",
+                "Accept" to "application/json"
+            )
+        ).use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) return RowResult.Failed(resp.code, messageOf(text, resp.code))
+            val arr = JSONArray(text)
+            val out = ArrayList<JSONObject>(arr.length())
+            for (i in 0 until arr.length()) {
+                val row = arr.optJSONObject(i) ?: continue
+                val value = row.optJSONObject("value") ?: continue
+                value.put("__key", row.optString("key"))
+                value.put("_remoteUpdatedAt", row.optString("updated_at"))
+                out.add(value)
             }
-            true
-        }.getOrDefault(false)
+            RowResult.Ok(out)
+        }
+    }.getOrElse { RowResult.Failed(0, it.message?.takeIf { m -> m.isNotBlank() } ?: "네트워크 오류") }
+
+    /** Writes one row by key. Nothing else of this account is touched. */
+    suspend fun putRow(key: String, payload: JSONObject): Boolean = putRowResult(key, payload) is RowResult.Ok
+
+    /** Writes one row by key, with the outcome: the sync reports a failed write instead of hiding it. */
+    suspend fun putRowResult(key: String, payload: JSONObject): RowResult = withContext(Dispatchers.IO) {
+        if (key.isBlank()) return@withContext RowResult.Failed(400, "빈 동기화 키")
+        val session = currentSession() ?: return@withContext RowResult.Failed(401, "로그인이 필요합니다")
+        val token = token()
+            ?: return@withContext RowResult.Failed(401, "로그인이 만료되었습니다. 다시 로그인해 주세요")
+        val first = sendRow(key, payload, session.userId, token)
+        if (first is RowResult.Failed && first.status == 401) {
+            val renewed = renew() ?: return@withContext first
+            return@withContext sendRow(key, payload, session.userId, renewed)
+        }
+        first
     }
+
+    private fun sendRow(key: String, payload: JSONObject, userId: String, token: String): RowResult = runCatching {
+        // RLS on `user_sync_data` checks auth.uid() = user_id: a session whose account id
+        // never arrived cannot write, and saying so is better than a silent success.
+        if (userId.isBlank()) return RowResult.Failed(401, "계정 정보를 확인하지 못했습니다. 다시 로그인해 주세요")
+        val value = JSONObject(payload.toString())
+        value.remove("_remoteUpdatedAt")
+        value.remove("__key")
+        val row = JSONObject()
+            .put("user_id", userId)
+            .put("key", key)
+            .put("value", value)
+        val body = JSONArray().put(row)
+        Http.postJson(
+            "$PROJECT_URL/rest/v1/user_sync_data?on_conflict=user_id,key",
+            body.toString(),
+            mapOf(
+                "apikey" to ANON_KEY,
+                "Authorization" to "Bearer $token",
+                "Prefer" to "resolution=merge-duplicates,return=minimal"
+            )
+        ).use { resp ->
+            if (!resp.isSuccessful) {
+                return RowResult.Failed(resp.code, messageOf(resp.body?.string().orEmpty(), resp.code))
+            }
+            RowResult.Ok(emptyList())
+        }
+    }.getOrElse { RowResult.Failed(0, it.message?.takeIf { m -> m.isNotBlank() } ?: "네트워크 오류") }
 
     // ------------------------------------------------------------------
     // Helpers
