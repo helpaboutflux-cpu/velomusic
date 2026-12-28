@@ -558,7 +558,15 @@ object VeloSync {
 
     private suspend fun syncOnce(lib: LibraryStore): Int {
         val profileId = Profiles.normalize(lib.profileId)
-        val remote = LkAuth.fetchState()
+        // Read first, and stop when the account did not answer (v2.15.15). A failed read used
+        // to be swallowed into "no document": the merge then saw nothing, this phone's library
+        // was written over the cloud copy, and the card still said it synced. Now a failed
+        // read leaves both copies untouched and a failed write is reported.
+        val fetched = LkAuth.fetchStateResult()
+        if (fetched is LkAuth.RowResult.Failed) {
+            throw SyncFailed("계정에서 보관함을 읽지 못했습니다 ${detail(fetched)}")
+        }
+        val remote = (fetched as LkAuth.RowResult.Ok).rows.firstOrNull()
         // A profile switch while the account was answering: this document belongs to the
         // profile that left. Nothing of it may touch the new profile's library, bans, taste
         // or the account slot the new profile is signed in to (v2.15.1).
@@ -608,9 +616,18 @@ object VeloSync {
             blocksOf(),
             remote
         )
-        LkAuth.putState(payload)
+        val saved = LkAuth.putStateResult(payload)
+        if (saved is LkAuth.RowResult.Failed) {
+            throw SyncFailed("계정에 저장하지 못했습니다 ${detail(saved)}")
+        }
         return merged.playEvents.size
     }
+
+    /** A sync that did not happen, with the reason the account card shows. */
+    class SyncFailed(message: String) : IllegalStateException(message)
+
+    private fun detail(failed: LkAuth.RowResult.Failed): String =
+        (if (failed.status > 0) "(${failed.status}) " else "") + failed.message
 
     private fun schedule() {
         scheduled?.cancel()

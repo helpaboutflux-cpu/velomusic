@@ -612,6 +612,10 @@ class VeloBackend(private val app: Context) : MusicBackend {
     override suspend fun newEpisodes(): List<CatalogTrack> = emptyList()
 
     override suspend fun playlists(): List<CatalogPlaylist> = withContext(Dispatchers.IO) {
+        // The library file is read on a thread of its own at launch (VeloMusic v2.15.0):
+        // asking before that read lands answered with an empty library, which is what a
+        // fresh launch or a sign-in looked like until this wait (Haze v1.1.1).
+        runCatching { library.awaitLoaded(2_000) }
         val st = runCatching { library.state.value }.getOrNull()
         val liked = CatalogPlaylist(
             uri = VeloUris.LIKED,

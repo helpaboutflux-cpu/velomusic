@@ -2817,6 +2817,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // LK 계정 동기화가 보관함을 바꾸면 보관함 화면도 바로 맞춘다 (v1.1.1).
+    //
+    // The library this screen draws comes from the VeloMusic library store, which the LK
+    // sync fills in the background (and which reads its file on its own thread at launch).
+    // Nothing was watching it: playlists pulled by the sync, or arriving right after a
+    // fresh sign-in, stayed off the library page until an unrelated refresh.
+    init {
+        viewModelScope.launch {
+            val library = runCatching {
+                dev.lelonio.square.velo.data.LibraryStore.get(getApplication())
+            }.getOrNull() ?: return@launch
+            library.state
+                .map { st -> st.playlists.map { it.id to it.tracks.size } to st.favorites.size }
+                .distinctUntilChanged()
+                .drop(1)
+                .collectLatest { reloadVeloLibrary() }
+        }
+    }
+
+    /** Re-reads the active backend's playlists without putting the page back on Loading. */
+    private suspend fun reloadVeloLibrary() {
+        val backend = container.activeBackend
+        if (backend.id == BackendId.SPOTIFY) return
+        val ready = _state.value as? UiState.Ready ?: return
+        val playlists = runCatching {
+            withTimeout(LIBRARY_TIMEOUT_MS) { backend.playlists() }
+        }.getOrNull() ?: return
+        _state.value = ready.copy(playlists = withLocalFiles(playlists))
+    }
+
     private fun launchRefresh() = viewModelScope.launch {
         val backend = container.activeBackend
         if (backend.id != BackendId.SPOTIFY) {

@@ -121,10 +121,16 @@ object SyncProfiles {
             put("device", device)
             put("profiles", rosterJson)
             put("profileData", data)
-            // The top of the document is the profile that wrote it: the shape VeloMusic Web
-            // 1.6.0 reads, so a browser player still shows the songs and the queue of the
-            // profile listening on the phone.
-            copyInto(this, mine)
+            // The top of the document carries the first profile's rows in the old flat shape
+            // (v2.15.15). VeloMusic Web 1.6.0 folds the top level into `default` whenever the
+            // top `savedAt` is newer than `profileData.default.savedAt`; mirroring the active
+            // profile there (and its fresh `savedAt`) made the web pour one profile's library
+            // into another's share. With the first profile's own share copied here the two
+            // timestamps agree, so nothing is folded and an older client still reads `default`.
+            // When the account holds no first profile's share yet, the writer's own is the
+            // only one there is.
+            val root = data.optJSONObject(Profiles.DEFAULT_ID) ?: mine
+            copyInto(this, root)
         }
     }
 
