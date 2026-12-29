@@ -2,11 +2,8 @@ package com.velomusic.app.ui
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -835,6 +832,9 @@ private fun ArtistTopBar(
     val backTap = rememberTapTrigger()
     val searchTap = rememberTapTrigger()
     val moreTap = rememberTapTrigger()
+    // The small label fades into the artist's name once the hero has scrolled away.
+    val labelAlpha by animateFloatAsState(if (compact) 0f else 1f, tween(160), label = "barLabel")
+    val nameAlpha by animateFloatAsState(if (compact) 1f else 0f, tween(200), label = "barName")
     Box(
         Modifier
             .fillMaxWidth()
@@ -869,18 +869,18 @@ private fun ArtistTopBar(
                     style = MaterialTheme.typography.titleMedium,
                     color = Velo.Text,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1
+                    maxLines = 1,
+                    modifier = Modifier.graphicsLayer { alpha = labelAlpha }
                 )
-                AnimatedVisibility(visible = compact, enter = fadeIn(tween(180)), exit = fadeOut(tween(120))) {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Velo.Text,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Velo.Text,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer { alpha = nameAlpha }
+                )
             }
             Box(
                 Modifier.size(44.dp).clip(CircleShape).clickable {

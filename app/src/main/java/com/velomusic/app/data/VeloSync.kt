@@ -691,12 +691,12 @@ object VeloSync {
         // The account's bans are read before this device's library is published: a ban is
         // a preference of the listener, and both copies end up as one list (v2.5.0).
         context?.let { ctx ->
-            if (Profiles.normalize(lib.profileId) != profileId) return 0
+            if (Profiles.normalize(lib.profileId) != profileId) return SyncReport(0)
             val blockStore = BlockStore.get(ctx)
             val remoteBlocks = SyncMerge.remoteBlocks(mine)
             blockStore.mergeFrom(remoteBlocks)
         }
-        if (Profiles.normalize(lib.profileId) != profileId) return 0
+        if (Profiles.normalize(lib.profileId) != profileId) return SyncReport(0)
         val payload = SyncProfiles.toPayload(
             profileRoster(),
             profileId,
