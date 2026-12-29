@@ -290,6 +290,34 @@ fun ArtistScreen(
                         onMore = { onTrackMore(track) }
                     )
                 }
+                // The old "모든 노래 (N)" chip stays, under the five rows it extends: the
+                // whole discography is still one tap away here as well as in 전체보기.
+                item(key = "popular-all") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ScreenPad)
+                            .padding(top = 4.dp, bottom = 2.dp)
+                    ) {
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .border(1.dp, Velo.Line, CircleShape)
+                                .clickable { onOpenAllSongs(artistName) }
+                                .padding(start = 15.dp, end = 9.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "모든 노래 (" + songs.size + ")",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Velo.Text,
+                                maxLines = 1
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
             }
 
             // ---- 디스코그래피: the artist's releases as a shelf ----------------------------

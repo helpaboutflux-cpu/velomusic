@@ -251,6 +251,7 @@ class V21516Test {
         assertTrue(screen.contains("\"지금 인기 있는 곡\""))
         assertTrue(screen.contains("\"디스코그래피\""))
         assertTrue(screen.contains("onOpenAllSongs(artistName)"))
+        assertTrue("the 모든 노래 chip stays under the chart", screen.contains("\"모든 노래 (\" + songs.size + \")\""))
         assertTrue("the whole-songs page stays reachable", page("ui/App.kt").contains("detail = Route.ArtistSongs(name)"))
         // the name is bold and never underlined
         assertTrue(screen.contains("fontWeight = FontWeight.Bold"))
