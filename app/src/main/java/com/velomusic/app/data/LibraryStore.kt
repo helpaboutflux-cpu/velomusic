@@ -148,6 +148,9 @@ class LibraryStore private constructor(
      */
     @Volatile private var loaded = false
 
+    /** Whether this profile's file has been read into [state] yet (v2.15.16). A sync waits for it: a merge built over the empty state a launch starts with would wipe the file. */
+    val isLoaded: Boolean get() = loaded
+
     /**
      * Mutations asked for before the file was read, replayed over it in order.
      *
@@ -1130,6 +1133,11 @@ class LibraryStore private constructor(
         }
     }
 
+    /** Whether a library holds anything worth keeping (v2.15.16). */
+    private fun hasRows(st: LibraryState): Boolean =
+        st.favorites.isNotEmpty() || st.playlists.isNotEmpty() || st.playEvents.isNotEmpty() ||
+            st.followedArtists.isNotEmpty() || st.albums.isNotEmpty()
+
     /** Replaces the whole library with a merged snapshot (used by the LK sync). */
     fun replaceAll(next: LibraryState, forProfile: String = profileId) {
         // A sync runs on its own thread, and its merge is built from what it can see: it
@@ -1140,6 +1148,10 @@ class LibraryStore private constructor(
         if (!loaded) awaitLoaded()
         if (Profiles.normalize(forProfile) != profileId) return
         synchronized(stateLock) {
+            // v2.15.16: the merge can only add. A replacement that would turn a library with
+            // rows into an empty one (a merge built before the file was read) is refused: the
+            // listener's library is never written over with nothing.
+            if (hasRows(_state.value) && !hasRows(next)) return
             _state.value = next
             // A whole library handed over supersedes the file on disk: a read that is still
             // running must not put the old one back.

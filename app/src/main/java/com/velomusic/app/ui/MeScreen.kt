@@ -561,6 +561,22 @@ fun LkAccountCard(
                     }
                 }
             }
+            // v2.15.16: a safe way back for a library that looks thinner than it was. It only
+            // reads the account and adds its rows to this profile - nothing here is deleted.
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                MePill("보관함 복구", filled = false) {
+                    if (!syncing) VeloSync.recoverNow()
+                }
+                Text(
+                    "계정에 남아 있는 보관함을 다시 읽어 합칩니다 · 기존 행은 지우지 않습니다",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Velo.Muted2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
         return
     }

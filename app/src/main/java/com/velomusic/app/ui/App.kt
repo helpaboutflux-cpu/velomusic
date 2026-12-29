@@ -1454,6 +1454,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         },
                         onPlayQueue = { list, index, title ->
                             playTracks(list, index, title, single = false, source = ListenSource.Search)
+                        },
+                        // The magnifier in the page's own bar opens a search starting from
+                        // this artist's name (v2.15.16).
+                        onSearch = { q ->
+                            detail = null
+                            vm.setMode(SearchMode.MUSIC)
+                            vm.onQueryChange(q)
+                            vm.submitSearch()
+                            tab = Tab.Search
                         }
                     )
                     route is Route.BrowseList -> BrowseListScreen(

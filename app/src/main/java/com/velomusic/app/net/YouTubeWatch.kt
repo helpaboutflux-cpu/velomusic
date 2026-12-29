@@ -1,6 +1,7 @@
 package com.velomusic.app.net
 
 import com.velomusic.app.data.Track
+import com.velomusic.app.data.TrackKind
 import com.velomusic.app.data.WatchMeta
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,6 +30,14 @@ object YouTubeWatch {
         if (related.isEmpty()) {
             val fallback = runCatching { YouTubeSource.related(videoId, limit * 2) }.getOrDefault(emptyList())
             related = Radio.filterRelatedVideos(videoId, fallback, limit)
+        }
+        // v2.15.16: when the watch page's /next and the extractor both came back empty, the
+        // YouTube Music related list is the third door (WEB_REMIX next, www.youtube.com).
+        // Its rows are songs: kept as videos here, they fill the list under the player.
+        if (related.isEmpty()) {
+            val music = runCatching { InnerTube.musicRelated(videoId) }.getOrDefault(emptyList())
+                .map { it.copy(kind = TrackKind.VIDEO) }
+            related = Radio.filterRelatedVideos(videoId, music, limit)
         }
         (meta ?: WatchMeta(videoId)).copy(related = related)
     }

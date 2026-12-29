@@ -42,16 +42,16 @@ class V21515Test {
 
     @Test
     fun versionIs21515() {
-        assertEquals("2.15.15", BuildConfig.VERSION_NAME)
-        assertEquals(70, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.16", BuildConfig.VERSION_NAME)
+        assertEquals(71, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 70"))
-        assertTrue(gradle.contains("versionName = \"2.15.15\""))
+        assertTrue(gradle.contains("versionCode = 71"))
+        assertTrue(gradle.contains("versionName = \"2.15.16\""))
         assertTrue(
-            File(app, "release-notes-2.15.15.md").isFile ||
-                File("release-notes-2.15.15.md").isFile ||
-                File("../release-notes-2.15.15.md").isFile ||
-                File("../../release-notes-2.15.15.md").isFile
+            File(app, "release-notes-2.15.16.md").isFile ||
+                File("release-notes-2.15.16.md").isFile ||
+                File("../release-notes-2.15.16.md").isFile ||
+                File("../../release-notes-2.15.16.md").isFile
         )
     }
 
@@ -103,7 +103,7 @@ class V21515Test {
     @Test
     fun theSyncStopsOnAFailedReadAndReportsAFailedWrite() {
         val sync = source("data/VeloSync.kt")
-        val body = sync.substringAfter("private suspend fun syncOnce(lib: LibraryStore): Int")
+        val body = sync.substringAfter("private suspend fun syncOnce(lib: LibraryStore, rescue: Boolean = false): SyncReport")
             .substringBefore("private fun schedule()")
         assertTrue(body.contains("val fetched = LkAuth.fetchStateResult()"))
         assertTrue(body.contains("if (fetched is LkAuth.RowResult.Failed)"))

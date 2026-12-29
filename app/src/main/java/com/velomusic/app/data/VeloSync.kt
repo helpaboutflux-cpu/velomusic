@@ -111,6 +111,55 @@ object SyncMerge {
     fun remoteTaste(payload: JSONObject?): TasteProfile? =
         TasteProfile.fromJson(payload?.optJSONObject("taste"))
 
+    /**
+     * What a merge would drop from the device's own library (v2.15.16).
+     *
+     * The merge is a union: every like, playlist, playlist row, follow, kept album and
+     * listen of the phone stays, except the ones the listener themselves removed somewhere
+     * (the `hidden…` tombstone lists). Anything this returns is a row the phone holds that
+     * the merged copy does not - the sign that the local state was NOT the listener's
+     * library when the merge was built (the file had not been read yet). The sync then
+     * refuses that merge instead of writing it over the listener's file.
+     */
+    fun lostRows(before: LibraryState, after: LibraryState): List<String> {
+        val lost = ArrayList<String>()
+        val afterFavorites = after.favorites.mapTo(HashSet()) { it.id }
+        before.favorites.forEach { fav ->
+            if (fav.id !in afterFavorites && fav.id !in after.hiddenLikes) {
+                lost.add("좋아요 ${fav.title.take(24)}")
+            }
+        }
+        val afterPlaylists = after.playlists.associateBy { it.id }
+        before.playlists.forEach { playlist ->
+            val now = afterPlaylists[playlist.id]
+            if (now == null) lost.add("재생목록 ${playlist.name.take(24)}")
+            else if (now.tracks.size < playlist.tracks.size) lost.add("재생목록 곡 ${playlist.name.take(24)}")
+        }
+        val afterFollows = after.followedArtists.mapTo(HashSet()) { it.trim().lowercase() }
+        before.followedArtists.forEach { artist ->
+            if (artist.trim().lowercase() !in afterFollows) lost.add("팔로우 $artist")
+        }
+        val afterAlbums = after.albums.mapTo(HashSet()) { it.id }
+        before.albums.forEach { album ->
+            if (album.id !in afterAlbums && album.id !in after.hiddenAlbums) lost.add("앨범 ${album.title.take(24)}")
+        }
+        // Older listens above the cap are dropped by the merge's own MAX_EVENTS cut.
+        if (after.playEvents.size < LibraryStore.MAX_EVENTS) {
+            val afterEvents = after.playEvents.mapTo(HashSet()) { it.id }
+            val hiddenArtists = after.hiddenHistoryArtists
+            before.playEvents.forEach { event ->
+                if (event.id !in afterEvents && hiddenArtists.none { sameArtist(it, event.artist) }) {
+                    lost.add("기록 ${event.title.take(24)}")
+                }
+            }
+        }
+        return lost
+    }
+
+    /** True when a merged copy keeps every row of [before] that should survive (v2.15.16). */
+    fun keepsLocalRows(before: LibraryState, after: LibraryState): Boolean =
+        lostRows(before, after).isEmpty()
+
     fun merge(local: LibraryState, remote: JSONObject?): LibraryState {
         if (remote == null) return local
 
@@ -527,6 +576,21 @@ object VeloSync {
 
     /** A manual "지금 동기화" from the account card. */
     fun syncNow() {
+        runSync(rescue = false)
+    }
+
+    /**
+     * "보관함 복구" (v2.15.16): reads the account's document again and merges it into this
+     * profile's library without ever removing a row the phone holds (the union of
+     * [SyncMerge]); the first profile also folds back the flat top-level rows an older build
+     * or the web may have left there. The same safe path as a normal sync, offered apart so
+     * a listener who thinks rows went missing has a key that says so.
+     */
+    fun recoverNow() {
+        runSync(rescue = true)
+    }
+
+    private fun runSync(rescue: Boolean) {
         val lib = store ?: return
         if (!LkAuth.isSignedIn) {
             _state.value = _state.value.copy(signedIn = false)
@@ -535,16 +599,20 @@ object VeloSync {
         if (_state.value.syncing) return
         _state.value = _state.value.copy(syncing = true, error = null)
         scope.launch {
-            runCatching { syncOnce(lib) }
-                .onSuccess { count ->
+            runCatching { syncOnce(lib, rescue) }
+                .onSuccess { report ->
                     lastAt = System.currentTimeMillis()
                     _state.value = _state.value.copy(
                         signedIn = true,
                         syncing = false,
                         lastAt = lastAt,
                         error = null,
-                        remoteEvents = count,
-                        message = "기록 ${count}건이 계정과 맞춰졌습니다"
+                        remoteEvents = report.events,
+                        message = if (rescue) {
+                            "계정의 보관함을 다시 읽어 " + report.restored + "건을 채웠습니다"
+                        } else {
+                            "기록 ${report.events}건이 계정과 맞춰졌습니다"
+                        }
                     )
                 }
                 .onFailure { err ->
@@ -557,8 +625,20 @@ object VeloSync {
         }
     }
 
-    private suspend fun syncOnce(lib: LibraryStore): Int {
+    /** What one sync did: the listens the account holds, and rows the merge added (v2.15.16). */
+    data class SyncReport(val events: Int, val restored: Int = 0)
+
+    private suspend fun syncOnce(lib: LibraryStore, rescue: Boolean = false): SyncReport {
         val profileId = Profiles.normalize(lib.profileId)
+        // v2.15.16: the merge reads this phone's library, so the file must be IN it first.
+        // Right after a process start (or an Activity recreated by the web sign-in) the
+        // background read may still be running: merging over the empty state a launch starts
+        // with replaced the phone's own library with the account's copy - the "이전 데이터가
+        // 다 사라졌습니다" report. The sync waits for the read; a read that did not finish
+        // stops the sync instead of guessing.
+        if (!lib.awaitLoaded(4_000L)) {
+            throw SyncFailed("보관함을 읽는 중입니다. 잠시 후 다시 동기화해 주세요")
+        }
         // Read first, and stop when the account did not answer (v2.15.15). A failed read used
         // to be swallowed into "no document": the merge then saw nothing, this phone's library
         // was written over the cloud copy, and the card still said it synced. Now a failed
@@ -571,13 +651,24 @@ object VeloSync {
         // A profile switch while the account was answering: this document belongs to the
         // profile that left. Nothing of it may touch the new profile's library, bans, taste
         // or the account slot the new profile is signed in to (v2.15.1).
-        if (Profiles.normalize(lib.profileId) != profileId) return 0
+        if (Profiles.normalize(lib.profileId) != profileId) return SyncReport(0)
+        if (!lib.isLoaded) throw SyncFailed("보관함을 읽는 중입니다. 잠시 후 다시 동기화해 주세요")
         // Only this profile's share of the account is read: a song liked under another
-        // profile on the same LK ID is not this profile's like (v2.15.0).
-        val mine = SyncProfiles.dataFor(remote, profileId)
+        // profile on the same LK ID is not this profile's like (v2.15.0). The first profile
+        // also rescues the flat top-level rows a build before v2.15.15 mirrored there.
+        // "보관함 복구" additionally unions the document's flat top-level rows whatever the
+        // profile: the listener asked to get back what the account still holds.
+        val mine = if (rescue) SyncProfiles.rescueShare(remote, profileId) else SyncProfiles.dataFor(remote, profileId)
         val remoteTaste = SyncMerge.remoteTaste(mine)
-        val merged = SyncMerge.merge(lib.state.value, mine)
         val before = lib.state.value
+        val merged = SyncMerge.merge(before, mine)
+        // v2.15.16: a union can only add. If the merged copy would lose a row the phone
+        // holds (a like, a playlist, a listen), this merge was built over something that was
+        // not the listener's library: keep the phone's copy untouched and say so.
+        val lost = SyncMerge.lostRows(before, merged)
+        if (lost.isNotEmpty()) {
+            throw SyncFailed("이 기기의 보관함을 지키려고 동기화를 멈췄습니다 (" + lost.size + "건)")
+        }
         if (merged != before) {
             applying = true
             try {
@@ -591,7 +682,7 @@ object VeloSync {
         runCatching { SyncProfiles.profilesOf(remote) }.getOrNull()?.let { roster ->
             context?.let { ctx -> runCatching { ProfileStore.get(ctx).mergeRemote(roster) } }
         }
-        if (Profiles.normalize(lib.profileId) != profileId) return 0
+        if (Profiles.normalize(lib.profileId) != profileId) return SyncReport(0)
         TasteCenter.refresh(merged)
         TasteCenter.mergeRemote(remoteTaste)
         // The queue goes along with the library: it is what the web player and any other
@@ -621,7 +712,16 @@ object VeloSync {
         if (saved is LkAuth.RowResult.Failed) {
             throw SyncFailed("계정에 저장하지 못했습니다 ${detail(saved)}")
         }
-        return merged.playEvents.size
+        return SyncReport(merged.playEvents.size, addedRows(before, merged))
+    }
+
+    /** Rows a merge brought in that the phone did not have (for the 복구 message). */
+    private fun addedRows(before: LibraryState, after: LibraryState): Int {
+        val favorites = (after.favorites.size - before.favorites.size).coerceAtLeast(0)
+        val playlists = (after.playlists.size - before.playlists.size).coerceAtLeast(0)
+        val events = (after.playEvents.size - before.playEvents.size).coerceAtLeast(0)
+        val follows = (after.followedArtists.size - before.followedArtists.size).coerceAtLeast(0)
+        return favorites + playlists + events + follows
     }
 
     /** A sync that did not happen, with the reason the account card shows. */

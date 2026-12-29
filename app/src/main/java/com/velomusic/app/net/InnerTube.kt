@@ -477,9 +477,22 @@ object InnerTube {
     fun videoReady(data: PlayerData): Boolean =
         data.hasProgressiveVideo || data.video.any { it.url != null }
 
-    /** 3 = audio urls + progressive video, 2 = audio urls, 1 = only a progressive file. */
+    /**
+     * 3 = sound and picture ready (a muxed file, or an adaptive video half to merge with
+     * the sound), 2 = sound urls only, 1 = no sound url.
+     *
+     * v2.15.16: a video item asks for [enoughForPlayback] with `needVideo = true`, and this
+     * score was the only place that answered "picture ready". It used to count the muxed
+     * (progressive) file alone - yet YouTube rarely hands one out any more and
+     * [videoReady] (the rule [StreamResolver] and the merged player really use) accepts an
+     * adaptive video half as well. So every video item kept asking ALL four clients - and
+     * then the refusal retry pass and the signed-in client - for a muxed file that never
+     * came: up to nine player calls per tap, YouTube's bot gate said no, and the video
+     * showed neither its picture nor its sound. The score now answers the same question
+     * [videoReady] does, so the chain stops at the first answer that can really play.
+     */
     fun scoreOf(data: PlayerData): Int = when {
-        audioReady(data) && data.hasProgressiveVideo -> 3
+        audioReady(data) && videoReady(data) -> 3
         audioReady(data) -> 2
         else -> 1
     }
@@ -995,6 +1008,37 @@ object InnerTube {
             kind = TrackKind.VIDEO,
             thumbnail = "https://i.ytimg.com/vi/${it.id}/hqdefault.jpg"
         )
+    }
+
+    /**
+     * A feed of videos for the YouTube tab when both the account's feed and the chart
+     * playlist came back empty (v2.15.16).
+     *
+     * The anonymous `FEwhat_to_watch` feed answers with no videos in Korea, and the charts
+     * page's Top 100 playlist can be refused as well - the YouTube tab then showed
+     * "추천 영상을 불러오지 못했습니다" and nothing played. The general `www.youtube.com` WEB
+     * search is the one door that still answers (Korean titles, 19+ videos): its rows are
+     * turned into video tracks here, the same parsing the feed uses.
+     */
+    suspend fun webFeedVideos(limit: Int = 24): List<Track> = withContext(Dispatchers.IO) {
+        val out = ArrayList<Track>()
+        val seen = HashSet<String>()
+        for (query in listOf("인기 뮤직비디오", "최신 뮤직비디오", "KPOP 뮤직비디오")) {
+            if (out.size >= limit) break
+            val rows = runCatchingCancellable { webSearch(query, limit = 24) }.getOrDefault(emptyList())
+            rows.forEach { row ->
+                if (row.id.length != 11) return@forEach
+                if (row.durationSec > 0L && row.durationSec !in 20..1800) return@forEach
+                if (!seen.add(row.id)) return@forEach
+                out.add(
+                    row.copy(
+                        kind = TrackKind.VIDEO,
+                        thumbnail = "https://i.ytimg.com/vi/${row.id}/hqdefault.jpg"
+                    )
+                )
+            }
+        }
+        out.take(limit)
     }
 
     suspend fun musicBrowse(browseId: String, signedIn: Boolean = false): Collection = withContext(Dispatchers.IO) {

@@ -2237,9 +2237,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val recs = runCatching {
                 if (signed) InnerTube.homeRecommendations() else emptyList()
             }.getOrDefault(emptyList())
-            val songs = if (recs.isNotEmpty()) recs else runCatching { InnerTube.trendingVideos() }.getOrDefault(emptyList())
+            var songs = if (recs.isNotEmpty()) recs else runCatching { InnerTube.trendingVideos() }.getOrDefault(emptyList())
+            // v2.15.16: the chart playlist can come back empty too (the music charts are
+            // refused on some networks). The general WEB search is the third door and still
+            // answers: without it the YouTube tab showed nothing and played nothing.
+            if (songs.isEmpty()) songs = runCatching { InnerTube.webFeedVideos() }.getOrDefault(emptyList())
             _recommendations.value =
                 if (songs.isEmpty()) UiState.Failed("추천 영상을 불러오지 못했습니다") else UiState.Ready(songs)
+            // A feed that answered nothing is asked for again the next time the tab is
+            // opened, instead of holding the failure until the app is restarted.
+            if (songs.isEmpty()) recsLoadedFor = null
 
             if (force || _shorts.value !is UiState.Ready) _shorts.value = UiState.Loading
             val clips = runCatching { InnerTube.homeShorts() }.getOrDefault(emptyList())

@@ -92,6 +92,17 @@ object SyncProfiles {
         val active = Profiles.normalize(activeId)
         val mine = buildData(state, taste, queue, queueTitle, blocks, now)
         val data = profileDataOf(previous)
+        // v2.15.16: the flat top-level rows of the document read so far are a share too - an
+        // older build wrote the writer's own rows there, the web the first profile's. They
+        // are folded into `default` BEFORE anything is replaced, so a richer top level is
+        // never lost by writing a new one (the account's copy is a union, never thinner).
+        val flatRoot = flatRootOf(previous)
+        if (flatRoot != null) {
+            val existing = data.optJSONObject(Profiles.DEFAULT_ID)
+            if (existing == null || rowCount(flatRoot) > rowCount(existing)) {
+                unionShares(existing, flatRoot)?.let { data.put(Profiles.DEFAULT_ID, it) }
+            }
+        }
         // Every profile's share that this document already held stays exactly as it was:
         // another profile signed into the same account is not overwritten by this one.
         data.put(active, mine)
@@ -154,9 +165,72 @@ object SyncProfiles {
     fun dataFor(payload: JSONObject?, profileId: String): JSONObject? {
         if (payload == null) return null
         val id = Profiles.normalize(profileId)
-        if (hasProfileData(payload)) return payload.optJSONObject("profileData")?.optJSONObject(id)
-        return if (id == Profiles.DEFAULT_ID) payload else null
+        if (!hasProfileData(payload)) return if (id == Profiles.DEFAULT_ID) payload else null
+        val share = payload.optJSONObject("profileData")?.optJSONObject(id)
+        if (id != Profiles.DEFAULT_ID) return share
+        // v2.15.16 rescue: a build before v2.15.15 mirrored the WRITING profile's own rows at
+        // the top level, and the web and older clients keep the first profile's rows there.
+        // When those flat rows hold more than the stored `default` share (or the share is
+        // gone), the top is a fuller copy of this profile's library: union it in instead of
+        // dropping it (and instead of later overwriting it with the thinner copy).
+        val root = flatRootOf(payload)
+        if (root == null) return share
+        if (share == null || rowCount(root) > rowCount(share)) return unionShares(share, root)
+        return share
     }
+
+    /** The library fields the top of the document carried before profiles existed (v2.15.16). */
+    private val FLAT_KEYS = listOf(
+        "favorites", "playlists", "events", "followedArtists", "likedTimes", "hiddenLikes", "albums"
+    )
+
+    /** The flat top-level rows of a document as a share, or null when the top holds none. */
+    fun flatRootOf(payload: JSONObject?): JSONObject? {
+        val p = payload ?: return null
+        val has = FLAT_KEYS.any { key ->
+            val v = p.opt(key)
+            v is JSONArray || v is JSONObject
+        }
+        if (!has) return null
+        val out = JSONObject()
+        FLAT_KEYS.forEach { key -> p.opt(key)?.let { out.put(key, it) } }
+        listOf(
+            "hiddenHistoryArtists", "followedAt", "hiddenAlbums", "taste", "blocks",
+            "queue", "queueTitle", "queueAt", "savedAt"
+        ).forEach { key -> p.opt(key)?.let { out.put(key, it) } }
+        return out
+    }
+
+    /** How many library rows a share carries - which of two copies is the fuller one. */
+    fun rowCount(share: JSONObject?): Int {
+        if (share == null) return 0
+        var n = 0
+        listOf("favorites", "playlists", "events", "followedArtists", "albums", "hiddenLikes").forEach { key ->
+            n += share.optJSONArray(key)?.length() ?: 0
+        }
+        return n
+    }
+
+    /**
+     * The union of two shares (v2.15.16): every row of either copy, nothing removed. The
+     * fields [SyncMerge] does not carry (taste, queue, blocks, savedAt) come from the newer.
+     */
+    fun unionShares(a: JSONObject?, b: JSONObject?): JSONObject? {
+        if (a == null) return b
+        if (b == null) return a
+        val merged = SyncMerge.merge(SyncMerge.merge(LibraryState(), a), b)
+        val out = buildData(merged, null, savedAt = maxOf(a.optLong("savedAt"), b.optLong("savedAt")))
+        val newer = if (b.optLong("savedAt") >= a.optLong("savedAt")) b else a
+        listOf("taste", "queue", "queueTitle", "queueAt", "blocks").forEach { key ->
+            val v = newer.opt(key) ?: return@forEach
+            if (v != JSONObject.NULL) out.put(key, v)
+        }
+        return out
+    }
+
+    /** "보관함 복구": the profile's share unioned with the document's flat top-level rows. */
+    fun rescueShare(payload: JSONObject?, profileId: String): JSONObject? =
+        unionShares(dataFor(payload, profileId), flatRootOf(payload))
 
     /** The roster the document carries; empty when it carries none. */
     fun profilesOf(payload: JSONObject?): List<Profile> =
