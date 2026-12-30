@@ -47,6 +47,9 @@ object PlayerFullBleed {
     /** Where the fade to the field begins, as a share of the hero's height. */
     const val FADE_START = 0.66f
 
+    /** The hero's corners: edge to edge and square (the bar's tile carries its own 10dp). */
+    const val HERO_RADIUS_DP = 0f
+
     /**
      * The fade's stops over its band (share of the band -> alpha of the field colour).
      * Multi-step so the artwork melts into the field instead of a two-point ramp.
