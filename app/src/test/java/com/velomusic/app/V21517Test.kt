@@ -158,7 +158,7 @@ class V21517Test {
         assertTrue(auth.contains("const val MAX_SNAPSHOT_BYTES = 120 * 1024"))
         assertTrue("the snapshot is taken before the write itself", auth.contains("if (key == STATE_KEY) runCatching { snapshotExisting(payload, token) }"))
         assertTrue(auth.indexOf("snapshotExisting(payload, token)") < auth.indexOf("val first = sendRow(key, payload, session.userId, token)"))
-        assertTrue(auth.contains("if (old.similar(next)) return false"))
+        assertTrue(auth.contains("if (canonicalJson(old) == canonicalJson(next)) return false"))
         assertTrue(auth.contains("if (bytes <= 0 || bytes > MAX_SNAPSHOT_BYTES) return false"))
         assertTrue(auth.contains("timeZone = java.util.TimeZone.getTimeZone(\"UTC\")"))
         assertTrue(auth.contains("keys.dropLast(MAX_SNAPSHOTS).forEach { old -> deleteRow(old, token) }"))

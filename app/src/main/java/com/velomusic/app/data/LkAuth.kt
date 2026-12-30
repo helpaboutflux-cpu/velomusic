@@ -609,7 +609,9 @@ object LkAuth {
         val next = JSONObject(payload.toString())
         next.remove("__key")
         next.remove("_remoteUpdatedAt")
-        if (old.similar(next)) return false
+        // Compared as canonical JSON (keys sorted): jsonb hands the row back in its own key
+        // order, so a plain toString() would look different for an unchanged document.
+        if (canonicalJson(old) == canonicalJson(next)) return false
         val text = old.toString()
         val bytes = text.toByteArray(Charsets.UTF_8).size
         if (bytes <= 0 || bytes > MAX_SNAPSHOT_BYTES) return false
@@ -643,6 +645,38 @@ object LkAuth {
             )
         ).use { resp -> resp.isSuccessful }
     }.getOrDefault(false)
+
+    /** One JSON value written with its object keys sorted, for an order-free comparison. */
+    private fun canonicalJson(json: JSONObject): String {
+        val keys = ArrayList<String>()
+        val it = json.keys()
+        while (it.hasNext()) keys.add(it.next())
+        keys.sort()
+        val sb = StringBuilder("{")
+        keys.forEachIndexed { i, key ->
+            if (i > 0) sb.append(',')
+            sb.append(JSONObject.quote(key)).append(':')
+            sb.append(canonicalValue(json.opt(key)))
+        }
+        sb.append('}')
+        return sb.toString()
+    }
+
+    private fun canonicalValue(value: Any?): String = when (value) {
+        null, JSONObject.NULL -> "null"
+        is JSONObject -> canonicalJson(value)
+        is JSONArray -> {
+            val sb = StringBuilder("[")
+            for (i in 0 until value.length()) {
+                if (i > 0) sb.append(',')
+                sb.append(canonicalValue(value.opt(i)))
+            }
+            sb.append(']')
+            sb.toString()
+        }
+        is Number, is Boolean -> value.toString()
+        else -> JSONObject.quote(value.toString())
+    }
 
     /** The keys of the rows a prefix matches, without their values. */
     private fun getRowKeys(op: String, raw: String, token: String): List<String> = runCatching {
