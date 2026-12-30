@@ -153,6 +153,10 @@ class V21518Test {
         assertTrue(ui.contains("Modifier.fillMaxSize().background(Velo.Field)"))
         // The old page hint pill still serves the other pages.
         assertTrue(ui.contains("PlayerHintPill("))
+        // The audio sheet (음질 · 음량) is still reachable: the 노래 정보 page's 음질 row
+        // and a key on the tablet cover.
+        assertTrue(ui.contains("InfoLine(\"음질\", codec ?: \"확인 중\", onClick = onOpenAudio)"))
+        assertTrue(ui.contains("label = \"음질 설정\""))
         // No emoji anywhere in the player.
         assertTrue(ui.all { it.code < 0x1F000 })
     }

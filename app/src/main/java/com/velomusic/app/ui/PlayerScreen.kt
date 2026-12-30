@@ -1679,6 +1679,16 @@ private fun TabletPlayer(
                             )
                         }
                         Spacer(Modifier.width(10.dp))
+                        onOpenAudio?.let { open ->
+                            // The audio sheet (음질 · 음량) keeps a key of its own on the tablet.
+                            RoundGlassButton(
+                                icon = VeloIcons.Volume,
+                                label = "음질 설정",
+                                onClick = open,
+                                fill = Velo.PlayerControl
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
                         RoundGlassButton(
                             icon = VeloIcons.More,
                             label = "더보기",
@@ -4576,7 +4586,8 @@ private fun PhonePlayer(
                                     },
                                     initialSection = 0,
                                     showTabs = true,
-                                    vm = vm
+                                    vm = vm,
+                                    onOpenAudio = callbacks.onOpenAudio
                                 )
                                 PhoneView.Artist -> ExploreView(
                                     state = state,
@@ -4594,7 +4605,8 @@ private fun PhonePlayer(
                                     },
                                     initialSection = 1,
                                     showTabs = false,
-                                    vm = vm
+                                    vm = vm,
+                                    onOpenAudio = callbacks.onOpenAudio
                                 )
                                 PhoneView.Lyrics -> LyricsView(
                                     track = track,
@@ -5462,7 +5474,9 @@ private fun ExploreView(
     onPlay: (List<Track>, Int) -> Unit,
     initialSection: Int = 0,
     showTabs: Boolean = true,
-    vm: com.velomusic.app.MainViewModel? = null
+    vm: com.velomusic.app.MainViewModel? = null,
+    /** Opens the audio sheet (음질 · 음량) from the 음질 row (v2.15.18). */
+    onOpenAudio: (() -> Unit)? = null
 ) {
     var section by remember(track?.id, initialSection) { mutableIntStateOf(initialSection) }
     val titles = listOf("노래 정보", "아티스트", "추천", "커버·영상")
@@ -5503,7 +5517,7 @@ private fun ExploreView(
         Spacer(Modifier.height(12.dp))
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (section) {
-                0 -> SongInfoSection(track, state, favorite, library, onTrackMore, onAddToPlaylist, onDownload, onToggleFavorite, onOpenVideo)
+                0 -> SongInfoSection(track, state, favorite, library, onTrackMore, onAddToPlaylist, onDownload, onToggleFavorite, onOpenVideo, onOpenAudio)
                 1 -> ArtistSection(track, library, onOpenArtist, onPlay, onTrackMore, vm)
                 2 -> RecommendationsSection(track, library, onPlay, onTrackMore)
                 else -> CoversSection(track, onOpenVideo, onTrackMore)
@@ -5564,7 +5578,8 @@ private fun SongInfoSection(
     onAddToPlaylist: (Track) -> Unit,
     onDownload: (Track) -> Unit,
     onToggleFavorite: (Track) -> Unit,
-    onOpenVideo: () -> Unit
+    onOpenVideo: () -> Unit,
+    onOpenAudio: (() -> Unit)? = null
 ) {
     var codec by remember(track?.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(track?.id) { codec = track?.id?.let { runCatching { StreamResolver.codecLabel(it) }.getOrNull() } }
@@ -5599,7 +5614,7 @@ private fun SongInfoSection(
             RowDivider()
             InfoLine("길이", formatTime(state.durationMs.takeIf { it > 0 } ?: (track?.durationSec ?: 0L) * 1000))
             RowDivider()
-            InfoLine("음질", codec ?: "확인 중")
+            InfoLine("음질", codec ?: "확인 중", onClick = onOpenAudio)
             RowDivider()
             InfoLine("내 재생", "${plays}회")
             RowDivider()
