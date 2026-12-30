@@ -65,8 +65,8 @@ object LyricsRepository {
         if (captions.isNotEmpty()) {
             val base = lastGood[track.id] ?: cached(track.id)
             if (base != null) {
-                val captionAnswer = captionLyrics(track, captions)
-                val merged = resolve(want, base, captionAnswer) ?: base
+                val captionAnswer = captionLyrics(track, captions)?.let { LyricMeta.clean(it, track) }
+                val merged = LyricMeta.clean(resolve(want, base, captionAnswer) ?: base, track)
                 cache[key] = merged
                 lastGood[track.id] = merged
                 // The caption track stays a provider of its own, even when the file's own
@@ -77,9 +77,12 @@ object LyricsRepository {
         }
         val result = fetch(track, captions, mediaDurationMs, key)
         if (result != null) {
-            cache[key] = result
-            lastGood[track.id] = result
-            result
+            // v2.15.19: the heading and credit lines some files open with are dropped before
+            // the words are cached, offered or shown (and so before anything is translated).
+            val cleaned = LyricMeta.clean(result, track)
+            cache[key] = cleaned
+            lastGood[track.id] = cleaned
+            cleaned
         } else {
             // Never trade lyrics that were already found for nothing: a later lookup with
             // an unknown duration (or a source that is briefly down) keeps the words.
@@ -376,7 +379,9 @@ object LyricsRepository {
 
         fun ask(name: String, block: suspend () -> Lyrics?) {
             sideScope.launch {
-                val result = runCatching { block() }.getOrNull()?.takeIf { it.lines.isNotEmpty() }
+                val result = runCatching { block() }.getOrNull()
+                    ?.let { LyricMeta.clean(it, track) }
+                    ?.takeIf { it.lines.isNotEmpty() }
                 if (result != null) {
                     remember(key, track.id, result)
                     answers.trySend(result)
@@ -389,7 +394,7 @@ object LyricsRepository {
         // Korean caption track goes into the race at once, so a song the databases do not
         // know under any of its names still shows its words instead of an empty page
         // (v2.5.0). A machine-recognised track waits for the databases first.
-        val captionAnswer = captionLyrics(track, captions)
+        val captionAnswer = captionLyrics(track, captions)?.let { LyricMeta.clean(it, track) }
         if (captionAnswer != null && !captionAnswer.asr) {
             remember(key, track.id, captionAnswer)
             answers.trySend(captionAnswer)
@@ -404,7 +409,7 @@ object LyricsRepository {
         sideScope.launch {
             val answer = runCatching { AppleLyrics.fetch(track) }.getOrNull()
                 ?: AppleLyrics.AppleAnswer(null)
-            val lyrics = answer.lyrics
+            val lyrics = answer.lyrics?.let { LyricMeta.clean(it, track) }
             if (lyrics != null && lyrics.lines.isNotEmpty()) {
                 remember(key, track.id, lyrics)
                 answers.trySend(lyrics)
@@ -442,9 +447,10 @@ object LyricsRepository {
                         ),
                         preferHangul = koreanSong
                     )
-                    if (found != null) {
-                        remember(key, track.id, found)
-                        answers.trySend(found)
+                    val cleaned = found?.let { LyricMeta.clean(it, track) }
+                    if (cleaned != null) {
+                        remember(key, track.id, cleaned)
+                        answers.trySend(cleaned)
                         return@launch
                     }
                 }
@@ -477,9 +483,10 @@ object LyricsRepository {
                         ),
                         preferHangul = koreanSong
                     )
-                    if (found != null) {
-                        remember(key, track.id, found)
-                        answers.trySend(found)
+                    val cleaned = found?.let { LyricMeta.clean(it, track) }
+                    if (cleaned != null) {
+                        remember(key, track.id, cleaned)
+                        answers.trySend(cleaned)
                         return@launch
                     }
                 }
@@ -510,7 +517,7 @@ object LyricsRepository {
 
         // Nothing from any database within the wait: the video's own captions are still
         // words, and a database answer that lands during the grace is still taken.
-        val fromCaptions = captionLyrics(track, captions)
+        val fromCaptions = captionLyrics(track, captions)?.let { LyricMeta.clean(it, track) }
         fromCaptions?.let { offer(track.id, it) }
         withTimeoutOrNull(CAPTION_GRACE_MS) { answers.receive() }?.let { late ->
             val shown = resolve(want, late, fromCaptions) ?: late
@@ -521,7 +528,11 @@ object LyricsRepository {
         // Nothing timed: any real words are still worth showing, so the video's lyrics page
         // is the last question.
         withTimeoutOrNull(PLAIN_WAIT_MS) { runCatching { musicPlain(track) }.getOrNull() }
-            ?.let { offer(track.id, it); return it }
+            ?.let {
+                val cleaned = LyricMeta.clean(it, track)
+                offer(track.id, cleaned)
+                return cleaned
+            }
         return fromCaptions
     }
 

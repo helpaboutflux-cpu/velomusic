@@ -90,7 +90,9 @@ fun MeScreen(
     /** The artist shelf, behind 팔로우 중인 아티스트 > 모두 보기 (v2.7.0). */
     onOpenArtists: () -> Unit = {},
     /** An artist, from a face or a row of this page. */
-    onOpenArtist: (String) -> Unit = {}
+    onOpenArtist: (String) -> Unit = {},
+    /** The dedicated 백업 및 복구 page (v2.15.19): sync, recovery, snapshots and the JSON file. */
+    onOpenBackup: () -> Unit = {}
 ) {
     val library by vm.library.state.collectAsStateWithLifecycle()
     val sync by VeloSync.state.collectAsStateWithLifecycle()
@@ -138,6 +140,10 @@ fun MeScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                 SettingGroup(title = "LK 계정") {
+                    // v2.15.19: the card is slim - sync, backup/recovery and sign out only.
+                    // Recovery, diagnostics and the JSON backup file moved to their own
+                    // page (백업 및 복구), behind the 백업 · 복구 > key, so the listener's
+                    // Moment banner and statistics sit right under the account again.
                     LkAccountCard(
                         signedIn = lk != null,
                         email = lk?.email.orEmpty(),
@@ -147,14 +153,8 @@ fun MeScreen(
                         error = sync.error,
                         message = sync.message,
                         remoteEvents = sync.remoteEvents,
-                        recovery = sync.recovery,
-                        recoveryLoading = sync.recoveryLoading,
-                        activeProfileId = vm.library.profileId
+                        onOpenBackup = onOpenBackup
                     )
-                    Spacer(Modifier.height(14.dp))
-                    // v2.15.17: the offline backup file, always here - signed in or not, with
-                    // or without a connection.
-                    LibraryBackupCard(vm.library, lk?.email.orEmpty())
                 }
             }
         }
@@ -405,7 +405,7 @@ private fun syncLine(signedIn: Boolean, lastAt: Long, count: Int): String = when
     else -> "마지막 동기화 ${ago(lastAt)} · 기록 ${count}건"
 }
 
-private fun ago(at: Long): String {
+internal fun ago(at: Long): String {
     val diff = (System.currentTimeMillis() - at).coerceAtLeast(0L)
     return when {
         diff < 60_000 -> "방금"
@@ -476,8 +476,34 @@ private fun MonthSummary(month: MonthDigest) {
     }
 }
 
+/** One of the LK account card's three short keys: an equal-width pill (v2.15.19). */
 @Composable
-private fun MePill(label: String, filled: Boolean, onClick: () -> Unit) {
+private fun AccountKey(
+    label: String,
+    filled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier
+            .height(40.dp)
+            .clip(CircleShape)
+            .background(if (filled) Velo.Text else Velo.Surface2)
+            .border(0.8.dp, if (filled) Velo.Text else Velo.Line, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+            color = if (filled) Velo.Bg else Velo.Text,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+internal fun MePill(label: String, filled: Boolean, onClick: () -> Unit) {
     Text(
         label,
         style = MaterialTheme.typography.labelLarge,
@@ -506,9 +532,8 @@ fun LkAccountCard(
     error: String?,
     message: String?,
     remoteEvents: Int,
-    recovery: RecoveryDiagnosis? = null,
-    recoveryLoading: Boolean = false,
-    activeProfileId: String = Profiles.DEFAULT_ID
+    /** Opens the dedicated 백업 및 복구 page (v2.15.19). */
+    onOpenBackup: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     var mode by remember { mutableStateOf(SignInMode.Password) }
@@ -572,11 +597,28 @@ fun LkAccountCard(
                 Text(message, style = MaterialTheme.typography.labelMedium, color = Velo.Teal)
             }
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                MePill(if (syncing) "동기화 중…" else "지금 동기화", filled = true) {
+            // v2.15.19: three short keys only - sync, the dedicated backup & recovery page,
+            // sign out. The recovery and diagnostics rows that used to stand here live in
+            // 백업 및 복구 now, so the Moment banner is visible on this page's first screen.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AccountKey(
+                    label = if (syncing) "동기화 중…" else "지금 동기화",
+                    filled = true,
+                    modifier = Modifier.weight(1f)
+                ) {
                     if (!syncing) VeloSync.syncNow()
                 }
-                MePill(if (confirmOut) "정말 로그아웃" else "로그아웃", filled = false) {
+                AccountKey(
+                    label = "백업 · 복구 >",
+                    filled = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenBackup
+                )
+                AccountKey(
+                    label = if (confirmOut) "정말 로그아웃" else "로그아웃",
+                    filled = false,
+                    modifier = Modifier.weight(1f)
+                ) {
                     if (!confirmOut) {
                         confirmOut = true
                     } else {
@@ -584,42 +626,6 @@ fun LkAccountCard(
                         confirmOut = false
                     }
                 }
-            }
-            // v2.15.16: a safe way back for a library that looks thinner than it was. It only
-            // reads the account and adds its rows to this profile - nothing here is deleted.
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                MePill("보관함 복구", filled = false) {
-                    if (!syncing) VeloSync.recoverNow()
-                }
-                Text(
-                    "계정에 남아 있는 보관함을 다시 읽어 합칩니다 · 기존 행은 지우지 않습니다",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Velo.Muted2,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            // v2.15.17: the account's row, every share of it and the server snapshots, read
-            // only - and a key to merge any of them back in when there is something there.
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                MePill(if (recoveryLoading) "진단 중…" else "복구 진단", filled = false) {
-                    if (!recoveryLoading) VeloSync.inspectNow()
-                }
-                Text(
-                    "계정 문서·프로필 몫·서버 스냅샷을 읽기 전용으로 보여 줍니다",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Velo.Muted2,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            if (recovery != null) {
-                Spacer(Modifier.height(8.dp))
-                RecoveryPanel(recovery, activeProfileId)
             }
         }
         return
@@ -753,23 +759,10 @@ fun LkAccountCard(
                 color = if (noticeError) Velo.Danger else Velo.Muted
             )
         }
-        // v2.15.17: the recovery key stays here when signed out as well, and pressing it
-        // says why it cannot run instead of doing nothing; the backup file below works
-        // with no account at all.
+        // v2.15.19: the backup page works with no account at all (offline JSON file), so the
+        // way in stays here when signed out too.
         Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            MePill("보관함 복구", filled = false) {
-                if (!syncing) VeloSync.recoverNow()
-            }
-            Text(
-                "계정에 로그인하면 남아 있는 보관함을 다시 읽어 합칩니다 · 로그인 없이도 아래 백업 파일로 복구할 수 있습니다",
-                style = MaterialTheme.typography.labelSmall,
-                color = Velo.Muted2,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-        }
+        MePill("백업 · 복구 >", filled = false, onClick = onOpenBackup)
         if (error != null) {
             Spacer(Modifier.height(8.dp))
             Text(error, style = MaterialTheme.typography.labelMedium, color = Velo.Danger)
@@ -790,7 +783,7 @@ fun LkAccountCard(
 
 private enum class SignInMode { Password, Code }
 
-private fun syncingLine(syncing: Boolean, lastAt: Long): String = when {
+internal fun syncingLine(syncing: Boolean, lastAt: Long): String = when {
     syncing -> "동기화 중"
     lastAt <= 0L -> "아직 동기화 전"
     else -> "마지막 동기화 ${ago(lastAt)}"
@@ -828,353 +821,3 @@ private fun Field(
     }
 }
 
-/**
- * The read-only account diagnosis (v2.15.17): the e-mail, when `velomusic:v1` was last
- * written, how many rows the document's top level and every share of `profileData` hold,
- * and the server snapshots - each with a key that merges it back into this profile. Only
- * rows are counted here; the panel changes nothing until one of its keys is pressed.
- */
-@Composable
-private fun RecoveryPanel(d: RecoveryDiagnosis, activeProfileId: String) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Velo.wash(0.05f))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            "복구 진단",
-            style = MaterialTheme.typography.labelLarge,
-            color = Velo.Text,
-            fontWeight = FontWeight.SemiBold
-        )
-        if (d.error != null) {
-            Text(d.error, style = MaterialTheme.typography.labelMedium, color = Velo.Danger)
-        }
-        if (d.email.isNotBlank()) DiagLine("계정", d.email)
-        DiagLine(
-            "velomusic:v1",
-            buildString {
-                append(if (d.updatedAt.isBlank()) "행 없음" else "최근 저장 " + d.updatedAt)
-                if (d.docVersion > 0) append(" · 문서 v").append(d.docVersion)
-                if (d.device.isNotBlank()) append(" · ").append(d.device)
-            }
-        )
-        d.flat?.let { DiagLine(it.id, it.line()) }
-        val active = Profiles.normalize(activeProfileId)
-        d.shares.forEach { s ->
-            val title = if (s.name.isNotBlank()) s.id + " · " + s.name else s.id
-            DiagLine(title, s.line())
-            if (Profiles.normalize(s.id) != active && s.rows > 0) {
-                MePill("이 몫 합치기", filled = false) { VeloSync.restoreRemoteShare(s.id) }
-            }
-        }
-        if (d.snapshots.isEmpty()) {
-            Text(
-                "서버 스냅샷 없음 · 앞으로 보관함을 저장할 때마다 그 전 값이 서버에 스냅샷으로 남습니다",
-                style = MaterialTheme.typography.labelSmall,
-                color = Velo.Muted2
-            )
-        } else {
-            Text(
-                "서버 스냅샷 ${d.snapshots.size}개",
-                style = MaterialTheme.typography.labelMedium,
-                color = Velo.Muted,
-                fontWeight = FontWeight.SemiBold
-            )
-            d.snapshots.forEach { snap ->
-                DiagLine(
-                    snap.stamp + if (snap.updatedAt.isNotBlank()) " · " + snap.updatedAt else "",
-                    snap.share.line()
-                )
-                if (snap.share.rows > 0) {
-                    MePill("이 시점 합치기", filled = false) { VeloSync.restoreSnapshot(snap.key) }
-                }
-            }
-        }
-        Text(
-            "합치기는 지금 보관함에 더하기만 합니다 · 서버에 저장하기 전에 현재 값이 스냅샷으로 남습니다",
-            style = MaterialTheme.typography.labelSmall,
-            color = Velo.Muted2,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun DiagLine(label: String, value: String) {
-    Column {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            color = Velo.Text,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            value.ifBlank { "—" },
-            style = MaterialTheme.typography.labelSmall,
-            color = Velo.Muted2,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-/**
- * The offline backup card (v2.15.17) that sits inside the LK account group.
- *
- * 내보내기 writes the whole library into a JSON file the listener picks with Android's own
- * file dialog; 가져오기 reads one back, keeps an automatic snapshot of the library on the
- * phone first, and offers the two ways to take it: 기존에 합치기 (union, nothing removed) or
- * 전체 덮어쓰기 (two presses to confirm). Neither touches the network, and neither needs
- * an account, so it works in airplane mode with nothing signed in.
- */
-@Composable
-private fun LibraryBackupCard(lib: LibraryStore, accountEmail: String) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    var busy by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    var noticeError by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<LibraryBackup.Parsed?>(null) }
-    var previewName by remember { mutableStateOf("") }
-    var snapshotName by remember { mutableStateOf("") }
-    var overwriteStep by remember { mutableStateOf(0) }
-
-    val createDoc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(LibraryBackup.MIME)) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        busy = true
-        notice = null
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (!lib.awaitLoaded(3_000L)) {
-                        throw LibraryBackup.BackupException("보관함을 읽는 중입니다. 잠시 후 다시 시도해 주세요")
-                    }
-                    val state = lib.state.value
-                    val doc = LibraryBackup.build(
-                        state = state,
-                        taste = TasteCenter.profile.value,
-                        queue = PlaybackManager.state.value.queue,
-                        queueTitle = PlaybackManager.state.value.queueTitle,
-                        blocks = BlockStore.current(context),
-                        accountEmail = accountEmail,
-                        profileId = lib.profileId,
-                        device = android.os.Build.MODEL.ifBlank { "Android" },
-                        appVersion = BuildConfig.VERSION_NAME
-                    )
-                    LibraryBackup.write(context, uri, doc.toString())
-                    LibraryBackup.countsOf(state)
-                }
-            }
-            busy = false
-            result.onSuccess { c ->
-                notice = "백업 파일을 저장했습니다 · " + c.line()
-                noticeError = false
-            }.onFailure { err ->
-                notice = "저장하지 못했습니다: " + (err.message ?: err.javaClass.simpleName)
-                noticeError = true
-            }
-        }
-    }
-
-    val openDoc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        busy = true
-        notice = null
-        preview = null
-        overwriteStep = 0
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val text = LibraryBackup.read(context, uri)
-                    val parsed = LibraryBackup.parse(text)
-                    val c = parsed.counts
-                    if (c.total == 0 && parsed.state.recent.isEmpty()) {
-                        throw LibraryBackup.BackupException("가져올 보관함 내용이 없습니다")
-                    }
-                    if (!lib.awaitLoaded(3_000L)) {
-                        throw LibraryBackup.BackupException("보관함을 읽는 중입니다. 잠시 후 다시 시도해 주세요")
-                    }
-                    // Keep what this phone holds now before anything is merged or replaced.
-                    val snap = lib.snapshotNow("before-import")
-                    val name = uri.lastPathSegment?.substringAfterLast('/') ?: "백업 파일"
-                    Pair(parsed, Pair(name, snap?.name.orEmpty()))
-                }
-            }
-            busy = false
-            result.onSuccess { triple ->
-                preview = triple.first
-                previewName = triple.second.first
-                snapshotName = triple.second.second
-            }.onFailure { err ->
-                notice = "가져오지 못했습니다: " + (err.message ?: err.javaClass.simpleName)
-                noticeError = true
-            }
-        }
-    }
-
-    fun applyImport(parsed: LibraryBackup.Parsed, overwrite: Boolean) {
-        if (busy) return
-        busy = true
-        notice = null
-        overwriteStep = 0
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (!lib.awaitLoaded(3_000L)) {
-                        throw LibraryBackup.BackupException("보관함을 읽는 중입니다. 잠시 후 다시 시도해 주세요")
-                    }
-                    val current = lib.state.value
-                    if (overwrite) {
-                        BlockStore.get(context).replaceAll(parsed.blocks)
-                        lib.replaceAll(parsed.state)
-                        TasteCenter.refresh(parsed.state)
-                    } else {
-                        val (nextState, nextBlocks) = LibraryBackup.union(current, BlockStore.current(context), parsed)
-                        val lost = SyncMerge.lostRows(current, nextState)
-                        if (lost.isNotEmpty()) {
-                            throw LibraryBackup.BackupException(
-                                "이 기기의 보관함을 지키려고 가져오기를 멈췄습니다 (" + lost.size + "건)"
-                            )
-                        }
-                        BlockStore.get(context).mergeFrom(nextBlocks)
-                        lib.replaceAll(nextState)
-                        TasteCenter.refresh(nextState)
-                    }
-                    LibraryBackup.countsOf(lib.state.value)
-                }
-            }
-            busy = false
-            result.onSuccess { c ->
-                preview = null
-                notice = (if (overwrite) "전체 덮어쓰기로 가져왔습니다" else "기존 보관함에 합쳤습니다") +
-                    " · " + c.line() +
-                    if (LkAuth.isSignedIn) " · 로그인 중이라 다음 동기화 때 계정에도 반영됩니다" else ""
-                noticeError = false
-            }.onFailure { err ->
-                notice = "가져오지 못했습니다: " + (err.message ?: err.javaClass.simpleName)
-                noticeError = true
-            }
-        }
-    }
-
-    Column(Modifier.fillMaxWidth().animateContentSize()) {
-        Text(
-            "보관함 백업 파일",
-            style = MaterialTheme.typography.titleMedium,
-            color = Velo.Text
-        )
-        Text(
-            "인터넷·로그인 없이 이 기기의 보관함 전체를 JSON 파일로 저장하고 다시 가져옵니다",
-            style = MaterialTheme.typography.labelSmall,
-            color = Velo.Muted2
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            MePill(if (busy) "처리 중…" else "내보내기", filled = true) {
-                if (!busy) {
-                    notice = null
-                    preview = null
-                    createDoc.launch(LibraryBackup.fileName())
-                }
-            }
-            MePill(if (busy) "처리 중…" else "가져오기", filled = false) {
-                if (!busy) {
-                    notice = null
-                    openDoc.launch(arrayOf("*/*"))
-                }
-            }
-        }
-        preview?.let { parsed ->
-            val c = parsed.counts
-            Spacer(Modifier.height(10.dp))
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Velo.wash(0.05f))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    "가져올 백업",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Velo.Text,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(c.line(), style = MaterialTheme.typography.labelMedium, color = Velo.Text)
-                val meta = listOf(
-                    previewName,
-                    if (parsed.exportedAtText.isNotBlank()) parsed.exportedAtText + " 저장" else "",
-                    if (parsed.appVersion.isNotBlank()) "v" + parsed.appVersion else "",
-                    parsed.accountEmail
-                ).filter { it.isNotBlank() }.joinToString(" · ")
-                if (meta.isNotBlank()) {
-                    Text(
-                        meta,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Velo.Muted2,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Text(
-                    if (snapshotName.isNotBlank()) "먼저 지금 보관함을 기기 안에 자동 스냅샷으로 저장했습니다 · " + snapshotName
-                    else "자동 스냅샷을 만들지 못했습니다 · 합치기는 기존 행을 지우지 않습니다",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Velo.Muted2,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    MePill(if (busy) "가져오는 중…" else "기존에 합치기", filled = true) {
-                        applyImport(parsed, overwrite = false)
-                    }
-                    MePill(
-                        when (overwriteStep) {
-                            0 -> "전체 덮어쓰기"
-                            1 -> "전체 덮어쓰기 (1/2 확인)"
-                            else -> "정말 덮어쓰기 (2/2)"
-                        },
-                        filled = false
-                    ) {
-                        if (!busy) {
-                            if (overwriteStep < 2) overwriteStep += 1
-                            else applyImport(parsed, overwrite = true)
-                        }
-                    }
-                }
-                if (overwriteStep == 1) {
-                    Text(
-                        "전체 덮어쓰기는 지금 보관함을 이 백업 파일로 통째로 바꿉니다. 한 번 더 눌러 확인해 주세요.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Velo.Danger
-                    )
-                } else if (overwriteStep == 2) {
-                    Text(
-                        "정말 덮어씁니다 · 이 버튼을 다시 누르면 지금 보관함이 백업 파일의 내용으로 교체됩니다.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Velo.Danger
-                    )
-                }
-                MePill("취소", filled = false) {
-                    preview = null
-                    overwriteStep = 0
-                }
-            }
-        }
-        if (notice != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                notice.orEmpty(),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (noticeError) Velo.Danger else Velo.Teal
-            )
-        }
-    }
-}

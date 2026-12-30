@@ -183,6 +183,11 @@ object PipFlags {
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Music("홈", VeloIcons.Home),
+    /**
+     * The search page (v2.15.19): it is a destination of the shell but not a tab of the
+     * floating capsule - the separate round search key opens it, so it is kept out of
+     * [ShellTabs] and wears no indicator of its own.
+     */
     Search("탐색", VeloIcons.Search),
     Library("보관함", VeloIcons.Library),
     YouTube("유튜브", VeloIcons.YouTube),
@@ -190,10 +195,13 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     Me("나", VeloIcons.Person)
 }
 
+/** The four destinations the floating capsule shows, left to right (v2.15.19: 탐색 left). */
+private val ShellTabs = listOf(Tab.Music, Tab.Library, Tab.YouTube, Tab.Me)
+
 /** The shell's fixed numbers, kept here so the tests can check them without a screen. */
 object NavSpec {
-    /** Five destinations, each a thin line glyph over its short Korean label (v2.15.18). */
-    const val TAB_COUNT = 5
+    /** Four destinations in the capsule - 홈 · 보관함 · 유튜브 · 나 - each a glyph over its label (v2.15.19). */
+    const val TAB_COUNT = 4
     const val SHOW_LABELS = true
     const val BAR_HEIGHT_DP = 64f
     /** The separate round search key beside the capsule: 56dp, 10dp to its right. */
@@ -201,6 +209,19 @@ object NavSpec {
     const val SEARCH_GAP_DP = 10f
     /** The violet of Velo Store 6's floating bar: the active tab and the search glyph. */
     val ACCENT: Int = 0xFF7C3AED.toInt()
+    /**
+     * The soft bottom scrim behind the floating bar and the search key (v2.15.19): the
+     * list's own text used to show through the gap between the capsule and the round key.
+     * The gradient is transparent at its top and the page's background at its foot.
+     */
+    const val SCRIM_HEIGHT_DP = 224f
+    val SCRIM_STOPS: List<Pair<Float, Float>> = listOf(
+        0.00f to 0.00f,
+        0.28f to 0.42f,
+        0.48f to 0.86f,
+        0.62f to 0.98f,
+        1.00f to 1.00f
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -296,6 +317,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     val loopSeq = remember { java.util.concurrent.atomic.AtomicInteger(0) }
     // The sign-in screen returns to settings when it was opened from there.
     var loginFromSettings by remember { mutableStateOf(false) }
+    // 백업 및 복구 (v2.15.19): opened from the LK account card (back returns to the 나 tab)
+    // or from 설정 (back returns to 설정).
+    var backupFromSettings by remember { mutableStateOf(false) }
     // The first-run tour (v2.7.0): shown once, after the opening has landed, and brought
     // back by 설정 > 앱 정보 > 온보딩 다시 보기.
     val settingsStore = remember { com.velomusic.app.data.SettingsStore.get(context) }
@@ -742,7 +766,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     }
 
     BackHandler(
-        enabled = videoOpen || playerOpen || detail != null || shorts != null || loopOpen || onboardingOpen
+        // v2.15.19: the search page is reached by the round search key, not by a tab of the
+        // capsule - so the system back from it returns to the home tab instead of leaving
+        // the app (there is no 탐색 tab left to step back to).
+        enabled = videoOpen || playerOpen || detail != null || shorts != null || loopOpen || onboardingOpen || tab == Tab.Search
     ) {
         when {
             // The first-run tour closes before anything else, and never takes the app with it.
@@ -763,7 +790,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             // to Moment (v2.10.0).
             else -> {
                 val parent = detail?.let { previousOf(it) }
-                if (parent != null) detail = parent else closeDetail()
+                when {
+                    parent != null -> detail = parent
+                    detail is Route.BackupRestore && backupFromSettings -> detail = Route.Settings
+                    detail != null -> closeDetail()
+                    tab == Tab.Search -> tab = Tab.Music
+                }
             }
         }
     }
@@ -1255,7 +1287,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             },
                             onSignOutYouTube = { vm.clearYouTubeAccount() },
                             onOpenArtists = { detail = Route.Artists },
-                            onOpenArtist = { name -> detail = Route.Artist(name) }
+                            onOpenArtist = { name -> detail = Route.Artist(name) },
+                            onOpenBackup = {
+                                backupFromSettings = false
+                                detail = Route.BackupRestore
+                            }
                         )
                         Tab.Library -> LibraryScreen(
                             vm = vm,
@@ -1338,8 +1374,16 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 label = "detail"
             ) { route ->
                 when {
+                    route is Route.BackupRestore -> BackupRestoreScreen(
+                        vm = vm,
+                        onBack = { detail = if (backupFromSettings) Route.Settings else null }
+                    )
                     route is Route.Settings -> SettingsScreen(
                         onBack = { detail = null },
+                        onOpenBackup = {
+                            backupFromSettings = true
+                            detail = Route.BackupRestore
+                        },
                         onOpenLogin = {
                             loginFromSettings = true
                             detail = Route.YoutubeLogin
@@ -1643,6 +1687,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             }
         }
         if (!tablet && floatingRowNeeded) {
+            // v2.15.19: the soft bottom scrim behind the floating bar stack. The gap between
+            // the capsule and the round search key used to show the list's own text through
+            // it; the scrim fades the page into its background there and lets every touch
+            // through (it has no pointer input of its own).
+            BottomNavScrim(
+                rise = WaterFlow.homeProgress(intro.value),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -2025,15 +2077,41 @@ private fun Modifier.navGlass(shape: androidx.compose.ui.graphics.Shape): Modifi
 }
 
 /**
+ * The bottom scrim behind the floating bar stack (v2.15.19): transparent at its top, the
+ * page's own background at its foot, where the capsule and the round search key float.
+ * It is a plain drawing box - no pointer input - so touches pass straight through.
+ */
+@Composable
+private fun BottomNavScrim(rise: Float, modifier: Modifier = Modifier) {
+    val bg = Velo.Bg
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(NavSpec.SCRIM_HEIGHT_DP.dp)
+            .graphicsLayer { alpha = 0.12f + 0.88f * rise }
+            .background(
+                Brush.verticalGradient(
+                    *NavSpec.SCRIM_STOPS
+                        .map { (at, a) -> at to bg.copy(alpha = a) }
+                        .toTypedArray()
+                )
+            )
+    )
+}
+
+/**
  * The main shell's floating navigation, after Velo Store 6 (v2.15.18): one frosted capsule
- * with every destination of the app - a thin line glyph over its short Korean label, the
- * active one in violet with a short violet indicator on the capsule's top edge - and, to
- * its right, the separate round search key in the same glass with a violet magnifier that
- * jumps straight to 탐색 (and focuses the field, like a second tap on the tab).
+ * with the four destinations of the app (v2.15.19: 홈 · 보관함 · 유튜브 · 나) - a thin line
+ * glyph over its short Korean label, the active one in violet with a short violet indicator
+ * on the capsule's top edge - and, to its right, the separate round search key in the same
+ * glass with a violet magnifier that jumps straight to the search page (and focuses the
+ * field when the search page is already open).
  */
 @Composable
 private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
-    val tabs = Tab.entries
+    // v2.15.19: 탐색 is reached by the separate round search key, so the capsule carries the
+    // four remaining destinations (홈 · 보관함 · 유튜브 · 나) at equal widths.
+    val tabs = ShellTabs
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -2052,22 +2130,26 @@ private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
                 .navGlass(CircleShape)
         ) {
             val itemWidth = maxWidth / tabs.size
-            val index = tabs.indexOf(current).coerceAtLeast(0)
+            // -1 while the search page is on screen: it has no tab in the capsule, so no
+            // indicator is drawn (and nothing crashes on the missing index).
+            val index = tabs.indexOf(current)
             val position by animateFloatAsState(
-                targetValue = index.toFloat(),
+                targetValue = index.coerceAtLeast(0).toFloat(),
                 animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
                 label = "navPill"
             )
             // The active indicator: a short violet bar on the capsule's top edge, over the
             // selected tab, sliding between tabs with the selection.
-            Box(
-                Modifier
-                    .offset(x = itemWidth * position + itemWidth / 2 - 16.dp)
-                    .width(32.dp)
-                    .height(3.dp)
-                    .clip(CircleShape)
-                    .background(NavViolet)
-            )
+            if (index >= 0) {
+                Box(
+                    Modifier
+                        .offset(x = itemWidth * position + itemWidth / 2 - 16.dp)
+                        .width(32.dp)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(NavViolet)
+                )
+            }
             // Velo UI tap motion (v2.15.4): a tab's glyph answers the tap with one move. The
             // counters live only for the bar; an idle tab schedules nothing.
             val taps = remember { tabs.associateWith { TapTrigger() } }

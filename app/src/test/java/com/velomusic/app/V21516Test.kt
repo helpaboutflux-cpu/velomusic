@@ -66,16 +66,16 @@ class V21516Test {
 
     @Test
     fun versionIs21516() {
-        assertEquals("2.15.18", BuildConfig.VERSION_NAME)
-        assertEquals(73, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.19", BuildConfig.VERSION_NAME)
+        assertEquals(74, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 73"))
-        assertTrue(gradle.contains("versionName = \"2.15.18\""))
+        assertTrue(gradle.contains("versionCode = 74"))
+        assertTrue(gradle.contains("versionName = \"2.15.19\""))
         assertTrue(
-            File(app, "release-notes-2.15.18.md").isFile ||
-                File("release-notes-2.15.18.md").isFile ||
-                File("../release-notes-2.15.18.md").isFile ||
-                File("../../release-notes-2.15.18.md").isFile
+            File(app, "release-notes-2.15.19.md").isFile ||
+                File("release-notes-2.15.19.md").isFile ||
+                File("../release-notes-2.15.19.md").isFile ||
+                File("../../release-notes-2.15.19.md").isFile
         )
     }
 
@@ -150,7 +150,8 @@ class V21516Test {
         assertTrue(sync.contains("fun recoverNow()"))
         assertTrue(sync.contains("runSync(rescue = true)"))
         assertTrue(sync.contains("SyncProfiles.rescueShare(remote, profileId)"))
-        val me = source("ui/MeScreen.kt")
+        // v2.15.19: the recovery key moved to the dedicated 백업 및 복구 page.
+        val me = source("ui/BackupRestoreScreen.kt")
         assertTrue(me.contains("보관함 복구"))
         assertTrue(me.contains("VeloSync.recoverNow()"))
     }

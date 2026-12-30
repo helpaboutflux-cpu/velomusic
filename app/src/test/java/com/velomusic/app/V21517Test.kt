@@ -63,16 +63,16 @@ class V21517Test {
 
     @Test
     fun versionIs21517() {
-        assertEquals("2.15.18", BuildConfig.VERSION_NAME)
-        assertEquals(73, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.19", BuildConfig.VERSION_NAME)
+        assertEquals(74, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 73"))
-        assertTrue(gradle.contains("versionName = \"2.15.18\""))
+        assertTrue(gradle.contains("versionCode = 74"))
+        assertTrue(gradle.contains("versionName = \"2.15.19\""))
         assertTrue(
-            File(app, "release-notes-2.15.18.md").isFile ||
-                File("release-notes-2.15.18.md").isFile ||
-                File("../release-notes-2.15.18.md").isFile ||
-                File("../../release-notes-2.15.18.md").isFile
+            File(app, "release-notes-2.15.19.md").isFile ||
+                File("release-notes-2.15.19.md").isFile ||
+                File("../release-notes-2.15.19.md").isFile ||
+                File("../../release-notes-2.15.19.md").isFile
         )
     }
 
@@ -98,7 +98,7 @@ class V21517Test {
             blocks = blocks,
             accountEmail = "helpaboutflux@gmail.com",
             profileId = "default",
-            appVersion = "2.15.18",
+            appVersion = "2.15.19",
             now = 1_700_000_000_000L
         )
         assertEquals("velomusic-backup", doc.optString("format"))
@@ -258,7 +258,8 @@ class V21517Test {
         assertTrue(sync.contains("동기화가 진행 중입니다. 끝나면 다시 눌러 주세요"))
         assertTrue(sync.contains("fun recoverNow()"))
 
-        val me = source("ui/MeScreen.kt")
+        // v2.15.19: the diagnosis and its keys moved to the dedicated 백업 및 복구 page.
+        val me = source("ui/BackupRestoreScreen.kt")
         assertTrue(me.contains("복구 진단"))
         assertTrue(me.contains("VeloSync.inspectNow()"))
         assertTrue(me.contains("VeloSync.restoreRemoteShare(s.id)"))
@@ -272,8 +273,8 @@ class V21517Test {
 
     @Test
     fun theAccountGroupCarriesTheBackupKeysForEveryState() {
-        val me = source("ui/MeScreen.kt")
-        assertTrue(me.contains("LibraryBackupCard(vm.library, lk?.email.orEmpty())"))
+        val me = source("ui/BackupRestoreScreen.kt")
+        assertTrue(me.contains("LibraryBackupCard(library, lk?.email.orEmpty())"))
         // SAF create/open, no popup
         assertTrue(me.contains("ActivityResultContracts.CreateDocument(LibraryBackup.MIME)"))
         assertTrue(me.contains("ActivityResultContracts.OpenDocument()"))

@@ -1250,29 +1250,38 @@ private fun RoundGlassButton(
     fill: Color = Velo.PlayerControl,
     tint: Color = Velo.PlayerInk,
     size: Dp = 40.dp,
-    iconSize: Dp = 19.dp
+    iconSize: Dp = 19.dp,
+    /** The touch target around the circle: at least 48dp on the keys of the page header (v2.15.19). */
+    hitSize: Dp = size
 ) {
     // Velo UI tap motion (v2.15.4): the heart bounces and fills on the tap, other glyphs pop.
     val tap = rememberTapTrigger()
     Box(
         Modifier
-            .size(size)
+            .size(hitSize)
             .clip(CircleShape)
-            .background(fill)
-            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.14f), CircleShape)
             .clickable {
                 tap.tap()
                 onClick()
             },
         contentAlignment = Alignment.Center
     ) {
-        VeloIconGlyph(
-            icon = icon,
-            tint = tint,
-            trigger = tap.count,
-            size = iconSize,
-            contentDescription = label
-        )
+        Box(
+            Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(fill)
+                .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.14f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            VeloIconGlyph(
+                icon = icon,
+                tint = tint,
+                trigger = tap.count,
+                size = iconSize,
+                contentDescription = label
+            )
+        }
     }
 }
 
@@ -1642,13 +1651,14 @@ private fun TabletPlayer(
                 }
                 // The way home, over the artwork and under the status bar.
                 Box(Modifier.statusBarsPadding().padding(start = 12.dp, top = 4.dp)) {
-                    val ink = Color(0xFFFFFFFF)
+                    // v2.15.19: the key sits on the field-veiled wash, so it wears the field's ink.
+                    val ink = Velo.PlayerInk
                     val tap = rememberTapTrigger()
                     Box(
                         Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = PlayerFullBleed.TOP_SCRIM_ALPHA))
+                            .background(Velo.PlayerInk.copy(alpha = 0.10f))
                             .clickable {
                                 tap.tap()
                                 onClose()
@@ -2338,7 +2348,9 @@ internal fun LyricsPaneBody(
     LaunchedEffect(lyrics, translateOn) {
         val current = lyrics ?: return@LaunchedEffect
         if (!translateOn) return@LaunchedEffect
-        val texts = current.lines.map { it.text }
+        // v2.15.19: a credit line (작사: …, Lyricist: …) is never sent to the translator; its
+        // slot is left empty so every other line keeps its index.
+        val texts = com.velomusic.app.net.LyricMeta.translateTexts(current.lines)
         // v2.15.18: never translate words that are already Korean, and never machine-
         // translate a Korean song's romanised lyrics into nonsense Korean (the page simply
         // shows the original words; the 번역 chip stays for the listener's own switch).
@@ -3683,11 +3695,90 @@ private fun FullBleedFade(field: Color, modifier: Modifier = Modifier) {
 }
 
 /**
- * The full-bleed hero of the 4B cover (v2.15.18): the sharp album artwork, edge to edge
- * from the very top of the screen down to ~58% of its height, cropped (ContentScale.Crop
- * through [ArtImage]) so any aspect keeps its natural proportions, then the multi-stop fade
- * into [Velo.Field]. A song change is a soft cross-fade with a small settle from 4% large -
- * the long fast-out-slow-in leave the square cover has always had (v2.6.0).
+ * The 4B hero's picture (v2.15.19): the whole square artwork drawn under the status bar
+ * and the header, edge to edge, with the same picture filling the band behind the top as a
+ * softly blurred wash veiled to the warm field. On a 360dp-wide phone the square starts
+ * right under the header (never behind it); on a shorter band it is centred beside the
+ * wash. Both layers melt into [field] through [FullBleedFade].
+ *
+ * Shared by the landed hero and the flying cover, so the hand-over at WaterFlow.LANDED is
+ * the same picture pixel for pixel.
+ */
+@Composable
+private fun FullBleedArt(
+    url: String?,
+    field: Color,
+    modifier: Modifier = Modifier,
+    layerAlpha: Float = 1f,
+    layerScale: Float = 1f
+) {
+    BoxWithConstraints(
+        modifier.graphicsLayer {
+            alpha = layerAlpha
+            scaleX = layerScale
+            scaleY = layerScale
+        }
+    ) {
+        val density = LocalDensity.current
+        val statusTop = with(density) {
+            WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() / density.density
+        }
+        val w = maxWidth.value
+        val h = maxHeight.value
+        val side = PlayerFullBleed.artSideDp(w, h, statusTop)
+        val top = PlayerFullBleed.artTopDp(w, h, statusTop)
+        val bandEndPx = with(density) { PlayerFullBleed.artTopInsetDp(statusTop).coerceAtLeast(1f).dp.toPx() }
+        // The ambient wash: the same artwork enlarged, blurred and veiled to the field. It
+        // gives the top band the cover's own colour instead of a flat strip, while keeping
+        // the header's contrast on a bright cover as well as a dark one.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = PlayerFullBleed.AMBIENT_SCALE
+                    scaleY = PlayerFullBleed.AMBIENT_SCALE
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
+                .then(
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        Modifier.blur(PlayerFullBleed.AMBIENT_BLUR_DP.dp)
+                    } else Modifier
+                )
+        ) {
+            ArtImage(url, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        *PlayerFullBleed.veilStops(field).toTypedArray(),
+                        startY = 0f,
+                        endY = bandEndPx
+                    )
+                )
+        )
+        // The whole artwork: the full width when the band has room under the header, a
+        // centred square below it when the band is shorter. Nothing of its top is cropped.
+        if (side > 0f) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = top.dp)
+                    .size(side.dp)
+            ) {
+                ArtImage(url, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)
+            }
+        }
+        FullBleedFade(field, Modifier.fillMaxSize())
+    }
+}
+
+/**
+ * The full-bleed hero of the 4B cover: the hero band down to ~58% of the screen, the warm
+ * field light fading into it, and the whole artwork under the header (v2.15.19). A song
+ * change is a soft cross-fade with a small settle from 4% large - the long fast-out-slow-in
+ * leave the square cover has always had (v2.6.0).
  */
 @Composable
 private fun FullBleedHero(
@@ -3710,34 +3801,20 @@ private fun FullBleedHero(
             }
         }
         leaving.value?.let { old ->
-            ArtImage(
+            FullBleedArt(
                 old,
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = 1f - fade.value
-                        val s = 1f + 0.04f * fade.value
-                        scaleX = s
-                        scaleY = s
-                    },
-                corner = 0.dp,
-                iconSize = 52.dp,
-                lightweight = false
+                field,
+                Modifier.fillMaxSize(),
+                layerAlpha = 1f - fade.value,
+                layerScale = 1f + 0.04f * fade.value
             )
         }
-        ArtImage(
+        FullBleedArt(
             shown.value,
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    alpha = if (leaving.value == null) 1f else 0.25f + 0.75f * fade.value
-                    val s = 1.04f - 0.04f * fade.value
-                    scaleX = s
-                    scaleY = s
-                },
-            corner = 0.dp,
-            iconSize = 52.dp,
-            lightweight = false
+            field,
+            Modifier.fillMaxSize(),
+            layerAlpha = if (leaving.value == null) 1f else 0.25f + 0.75f * fade.value,
+            layerScale = 1.04f - 0.04f * fade.value
         )
         // The song's moving picture fills the hero the same way it filled the square cover
         // (v2.11.0): cropped, full strength, over the still artwork it replaces.
@@ -3747,7 +3824,6 @@ private fun FullBleedHero(
             dim = 1f,
             modifier = Modifier.fillMaxSize()
         )
-        FullBleedFade(field, Modifier.fillMaxSize())
     }
 }
 
@@ -3763,16 +3839,16 @@ private fun Player4BHeader(
     onMore: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val ink = Color(0xFFFFFFFF)
+    // v2.15.19: the header sits on the field-veiled wash, not on the raw artwork, so its ink
+    // is the field's own ink - dark on the warm light field, white on the dark one.
+    val ink = Velo.PlayerInk
     val taps = remember { List(2) { TapTrigger() } }
     Box(
         modifier
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    *PlayerFullBleed.TOP_SCRIM_STOPS
-                        .map { (at, alpha) -> at to Color.Black.copy(alpha = alpha) }
-                        .toTypedArray()
+                    *PlayerFullBleed.headerScrimStops(Velo.Field).toTypedArray()
                 )
             )
             .statusBarsPadding()
@@ -4094,9 +4170,9 @@ private fun FlyingCover(
                 clipPath(path) { this@drawWithContent.drawContent() }
             }
     ) {
-        ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 40.dp, lightweight = false)
-        // The same bottom fade the landed hero draws, so the hand-over at LANDED has no step.
-        FullBleedFade(field, Modifier.fillMaxSize())
+        // The same whole-artwork hero the landed page draws (v2.15.19), so the hand-over
+        // at LANDED has no step: the ambient wash behind the header and the square below it.
+        FullBleedArt(track?.thumbnail, field, Modifier.fillMaxSize())
     }
 }
 
@@ -4449,13 +4525,20 @@ private fun PhonePlayer(
                     // Any finger on the words - a line, the empty page, a key - is a touch
                     // that brings the quiet controls back. It is not consumed, so the line
                     // still seeks and the list still scrolls.
-                    .pointerInput(view) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            touchTick++
-                            immersed = false
-                        }
-                    }
+                    //
+                    // v2.15.19: only while a page is open. On the cover page this box
+                    // (weight 1f) reaches down over the 4B title row and the header, and a
+                    // pointerInput on the top-most sibling takes every touch away from the
+                    // heart and the artist name beneath it - the listener's "좋아요도 안눌려".
+                    .then(
+                        if (pagesAlive) Modifier.pointerInput(view) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                touchTick++
+                                immersed = false
+                            }
+                        } else Modifier
+                    )
             ) {
                 if (pagesAlive) {
                     Column(
@@ -4473,15 +4556,7 @@ private fun PhonePlayer(
                             Modifier
                                 .fillMaxWidth()
                                 .height(60.dp)
-                                .offset(y = (-8).dp)
-                                .pointerInput(view) {
-                                    var down = 0f
-                                    detectVerticalDragGestures(
-                                        onDragStart = { down = 0f },
-                                        onVerticalDrag = { change, dy -> change.consume(); down += dy },
-                                        onDragEnd = { if (down > 56f) callbacks.onView(PlayerMode.Cover) }
-                                    )
-                                },
+                                .offset(y = (-8).dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
@@ -4511,7 +4586,20 @@ private fun PhonePlayer(
                                 )
                             }
                             Spacer(Modifier.width(6.dp))
-                        Column(Modifier.weight(1f)) {
+                        // v2.15.19: the drag-down-to-cover gesture lives on the words
+                        // only, never on the heart and chevron keys beside them.
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .pointerInput(view) {
+                                    var down = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = { down = 0f },
+                                        onVerticalDrag = { change, dy -> change.consume(); down += dy },
+                                        onDragEnd = { if (down > 56f) callbacks.onView(PlayerMode.Cover) }
+                                    )
+                                }
+                        ) {
                             Text(
                                 track?.title ?: "",
                                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 24.sp),
@@ -4549,15 +4637,17 @@ private fun PhonePlayer(
                                 "좋아요",
                                 { track?.let(callbacks.onToggleFavorite) },
                                 size = 38.dp,
-                                iconSize = 18.dp
+                                iconSize = 18.dp,
+                                hitSize = 48.dp
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(2.dp))
                             RoundGlassButton(
                                 VeloIcons.ChevronDown,
                                 "커버",
                                 { callbacks.onView(PlayerMode.Cover) },
                                 size = 38.dp,
-                                iconSize = 18.dp
+                                iconSize = 18.dp,
+                                hitSize = 48.dp
                             )
                         }
 

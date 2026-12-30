@@ -398,9 +398,9 @@ class V150Test {
     // ---- shell ----------------------------------------------------------
 
     @Test
-    fun theNavBarHasFiveLabelledDestinations() {
-        // v2.15.18: the Velo Store 6 floating bar carries a short Korean label under each glyph.
-        assertEquals(5, NavSpec.TAB_COUNT)
+    fun theNavBarHasFourLabelledDestinations() {
+        // v2.15.19: the capsule carries 홈 · 보관함 · 유튜브 · 나 (탐색 is the round search key).
+        assertEquals(4, NavSpec.TAB_COUNT)
         assertTrue(NavSpec.SHOW_LABELS)
         assertEquals(56f, NavSpec.SEARCH_SIZE_DP, 0.01f)
     }

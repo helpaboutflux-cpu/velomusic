@@ -38,16 +38,16 @@ class V21518Test {
 
     @Test
     fun versionIs21518() {
-        assertEquals("2.15.18", BuildConfig.VERSION_NAME)
-        assertEquals(73, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.19", BuildConfig.VERSION_NAME)
+        assertEquals(74, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 73"))
-        assertTrue(gradle.contains("versionName = \"2.15.18\""))
+        assertTrue(gradle.contains("versionCode = 74"))
+        assertTrue(gradle.contains("versionName = \"2.15.19\""))
         assertTrue(
-            File(app, "release-notes-2.15.18.md").isFile ||
-                File("release-notes-2.15.18.md").isFile ||
-                File("../release-notes-2.15.18.md").isFile ||
-                File("../../release-notes-2.15.18.md").isFile
+            File(app, "release-notes-2.15.19.md").isFile ||
+                File("release-notes-2.15.19.md").isFile ||
+                File("../release-notes-2.15.19.md").isFile ||
+                File("../../release-notes-2.15.19.md").isFile
         )
     }
 
@@ -131,7 +131,7 @@ class V21518Test {
         assertTrue(ui.contains("FullBleedHero("))
         assertTrue(ui.contains("FullBleedFade("))
         assertTrue(ui.contains("PlayerFullBleed.fadeStops(field)"))
-        assertTrue(ui.contains("PlayerFullBleed.TOP_SCRIM_STOPS"))
+        assertTrue(ui.contains("PlayerFullBleed.headerScrimStops(Velo.Field)"))
         assertTrue(ui.contains("Player4BHeader("))
         assertTrue(ui.contains("\"VeloMusic\""))
         assertTrue(ui.contains("Player4BTitleRow("))
@@ -196,7 +196,8 @@ class V21518Test {
         assertTrue(appUi.contains("TapTrigger()"))
         // The design's violet and the search key's size.
         assertEquals(0xFF7C3AED.toInt(), NavSpec.ACCENT)
-        assertEquals(5, NavSpec.TAB_COUNT)
+        // v2.15.19: 탐색 left the capsule (the round search key opens it), so four remain.
+        assertEquals(4, NavSpec.TAB_COUNT)
         assertTrue(NavSpec.SHOW_LABELS)
         assertEquals(56f, NavSpec.SEARCH_SIZE_DP, 0.01f)
         // The five destinations are the real tabs, none removed.

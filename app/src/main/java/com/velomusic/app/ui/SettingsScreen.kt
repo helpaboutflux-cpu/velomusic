@@ -61,7 +61,9 @@ fun SettingsScreen(
     /** The profile picker over the app (v2.15.0). */
     onOpenProfilePicker: () -> Unit = {},
     /** 프로필 관리: the roster and the editor (v2.15.0). */
-    onOpenProfiles: () -> Unit = {}
+    onOpenProfiles: () -> Unit = {},
+    /** 백업 및 복구 page (v2.15.19): recovery, server snapshots and the offline JSON file. */
+    onOpenBackup: () -> Unit = {}
 ) {
     var licensesOpen by remember { mutableStateOf(false) }
     var privacyOpen by remember { mutableStateOf(false) }
@@ -223,6 +225,21 @@ fun SettingsScreen(
                     title = "유튜브 계정"
                 ) {
                     YouTubeAccountCard(onOpenLogin = onOpenLogin, onSignOut = onSignOut)
+                }
+            }
+        }
+        // v2.15.19: the backup & recovery page is reachable from 설정 as well as from the
+        // LK account card on the 나 tab.
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                SettingGroup(title = "백업 및 복구") {
+                    InfoRow(
+                        icon = VeloIcons.CloudDone,
+                        title = "백업 및 복구",
+                        subtitle = "보관함 복구 · 서버 스냅샷 · 오프라인 JSON 백업 파일",
+                        onClick = onOpenBackup,
+                        showDivider = false
+                    )
                 }
             }
         }

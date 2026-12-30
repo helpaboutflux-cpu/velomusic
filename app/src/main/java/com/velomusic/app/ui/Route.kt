@@ -10,6 +10,12 @@ sealed interface Route {
     /** The one settings screen the whole app shares. */
     data object Settings : Route
 
+    /**
+     * 백업 및 복구 (v2.15.19): cloud sync, recovery from the account's rows, the server
+     * snapshots and the offline JSON backup file - all in one sub page with a back key.
+     */
+    data object BackupRestore : Route
+
     data class MusicBrowse(
         val id: String,
         val title: String,
