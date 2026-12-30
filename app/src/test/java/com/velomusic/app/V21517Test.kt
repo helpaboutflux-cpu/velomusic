@@ -364,7 +364,7 @@ class V21517Test {
         assertTrue(blocking.indexOf("if (needVideo) return first") < blocking.indexOf("Thread.sleep(900)"))
         // Y3: per-client lines in the PlaybackLog
         assertTrue(tube.contains("PlaybackLog.note(\n                    \"영상\","))
-        assertTrue(tube.contains("player ${client.label} · OK score $score"))
+        assertTrue(tube.contains("player \${client.label} · OK score \$score"))
     }
 
     @Test
@@ -379,8 +379,8 @@ class V21517Test {
         assertTrue(pm.contains("private val videoRebindDone = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()"))
         assertTrue(pm.contains("if (!videoRebindDone.add(track.id)) {"))
         assertTrue(pm.contains("if (!canShowVideo(track)) {"))
-        assertTrue(pm.contains("ExoPlayer ${error.errorCodeName}(${error.errorCode})"))
-        assertTrue(pm.contains("· HTTP $status"))
+        assertTrue(pm.contains("ExoPlayer \${error.errorCodeName}(\${error.errorCode})"))
+        assertTrue(pm.contains("· HTTP \$status"))
 
         val resolver = source("player/StreamResolver.kt")
         assertTrue(resolver.contains("PlaybackLog.note(\n                    \"영상\","))
