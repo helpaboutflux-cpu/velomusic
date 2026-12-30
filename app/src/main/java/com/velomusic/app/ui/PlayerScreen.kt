@@ -2339,6 +2339,13 @@ internal fun LyricsPaneBody(
         val current = lyrics ?: return@LaunchedEffect
         if (!translateOn) return@LaunchedEffect
         val texts = current.lines.map { it.text }
+        // v2.15.18: never translate words that are already Korean, and never machine-
+        // translate a Korean song's romanised lyrics into nonsense Korean (the page simply
+        // shows the original words; the 번역 chip stays for the listener's own switch).
+        if (Translate.skipPage(texts, LyricsRepository.isKoreanTrack(track))) {
+            translations = emptyMap()
+            return@LaunchedEffect
+        }
         translations = withContext(kotlinx.coroutines.Dispatchers.IO) {
             Translate.init(context)
             Translate.lines(texts)
@@ -2430,7 +2437,7 @@ internal fun LyricsPaneBody(
                     }
                 }
 
-                else -> Box(Modifier.fillMaxSize()) {
+                else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     SyncedLyrics(
                         lyrics = lyrics,
                         playhead = playhead,
@@ -2453,11 +2460,15 @@ internal fun LyricsPaneBody(
                         androidx.compose.runtime.derivedStateOf { playhead.lyricMs < firstStart - 700L }
                     }
                     if (beforeFirst) {
+                        // v2.15.18: the interlude dots live in the empty band ABOVE the first
+                        // line (the list's top padding is 45% of its height, and the first
+                        // line sits at or below that), never on top of the words - they used
+                        // to sit at the centre + 56dp and landed straight on the first line.
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .align(Alignment.Center)
-                                .offset(y = 56.dp)
+                                .align(Alignment.TopCenter)
+                                .padding(top = (maxHeight * 0.45f - 34.dp).coerceAtLeast(4.dp))
                         ) {
                             LyricDots(Modifier.fillMaxWidth())
                         }
@@ -2487,7 +2498,7 @@ object LyricsSpec {
     const val LINE_HEIGHT_SP = 38f
     /** v2.15.14: a light positive tracking - tight negative spacing glued Hangul together. */
     const val LETTER_SPACING_SP = 0.3f
-    /** The translation line under a lyric: 15sp, 1.47× line height, normal weight. */
+    /** The translation line under a lyric: 15sp, 1.47× line height, SemiBold (v2.15.18). */
     const val TRANSLATION_FONT_SP = 15f
     const val TRANSLATION_LINE_HEIGHT_SP = 22f
     const val TRANSLATION_LETTER_SPACING_SP = 0.2f
@@ -2578,9 +2589,10 @@ private fun LyricText(
             Text(
                 annotated ?: AnnotatedString(text),
                 style = MaterialTheme.typography.headlineMedium.copy(
-                    // v2.15.14 가사 가독성: clean Pretendard gothic (Regular/Medium/SemiBold),
-                    // positive letter spacing, a roomier line box, and SemiBold only for the
-                    // line that is singing.
+                    // v2.15.14 가사 가독성: clean Pretendard gothic, positive letter spacing,
+                    // a roomier line box. v2.15.18: the words are bold throughout - the line
+                    // that is singing is ExtraBold, every other line stays Bold and is told
+                    // apart by its alpha alone (with Normal the page read too thin).
                     fontFamily = com.velomusic.app.ui.theme.VeloFont,
                     fontSize = (LyricsSpec.FONT_SP * textScale).sp,
                     lineHeight = (LyricsSpec.LINE_HEIGHT_SP * textScale).sp,
@@ -2590,7 +2602,7 @@ private fun LyricText(
                     } else null
                 ),
                 color = ink.copy(alpha = if (active) 1f else alpha),
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Bold,
                 textAlign = TextAlign.Start
             )
             if (!translation.isNullOrBlank()) {
@@ -2604,7 +2616,8 @@ private fun LyricText(
                         letterSpacing = LyricsSpec.TRANSLATION_LETTER_SPACING_SP.sp
                     ),
                     color = ink.copy(alpha = if (active) 0.86f else (alpha * 0.7f).coerceAtLeast(0.2f)),
-                    fontWeight = FontWeight.Normal,
+                    // v2.15.18: the translation follows the bold words - SemiBold, never Normal.
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis
                 )

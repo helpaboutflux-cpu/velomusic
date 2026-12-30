@@ -305,6 +305,13 @@ object LyricsSync {
         val currentKorean = LyricsRepository.hasHangul(current.lines)
         if (candidateKorean && !currentKorean) return true
         if (!candidateKorean && currentKorean) return false
+        // v2.15.18: both have some Hangul - a mostly-Hangul file beats a mostly-romanised one.
+        if (candidateKorean && currentKorean) {
+            val candidateShare = LyricsRepository.hangulShare(candidate.lines)
+            val currentShare = LyricsRepository.hangulShare(current.lines)
+            if (candidateShare >= 0.5f && currentShare < 0.2f) return true
+            if (currentShare >= 0.5f && candidateShare < 0.2f) return false
+        }
         if (candidate.synced && !current.synced) return true
         if (!candidate.synced && current.synced) return false
         // A word-timed file is never traded for a line-timed one with fewer words.

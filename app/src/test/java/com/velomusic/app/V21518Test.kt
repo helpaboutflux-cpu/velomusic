@@ -1,12 +1,21 @@
 package com.velomusic.app
 
 import androidx.compose.ui.graphics.Color
+import com.velomusic.app.data.Track
+import com.velomusic.app.data.TrackKind
+import com.velomusic.app.net.LyricLine
+import com.velomusic.app.net.Lyrics
+import com.velomusic.app.net.LyricsRepository
+import com.velomusic.app.net.Translate
+import com.velomusic.app.player.LyricsSync
 import com.velomusic.app.ui.NavSpec
 import com.velomusic.app.ui.PhoneView
 import com.velomusic.app.ui.PlayerFullBleed
 import com.velomusic.app.ui.PlayerPages
 import com.velomusic.app.ui.PlayerPalette
 import com.velomusic.app.ui.PlayerPill
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -199,7 +208,127 @@ class V21518Test {
         assertTrue(appUi.contains("NavStackInset = if (tablet) 24.dp else 208.dp"))
     }
 
-    // ---- 5. the v2.15.17 safeguards are still in place ---------------------------------------
+    // ---- 5. lyrics: bold words, dots off the words, Hangul over romanised --------------------
+
+    @Test
+    fun theLyricsPageShowsBoldWordsAndKeepsTheDotsAboveTheFirstLine() {
+        val ui = source("ui/PlayerScreen.kt")
+        // v2.15.18: every lyric line is bold - the singing line ExtraBold, the rest Bold -
+        // and the translation line follows at SemiBold.
+        assertTrue(ui.contains("fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Bold"))
+        assertTrue(ui.contains("fontWeight = FontWeight.SemiBold,\n                    maxLines = 4"))
+        // The interlude dots live in the empty band above the first line, never at the centre
+        // on top of the words (the old centre + 56dp dot landed on the first lyric line).
+        assertTrue(ui.contains(".padding(top = (maxHeight * 0.45f - 34.dp).coerceAtLeast(4.dp))"))
+        assertFalse(ui.contains(".align(Alignment.Center)\n                                .offset(y = 56.dp)"))
+        assertTrue(ui.contains("Translate.skipPage(texts, LyricsRepository.isKoreanTrack(track))"))
+    }
+
+    @Test
+    fun aKoreanSongTakesHangulLyricsOverARomanisedSpelling() {
+        val track = Track(id = "abc", title = "체포하겠어", artist = "아일릿(ILLIT)", kind = TrackKind.MUSIC)
+        assertTrue(LyricsRepository.isKoreanTrack(track))
+        assertFalse(
+            LyricsRepository.isKoreanTrack(
+                Track(id = "x", title = "Espresso", artist = "Sabrina Carpenter", kind = TrackKind.MUSIC)
+            )
+        )
+
+        val roman = Lyrics(
+            lines = listOf(
+                LyricLine(0, 4000, "Saekki songarak geon"),
+                LyricLine(4000, 8000, "yaksogeun an haetjiman"),
+                LyricLine(8000, 12000, "Jwotjana crime signs")
+            ),
+            source = "LRCLIB", synced = true
+        )
+        val hangul = Lyrics(
+            lines = listOf(
+                LyricLine(0, 4000, "새끼 손가락 걸은"),
+                LyricLine(4000, 8000, "약속은 안 했지만"),
+                LyricLine(8000, 12000, "줬잖아 crime signs")
+            ),
+            source = "Netease", synced = true
+        )
+        assertEquals(0f, LyricsRepository.hangulShare(roman.lines), 0.001f)
+        assertTrue(LyricsRepository.hangulShare(hangul.lines) > 0.4f)
+        // Even though LRCLIB's line timing ranks higher on its own, the Hangul file is the
+        // one a Korean listener gets - whichever order the two arrive in.
+        assertEquals("Netease", LyricsRepository.best(listOf(roman, hangul))?.source)
+        assertEquals("Netease", LyricsRepository.best(listOf(hangul, roman))?.source)
+        // And the app's own replacement rule agrees with the pick.
+        assertTrue(LyricsSync.better(roman, hangul))
+        assertFalse(LyricsSync.better(hangul, roman))
+        // With only romanised files left, one is still shown as the last fallback.
+        assertEquals("LRCLIB", LyricsRepository.best(listOf(roman))?.source)
+    }
+
+    @Test
+    fun theSourceChainKeepsLookingForHangulAfterARomanisedFirstAnswer() = runBlocking {
+        val roman = Lyrics(
+            lines = listOf(LyricLine(0, 4000, "Saekki songarak geon")),
+            source = "LRCLIB", synced = true
+        )
+        val hangul = Lyrics(
+            lines = listOf(LyricLine(0, 4000, "새끼 손가락 걸은")),
+            source = "Netease", synced = true
+        )
+        // The first source answers at once with a romanised spelling; a slower source has
+        // real Hangul. With preferHangul the race waits for the Hangul answer.
+        val picked = LyricsRepository.firstAnswer(
+            listOf(
+                { roman },
+                { delay(60); hangul }
+            ),
+            timeoutMs = 1_500L,
+            preferHangul = true
+        )
+        assertEquals("Netease", picked?.source)
+        // No Hangul anywhere: the first answer still comes back as the fallback.
+        val fallback = LyricsRepository.firstAnswer(
+            listOf({ roman }, { delay(5_000); null }),
+            timeoutMs = 200L,
+            preferHangul = true
+        )
+        assertEquals("LRCLIB", fallback?.source)
+    }
+
+    @Test
+    fun koreanAndRomanisedLyricsAreNeverMachineTranslated() {
+        val koreanLines = listOf("새끼 손가락 걸은", "약속은 안 했지만")
+        val romanLines = listOf("Saekki songarak geon", "yaksogeun an haetjiman")
+        val englishLines = listOf("You know I love you so", "Please don't let me go")
+        // The words are already Hangul: nothing to translate.
+        assertTrue(Translate.skipPage(koreanLines, koreanTrack = true))
+        // A Korean song whose lyrics carry no Hangul at all: a romanised spelling - the
+        // machine translation of it came back as "약소근 안햇지만 함께하는 색기송가락".
+        assertTrue(Translate.skipPage(romanLines, koreanTrack = true))
+        // An English song is translated as before.
+        assertFalse(Translate.skipPage(englishLines, koreanTrack = false))
+        // A mixed Korean/English Korean song is not skipped as a page: the per-line rule
+        // already leaves the Hangul lines alone and translates only the English ones.
+        assertFalse(Translate.skipPage(koreanLines + "Baby hold me tight", koreanTrack = true))
+    }
+
+    @Test
+    fun theHangulPreferenceIsWiredThroughLrclibAndTheChain() {
+        val repo = source("net/LyricsRepository.kt")
+        assertTrue(repo.contains("fun isKoreanTrack(track: Track?)"))
+        assertTrue(repo.contains("fun hangulShare(lines: List<LyricLine>)"))
+        assertTrue(repo.contains("fun hangulShareText(raw: String)"))
+        assertTrue(repo.contains("wantHangul = korean"))
+        assertTrue(repo.contains("val koreanScore = score + 40.0 * share"))
+        assertTrue(repo.contains("val chosen = (if (wantHangul) hangulBest ?: best else best) ?: return null"))
+        assertTrue(repo.contains("preferHangul = koreanSong"))
+        assertTrue(repo.contains("while (firstHangul == null)"))
+        assertTrue(repo.contains("val first = firstHangul ?: firstAny"))
+        val tr = source("net/Translate.kt")
+        assertTrue(tr.contains("fun skipPage(texts: List<String>, koreanTrack: Boolean): Boolean"))
+        val sync = source("player/LyricsSync.kt")
+        assertTrue(sync.contains("LyricsRepository.hangulShare(candidate.lines)"))
+    }
+
+    // ---- 6. the v2.15.17 safeguards are still in place ---------------------------------------
 
     @Test
     fun theSafeguardsOf21517AreUntouched() {

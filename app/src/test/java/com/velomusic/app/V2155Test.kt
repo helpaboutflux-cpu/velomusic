@@ -80,8 +80,9 @@ class V2155Test {
         val lyric = player.substringAfter("private fun LyricText(")
             .substringBefore("private fun SyncedLyrics(")
         assertTrue(lyric.contains("letterSpacing = LyricsSpec.LETTER_SPACING_SP.sp"))
-        assertTrue(lyric.contains("fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal"))
-        assertFalse(lyric.contains("FontWeight.ExtraBold"))
+        // v2.15.18: all lyric lines are bold - the singing line ExtraBold, the rest Bold.
+        assertTrue(lyric.contains("fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Bold"))
+        assertTrue(lyric.contains("fontWeight = FontWeight.SemiBold,\n                    maxLines = 4"))
         assertFalse("no negative tracking on lyrics any more", lyric.contains("(-0.85).sp"))
         assertTrue(lyric.contains("letterSpacing = LyricsSpec.TRANSLATION_LETTER_SPACING_SP.sp"))
     }

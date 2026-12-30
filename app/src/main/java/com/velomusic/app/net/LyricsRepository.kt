@@ -263,8 +263,58 @@ object LyricsRepository {
 
     fun best(candidates: List<Lyrics>): Lyrics? {
         val pool = preferHangul(candidates)
-        return pool.maxWithOrNull(compareBy<Lyrics> { rank(it) }.thenBy { it.lines.size })
+        // v2.15.18: among files with Hangul, the one that reads most Korean wins the tie
+        // (a mostly-Hangul file over a Hangul/romanised mix).
+        return pool.maxWithOrNull(
+            compareBy<Lyrics> { rank(it) }
+                .thenBy { hangulShare(it.lines) }
+                .thenBy { it.lines.size }
+        )
     }
+
+    /**
+     * Whether this row is a Korean song (v2.15.18): its title or artist carries Hangul.
+     *
+     * Such a song's romanised lyrics ("Saekki songarak geon yaksogeun an ...") are the same
+     * words in Latin letters - never what a Korean listener should be shown while any
+     * source has real Hangul, and never a source for a Korean machine translation.
+     */
+    fun isKoreanTrack(track: Track?): Boolean {
+        if (track == null) return false
+        if (hangul.containsMatchIn(track.title) || hangul.containsMatchIn(track.artist)) return true
+        val original = track.originalTitle.orEmpty()
+        return original.isNotBlank() && hangul.containsMatchIn(original)
+    }
+
+    /** Share of the letters in these lines that are Hangul (0 for a romanised Korean file). */
+    fun hangulShare(lines: List<LyricLine>): Float {
+        var letters = 0
+        var hangulCount = 0
+        for (line in lines) {
+            for (c in line.text) {
+                if (!c.isLetter()) continue
+                letters++
+                if (isHangul(c)) hangulCount++
+            }
+        }
+        return if (letters == 0) 0f else hangulCount.toFloat() / letters
+    }
+
+    /** The same share read off raw LRC / plain text, before it is parsed. */
+    fun hangulShareText(raw: String): Float {
+        var letters = 0
+        var hangulCount = 0
+        for (c in raw) {
+            if (!c.isLetter()) continue
+            letters++
+            if (isHangul(c)) hangulCount++
+        }
+        return if (letters == 0) 0f else hangulCount.toFloat() / letters
+    }
+
+    private fun isHangul(c: Char): Boolean =
+        c in '\uAC00'..'\uD7A3' || c in '\u3131'..'\u314E' || c in '\u314F'..'\u3163'
+
 
     /**
      * 4 = word timing from a lyric file, 3 = line timing from LRCLIB, 2 = line timing from
@@ -319,6 +369,9 @@ object LyricsRepository {
             track.durationSec > 0 -> track.durationSec * 1000
             else -> 0L
         }
+        // v2.15.18: a Korean song is never settled by a romanised spelling while another
+        // source in the race can answer with real Hangul.
+        val koreanSong = isKoreanTrack(track)
         val answers = Channel<Lyrics>(Channel.UNLIMITED)
 
         fun ask(name: String, block: suspend () -> Lyrics?) {
@@ -386,7 +439,8 @@ object LyricsRepository {
                             { LyricsSources.kugou(alternate) },
                             { QqMusic.lyrics(alternate) },
                             { LyricsSources.ovh(alternate) }
-                        )
+                        ),
+                        preferHangul = koreanSong
                     )
                     if (found != null) {
                         remember(key, track.id, found)
@@ -420,7 +474,8 @@ object LyricsRepository {
                             { LyricsSources.kugou(alias) },
                             { QqMusic.lyrics(alias) },
                             { LyricsSources.ovh(alias) }
-                        )
+                        ),
+                        preferHangul = koreanSong
                     )
                     if (found != null) {
                         remember(key, track.id, found)
@@ -431,7 +486,19 @@ object LyricsRepository {
             }
         }
 
-        val first = withTimeoutOrNull(FIRST_ANSWER_WAIT_MS) { answers.receive() }
+        // v2.15.18: when the first answer for a Korean song is a romanised spelling (no
+        // Hangul at all), it is kept only as the fallback - the race keeps listening (within
+        // the same wait) for a source with real Hangul before anything is returned.
+        var firstHangul: Lyrics? = null
+        var firstAny: Lyrics? = null
+        withTimeoutOrNull(FIRST_ANSWER_WAIT_MS) {
+            while (firstHangul == null) {
+                val next = answers.receive()
+                if (firstAny == null) firstAny = next
+                if (!koreanSong || hasHangul(next.lines)) firstHangul = next
+            }
+        }
+        val first = firstHangul ?: firstAny
         if (first != null) {
             val shown = resolve(want, first, captionAnswer) ?: first
             offer(track.id, shown)
@@ -464,17 +531,26 @@ object LyricsRepository {
      */
     internal suspend fun firstAnswer(
         asks: List<suspend () -> Lyrics?>,
-        timeoutMs: Long = ALTERNATE_WAIT_MS
+        timeoutMs: Long = ALTERNATE_WAIT_MS,
+        /** A Korean song: wait for an answer with real Hangul before taking the first one (v2.15.18). */
+        preferHangul: Boolean = false
     ): Lyrics? {
-        val answer = CompletableDeferred<Lyrics>()
+        val any = CompletableDeferred<Lyrics>()
+        val hangul = CompletableDeferred<Lyrics>()
         asks.forEach { ask ->
             sideScope.launch {
                 val found = runCatching { ask() }.getOrNull()
                     ?.takeIf { it.lines.isNotEmpty() } ?: return@launch
-                answer.complete(found)
+                any.complete(found)
+                if (hasHangul(found.lines)) hangul.complete(found)
             }
         }
-        return withTimeoutOrNull(timeoutMs) { answer.await() }
+        if (preferHangul) {
+            withTimeoutOrNull(timeoutMs) { hangul.await() }?.let { return it }
+            // No source answered with Hangul in time: the first answer stands as fallback.
+            return withTimeoutOrNull(50L) { any.await() }
+        }
+        return withTimeoutOrNull(timeoutMs) { any.await() }
     }
 
     /**
@@ -540,6 +616,17 @@ object LyricsRepository {
     private fun lrclib(track: Track, wantDurationMs: Long): Lyrics? {
         val wantSec = if (wantDurationMs > 0) wantDurationMs / 1000 else 0L
         val candidates = candidates(track)
+        val korean = hangul.containsMatchIn(track.title) || hangul.containsMatchIn(track.artist)
+        // v2.15.18: for a Korean song a romanised answer (no Hangul at all) is kept only as
+        // the last fallback - every step below prefers a file with real Hangul and the
+        // search runs on until one is found or the candidates are exhausted.
+        var romanized: Lyrics? = null
+        fun keep(found: Lyrics?): Lyrics? {
+            if (found == null) return null
+            if (!korean || hasHangul(found.lines)) return found
+            if (romanized == null) romanized = found
+            return null
+        }
 
         // 1. The exact record. A duration that is a few seconds off from the uploaded video
         //    is normal (intro, outro, a radio edit), so the same lookup is repeated without
@@ -550,9 +637,9 @@ object LyricsRepository {
             // none (a title-only last resort); a blank witness let another artist's file of
             // the same title through on a length that happened to match.
             val by = artist.ifBlank { track.artist }
-            runCatching { exact(title, by, wantSec) }.getOrNull()?.let { return it }
+            keep(runCatching { exact(title, by, wantSec) }.getOrNull())?.let { return it }
             if (index < 2 && wantSec > 0) {
-                runCatching { exact(title, by, 0L) }.getOrNull()?.let { return it }
+                keep(runCatching { exact(title, by, 0L) }.getOrNull())?.let { return it }
             }
         }
 
@@ -571,8 +658,8 @@ object LyricsRepository {
                     }
                 }
                 val arr = getJson(url) as? JSONArray ?: return@runCatching null
-                pickBest(arr, wantSec, title, by)
-            }.getOrNull()?.let { return it }
+                pickBest(arr, wantSec, title, by, wantHangul = korean)
+            }.getOrNull()?.let { keep(it) }?.let { return it }
         }
 
         // 3. A free text search: the pairing of a candidate title with the artist first
@@ -583,11 +670,11 @@ object LyricsRepository {
             runCatching {
                 val arr = getJson("https://lrclib.net/api/search?q=" + InnerTube.urlEncode(q)) as? JSONArray
                     ?: return@runCatching null
-                pickBest(arr, wantSec, q, track.artist)
-            }.getOrNull()?.let { return it }
+                pickBest(arr, wantSec, q, track.artist, wantHangul = korean)
+            }.getOrNull()?.let { keep(it) }?.let { return it }
         }
 
-        return null
+        return romanized
     }
 
     /** `/api/get`, which needs the title, the artist and (optionally) the length to agree. */
@@ -629,10 +716,16 @@ object LyricsRepository {
      * wide. When nothing inside the window has timing, the words are still worth having: the
      * nearest record is returned as plain lyrics rather than nothing at all.
      */
-    private fun pickBest(arr: JSONArray, wantSec: Long, wantTitle: String, wantArtist: String = ""): Lyrics? {
-        pickBestScored(arr, wantSec, wantTitle, wantArtist, Mode.SyncedInWindow)?.let { return it }
-        pickBestScored(arr, wantSec, wantTitle, wantArtist, Mode.PlainInWindow)?.let { return it }
-        return pickBestScored(arr, wantSec, wantTitle, wantArtist, Mode.Nearest)
+    private fun pickBest(
+        arr: JSONArray,
+        wantSec: Long,
+        wantTitle: String,
+        wantArtist: String = "",
+        wantHangul: Boolean = false
+    ): Lyrics? {
+        pickBestScored(arr, wantSec, wantTitle, wantArtist, Mode.SyncedInWindow, wantHangul)?.let { return it }
+        pickBestScored(arr, wantSec, wantTitle, wantArtist, Mode.PlainInWindow, wantHangul)?.let { return it }
+        return pickBestScored(arr, wantSec, wantTitle, wantArtist, Mode.Nearest, wantHangul)
     }
 
     private enum class Mode { SyncedInWindow, PlainInWindow, Nearest }
@@ -642,10 +735,15 @@ object LyricsRepository {
         wantSec: Long,
         wantTitle: String,
         wantArtist: String,
-        mode: Mode
+        mode: Mode,
+        wantHangul: Boolean = false
     ): Lyrics? {
         var best: JSONObject? = null
         var bestScore = -1.0
+        // v2.15.18: for a Korean song the best candidate with real Hangul is tracked apart
+        // so a romanised spelling of the same song can never outscore it on length or title.
+        var hangulBest: JSONObject? = null
+        var hangulScore = -1.0
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             if (o.optBoolean("instrumental")) continue
@@ -671,8 +769,18 @@ object LyricsRepository {
                 bestScore = score
                 best = o
             }
+            if (wantHangul) {
+                val share = hangulShareText(synced.ifBlank { plain })
+                if (share > 0f) {
+                    val koreanScore = score + 40.0 * share
+                    if (koreanScore > hangulScore) {
+                        hangulScore = koreanScore
+                        hangulBest = o
+                    }
+                }
+            }
         }
-        val chosen = best ?: return null
+        val chosen = (if (wantHangul) hangulBest ?: best else best) ?: return null
         return lyricsFromLrclib(chosen, wantSec, keepTiming = mode == Mode.SyncedInWindow || mode == Mode.PlainInWindow)
     }
 

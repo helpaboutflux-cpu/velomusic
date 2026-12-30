@@ -520,13 +520,19 @@ class V21514Test {
         val lyric = player.substringAfter("private fun LyricText(")
             .substringBefore("private fun SyncedLyrics(")
         assertTrue(lyric.contains("fontFamily = com.velomusic.app.ui.theme.VeloFont"))
-        assertTrue("the active line is SemiBold, the rest Normal", lyric.contains("fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal"))
-        assertFalse("no Bold lyric line is left", lyric.contains("fontWeight = FontWeight.Bold"))
+        // v2.15.18: all lyric lines are bold - the singing line ExtraBold, the rest Bold.
+        assertTrue(
+            "the active line is ExtraBold, the rest Bold",
+            lyric.contains("fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Bold")
+        )
         assertFalse("negative tracking on the lyric line is gone", lyric.contains("(-0.85).sp"))
         assertFalse("negative tracking on the translation is gone", lyric.contains("(-0.35).sp"))
         assertTrue(lyric.contains("letterSpacing = LyricsSpec.LETTER_SPACING_SP.sp"))
         assertTrue(lyric.contains("letterSpacing = LyricsSpec.TRANSLATION_LETTER_SPACING_SP.sp"))
-        assertTrue("the translation line stays Normal weight", lyric.contains("fontWeight = FontWeight.Normal,\n                    maxLines = 4"))
+        assertTrue(
+            "the translation line follows the bold words (SemiBold)",
+            lyric.contains("fontWeight = FontWeight.SemiBold,\n                    maxLines = 4")
+        )
         // The word-by-word sweep and its timing are untouched (same span builder, same clock).
         assertTrue(player.contains("buildSweep(line, playhead.sweep, Velo.PlayerInk)"))
         assertTrue(player.contains("internal fun buildSweep("))

@@ -51,6 +51,29 @@ object Translate {
         return hangul.toFloat() / letters >= 0.4f
     }
 
+    /** How many Hangul syllables / jamo a text carries (v2.15.18). */
+    fun hangulCount(text: String): Int =
+        text.count { it in '\uAC00'..'\uD7A3' || it in '\u3131'..'\u314E' || it in '\u314F'..'\u3163' }
+
+    /**
+     * Whether a whole lyric page is left untranslated (v2.15.18).
+     *
+     * Two cases the per-line [needsTranslation] could not stop at the page level:
+     *  - the words are already Hangul: Korean -> Korean only repeats or mangles the line;
+     *  - a Korean song whose lyrics carry no Hangul at all: that is a romanised spelling of
+     *    the same words ("Saekki songarak geon yaksogeun an..."), and a machine translator
+     *    reads the syllables as foreign words and answers nonsense ("약소근 안햇지만 ...").
+     */
+    fun skipPage(texts: List<String>, koreanTrack: Boolean): Boolean {
+        val all = texts.joinToString("\n")
+        val letters = all.count { it.isLetter() }
+        if (letters == 0) return true
+        val hangul = hangulCount(all)
+        if (hangul > 0 && hangul.toFloat() / letters >= 0.4f) return true
+        if (koreanTrack && hangul == 0) return true
+        return false
+    }
+
     /** Lines worth sending: not blank, not pure punctuation, not already Korean. */
     fun needsTranslation(text: String): Boolean {
         val t = text.trim()
