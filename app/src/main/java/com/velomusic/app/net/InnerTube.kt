@@ -11,6 +11,7 @@ import com.velomusic.app.data.RelatedArtist
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
 import com.velomusic.app.data.WatchMeta
+import com.velomusic.app.player.PlaybackLog
 import com.velomusic.app.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -477,21 +478,20 @@ object InnerTube {
     fun videoReady(data: PlayerData): Boolean =
         data.hasProgressiveVideo || data.video.any { it.url != null }
 
+    /** A single muxed file (picture and sound in one) - the shape a phone network plays most reliably. */
+    fun muxedReady(data: PlayerData): Boolean = data.progressive.any { it.url != null && it.height > 0 }
+
     /**
-     * 3 = sound and picture ready (a muxed file, or an adaptive video half to merge with
-     * the sound), 2 = sound urls only, 1 = no sound url.
+     * 4 = sound and a single muxed file (progressive), 3 = sound and a picture half to merge
+     * (adaptive), 2 = sound urls only, 1 = no sound url.
      *
-     * v2.15.16: a video item asks for [enoughForPlayback] with `needVideo = true`, and this
-     * score was the only place that answered "picture ready". It used to count the muxed
-     * (progressive) file alone - yet YouTube rarely hands one out any more and
-     * [videoReady] (the rule [StreamResolver] and the merged player really use) accepts an
-     * adaptive video half as well. So every video item kept asking ALL four clients - and
-     * then the refusal retry pass and the signed-in client - for a muxed file that never
-     * came: up to nine player calls per tap, YouTube's bot gate said no, and the video
-     * showed neither its picture nor its sound. The score now answers the same question
-     * [videoReady] does, so the chain stops at the first answer that can really play.
+     * v2.15.16 counted an adaptive pair as 3 so a video item stopped at the first client.
+     * v2.15.17 separates the two: 4 is the muxed file that played reliably on a phone
+     * network and ends the chain at once; 3 still answers "picture ready", but a video item
+     * asks one more client for a muxed file before it accepts the pair (see [runPlayers]).
      */
     fun scoreOf(data: PlayerData): Int = when {
+        audioReady(data) && muxedReady(data) -> 4
         audioReady(data) && videoReady(data) -> 3
         audioReady(data) -> 2
         else -> 1
@@ -521,6 +521,16 @@ object InnerTube {
     ): PlayerData {
         warmUp()
         val allowed = playerClients.filter { client -> skipAgents.none { it == client.userAgent } }
+        // v2.15.17 (Y4): every client already refused a stream for this video. Asking the
+        // same four agents again does not find a new answer - it only deepens the bot gate
+        // that refused them. Hand the refusal up at once.
+        if (allowed.isEmpty()) {
+            return PlayerData(
+                videoId, "", "", 0, null,
+                emptyList(), emptyList(), emptyList(), emptyList(),
+                false, "유튜브가 잠시 재생 요청을 막고 있습니다 (모든 클라이언트 거절)"
+            )
+        }
         val preferred = preferredClientId
         // Start with the client that worked last time, and keep a client whose urls were
         // just refused behind the others: trying four profiles in order on every song is
@@ -530,10 +540,15 @@ object InnerTube {
             compareBy<Client> { client -> if (demotedAgents.any { it == client.userAgent }) 1 else 0 }
                 .thenBy { client -> if (client.label == preferred) 0 else 1 }
         )
-        val candidates = if (allowed.isEmpty()) playerClients else ordered
+        val candidates = ordered
 
         val first = runPlayers(videoId, candidates, needVideo, interactive)
         if (first.playable || !isRefusal(first.reason)) return first
+
+        // v2.15.17: a refused video item stops here. The 900ms second pass and the signed-in
+        // retry are for sound, where a second client can still answer; for a picture the same
+        // four calls would only be refused again and count against the address.
+        if (needVideo) return first
 
         // A refusal is YouTube's bot gate, not this video: the same request carrying a
         // visitor id issued to that client usually passes. One short wait and one more
@@ -551,6 +566,9 @@ object InnerTube {
         return first.copy(reason = first.reason ?: second.reason)
     }
 
+    /** How many extra clients a video item may ask for a muxed file after an adaptive answer (v2.15.17). */
+    const val VIDEO_MUXED_EXTRA_CLIENTS = 1
+
     /** One pass over [candidates]; the first answer that is enough for this item, or the best. */
     private fun runPlayers(
         videoId: String,
@@ -561,22 +579,55 @@ object InnerTube {
         var best: PlayerData? = null
         var bestScore = -1
         var firstReason: String? = null
+        var extraAsked = 0
         for (client in candidates) {
-            val data = runCatching { fetchPlayer(videoId, client, interactive = interactive) }.getOrNull() ?: continue
+            // v2.15.17 (Y2): a video item that got an adaptive pair (score 3) asks at most ONE
+            // more client for a single muxed file (score 4), then accepts the pair it has.
+            // v2.15.16 stopped at the first adaptive answer; v2.15.9 asked all four clients
+            // and the refusal retry pass on top. One extra call sits between the two.
+            val askingExtra = needVideo && bestScore >= 3 && bestScore < 4
+            if (askingExtra && extraAsked >= VIDEO_MUXED_EXTRA_CLIENTS) break
+            if (askingExtra) extraAsked++
+            val attempt = runCatching { fetchPlayer(videoId, client, interactive = interactive) }
+            val data = attempt.getOrNull()
+            if (data == null) {
+                // v2.15.17 (Y3): the HTTP code or the failure itself goes to the diagnosis log.
+                PlaybackLog.note(
+                    "영상",
+                    "player ${client.label} · 요청 실패 " + (attempt.exceptionOrNull()?.message?.take(48) ?: "")
+                )
+                continue
+            }
             if (!data.playable) {
                 // Keep the first answer: a later client's "no longer supported" says
                 // nothing about why the first one refused.
                 if (firstReason == null) firstReason = data.reason?.takeIf { it.isNotBlank() }
+                PlaybackLog.note(
+                    "영상",
+                    "player ${client.label} · " + (data.reason?.take(44) ?: "재생 불가") +
+                        " · audio ${data.audio.count { it.url != null }} · video ${data.video.count { it.url != null }} · muxed ${data.progressive.count { it.url != null }}"
+                )
                 continue
             }
-            // Prefer a client that returned both audio urls and a progressive video.
+            // Prefer a client that returned both sound and a muxed file; an adaptive pair is
+            // picture-ready too (score 3).
             val score = scoreOf(data)
+            PlaybackLog.note(
+                "영상",
+                "player ${client.label} · OK score $score" +
+                    " · audio ${data.audio.count { it.url != null }} · video ${data.video.count { it.url != null }} · muxed ${data.progressive.count { it.url != null }}"
+            )
             if (score > bestScore) {
                 best = data
                 bestScore = score
                 preferredClientId = client.label
             }
-            if (enoughForPlayback(score, needVideo)) break
+            if (enoughForPlayback(score, needVideo)) {
+                if (!needVideo) break
+                // A muxed file (4) ends the chain now; an adaptive pair (3) still buys the one
+                // extra client the next turn of the loop checks for.
+                if (bestScore >= 4) break
+            }
         }
         return best ?: PlayerData(
             videoId, "", "", 0, null,

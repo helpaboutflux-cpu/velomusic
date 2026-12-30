@@ -1133,6 +1133,44 @@ class LibraryStore private constructor(
         }
     }
 
+    /**
+     * An automatic copy of this profile's library on the device (v2.15.17).
+     *
+     * Taken right before a backup file is imported (and before anything else that could
+     * replace the library), so the library that was on the phone a moment ago is never
+     * gone: `files/backups/library-<tag>-<yyyyMMdd-HHmmss>.json`. The newest [KEEP_SNAPSHOTS]
+     * copies of one tag are kept; the oldest are dropped. Nothing leaves the device and no
+     * network is touched, so it works in airplane mode too. Null when the file is not in
+     * memory yet or could not be written.
+     */
+    fun snapshotNow(tag: String = "auto"): File? {
+        if (!loaded) awaitLoaded(2_000L)
+        if (!loaded) return null
+        val dir = File(context.filesDir, "backups")
+        if (!dir.exists()) runCatching { dir.mkdirs() }
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.KOREA)
+            .format(java.util.Date())
+        val target = File(dir, "library-$tag-$stamp.json")
+        return runCatching {
+            write(_state.value, target)
+            dir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("library-$tag-") }
+                ?.sortedByDescending { it.name }
+                ?.drop(KEEP_SNAPSHOTS)
+                ?.forEach { runCatching { it.delete() } }
+            target
+        }.getOrNull()
+    }
+
+    /** The automatic snapshots on disk, newest first (for the diagnostics line). */
+    fun snapshotFiles(tag: String = "auto"): List<File> {
+        val dir = File(context.filesDir, "backups")
+        return dir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("library-$tag-") }
+            ?.sortedByDescending { it.name }
+            .orEmpty()
+    }
+
     /** Whether a library holds anything worth keeping (v2.15.16). */
     private fun hasRows(st: LibraryState): Boolean =
         st.favorites.isNotEmpty() || st.playlists.isNotEmpty() || st.playEvents.isNotEmpty() ||
@@ -1277,6 +1315,9 @@ class LibraryStore private constructor(
     companion object {
         /** Two thousand listens is months of history at a few hundred bytes each. */
         const val MAX_EVENTS = 2000
+
+        /** How many automatic local snapshots of one kind are kept on disk (v2.15.17). */
+        const val KEEP_SNAPSHOTS = 5
 
         @Volatile private var instance: LibraryStore? = null
 

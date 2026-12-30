@@ -23,7 +23,15 @@ data class SyncState(
     /** A short line about what the last sync actually did. */
     val message: String? = null,
     /** How many listens the account holds, for the summary line. */
-    val remoteEvents: Int = 0
+    val remoteEvents: Int = 0,
+    /**
+     * The last recovery diagnosis (v2.15.17): the account e-mail, when the row was last
+     * written, how many rows each share of the document holds and which server snapshots
+     * exist. Null until "복구 진단" was asked for.
+     */
+    val recovery: RecoveryDiagnosis? = null,
+    /** Whether the diagnosis read is in flight. */
+    val recoveryLoading: Boolean = false
 )
 
 /**
@@ -478,6 +486,10 @@ object VeloSync {
     private var context: Context? = null
     private var deviceName: String = "Android"
 
+    /** The account's document as last read, and its snapshot rows - the input of the recovery restore (v2.15.17). */
+    @Volatile private var lastRemote: JSONObject? = null
+    @Volatile private var lastSnapshotDocs: List<JSONObject> = emptyList()
+
     fun start(context: Context) {
         LkAuth.init(context)
         val lib = LibraryStore.get(context)
@@ -590,14 +602,180 @@ object VeloSync {
         runSync(rescue = true)
     }
 
-    private fun runSync(rescue: Boolean) {
-        val lib = store ?: return
+    /**
+     * "복구 진단" (v2.15.17): reads the account's library row and the server snapshot rows
+     * and publishes a read-only [RecoveryDiagnosis] on [state]. Touches nothing on the account.
+     */
+    fun inspectNow() {
         if (!LkAuth.isSignedIn) {
-            _state.value = _state.value.copy(signedIn = false)
+            _state.value = _state.value.copy(
+                signedIn = false,
+                recoveryLoading = false,
+                recovery = RecoveryDiagnosis(
+                    error = "로그인하지 않아 계정의 보관함을 확인할 수 없습니다 · 아래 백업 파일 가져오기로는 로그인 없이 복구할 수 있습니다"
+                )
+            )
             return
         }
-        if (_state.value.syncing) return
-        _state.value = _state.value.copy(syncing = true, error = null)
+        if (_state.value.recoveryLoading) return
+        _state.value = _state.value.copy(recoveryLoading = true)
+        scope.launch {
+            val fetched = LkAuth.fetchStateResult()
+            when (fetched) {
+                is LkAuth.RowResult.Failed -> {
+                    _state.value = _state.value.copy(
+                        recoveryLoading = false,
+                        recovery = RecoveryDiagnosis(
+                            email = LkAuth.email,
+                            error = "계정에서 보관함을 읽지 못했습니다 " + detail(fetched)
+                        )
+                    )
+                }
+                is LkAuth.RowResult.Ok -> {
+                    val remote = fetched.rows.firstOrNull()
+                    val snaps = LkAuth.fetchSnapshots()
+                    lastRemote = remote
+                    lastSnapshotDocs = snaps
+                    val profileId = Profiles.normalize(store?.profileId ?: Profiles.DEFAULT_ID)
+                    _state.value = _state.value.copy(
+                        recoveryLoading = false,
+                        recovery = SyncRecovery.diagnose(remote, snaps, profileId, email = LkAuth.email)
+                    )
+                }
+            }
+        }
+    }
+
+    /** Restores another profile's share of the account's document into this profile (adds only). */
+    fun restoreRemoteShare(shareId: String) {
+        val remote = lastRemote
+        if (remote == null) {
+            _state.value = _state.value.copy(message = "복구 정보를 먼저 불러옵니다. 잠시 후 다시 눌러 주세요")
+            inspectNow()
+            return
+        }
+        val id = Profiles.normalize(shareId)
+        val share = if (id == Profiles.DEFAULT_ID) SyncProfiles.rescueShare(remote, Profiles.DEFAULT_ID)
+        else remote.optJSONObject("profileData")?.optJSONObject(id)
+        if (share == null) {
+            _state.value = _state.value.copy(error = "그 프로필 몫을 계정 문서에서 찾지 못했습니다")
+            return
+        }
+        val name = SyncProfiles.profilesOf(remote).firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() } ?: id
+        applyRestoreShare(share, "‘" + name + "’ 프로필 몫")
+    }
+
+    /** Restores one server snapshot row into this profile (adds only, then saves back). */
+    fun restoreSnapshot(key: String) {
+        val doc = lastSnapshotDocs.firstOrNull { it.optString("__key") == key }
+        if (doc == null) {
+            _state.value = _state.value.copy(message = "스냅샷을 찾지 못했습니다. 복구 진단을 다시 눌러 주세요")
+            inspectNow()
+            return
+        }
+        val profileId = Profiles.normalize(store?.profileId ?: Profiles.DEFAULT_ID)
+        val share = SyncProfiles.rescueShare(doc, profileId) ?: SyncProfiles.flatRootOf(doc)
+        if (share == null) {
+            _state.value = _state.value.copy(error = "그 스냅샷에는 이 프로필의 보관함이 없습니다")
+            return
+        }
+        applyRestoreShare(share, "스냅샷 " + SyncRecovery.stampOf(key))
+    }
+
+    /**
+     * Unions [share] into this profile's library without ever removing a row (the same rule
+     * as 보관함 복구), then publishes the merged library to the account. The PUT takes a
+     * snapshot of the account's current value first and is refused if it would shrink it.
+     */
+    private fun applyRestoreShare(share: JSONObject, label: String) {
+        val lib = store
+        if (lib == null) {
+            _state.value = _state.value.copy(error = "보관함을 아직 읽지 못했습니다. 잠시 후 다시 시도해 주세요")
+            return
+        }
+        if (!LkAuth.isSignedIn) {
+            _state.value = _state.value.copy(error = "로그인하지 않아 계정의 스냅샷을 불러올 수 없습니다")
+            return
+        }
+        if (_state.value.syncing) {
+            _state.value = _state.value.copy(message = "동기화가 진행 중입니다. 끝나면 다시 눌러 주세요")
+            return
+        }
+        _state.value = _state.value.copy(syncing = true, error = null, message = null)
+        scope.launch {
+            var added = 0
+            val applied = runCatching {
+                if (!lib.awaitLoaded(4_000L)) throw SyncFailed("보관함을 읽는 중입니다. 잠시 후 다시 시도해 주세요")
+                val profileId = Profiles.normalize(lib.profileId)
+                val before = lib.state.value
+                val merged = SyncMerge.merge(before, share)
+                val lost = SyncMerge.lostRows(before, merged)
+                if (lost.isNotEmpty()) throw SyncFailed("이 기기의 보관함을 지키려고 복원을 멈췄습니다 (" + lost.size + "건)")
+                if (merged != before) {
+                    applying = true
+                    try {
+                        lib.replaceAll(merged, profileId)
+                    } finally {
+                        applying = false
+                    }
+                }
+                TasteCenter.refresh(merged)
+                context?.let { ctx ->
+                    runCatching { BlockStore.get(ctx).mergeFrom(SyncMerge.remoteBlocks(share)) }
+                }
+                added = addedRows(before, merged)
+            }
+            if (applied.isFailure) {
+                val err = applied.exceptionOrNull()
+                _state.value = _state.value.copy(
+                    syncing = false,
+                    error = err?.message ?: "복원하지 못했습니다"
+                )
+                return@launch
+            }
+            // Publish the restored rows too (the PUT snapshots the account first).
+            val synced = runCatching { syncOnce(lib, rescue = true) }
+            synced.onSuccess { report ->
+                lastAt = System.currentTimeMillis()
+                _state.value = _state.value.copy(
+                    signedIn = true,
+                    syncing = false,
+                    lastAt = lastAt,
+                    error = null,
+                    remoteEvents = report.events,
+                    message = label + "에서 " + added + "건을 합치고 계정과 맞췄습니다"
+                )
+            }.onFailure { err ->
+                _state.value = _state.value.copy(
+                    syncing = false,
+                    message = null,
+                    error = label + "에서 " + added + "건을 합쳤습니다 · 계정에는 아직 저장하지 못했습니다 (" +
+                        (err.message ?: "오류") + ")"
+                )
+            }
+        }
+    }
+
+    private fun runSync(rescue: Boolean) {
+        val lib = store
+        if (lib == null) {
+            // v2.15.17: a press that did nothing showed nothing at all. Every way a sync
+            // cannot run now says so on the account card.
+            _state.value = _state.value.copy(error = "보관함을 아직 읽지 못했습니다. 잠시 후 다시 시도해 주세요")
+            return
+        }
+        if (!LkAuth.isSignedIn) {
+            _state.value = _state.value.copy(
+                signedIn = false,
+                error = "로그인하지 않아 계정 보관함을 읽을 수 없습니다 · 로그인하거나 아래 백업 파일 가져오기로 복구할 수 있습니다"
+            )
+            return
+        }
+        if (_state.value.syncing) {
+            _state.value = _state.value.copy(message = "동기화가 진행 중입니다. 끝나면 다시 눌러 주세요")
+            return
+        }
+        _state.value = _state.value.copy(syncing = true, error = null, message = null)
         scope.launch {
             runCatching { syncOnce(lib, rescue) }
                 .onSuccess { report ->
@@ -648,6 +826,9 @@ object VeloSync {
             throw SyncFailed("계정에서 보관함을 읽지 못했습니다 ${detail(fetched)}")
         }
         val remote = (fetched as LkAuth.RowResult.Ok).rows.firstOrNull()
+        // Kept for the recovery diagnostics panel (v2.15.17): "복구 진단" and its restore
+        // keys read what this sync just saw instead of asking the account again.
+        lastRemote = remote
         // A profile switch while the account was answering: this document belongs to the
         // profile that left. Nothing of it may touch the new profile's library, bans, taste
         // or the account slot the new profile is signed in to (v2.15.1).
@@ -708,6 +889,13 @@ object VeloSync {
             blocksOf(),
             remote
         )
+        // v2.15.17: the account's copy is the one that cannot be rebuilt once written over.
+        // A payload that would lose a row the account holds - this profile's share or any
+        // other profile's share - is refused before the PUT, and the card says why.
+        val shrink = SyncProfiles.remoteShrinkLoss(remote, payload, profileId)
+        if (shrink.isNotEmpty()) {
+            throw SyncFailed("계정의 보관함이 줄어드는 저장을 막았습니다 · " + shrink.take(3).joinToString(", "))
+        }
         val saved = LkAuth.putStateResult(payload)
         if (saved is LkAuth.RowResult.Failed) {
             throw SyncFailed("계정에 저장하지 못했습니다 ${detail(saved)}")

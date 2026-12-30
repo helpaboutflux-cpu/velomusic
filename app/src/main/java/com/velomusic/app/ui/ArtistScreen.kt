@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -47,8 +50,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -197,7 +202,11 @@ fun ArtistScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = NavStackInset)
+            // v2.15.17: the list also leaves room for the system navigation bar. Below it
+            // the "모든 노래" chip and the last song title sat behind the gesture bar.
+            contentPadding = PaddingValues(
+                bottom = NavStackInset + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            )
         ) {
             // ---- the full-bleed picture, the name and what the page really knows ----------
             item(key = "hero") {
@@ -741,7 +750,10 @@ private fun ArtistHero(
 ) {
     val bleed = statusBarBleed()
     val photoHeight = 400.dp
-    Box(Modifier.fillMaxWidth().height(photoHeight + bleed)) {
+    // v2.15.17: clipped to the hero's own height. The picture used to be 120dp taller
+    // than this box and was translated down by the parallax, so while the page scrolled a
+    // slice of it showed between the counts line and the 재생/셔플/♡ row.
+    Box(Modifier.fillMaxWidth().height(photoHeight + bleed).clipToBounds()) {
         if (art != null) {
             AsyncImage(
                 model = rememberImageRequest(Thumbs.highRes(art) ?: art, crossfadeMs = 140, lightweight = false),
@@ -749,16 +761,17 @@ private fun ArtistHero(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(photoHeight + bleed + 120.dp)
+                    .height(photoHeight + bleed)
                     .offset(y = -bleed)
-                    // Parallax on the draw layer only: the picture lags behind the scroll and
-                    // eases back a little, and this is read in the layer block so scrolling
-                    // never recomposes the page (v2.15.16).
+                    // Parallax on the draw layer only: the picture zooms a little from its
+                    // top edge and eases back as the page scrolls away. No overflow height
+                    // is needed (the box clips), and this is read in the layer block so
+                    // scrolling never recomposes the page (v2.15.16).
                     .graphicsLayer {
                         val off = if (listState.firstVisibleItemIndex == 0) {
                             listState.firstVisibleItemScrollOffset.toFloat()
                         } else 0f
-                        translationY = off * 0.40f
+                        transformOrigin = TransformOrigin(0.5f, 0f)
                         val s = 1f + (off / 2600f).coerceAtMost(0.10f)
                         scaleX = s
                         scaleY = s

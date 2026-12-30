@@ -66,16 +66,16 @@ class V21516Test {
 
     @Test
     fun versionIs21516() {
-        assertEquals("2.15.16", BuildConfig.VERSION_NAME)
-        assertEquals(71, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.17", BuildConfig.VERSION_NAME)
+        assertEquals(72, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 71"))
-        assertTrue(gradle.contains("versionName = \"2.15.16\""))
+        assertTrue(gradle.contains("versionCode = 72"))
+        assertTrue(gradle.contains("versionName = \"2.15.17\""))
         assertTrue(
-            File(app, "release-notes-2.15.16.md").isFile ||
-                File("release-notes-2.15.16.md").isFile ||
-                File("../release-notes-2.15.16.md").isFile ||
-                File("../../release-notes-2.15.16.md").isFile
+            File(app, "release-notes-2.15.17.md").isFile ||
+                File("release-notes-2.15.17.md").isFile ||
+                File("../release-notes-2.15.17.md").isFile ||
+                File("../../release-notes-2.15.17.md").isFile
         )
     }
 
@@ -310,7 +310,7 @@ class V21516Test {
 
         assertEquals(2, InnerTube.scoreOf(audioOnly))
         assertEquals("adaptive video + sound is picture-ready (v2.15.16)", 3, InnerTube.scoreOf(adaptiveVideo))
-        assertEquals(3, InnerTube.scoreOf(muxed))
+        assertEquals("a muxed file scores higher than an adaptive pair (v2.15.17)", 4, InnerTube.scoreOf(muxed))
         assertEquals(1, InnerTube.scoreOf(soundless))
         assertTrue(InnerTube.enoughForPlayback(InnerTube.scoreOf(adaptiveVideo), needVideo = true))
         assertTrue(InnerTube.enoughForPlayback(InnerTube.scoreOf(audioOnly), needVideo = false))
@@ -318,7 +318,7 @@ class V21516Test {
 
         val tube = source("net/InnerTube.kt")
         assertTrue(tube.contains("audioReady(data) && videoReady(data) -> 3"))
-        assertTrue(tube.contains("if (enoughForPlayback(score, needVideo)) break"))
+        assertTrue(tube.contains("if (enoughForPlayback(score, needVideo)) {"))
     }
 
     @Test

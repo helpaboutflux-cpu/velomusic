@@ -78,6 +78,7 @@ object PlaybackCache {
         StreamResolver.HOST_VIDEO -> StreamResolver.videoUri(videoId)
         StreamResolver.HOST_VIDEO_ONLY -> StreamResolver.videoOnlyUri(videoId)
         StreamResolver.HOST_MERGED -> StreamResolver.videoUri(videoId)
+        StreamResolver.HOST_MERGED_AUDIO -> StreamResolver.mergedAudioUri(videoId)
         else -> StreamResolver.audioUri(videoId)
     }
 

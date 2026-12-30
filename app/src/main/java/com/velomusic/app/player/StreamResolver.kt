@@ -58,6 +58,7 @@ object StreamUrlCache {
     fun invalidate(id: String) {
         map.remove("audio:$id")
         map.remove("video:$id")
+        map.remove("mergedaudio:$id")
     }
 
     fun clear() = map.clear()
@@ -80,6 +81,16 @@ object StreamResolver {
 
     /** `velo://merged/{id}`: a pair the media source plays as one item (see VeloMediaSource). */
     const val HOST_MERGED = "merged"
+
+    /**
+     * `velo://mergedaudio/{id}`: the sound half of a merged pair (v2.15.17).
+     *
+     * A picture in an mp4 container is joined with AAC (itag 140/141), the combination the
+     * first versions played reliably; a webm picture keeps Opus. Keeping the merged sound
+     * on its own host lets the pick prefer AAC only for that half and leaves the audio-only
+     * item (Opus 251 first) exactly as it was.
+     */
+    const val HOST_MERGED_AUDIO = "mergedaudio"
 
     /** An item that shows a picture, whichever way its streams are combined. */
     fun isVideoHost(host: String?): Boolean = host == HOST_VIDEO || host == HOST_MERGED
@@ -143,17 +154,24 @@ object StreamResolver {
     fun videoUri(videoId: String): String = "$SCHEME://$HOST_VIDEO/$videoId"
     fun videoOnlyUri(videoId: String): String = "$SCHEME://$HOST_VIDEO_ONLY/$videoId"
     fun mergedUri(videoId: String): String = "$SCHEME://$HOST_MERGED/$videoId"
+    fun mergedAudioUri(videoId: String): String = "$SCHEME://$HOST_MERGED_AUDIO/$videoId"
 
     /**
      * The uri a video-mode item should carry. A progressive file (itag 18 and friends) is
      * one request; when YouTube only offers separate video and audio for this id, the item
-     * is flagged as merged and the media source joins the two streams. Which of the two it
-     * is has to be decided while the item is built, so the already-fetched player answer is
-     * consulted; without one the muxed form is assumed and the player retries on failure.
+     * carries [HOST_MERGED] and the media source joins the two streams.
+     *
+     * v2.15.17 (Y1): the old check was `progressive.any { url != null }`, which disagreed
+     * with [chooseVideo] (it needs a height) and sent every video whose answer had no
+     * progressive stream to `velo://video` - a host the resolver then refused to resolve
+     * as a picture-only half, so the video fell to the slow extractor path and often failed.
+     * Now the very pick that will be used decides: a progressive file -> `video`; an
+     * adaptive pair -> `merged`; and an answer that is not in hand yet is assumed `merged`,
+     * which the resolver turns into the progressive file when the answer has one.
      */
     fun videoPlaybackUri(videoId: String): String {
-        val data = cached(videoId) ?: return videoUri(videoId)
-        if (data.progressive.any { it.url != null }) return videoUri(videoId)
+        val data = cached(videoId) ?: return mergedUri(videoId)
+        if (chooseVideo(data)?.url != null) return videoUri(videoId)
         return if (chooseVideoOnly(data) != null && chooseAudio(data) != null) mergedUri(videoId)
         else videoUri(videoId)
     }
@@ -261,7 +279,11 @@ object StreamResolver {
         val kind = uri.host ?: HOST_AUDIO
         val id = uri.lastPathSegment ?: throw IllegalArgumentException("no video id")
         val wantVideo = kind == HOST_VIDEO || kind == HOST_VIDEO_ONLY || kind == HOST_MERGED
-        val cacheKind = if (wantVideo) "video" else "audio"
+        val cacheKind = when {
+            wantVideo -> "video"
+            kind == HOST_MERGED_AUDIO -> "mergedaudio"
+            else -> "audio"
+        }
         // A url worked out a moment ago (by the list the listener tapped in) plays at once,
         // unless the client that issued it has since been refused: then that url is exactly
         // the one that 403s, so it is dropped instead of being handed out again.
@@ -290,6 +312,12 @@ object StreamResolver {
             val resolved = ResolvedStream(picked.url, picked.mime, picked.itag, picked.height, agent)
             StreamUrlCache.put(cacheKind, id, resolved)
             noteResolved(kind, id, resolved)
+            if (wantVideo || kind == HOST_MERGED_AUDIO) {
+                PlaybackLog.note(
+                    "영상",
+                    "URI $kind · itag ${picked.itag} · ${picked.mime.take(24)} · ${picked.height}p · ${data.userAgent.take(24)}"
+                )
+            }
             return resolved
         }
 
@@ -300,6 +328,7 @@ object StreamResolver {
                 npe.video.maxByOrNull { it.height }?.let {
                     val r = ResolvedStream(it.url, it.mime, 0, it.height, YouTubeSource.NPE_USER_AGENT)
                     noteResolved(kind, id, r)
+                    PlaybackLog.note("영상", "URI $kind · 추출기(itag 0) · ${it.mime.take(24)} · ${it.height}p")
                     return r
                 }
             } else {
@@ -321,16 +350,33 @@ object StreamResolver {
             return resolveBlocking(uri, false)
         }
         if (data.refused) noteRefusal()
+        if (wantVideo || kind == HOST_MERGED_AUDIO) {
+            PlaybackLog.note(
+                "영상",
+                "URI $kind 실패 · ${data.reason?.take(60) ?: "스트림 주소를 찾지 못했습니다"} · audio ${data.audio.count { it.url != null }} · video ${data.video.count { it.url != null }} · muxed ${data.progressive.count { it.url != null }}"
+            )
+        }
         throw IllegalStateException(data.reason ?: "스트림 주소를 찾지 못했습니다")
     }
 
     /** The format a uri of this host asks for, out of one player answer. */
     private fun pick(data: PlayerData, wantVideo: Boolean, kind: String): Format? = if (wantVideo) {
-        // The merged item is played from its two halves; if it ever arrives here whole,
-        // the picture half is what it asks for.
-        chooseVideo(data) ?: if (kind == HOST_VIDEO_ONLY || kind == HOST_MERGED) chooseVideoOnly(data) else null
+        // v2.15.17 (Y1): the host no longer decides which picture answer is acceptable. A
+        // progressive file is preferred (it is converted with the sound inside); otherwise
+        // the adaptive picture half is taken and the media source merges it with the sound.
+        // velo://video reached this point before only to be told "no" and fall through
+        // to the extractor; now it resolves to whatever picture the answer really has.
+        chooseVideo(data) ?: chooseVideoOnly(data)
     } else {
-        chooseAudio(data)
+        // v2.15.17: the sound half of a merged pair. An mp4 picture is joined with AAC
+        // (140/141) - the combination that played on every phone; a webm picture keeps
+        // the Opus pick. A plain audio item never takes this branch.
+        if (kind == HOST_MERGED_AUDIO) {
+            val picture = chooseVideo(data) ?: chooseVideoOnly(data)
+            chooseAudio(data, preferMp4 = picture?.isMp4 == true)
+        } else {
+            chooseAudio(data)
+        }
     }
 
     /** The highest-quality audio YouTube offers for music: Opus ~160kbps (v2.15.12). */
@@ -369,6 +415,22 @@ object StreamResolver {
         }
     }
 
+    /**
+     * The sound of a merged pair (v2.15.17): with [preferMp4] the best AAC (256kbps 141 where
+     * the song has it, then 140/139) wins over Opus, because an mp4 picture joined with AAC
+     * is the combination the first versions played reliably; with no AAC on offer the normal
+     * pick stands. 데이터 절약 still takes the lightest stream.
+     */
+    fun chooseAudio(data: PlayerData, preferMp4: Boolean): Format? {
+        if (!preferMp4) return chooseAudio(data)
+        val withUrl = data.audio.filter { it.url != null }
+        if (withUrl.isEmpty()) return null
+        if (AudioQuality.current == AudioQuality.Saver) return withUrl.minByOrNull { it.bitrate }
+        val aac = withUrl.filter { it.isMp4 }
+        if (aac.isNotEmpty()) return aac.maxByOrNull { it.bitrate }
+        return bestAudio(withUrl)
+    }
+
     /** The listener's 음질 choice, kept where the resolver can read it without a Context. */
     enum class AudioQuality(val label: String, val detail: String) {
         Auto("자동 (최고 음질)", "그 곡이 가진 가장 좋은 음원 (Opus 251 → AAC 140)"),
@@ -402,7 +464,25 @@ object StreamResolver {
         val cap = VideoQuality.capFor(VideoQuality.current, VideoQuality.onWifi)
         val within = videos.filter { cap <= 0 || it.height <= cap }
         val pool = if (within.isNotEmpty()) within else videos
-        return pool.maxByOrNull { it.height }
+        // v2.15.17: H.264 (avc1, or a plain mp4) first - every phone decodes it in hardware;
+        // VP9 next; AV1 last, since a device without an AV1 decoder fails on the file. Among
+        // streams of the same family the tallest wins, exactly as before.
+        return pool.sortedWith(
+            compareBy<Format> { codecRank(it.mime) }.thenByDescending { it.height }
+        ).firstOrNull()
+    }
+
+    /** Order of preference for a picture half by the codec its mime names (v2.15.17). */
+    fun codecRank(mime: String): Int {
+        val m = mime.lowercase()
+        return when {
+            m.contains("av01") -> 3
+            m.contains("avc1") -> 0
+            m.contains("vp9") || m.contains("vp09") -> 2
+            m.contains("video/mp4") -> 0
+            m.contains("video/webm") -> 2
+            else -> 1
+        }
     }
 
     /**

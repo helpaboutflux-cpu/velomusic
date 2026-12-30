@@ -32,6 +32,20 @@ object LkAuth {
     /** The row VeloMusic keeps in `user_sync_data`. */
     const val STATE_KEY = "velomusic:v1"
 
+    /**
+     * The rows that keep what the library row held just before a write (v2.15.17).
+     *
+     * `velomusic:v1` is one row per account with no history behind it: a write replaces
+     * the old value for good. Every PUT of that row now first copies the value that is
+     * there to `velomusic:v1:snap:<yyyyMMdd-HHmmss>` (UTC), so the copy before any change -
+     * a sync, a recovery, an import - can be read back from the recovery diagnostics panel.
+     * The newest [MAX_SNAPSHOTS] are kept; older ones are deleted after each new one, and a
+     * value over [MAX_SNAPSHOT_BYTES] is not copied (it would only double the row cost).
+     */
+    const val SNAPSHOT_KEY_PREFIX = STATE_KEY + ":snap:"
+    const val MAX_SNAPSHOTS = 6
+    const val MAX_SNAPSHOT_BYTES = 120 * 1024
+
     /** The LK account page: Google, email + password and the six-digit code, all in one. */
     const val WEB_LOGIN_PAGE =
         "https://helpaboutflux-cpu.github.io/cream-ai-hub-android/auth.html"
@@ -452,6 +466,15 @@ object LkAuth {
     /** The stored payload of this account, or null when there is none yet. */
     suspend fun fetchState(): JSONObject? = (fetchStateResult() as? RowResult.Ok)?.rows?.firstOrNull()
 
+    /**
+     * The account's snapshot rows, newest key last (v2.15.17). Each row carries its key in
+     * `__key` and its server time in `_remoteUpdatedAt`, like every row [queryRowsResult]
+     * answers. A failed read is an empty list here: the snapshot list is a convenience of
+     * the diagnostics panel, never the reason a recovery fails.
+     */
+    suspend fun fetchSnapshots(): List<JSONObject> =
+        (queryRowsResult("like", SNAPSHOT_KEY_PREFIX + "*") as? RowResult.Ok)?.rows.orEmpty()
+
     /** Writes the merged payload as this account's one row, with the outcome the sync reports. */
     suspend fun putStateResult(payload: JSONObject): RowResult = putRowResult(STATE_KEY, payload)
 
@@ -527,6 +550,9 @@ object LkAuth {
         val session = currentSession() ?: return@withContext RowResult.Failed(401, "로그인이 필요합니다")
         val token = token()
             ?: return@withContext RowResult.Failed(401, "로그인이 만료되었습니다. 다시 로그인해 주세요")
+        // v2.15.17: the library row is about to be replaced - keep what it holds now as a
+        // snapshot row first. A snapshot that cannot be saved never stops the write itself.
+        if (key == STATE_KEY) runCatching { snapshotExisting(payload, token) }
         val first = sendRow(key, payload, session.userId, token)
         if (first is RowResult.Failed && first.status == 401) {
             val renewed = renew() ?: return@withContext first
@@ -562,6 +588,83 @@ object LkAuth {
             RowResult.Ok(emptyList())
         }
     }.getOrElse { RowResult.Failed(0, it.message?.takeIf { m -> m.isNotBlank() } ?: "네트워크 오류") }
+
+    // ------------------------------------------------------------------
+    // Server snapshots of the library row (v2.15.17)
+    // ------------------------------------------------------------------
+
+    /**
+     * Copies the value `velomusic:v1` holds now to a snapshot row before it is overwritten.
+     *
+     * Skipped when the row is empty, unchanged (compared as JSON, so key order from jsonb
+     * does not matter), or larger than [MAX_SNAPSHOT_BYTES]. The clock is UTC so the key's
+     * stamp sorts the same everywhere. Returns whether a snapshot was written.
+     */
+    private suspend fun snapshotExisting(payload: JSONObject, token: String): Boolean {
+        val existing = getRows("eq", STATE_KEY, token) as? RowResult.Ok ?: return false
+        val row = existing.rows.firstOrNull() ?: return false
+        val old = JSONObject(row.toString())
+        old.remove("__key")
+        old.remove("_remoteUpdatedAt")
+        val next = JSONObject(payload.toString())
+        next.remove("__key")
+        next.remove("_remoteUpdatedAt")
+        if (old.similar(next)) return false
+        val text = old.toString()
+        val bytes = text.toByteArray(Charsets.UTF_8).size
+        if (bytes <= 0 || bytes > MAX_SNAPSHOT_BYTES) return false
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+            .format(java.util.Date())
+        val key = SNAPSHOT_KEY_PREFIX + stamp
+        val saved = putRow(key, old)
+        if (saved) pruneSnapshots(token)
+        return saved
+    }
+
+    /** Keeps the newest [MAX_SNAPSHOTS] snapshot rows and deletes the rest. */
+    private suspend fun pruneSnapshots(token: String) {
+        val keys = getRowKeys("like", SNAPSHOT_KEY_PREFIX + "*", token)
+            .filter { it.startsWith(SNAPSHOT_KEY_PREFIX) }
+            .sorted()
+        if (keys.size <= MAX_SNAPSHOTS) return
+        keys.dropLast(MAX_SNAPSHOTS).forEach { old -> deleteRow(old, token) }
+    }
+
+    /** Deletes one of this account's rows by its key (RLS limits it to the account's own). */
+    private fun deleteRow(key: String, token: String): Boolean = runCatching {
+        val encoded = java.net.URLEncoder.encode(key, "UTF-8")
+        Http.delete(
+            "$PROJECT_URL/rest/v1/user_sync_data?key=eq.$encoded",
+            mapOf(
+                "apikey" to ANON_KEY,
+                "Authorization" to "Bearer $token",
+                "Accept" to "application/json"
+            )
+        ).use { resp -> resp.isSuccessful }
+    }.getOrDefault(false)
+
+    /** The keys of the rows a prefix matches, without their values. */
+    private fun getRowKeys(op: String, raw: String, token: String): List<String> = runCatching {
+        val encoded = java.net.URLEncoder.encode(raw, "UTF-8")
+        val url = "$PROJECT_URL/rest/v1/user_sync_data?select=key&key=${op}.$encoded"
+        Http.get(
+            url,
+            mapOf(
+                "apikey" to ANON_KEY,
+                "Authorization" to "Bearer $token",
+                "Accept" to "application/json"
+            )
+        ).use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val arr = JSONArray(resp.body?.string().orEmpty())
+            val out = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.optString("key")?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+            }
+            out
+        }
+    }.getOrDefault(emptyList())
 
     // ------------------------------------------------------------------
     // Helpers

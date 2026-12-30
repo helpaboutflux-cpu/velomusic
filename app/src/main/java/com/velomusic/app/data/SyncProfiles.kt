@@ -232,6 +232,49 @@ object SyncProfiles {
     fun rescueShare(payload: JSONObject?, profileId: String): JSONObject? =
         unionShares(dataFor(payload, profileId), flatRootOf(payload))
 
+    /**
+     * What writing [payload] over [previous] would take away from the account (v2.15.17).
+     *
+     * An empty list means the write is safe. Otherwise every entry names rows the account
+     * holds now that the new document would no longer carry:
+     *  - the active profile's own share, row by row, through the same [SyncMerge.lostRows]
+     *    the phone's copy is checked with (a like, a playlist row, a follow, a kept album, a
+     *    listen that no tombstone marks as removed);
+     *  - every OTHER profile's share in `profileData`: a key that disappears or a share that
+     *    comes out thinner than it was.
+     *
+     * This is the remote half of the "a union can only add" rule. The phone's own library
+     * was already guarded in v2.15.16; the account's copy - the one that cannot be rebuilt
+     * once it is gone - is guarded here, right before the PUT.
+     */
+    fun remoteShrinkLoss(previous: JSONObject?, payload: JSONObject, activeId: String): List<String> {
+        if (previous == null) return emptyList()
+        val id = Profiles.normalize(activeId)
+        val loss = ArrayList<String>()
+        val oldShare = dataFor(previous, id) ?: flatRootOf(previous)
+        if (oldShare != null) {
+            val before = SyncMerge.merge(LibraryState(), oldShare)
+            val after = SyncMerge.merge(LibraryState(), profileDataOf(payload).optJSONObject(id))
+            val lost = SyncMerge.lostRows(before, after)
+            if (lost.isNotEmpty()) loss.add("이 프로필 몫 " + lost.size + "행")
+        }
+        val oldData = profileDataOf(previous)
+        val newData = profileDataOf(payload)
+        val keys = oldData.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (Profiles.normalize(key) == id) continue
+            val other = oldData.optJSONObject(key) ?: continue
+            val kept = newData.optJSONObject(key)
+            if (kept == null) {
+                loss.add("‘" + key + "’ 프로필 몫 " + rowCount(other) + "행")
+            } else if (rowCount(kept) < rowCount(other)) {
+                loss.add("‘" + key + "’ 프로필 몫 " + (rowCount(other) - rowCount(kept)) + "행")
+            }
+        }
+        return loss
+    }
+
     /** The roster the document carries; empty when it carries none. */
     fun profilesOf(payload: JSONObject?): List<Profile> =
         parseProfiles(payload?.optJSONArray("profiles"))
@@ -257,5 +300,126 @@ object SyncProfiles {
             if (key == "profiles" || key == "profileData" || key == "v") continue
             target.put(key, from.opt(key))
         }
+    }
+}
+
+/** One share's row counts, as the recovery diagnostics panel shows them. */
+data class ShareSummary(
+    val id: String,
+    val favorites: Int,
+    val playlists: Int,
+    val events: Int,
+    val follows: Int,
+    val albums: Int,
+    /** The profile roster's name for this share, when the account carries one. */
+    val name: String = ""
+) {
+    val rows: Int get() = favorites + playlists + events + follows + albums
+
+    fun line(): String =
+        "좋아요 $favorites · 재생목록 $playlists · 기록 $events · 팔로우 $follows · 앨범 $albums"
+}
+
+/** One server snapshot row (`velomusic:v1:snap:<stamp>`), counted for the profile in hand. */
+data class SnapshotSummary(
+    val key: String,
+    val stamp: String,
+    val updatedAt: String,
+    val share: ShareSummary
+)
+
+/** The read-only picture of the account's library that "복구 진단" draws (v2.15.17). */
+data class RecoveryDiagnosis(
+    val email: String = "",
+    val updatedAt: String = "",
+    val docVersion: Int = 0,
+    val device: String = "",
+    val flat: ShareSummary? = null,
+    val shares: List<ShareSummary> = emptyList(),
+    val snapshots: List<SnapshotSummary> = emptyList(),
+    val error: String? = null,
+    /** True when there is a row, a share or a snapshot anything could be read from. */
+    val hasCloud: Boolean = false
+)
+
+/**
+ * Builds the recovery diagnosis from what the account answered (v2.15.17).
+ *
+ * Pure on purpose: the counts, the order (roster first, then the rest) and the snapshot
+ * list are checked without a network in [com.velomusic.app.V21517Test].
+ */
+object SyncRecovery {
+
+    fun summarize(id: String, share: JSONObject?, name: String = ""): ShareSummary {
+        val s = share ?: JSONObject()
+        fun n(key: String): Int = when (val v = s.opt(key)) {
+            is JSONArray -> v.length()
+            is JSONObject -> v.length()
+            else -> 0
+        }
+        return ShareSummary(
+            id = id,
+            favorites = n("favorites"),
+            playlists = n("playlists"),
+            events = n("events"),
+            follows = n("followedArtists"),
+            albums = n("albums"),
+            name = name
+        )
+    }
+
+    /** The stamp inside a snapshot key (`velomusic:v1:snap:20261230-011502`), or the key itself. */
+    fun stampOf(key: String): String =
+        key.removePrefix(LkAuth.SNAPSHOT_KEY_PREFIX).takeIf { it.length != key.length } ?: key
+
+    fun diagnose(
+        remote: JSONObject?,
+        snapshots: List<JSONObject>,
+        activeId: String,
+        email: String = ""
+    ): RecoveryDiagnosis {
+        val id = Profiles.normalize(activeId)
+        val roster = SyncProfiles.profilesOf(remote).associateBy { it.id }
+        val flatRaw = SyncProfiles.flatRootOf(remote)
+        val flat = flatRaw?.let { summarize("맨 위(flat)", it) }
+        val shares = ArrayList<ShareSummary>()
+        val data = remote?.optJSONObject("profileData")
+        if (data != null) {
+            // The profile in hand first, the first profile next, then the rest by key.
+            val order = ArrayList<String>()
+            order.add(id)
+            if (id != Profiles.DEFAULT_ID) order.add(Profiles.DEFAULT_ID)
+            val keys = data.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (k !in order) order.add(k)
+            }
+            order.forEach { k ->
+                val share = data.optJSONObject(k) ?: return@forEach
+                shares.add(summarize(k, share, roster[k]?.name.orEmpty()))
+            }
+        }
+        val snaps = snapshots.mapNotNull { snap ->
+            val key = snap.optString("__key").takeIf { it.startsWith(LkAuth.SNAPSHOT_KEY_PREFIX) } ?: return@mapNotNull null
+            val share = SyncProfiles.rescueShare(snap, id) ?: SyncProfiles.flatRootOf(snap)
+            SnapshotSummary(
+                key = key,
+                stamp = stampOf(key),
+                updatedAt = snap.optString("_remoteUpdatedAt"),
+                share = summarize(key, share)
+            )
+        }.sortedByDescending { it.key }
+        val hasCloud = remote != null || snaps.isNotEmpty()
+        return RecoveryDiagnosis(
+            email = email,
+            updatedAt = remote?.optString("_remoteUpdatedAt").orEmpty(),
+            docVersion = remote?.optInt("v", 0) ?: 0,
+            device = remote?.optString("device").orEmpty(),
+            flat = flat,
+            shares = shares,
+            snapshots = snaps,
+            error = if (remote == null && snaps.isEmpty()) "계정에 저장된 보관함이 아직 없습니다" else null,
+            hasCloud = hasCloud
+        )
     }
 }

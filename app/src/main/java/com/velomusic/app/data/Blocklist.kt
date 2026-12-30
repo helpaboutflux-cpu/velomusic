@@ -171,6 +171,15 @@ class BlockStore private constructor(context: Context) {
         return true
     }
 
+    /**
+     * Replaces the whole list (v2.15.17): a backup file whose bans are taken as they were.
+     * Unlike [mergeFrom] this may take a ban away - the listener chose to restore that file.
+     */
+    fun replaceAll(next: Blocklist) {
+        write(next)
+        push()
+    }
+
     /** A ban is a preference of the account, so it is published the way the library is. */
     private fun push() {
         runCatching { VeloSync.blockChanged() }

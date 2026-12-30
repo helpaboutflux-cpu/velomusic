@@ -166,6 +166,17 @@ object Http {
         return (if (useAuthClient) authClient else client).newCall(b.build()).execute()
     }
 
+    /** Deletes one resource (v2.15.17: dropping an old account snapshot row). */
+    fun delete(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        userAgent: String = USER_AGENT
+    ): Response {
+        val b = Request.Builder().url(url).delete()
+        applyHeaders(b, headers, userAgent)
+        return client.newCall(b.build()).execute()
+    }
+
     /**
      * Runs a request whose socket is really cancelled when the coroutine is cancelled or a
      * `withTimeout` runs out (v2.15.10). The blocking `execute()` cannot be interrupted, so a

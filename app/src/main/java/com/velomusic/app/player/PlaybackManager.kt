@@ -134,6 +134,12 @@ object PlaybackManager {
     /** v2.15.12: video ids whose alternate upload was already looked for. */
     private val alternateTried = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    /**
+     * v2.15.17 (Y5): video ids [ensureVideoItem] already re-bound once. A second transition on
+     * the same item never replaces and re-prepares it again (the replace/prepare/play loop).
+     */
+    private val videoRebindDone = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /** v2.15.12: whether a held gap muted the player and its volume must be restored. */
     @Volatile private var gapMuted = false
 
@@ -2234,6 +2240,26 @@ object PlaybackManager {
         val item = p.currentMediaItem ?: return false
         if (StreamResolver.isVideoHost(item.localConfiguration?.uri?.host)) return false
         if (track.isLocal || !QueuePlan.isPlayable(track)) return false
+        // v2.15.17 (Y5): one re-bind per item. A transition that kept landing on an audio
+        // item (the build still had no picture for it) used to replace + prepare + play on
+        // every event: a loop that restarted the song. After one try the item stays sound
+        // and the card says why instead.
+        if (!videoRebindDone.add(track.id)) {
+            _state.value = _state.value.copy(
+                videoMode = false,
+                notice = "이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다"
+            )
+            PlaybackLog.note("영상", "재바인딩 1회 제한 · 오디오 유지 · ${track.title.take(20)}")
+            return false
+        }
+        if (!canShowVideo(track)) {
+            // The player answer in hand says this upload has no picture at all.
+            _state.value = _state.value.copy(
+                videoMode = false,
+                notice = "이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다"
+            )
+            return false
+        }
         val index = runCatching { p.currentMediaItemIndex }.getOrDefault(-1)
         if (index !in 0 until runCatching { p.mediaItemCount }.getOrDefault(0)) return false
         val at = runCatching { p.currentPosition }.getOrDefault(0L)
@@ -3179,6 +3205,22 @@ object PlaybackManager {
         // skip/next/stop recovery take over.
         val status = PlaybackRecovery.httpStatusOf(error)
         val kind = PlaybackRecovery.classify(error.errorCode, status)
+        // v2.15.17 (Y3): every failure of a picture item goes into the diagnosis log with the
+        // ExoPlayer code, the HTTP status the stream answered and the velo uri - so "목록은
+        // 뜨고 재생만 안 됨" can be read off the log without reproducing it.
+        runCatching {
+            val host = p.currentMediaItem?.localConfiguration?.uri?.host
+            val st0 = _state.value
+            if (st0.videoContext || st0.videoMode || StreamResolver.isVideoHost(host)) {
+                val uri = p.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+                PlaybackLog.note(
+                    "영상",
+                    "ExoPlayer ${error.errorCodeName}(${error.errorCode})" +
+                        (if (status != null) " · HTTP $status" else "") +
+                        " · " + uri.take(48) + " · " + (error.cause?.message?.take(40) ?: "")
+                )
+            }
+        }
         // v2.15.12: two ERROR_CODE_IO_UNSPECIFIED in a row on the same videoId - the id is not
         // serving this phone. The client that issued the stream is demoted (client fallback)
         // and another upload of the same song is asked for instead of retrying the same

@@ -927,9 +927,18 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         playerOpen = false
         videoOpen = true
         scope.launch {
+            // v2.15.17 (Y1/Y2): the video chain takes the first picture answer or at most one
+            // more client for a muxed file. When that still has no picture, the look is
+            // repeated through the lighter audio chain and the extractor before the video is
+            // dropped to sound, so "재생만 안 됨" is not decided by one refused client.
             val hasVideo = withContext(Dispatchers.IO) {
                 runCatching {
-                    StreamResolver.canPlayVideo(StreamResolver.player(track.id, needVideo = true))
+                    val needed = StreamResolver.player(track.id, needVideo = true)
+                    if (StreamResolver.canPlayVideo(needed)) return@runCatching true
+                    val again = runCatching { StreamResolver.player(track.id, needVideo = false) }.getOrNull()
+                    if (again != null && StreamResolver.canPlayVideo(again)) return@runCatching true
+                    val npe = runCatching { com.velomusic.app.net.YouTubeSource.streams(track.id) }.getOrNull()
+                    npe != null && npe.video.isNotEmpty()
                 }.getOrDefault(false)
             }
             // v2.15.9: a newer tap/play request owns the player now; this answer is stale.
@@ -939,7 +948,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 source = source, requestId = requestId
             )
             if (!hasVideo) {
-                PlaybackManager.setNotice("이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다")
+                PlaybackManager.setNotice(
+                    if (StreamResolver.coolingDown()) StreamResolver.REFUSED_MESSAGE + " · 잠시 후 다시 시도해 주세요"
+                    else "이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다"
+                )
                 videoOpen = false
                 playerOpen = true
             }

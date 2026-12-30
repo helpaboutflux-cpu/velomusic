@@ -66,18 +66,37 @@ class VeloMediaSourceFactory(context: Context) : MediaSource.Factory {
         if (isLocal(uri)) {
             return localProgressive.createMediaSource(mediaItem)
         }
-        if (uri != null && uri.scheme == StreamResolver.SCHEME &&
-            uri.host == StreamResolver.HOST_MERGED && !id.isNullOrBlank()
-        ) {
-            val picture = progressive.createMediaSource(
-                mediaItem.buildUpon().setUri(Uri.parse(StreamResolver.videoOnlyUri(id))).build()
-            )
-            val sound = progressive.createMediaSource(
-                mediaItem.buildUpon().setUri(Uri.parse(StreamResolver.audioUri(id))).build()
-            )
-            return MergingMediaSource(picture, sound)
+        if (uri != null && uri.scheme == StreamResolver.SCHEME && !id.isNullOrBlank()) {
+            val host = uri.host
+            if (host == StreamResolver.HOST_MERGED) {
+                return merged(mediaItem, id)
+            }
+            if (host == StreamResolver.HOST_VIDEO) {
+                // v2.15.17 (Y1): a `velo://video` item whose player answer has no progressive
+                // file but an adaptive picture half + sound is promoted to a merged pair right
+                // here, so a picture item can never resolve to a silent picture-only stream.
+                val cached = StreamResolver.cached(id)
+                if (cached != null &&
+                    StreamResolver.chooseVideo(cached)?.url == null &&
+                    StreamResolver.chooseVideoOnly(cached) != null &&
+                    StreamResolver.chooseAudio(cached) != null
+                ) {
+                    return merged(mediaItem, id)
+                }
+            }
         }
         return progressive.createMediaSource(mediaItem)
+    }
+
+    /** The picture half and the sound half of one video, played as a single item. */
+    private fun merged(mediaItem: MediaItem, id: String): MediaSource {
+        val picture = progressive.createMediaSource(
+            mediaItem.buildUpon().setUri(Uri.parse(StreamResolver.videoOnlyUri(id))).build()
+        )
+        val sound = progressive.createMediaSource(
+            mediaItem.buildUpon().setUri(Uri.parse(StreamResolver.mergedAudioUri(id))).build()
+        )
+        return MergingMediaSource(picture, sound)
     }
 
     companion object {

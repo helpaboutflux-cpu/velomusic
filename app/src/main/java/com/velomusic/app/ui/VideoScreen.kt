@@ -244,6 +244,25 @@ fun VideoScreen(
                     },
                     onPip = { enterPip(context) }
                 )
+                // v2.15.17 (Y3): the error or notice sits on the stage itself, so a video
+                // that does not start says why without scrolling the list below it. It used
+                // to be an item under the chips, where it was never seen.
+                val banner = state.error ?: state.notice
+                if (banner != null) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Velo.Bg.copy(alpha = 0.90f))
+                    ) {
+                        NoticeBar(banner) {
+                            if (state.error != null) PlaybackManager.clearError()
+                            else PlaybackManager.clearNotice()
+                        }
+                    }
+                }
             }
 
             // The queue snapshot: one immutable list read for the whole list (no index
@@ -392,21 +411,6 @@ fun VideoScreen(
                         WatchChip(VeloIcons.Download, "MP3", false) { save(ExportFormat.MP3) }
                         WatchChip(VeloIcons.Video, "MP4", false) { save(ExportFormat.MP4) }
                         WatchChip(VeloIcons.More, "더보기", false) { track?.let(onTrackMore) }
-                    }
-                }
-
-                state.error?.let { error ->
-                    item(key = "error") {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            NoticeBar(error) { PlaybackManager.clearError() }
-                        }
-                    }
-                }
-                state.notice?.let { notice ->
-                    item(key = "notice") {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            NoticeBar(notice) { PlaybackManager.clearNotice() }
-                        }
                     }
                 }
 
