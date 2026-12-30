@@ -46,7 +46,17 @@ class PlayerPalette(
      */
     val PlayerControl: Color,
     /** The lyrics settings/info sheet: a translucent frosted panel over the blurred field. */
-    val PlayerPanel: Color
+    val PlayerPanel: Color,
+    /**
+     * The 4B field (v2.15.18): the warm alabaster matte (light) / deep charcoal (dark) the
+     * full-bleed artwork fades into on the cover page.
+     */
+    val Field: Color,
+    /** The 4B bottom handle drawer's sheet: a hair lifted off [Field]. */
+    val FieldSheet: Color,
+    /** The 4B solid circular play key's disc / glyph. */
+    val PlayFill: Color,
+    val OnPlay: Color
 ) {
     /** Text and icons that sit on artwork stay white in both themes. */
     val OnArt: Color = Color(0xFFFFFFFF)
@@ -80,7 +90,11 @@ class PlayerPalette(
             PlayerChipStrong = Color(MagazineColors.LIGHT_CARD_INSET),
             // 12% of LIGHT_INK over the blurred artwork - the liked heart's own tone.
             PlayerControl = Color(0x1F0D0D12),
-            PlayerPanel = Color(0x85FFFFFF)
+            PlayerPanel = Color(0x85FFFFFF),
+            Field = Color(PlayerFullBleed.LIGHT_FIELD),
+            FieldSheet = Color(PlayerFullBleed.LIGHT_SHEET),
+            PlayFill = Color(PlayerFullBleed.LIGHT_PLAY_FILL),
+            OnPlay = Color(PlayerFullBleed.LIGHT_ON_PLAY)
         )
 
         val dark = PlayerPalette(
@@ -108,7 +122,11 @@ class PlayerPalette(
             PlayerChip = Color(0x1FFFFFFF),
             PlayerChipStrong = Color(0x2EFFFFFF),
             PlayerControl = Color(0x1FFFFFFF),
-            PlayerPanel = Color(0x26FFFFFF)
+            PlayerPanel = Color(0x26FFFFFF),
+            Field = Color(PlayerFullBleed.DARK_FIELD),
+            FieldSheet = Color(PlayerFullBleed.DARK_SHEET),
+            PlayFill = Color(PlayerFullBleed.DARK_PLAY_FILL),
+            OnPlay = Color(PlayerFullBleed.DARK_ON_PLAY)
         )
     }
 }

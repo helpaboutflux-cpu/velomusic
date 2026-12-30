@@ -28,7 +28,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * v2.15.17 — 오프라인 보관함 JSON 백업, 보관함 복구 v2(서버 스냅샷·원격 축소 금지 가드·복구 진단),
+ * v2.15.18 — 오프라인 보관함 JSON 백업, 보관함 복구 v2(서버 스냅샷·원격 축소 금지 가드·복구 진단),
  * 유튜브 재생 수정(Y1~Y5), 아티스트 페이지 히어로·내비게이션 바 버그 2건.
  */
 class V21517Test {
@@ -63,16 +63,16 @@ class V21517Test {
 
     @Test
     fun versionIs21517() {
-        assertEquals("2.15.17", BuildConfig.VERSION_NAME)
-        assertEquals(72, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.18", BuildConfig.VERSION_NAME)
+        assertEquals(73, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 72"))
-        assertTrue(gradle.contains("versionName = \"2.15.17\""))
+        assertTrue(gradle.contains("versionCode = 73"))
+        assertTrue(gradle.contains("versionName = \"2.15.18\""))
         assertTrue(
-            File(app, "release-notes-2.15.17.md").isFile ||
-                File("release-notes-2.15.17.md").isFile ||
-                File("../release-notes-2.15.17.md").isFile ||
-                File("../../release-notes-2.15.17.md").isFile
+            File(app, "release-notes-2.15.18.md").isFile ||
+                File("release-notes-2.15.18.md").isFile ||
+                File("../release-notes-2.15.18.md").isFile ||
+                File("../../release-notes-2.15.18.md").isFile
         )
     }
 
@@ -98,7 +98,7 @@ class V21517Test {
             blocks = blocks,
             accountEmail = "helpaboutflux@gmail.com",
             profileId = "default",
-            appVersion = "2.15.17",
+            appVersion = "2.15.18",
             now = 1_700_000_000_000L
         )
         assertEquals("velomusic-backup", doc.optString("format"))

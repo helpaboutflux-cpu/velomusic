@@ -83,6 +83,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -154,6 +155,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateBottomPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.RoundRect
@@ -366,19 +369,12 @@ fun PlayerOverlay(
         val screen = WfRect(0f, 0f, widthPx, heightPx)
         val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
         val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
-        val coverPx = MagazineSpec.coverSize(maxWidth.value, maxHeight.value) * d
-        // The full player's square cover: 24dp side padding, centered, under the handle
-        // (26dp) and its 10dp gap, after the status bar - the same numbers CoverPane lays out.
-        val fullCover = WfRect.of(
-            left = (widthPx - coverPx) / 2f,
-            top = statusTopPx + 36f * d,
-            width = coverPx,
-            height = coverPx
-        )
-        // Where a page's header holds the cover: the reference's 60dp thumbnail, 36dp in from
-        // the left, 28dp under the status bar.
-        val headerRect = MorphSpec.lyricsArtRect(widthPx, statusTopPx, d)
-        val phoneGeometry = rememberPhoneGeometry(widthPx, heightPx, statusTopPx, d)
+        // v2.15.18 (4B): the phone player's cover is a full-bleed hero that starts at the very
+        // top of the screen (behind the status bar) and runs down to 58% of its height. The
+        // same rule lays the page's own hero out (PlayerFullBleed.heroHeightDp), so the flying
+        // cover lands on the exact rectangle the page itself draws.
+        val heroHeightPx = PlayerFullBleed.heroHeightDp(heightPx / d, navBottomPx / d) * d
+        val fullCover = WfRect.of(0f, 0f, widthPx, heroHeightPx)
         val cardFrom = FlowBounds.miniCard
             ?: WaterFlow.fallbackCard(widthPx, heightPx, d, navBottomPx)
         val coverFrom = FlowBounds.miniCover ?: WaterFlow.fallbackCover(cardFrom, d)
@@ -449,42 +445,11 @@ fun PlayerOverlay(
                 AlbumBackdrop(track, palette, playing = state.playing)
             }
 
-            // The quad that flies: the cover (its travel and its growth on separate
-            // curves, its mirror under it, its sides dissolving while it is in the air),
-            // the words and the three keys, each from where the bar has them to where the
-            // page has them. The reference's own measurements, on VeloMusic's layout.
+            // The quad that flies: the cover, from the bar's own tile to the full-bleed hero.
+            // It is drawn ABOVE the page (below, after the page layer) so that the page's own
+            // hero can sit underneath it the whole move and take over at WaterFlow.LANDED.
+            // The bar's own row inside the landing card stays under the page.
             if (!tablet && track != null) {
-                val miniParts = remember(cardFrom, d) { MorphSpec.miniParts(cardFrom, d) }
-                val fullParts = remember(widthPx, heightPx, d, statusTopPx, coverPx, navBottomPx) {
-                    MorphSpec.fullParts(widthPx, heightPx, d, statusTopPx, coverPx, navBottomPx)
-                }
-                val coverTarget = fullParts[MorphPart.COVER] ?: fullCover
-                val playing = state.playing
-                val pauseScale by animateFloatAsState(
-                    targetValue = MorphSpec.pauseScale(playing),
-                    animationSpec = tween(400, easing = FastOutSlowInEasing),
-                    label = "pauseScale"
-                )
-                // The cover travels first and grows late - the reference's own rule for a
-                // cover that is a card inside the page rather than the page itself - so its
-                // move and its size are two curves, not one. It reads the two clocks itself,
-                // in its own layer, so no frame of the move redraws the page around it.
-                FlyingCover(
-                    track = track,
-                    flow = animated,
-                    header = header,
-                    // The bar's own thumbnail, at the rectangle it really occupies: the bar
-                    // measures its cover with `onGloballyPositioned` for exactly this hand-
-                    // over. The computed parts start the tile 10dp in and the real row has
-                    // 12dp of padding, so the last frame of a collapse used to leave the
-                    // flying cover a couple of pixels off the picture underneath it - the
-                    // tiny jump the listener saw as the sheet landed (v2.9.1).
-                    miniCover = coverFrom,
-                    fullCover = coverTarget,
-                    headerCover = headerRect,
-                    pauseScale = pauseScale,
-                    density = d
-                )
                 // The words and keys are no longer dragged to the bar (v2.6.0): the page's
                 // own controls fade out by 0.45, and the bar's own row appears inside the
                 // landing card below, already laid out as the bar lays it out.
@@ -653,6 +618,7 @@ fun PlayerOverlay(
             PhonePlayer(
                 view = phoneView,
                 header = header,
+                flow = animated,
                 callbacks = callbacks,
                 vm = vm,
                 state = state,
@@ -665,12 +631,28 @@ fun PlayerOverlay(
                 playhead = playhead,
                 duration = duration,
                 autoOffset = autoOffset,
-                userOffset = userOffset,
-                dragModifier = dragModifier,
-                geometry = phoneGeometry
+                userOffset = userOffset
             )
         }
             // the player's own page, revealed by the card growing underneath it
+            }
+
+            // v2.15.18 (4B): the cover flies ABOVE the page, from the bar's own tile to the
+            // full-bleed hero. The page draws its own hero underneath the whole move, and the
+            // flying cover steps aside at WaterFlow.LANDED, where the rectangle and the
+            // artwork are the same picture - so the swap cannot be seen.
+            if (!tablet && track != null) {
+                FlyingCover(
+                    track = track,
+                    flow = animated,
+                    // The bar's thumbnail, at the rectangle it really occupies: the bar
+                    // measures its cover with `onGloballyPositioned` for exactly this hand-
+                    // over (v2.9.1).
+                    miniCover = coverFrom,
+                    fullCover = fullCover,
+                    density = d,
+                    field = Velo.Field
+                )
             }
         }
 
@@ -1295,7 +1277,7 @@ private fun RoundGlassButton(
     }
 }
 
-/** The thin seek line of the reference, with the elapsed time left and the rest right. */
+/** The thin seek line of the 4B reference, with the elapsed time left and the total right. */
 @Composable
 private fun PlayerSeek(
     playhead: Playhead,
@@ -1312,12 +1294,12 @@ private fun PlayerSeek(
             duration = duration,
             onSeek = onSeek,
             activeColor = Velo.PlayerInk,
-            inactiveColor = Velo.PlayerInk.copy(alpha = 0.18f),
+            inactiveColor = Velo.PlayerInk.copy(alpha = 0.16f),
             playing = playing
         )
         Spacer(Modifier.height(4.dp))
         // The clock is a whole-second reader: a running song rewrites these two words once
-        // a second, not sixty times (v2.14.5).
+        // a second, not sixty times (v2.14.5). 4B prints the total time, not the remainder.
         Row(Modifier.fillMaxWidth()) {
             Text(
                 formatTime(playhead.second),
@@ -1326,7 +1308,7 @@ private fun PlayerSeek(
             )
             Spacer(Modifier.weight(1f))
             Text(
-                "-" + formatTime((duration - playhead.second).coerceAtLeast(0)),
+                formatTime(duration),
                 style = MaterialTheme.typography.labelMedium,
                 color = Velo.PlayerInk.copy(alpha = 0.55f)
             )
@@ -1334,53 +1316,117 @@ private fun PlayerSeek(
     }
 }
 
-/** Previous, pause, next: round keys, close together, the middle one filled. */
+/**
+ * The 4B control row (v2.15.18): shuffle, previous, the solid round play/pause key, next
+ * and repeat - spread across the width on the same line, as the chosen design draws them.
+ */
 @Composable
 private fun PlayerTransport(state: PlayerState, track: Track?) {
     val context = LocalContext.current
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .height(PlayerFullBleed.PLAY_DP.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        TransportKey(
-            size = 56.dp,
-            chip = true,
-            icon = VeloIcons.Previous,
+        SideTransportKey(
+            icon = VeloIcons.Shuffle,
+            label = if (state.shuffle) "셔플 끄기" else "셔플",
+            active = state.shuffle,
+            iconSize = 23.dp
+        ) { PlaybackManager.toggleShuffle() }
+        SideTransportKey(
+            icon = VeloIcons.PreviousFill,
             label = "이전 곡",
-            iconSize = 24.dp
+            iconSize = PlayerFullBleed.SKIP_ICON_DP.dp
         ) { PlaybackManager.previous() }
-        Spacer(Modifier.width(20.dp))
         TransportKey(
-            size = 78.dp,
-            chip = false,
+            size = PlayerFullBleed.PLAY_DP.dp,
             icon = if (state.playing) VeloIcons.Pause else VeloIcons.Play,
             label = if (state.playing) "일시정지" else "재생",
-            iconSize = 32.dp,
+            iconSize = PlayerFullBleed.PLAY_ICON_DP.dp,
             pulse = 1f,
             onTap = { if (track != null) PlaybackManager.playPause(context) }
         )
-        Spacer(Modifier.width(20.dp))
-        TransportKey(
-            size = 56.dp,
-            chip = true,
-            icon = VeloIcons.Next,
+        SideTransportKey(
+            icon = VeloIcons.NextFill,
             label = "다음 곡",
-            iconSize = 24.dp
+            iconSize = PlayerFullBleed.SKIP_ICON_DP.dp
         ) { PlaybackManager.next() }
+        SideTransportKey(
+            icon = if (state.repeatMode == Player.REPEAT_MODE_ONE) VeloIcons.RepeatOne else VeloIcons.Repeat,
+            label = "반복",
+            active = state.repeatMode != Player.REPEAT_MODE_OFF,
+            iconSize = 23.dp
+        ) { PlaybackManager.cycleRepeat() }
     }
 }
 
 /**
- * One transport key, with the press the reference app taught: the key sinks under the
- * finger and springs back, the glyph swaps with a small breath, and the round key lets a
- * soft ring out as it is released. The pulse is its own clock, drawn in a layer, so a tap
- * costs one animation and no recomposition of the page (Mochy Music's own keys, v2.5.0).
+ * One plain transport key of the 4B row (shuffle, previous, next, repeat): a thin glyph in
+ * the field's own ink with no glass chip behind it, a press settle under the finger, and a
+ * small dot under the glyph while its mode is on (shuffle, repeat).
+ */
+@Composable
+private fun SideTransportKey(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    iconSize: Dp = PlayerFullBleed.SIDE_ICON_DP.dp,
+    active: Boolean = false,
+    onTap: () -> Unit
+) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val tap = rememberTapTrigger()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = 900f),
+        label = "sideKeyPress"
+    )
+    Box(
+        Modifier
+            .size(PlayerFullBleed.SIDE_KEY_DP.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .clickable(interactionSource = interaction, indication = null) {
+                tap.tap()
+                onTap()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        VeloTapPopIcon(
+            icon,
+            tint = Velo.PlayerInk.copy(alpha = if (active) 1f else 0.84f),
+            trigger = tap.count,
+            modifier = Modifier.size(iconSize),
+            contentDescription = label
+        )
+        if (active) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 1.dp)
+                    .size(PlayerFullBleed.ACTIVE_DOT_DP.dp)
+                    .clip(CircleShape)
+                    .background(Velo.PlayerInk)
+            )
+        }
+    }
+}
+
+/**
+ * The solid round play/pause key of 4B (v2.15.18): a filled disc - #18181B with a white
+ * glyph in light, white with a dark glyph in dark - that sinks under the finger, springs
+ * back, lets a soft ring out as it is released and folds the play triangle into the pause
+ * bars on the tap itself (Velo UI play/pause morph, v2.15.4).
  */
 @Composable
 private fun TransportKey(
     size: Dp,
-    chip: Boolean,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     iconSize: Dp,
@@ -1391,11 +1437,9 @@ private fun TransportKey(
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val ring = memoryRing()
-    // Velo UI play/pause morph (v2.15.4): the triangle folds into the pause bars and back on
-    // the tap itself - one move, paced by the listener's animation speed.
     val glyphTap = rememberTapTrigger()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.86f else 1f,
+        targetValue = if (pressed) 0.90f else 1f,
         animationSpec = spring(dampingRatio = 0.42f, stiffness = 900f),
         label = "keyPress"
     )
@@ -1421,15 +1465,14 @@ private fun TransportKey(
                         alpha = (1f - t) * 0.5f * pulse
                     }
                     .clip(CircleShape)
-                    .border(1.4.dp, Velo.PlayerInk.copy(alpha = if (Velo.isDark) 0.7f else 0.3f), CircleShape)
+                    .border(1.4.dp, Velo.PlayFill.copy(alpha = if (Velo.isDark) 0.7f else 0.3f), CircleShape)
             )
         }
         Box(
             Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .background(Velo.PlayerControl)
-                .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.14f), CircleShape)
+                .background(Velo.PlayFill)
                 .clickable(
                     interactionSource = interaction,
                     indication = null
@@ -1440,32 +1483,22 @@ private fun TransportKey(
                 },
             contentAlignment = Alignment.Center
         ) {
-            val keyTint = Velo.PlayerInk
             if (icon === VeloIcons.Play || icon === VeloIcons.Pause) {
                 VeloMotionIcon(
                     kind = VeloMotionKind.PlayPause,
-                    tint = keyTint,
+                    tint = Velo.OnPlay,
                     size = iconSize,
                     trigger = glyphTap.count,
                     active = icon === VeloIcons.Pause,
                     contentDescription = label
                 )
             } else {
-                androidx.compose.animation.AnimatedContent(
-                    targetState = icon,
-                    transitionSpec = {
-                        (fadeIn(tween(160)) + scaleIn(initialScale = 0.82f, animationSpec = tween(160)))
-                            .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.9f, animationSpec = tween(120)))
-                    },
-                    label = "keyIcon"
-                ) { glyph ->
-                    Icon(
-                        glyph,
-                        contentDescription = label,
-                        tint = keyTint,
-                        modifier = Modifier.size(iconSize)
-                    )
-                }
+                Icon(
+                    icon,
+                    contentDescription = label,
+                    tint = Velo.OnPlay,
+                    modifier = Modifier.size(iconSize)
+                )
             }
         }
     }
@@ -1564,10 +1597,8 @@ private fun TabletPlayer(
     mode: PlayerMode = PlayerMode.Cover,
     onMode: (PlayerMode) -> Unit = {}
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Velo.Field)) {
         val portrait = maxWidth < maxHeight
-        val windowW = maxWidth.value
-        val windowH = maxHeight.value
         val playerContext = LocalContext.current
         val settings = remember { SettingsStore.get(playerContext) }
         var tabletTranslate by remember(track?.id) { mutableStateOf(settings.autoTranslateLyrics) }
@@ -1593,46 +1624,90 @@ private fun TabletPlayer(
                 }
             )
         }
-        Row(
-            Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .then(tabletSwipe)
-        ) {
-            // Left: the cover and every control.
-            Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(start = 34.dp, end = 26.dp, top = 8.dp, bottom = 18.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RoundGlassButton(VeloIcons.ChevronDown, "닫기", onClose, size = 38.dp, iconSize = 19.dp)
+        Row(Modifier.fillMaxSize().then(tabletSwipe)) {
+            // Left: the 4B cover over the warm field - a full-bleed hero at the top of the
+            // pane, the title under it and the controls at the foot (v2.15.18). The hero
+            // fills the pane's width and crops from its centre (ContentScale.Crop), so a
+            // landscape tablet gets a wide crop and a portrait one a tall crop - the
+            // artwork keeps its natural proportions in either.
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                val paneH = maxHeight
+                val heroH = (paneH * 0.52f).coerceAtLeast(200.dp)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(heroH)
+                        .clipToBounds()
+                ) {
+                    FullBleedHero(track = track, playing = state.playing, modifier = Modifier.fillMaxSize())
                 }
-                Spacer(Modifier.height(10.dp))
-                val cover = minOf(windowW * 0.34f, windowH * 0.50f, 400f).dp
-                PlayerCoverArt(
-                    track,
-                    cover,
-                    dragModifier,
-                    Modifier.align(Alignment.CenterHorizontally),
-                    playing = state.playing
-                )
-                Spacer(Modifier.height(22.dp))
-                PlayerTitleRow(track, favorite, onOpenMore, onToggleFavorite, onOpenArtist, onOpenAudio)
-                Spacer(Modifier.weight(1f))
-                PlayerSeek(playhead, duration, onSeek, playing = state.playing)
-                Spacer(Modifier.height(14.dp))
-                PlayerTransport(state, track)
-                Spacer(Modifier.height(6.dp))
+                // The way home, over the artwork and under the status bar.
+                Box(Modifier.statusBarsPadding().padding(start = 12.dp, top = 4.dp)) {
+                    val ink = Color(0xFFFFFFFF)
+                    val tap = rememberTapTrigger()
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = PlayerFullBleed.TOP_SCRIM_ALPHA))
+                            .clickable {
+                                tap.tap()
+                                onClose()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VeloTapPopIcon(
+                            VeloIcons.ChevronDown,
+                            tint = ink,
+                            trigger = tap.count,
+                            modifier = Modifier.size(22.dp),
+                            contentDescription = "닫기"
+                        )
+                    }
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = heroH + PlayerFullBleed.TITLE_GAP_DP.dp, start = 28.dp, end = 22.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            Player4BTitleRow(
+                                track = track,
+                                favorite = favorite,
+                                onToggleFavorite = onToggleFavorite,
+                                onOpenArtist = onOpenArtist
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        RoundGlassButton(
+                            icon = VeloIcons.More,
+                            label = "더보기",
+                            onClick = onOpenMore,
+                            fill = Velo.PlayerControl
+                        )
+                    }
+                }
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 28.dp, end = 22.dp, bottom = 16.dp)
+                ) {
+                    PlayerSeek(playhead, duration, onSeek, playing = state.playing)
+                    Spacer(Modifier.height(12.dp))
+                    PlayerTransport(state, track)
+                }
             }
 
-            // Right: the live lyrics and the translation switch.
+            // Right: the live lyrics and the translation switch, over the same field.
             Column(
                 Modifier
                     .weight(if (portrait) 1.05f else 1f)
                     .fillMaxHeight()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
                     .padding(start = 8.dp, end = 26.dp, top = 14.dp, bottom = 18.dp)
             ) {
                 LyricsInfoStrip(
@@ -3563,95 +3638,426 @@ private class PhoneCallbacks(
     val onOpenAudio: () -> Unit
 )
 
-/** Where the phone player's cover sits at rest, and where it lands in a page's header. */
-private class PhoneGeometry(
-    val coverSide: Dp,
-    val fullCover: WfRect,
-    val headerCover: WfRect
-)
-
+/**
+ * The 4B bottom fade: the artwork melts into the field colour instead of ending on a hard
+ * edge (v2.15.18). A multi-stop vertical gradient laid over the bottom of the hero - from
+ * [PlayerFullBleed.FADE_START] of the hero down to its foot, where it is exactly the field.
+ */
 @Composable
-private fun rememberPhoneGeometry(widthPx: Float, heightPx: Float, statusTopPx: Float, density: Float): PhoneGeometry {
-    val widthDp = widthPx / density
-    val heightDp = heightPx / density
-    val side = MagazineSpec.coverSize(widthDp, heightDp)
-    val sidePx = side * density
-    val full = WfRect.of((widthPx - sidePx) / 2f, statusTopPx + 36f * density, sidePx, sidePx)
-    val header = MorphSpec.lyricsArtRect(widthPx, statusTopPx, density)
-    return remember(widthPx, heightPx, statusTopPx, density) {
-        PhoneGeometry(side.dp, full, header)
+private fun FullBleedFade(field: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val top = size.height * PlayerFullBleed.FADE_START
+        val stops = PlayerFullBleed.fadeStops(field).map { (at, color) -> at to color }
+        drawRect(
+            brush = Brush.verticalGradient(
+                *stops.toTypedArray(),
+                startY = top,
+                endY = size.height
+            ),
+            topLeft = Offset(0f, top),
+            size = androidx.compose.ui.geometry.Size(size.width, (size.height - top).coerceAtLeast(1f))
+        )
     }
 }
 
-/** The cover's rectangle at one frame, from the bar's tile to the page's square to a page's header. */
-private fun coverFrame(
-    flow: Float,
-    header: Float,
-    miniCover: WfRect,
-    fullCover: WfRect,
-    headerCover: WfRect
-): WfRect = MorphSpec.coverRect(
-    // The cover follows the card on the same clock as every other part: it is the bar's
-    // tile at 0 and the page's square at 1, and on the way down it does not shrink early
-    // and leave the words behind (v2.5.0).
-    MorphSpec.coverRect(miniCover, fullCover, flow, growLate = false),
-    headerCover,
-    header
-)
+/**
+ * The full-bleed hero of the 4B cover (v2.15.18): the sharp album artwork, edge to edge
+ * from the very top of the screen down to ~58% of its height, cropped (ContentScale.Crop
+ * through [ArtImage]) so any aspect keeps its natural proportions, then the multi-stop fade
+ * into [Velo.Field]. A song change is a soft cross-fade with a small settle from 4% large -
+ * the long fast-out-slow-in leave the square cover has always had (v2.6.0).
+ */
+@Composable
+private fun FullBleedHero(
+    track: Track?,
+    playing: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val field = Velo.Field
+    Box(modifier) {
+        val shown = remember { mutableStateOf(track?.thumbnail) }
+        val leaving = remember { mutableStateOf<String?>(null) }
+        val fade = remember { Animatable(1f) }
+        LaunchedEffect(track?.thumbnail) {
+            if (shown.value != track?.thumbnail) {
+                leaving.value = shown.value
+                shown.value = track?.thumbnail
+                fade.snapTo(0f)
+                fade.animateTo(1f, tween(560, easing = FastOutSlowInEasing))
+                leaving.value = null
+            }
+        }
+        leaving.value?.let { old ->
+            ArtImage(
+                old,
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = 1f - fade.value
+                        val s = 1f + 0.04f * fade.value
+                        scaleX = s
+                        scaleY = s
+                    },
+                corner = 0.dp,
+                iconSize = 52.dp,
+                lightweight = false
+            )
+        }
+        ArtImage(
+            shown.value,
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = if (leaving.value == null) 1f else 0.25f + 0.75f * fade.value
+                    val s = 1.04f - 0.04f * fade.value
+                    scaleX = s
+                    scaleY = s
+                },
+            corner = 0.dp,
+            iconSize = 52.dp,
+            lightweight = false
+        )
+        // The song's moving picture fills the hero the same way it filled the square cover
+        // (v2.11.0): cropped, full strength, over the still artwork it replaces.
+        CanvasVideoLoop(
+            track = track,
+            playing = playing,
+            dim = 1f,
+            modifier = Modifier.fillMaxSize()
+        )
+        FullBleedFade(field, Modifier.fillMaxSize())
+    }
+}
 
 /**
- * The cover, flying between the player's square and a page header's thumbnail.
+ * The 4B cover header, drawn over the artwork: a chevron-down to close on the left, the
+ * app's name centred, and the "..." key (the song's own sheet) on the right. All three
+ * wear white ink over a faint black scrim (0.28 -> transparent) so they stay legible on a
+ * bright cover as well as a dark one.
+ */
+@Composable
+private fun Player4BHeader(
+    onClose: () -> Unit,
+    onMore: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ink = Color(0xFFFFFFFF)
+    val taps = remember { List(2) { TapTrigger() } }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    *PlayerFullBleed.TOP_SCRIM_STOPS
+                        .map { (at, alpha) -> at to Color.Black.copy(alpha = alpha) }
+                        .toTypedArray()
+                )
+            )
+            .statusBarsPadding()
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(PlayerFullBleed.HEADER_HEIGHT_DP.dp)
+                .padding(horizontal = PlayerFullBleed.HEADER_PAD_DP.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(PlayerFullBleed.HEADER_KEY_DP.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        taps[0].tap()
+                        onClose()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                VeloTapPopIcon(
+                    VeloIcons.ChevronDown,
+                    tint = ink,
+                    trigger = taps[0].count,
+                    modifier = Modifier.size(PlayerFullBleed.HEADER_ICON_DP.dp),
+                    contentDescription = "닫기"
+                )
+            }
+            Text(
+                "VeloMusic",
+                Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = PlayerFullBleed.HEADER_TITLE_SP.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = ink,
+                maxLines = 1
+            )
+            Box(
+                Modifier
+                    .size(PlayerFullBleed.HEADER_KEY_DP.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        taps[1].tap()
+                        onMore()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                VeloTapPopIcon(
+                    VeloIcons.More,
+                    tint = ink,
+                    trigger = taps[1].count,
+                    modifier = Modifier.size(PlayerFullBleed.HEADER_ICON_DP.dp),
+                    contentDescription = "더보기"
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The 4B title row under the hero: the bold song title (Pretendard Bold) over the grey
+ * artist name - never underlined - and, at the right, the thin line heart (outline <->
+ * filled). The artist is the way to the artist page, as it has always been.
+ */
+@Composable
+private fun Player4BTitleRow(
+    track: Track?,
+    favorite: Boolean,
+    onToggleFavorite: (Track) -> Unit,
+    onOpenArtist: (String) -> Unit
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                track?.title ?: "재생할 곡을 골라 주세요",
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = PlayerFullBleed.TITLE_SIZE_SP.sp,
+                    lineHeight = PlayerFullBleed.TITLE_LINE_SP.sp,
+                    letterSpacing = (-0.6).sp
+                ),
+                color = Velo.PlayerInk,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(PlayerFullBleed.ARTIST_GAP_DP.dp))
+            val artist = track?.artist.orEmpty()
+            Text(
+                artist.ifBlank { "VeloMusic" },
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = PlayerFullBleed.ARTIST_SIZE_SP.sp),
+                color = Velo.PlayerInk.copy(alpha = if (artist.isNotBlank()) 0.62f else 0.45f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(enabled = artist.isNotBlank()) { onOpenArtist(artist) }
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        // The thin line heart of 4B: a plain glyph, no glass chip behind it.
+        val scale = remember { Animatable(1f) }
+        val scope = rememberCoroutineScope()
+        Box(
+            Modifier
+                .size(PlayerFullBleed.HEART_BOX_DP.dp)
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                }
+                .clip(CircleShape)
+                .clickable {
+                    val t = track ?: return@clickable
+                    onToggleFavorite(t)
+                    scope.launch {
+                        scale.snapTo(0.78f)
+                        scale.animateTo(1f, spring(dampingRatio = 0.34f, stiffness = 520f))
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline,
+                contentDescription = "좋아요",
+                tint = if (favorite) Color(0xFFE0577C) else Velo.PlayerInk,
+                modifier = Modifier.size(PlayerFullBleed.HEART_DP.dp)
+            )
+        }
+    }
+}
+
+/**
+ * The 4B bottom handle drawer: the sheet that sits on the foot of the cover page.
  *
- * It is drawn once at the size of the player's own square and then moved and scaled by a
- * graphics layer that reads the two clocks itself: no frame of an open or a close
- * recomposes this node or lays anything out again, which is what keeps a slow 0.50x drag
- * at sixty frames. There is no mirror under it any more - the reflected copy read as a
- * hard-edged dark rectangle behind the title and the controls (v2.0.0).
+ * It keeps the player's own gestures from the pill it replaces: a sideways flick turns one
+ * page (left = forward), a flick upward opens the next page - 가사 from the cover - a tap
+ * opens it too, and the page dots name every page of the tour with the current one filled
+ * (a tap on a dot jumps straight to that page). Its sheet is [Velo.FieldSheet] with the
+ * field's own ink, so it melts into the 4B background in both themes.
+ */
+@Composable
+private fun Player4BDrawer(
+    view: PhoneView,
+    onOpen: () -> Unit,
+    onStep: (Int) -> Unit,
+    onPick: (PhoneView) -> Unit
+) {
+    val currentStep by rememberUpdatedState(onStep)
+    val currentOpen by rememberUpdatedState(onOpen)
+    var travelled by remember { mutableFloatStateOf(0f) }
+    var travelledY by remember { mutableFloatStateOf(0f) }
+    var turnedAt by remember { mutableLongStateOf(0L) }
+    val ink = Velo.PlayerInk
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val shape = RoundedCornerShape(
+        topStart = PlayerFullBleed.DRAWER_RADIUS_DP.dp,
+        topEnd = PlayerFullBleed.DRAWER_RADIUS_DP.dp
+    )
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = PlayerPill.TOUCH_HEIGHT_DP.dp)
+            .shadow(
+                elevation = 18.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = if (Velo.isDark) 0.45f else 0.10f),
+                spotColor = Color.Black.copy(alpha = if (Velo.isDark) 0.45f else 0.14f)
+            )
+            .clip(shape)
+            .background(Velo.FieldSheet)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = {
+                        travelled = 0f
+                        travelledY = 0f
+                    },
+                    onDragEnd = {
+                        val step = PlayerPill.step(travelled)
+                        val lift = PlayerPill.lifts(travelledY)
+                        when {
+                            step != 0 -> {
+                                turnedAt = android.os.SystemClock.uptimeMillis()
+                                currentStep(step)
+                            }
+                            lift -> {
+                                turnedAt = android.os.SystemClock.uptimeMillis()
+                                currentOpen()
+                            }
+                        }
+                        travelled = 0f
+                        travelledY = 0f
+                    },
+                    onDragCancel = {
+                        travelled = 0f
+                        travelledY = 0f
+                    }
+                ) { change, drag ->
+                    change.consume()
+                    travelled += drag.x
+                    travelledY += drag.y
+                }
+            }
+            .clickable {
+                val since = android.os.SystemClock.uptimeMillis() - turnedAt
+                if (PlayerPill.isTap(since)) currentOpen()
+            }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = PlayerFullBleed.DRAWER_BOTTOM_DP.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(Modifier.height(PlayerFullBleed.DRAWER_TOP_DP.dp))
+            Box(
+                Modifier
+                    .width(PlayerFullBleed.DRAWER_HANDLE_W_DP.dp)
+                    .height(PlayerFullBleed.DRAWER_HANDLE_H_DP.dp)
+                    .clip(CircleShape)
+                    .background(ink.copy(alpha = 0.16f))
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "위로 쓸어올려 가사 · 대기열",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = PlayerFullBleed.DRAWER_CAPTION_SP.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = ink.copy(alpha = 0.86f),
+                maxLines = 1
+            )
+            Spacer(Modifier.height(10.dp))
+            // One dot per page of the tour (PlayerPages.order); the current page filled.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val order = PlayerPages.order
+                order.forEach { page ->
+                    val active = page == view
+                    Box(
+                        Modifier
+                            .size(PlayerFullBleed.DOT_BOX_DP.dp)
+                            .clip(CircleShape)
+                            .clickable { onPick(page) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(
+                                    (if (active) PlayerFullBleed.DOT_ACTIVE_DP else PlayerFullBleed.DOT_IDLE_DP).dp
+                                )
+                                .clip(CircleShape)
+                                .background(if (active) ink else ink.copy(alpha = 0.22f))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The cover, flying from the mini player's own tile up to the 4B full-bleed hero (v2.15.18).
+ *
+ * It is drawn once at the hero's size and then moved and scaled by a graphics layer that
+ * reads the flow clock itself: no frame of an open or a close recomposes this node or lays
+ * anything out again, which is what keeps a slow 0.50x drag at sixty frames. The tile's
+ * 10dp corner melts into the hero's square edge as it grows; the artwork is laid out at the
+ * hero itself (a full-width ContentScale.Crop), so at rest it is the same picture the page
+ * draws underneath and the hand-over at WaterFlow.LANDED cannot be seen. From LANDED on the
+ * page's own hero is the cover; the flying copy comes back only when the sheet leaves.
  */
 @Composable
 private fun FlyingCover(
     track: Track?,
     flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
-    header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     miniCover: WfRect,
     fullCover: WfRect,
-    headerCover: WfRect,
-    pauseScale: Float,
-    density: Float
+    density: Float,
+    field: Color
 ) {
     if (fullCover.isEmpty) return
-    val side = fullCover.width
-    val radius = MagazineSpec.COVER_RADIUS_DP * density
+    val fullW = fullCover.width
+    val fullH = fullCover.height
     Box(
         Modifier
-            .size((side / density).dp)
+            .size((fullW / density).dp, (fullH / density).dp)
             .graphicsLayer {
-                val rect = coverFrame(flow.value, header.value, miniCover, fullCover, headerCover)
-                val shown = (rect.width / side).coerceIn(0.001f, 2f)
-                translationX = rect.centerX - size.width / 2f
-                translationY = rect.centerY - size.height / 2f
-                // The paused cover's 6% settle is the page's own: on the bar the tile is
-                // its full size, so the shrink is tapered off as the card comes down and
-                // the last frame is exactly the bar's cover (v2.5.0).
-                val settle = 1f - (1f - pauseScale) * WaterFlow.clamp01(flow.value - header.value)
-                scaleX = shown * settle
-                scaleY = shown * settle
-                // The flying cover is the cover for the whole move, down to the last frame.
-                // It used to switch off when the sheet reached 0, one frame before the real
-                // bar took over, and that single empty frame is the flash the listener saw
-                // on every collapse (v2.8.0). At 0 its rectangle is exactly the bar's tile.
-                alpha = 1f
-                val sideFade = MorphSpec.sideFade(flow.value) * (1f - header.value)
-                compositingStrategy = if (sideFade > 0.004f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                val raw = flow.value
+                // At rest the page's own hero is the cover (WaterFlow.fullCoverAlpha).
+                alpha = if (raw >= WaterFlow.LANDED) 0f else 1f
+                val f = WaterFlow.clamp01(raw)
+                val rect = MorphSpec.coverRect(miniCover, fullCover, f, growLate = false)
+                scaleX = (rect.width / fullW).coerceIn(0.001f, 2f)
+                scaleY = (rect.height / fullH).coerceIn(0.001f, 2f)
+                translationX = rect.centerX - fullW / 2f
+                translationY = rect.centerY - fullH / 2f
             }
             .drawWithContent {
-                val f = flow.value
-                val h = header.value
-                val rect = coverFrame(f, h, miniCover, fullCover, headerCover)
-                val shown = (rect.width / side).coerceIn(0.001f, 2f)
-                // The corner is a hairline at the bar's tile and melts into the page's
-                // square as it grows; drawn in local pixels so it is one path per frame.
-                val localRadius = (MorphSpec.coverRadiusDp(f, h, 10f, MagazineSpec.COVER_RADIUS_DP, growLate = false) * density / shown)
+                val f = WaterFlow.clamp01(flow.value)
+                // 10dp at the bar's tile, square at the hero (the design's edge-to-edge top).
+                // The layer scales x and y differently on the way (square tile -> portrait
+                // hero), so the corner is worked out in the box's own pixels from the x scale.
+                val shown = (WaterFlow.lerp(miniCover.width, fullW, f) / fullW).coerceIn(0.001f, 2f)
+                val radius = (WaterFlow.lerp(10f, PlayerFullBleed.HERO_RADIUS_DP, f) * density) / shown
                 val path = Path().apply {
                     addRoundRect(
                         RoundRect(
@@ -3659,41 +4065,16 @@ private fun FlyingCover(
                             top = 0f,
                             right = size.width,
                             bottom = size.height,
-                            cornerRadius = CornerRadius(localRadius, localRadius)
+                            cornerRadius = CornerRadius(radius, radius)
                         )
                     )
                 }
                 clipPath(path) { this@drawWithContent.drawContent() }
-                // The sides dissolve while the cover is in the air between the bar and the
-                // page, and are whole at both ends.
-                val sideFade = MorphSpec.sideFade(f) * (1f - h)
-                if (sideFade > 0.004f) {
-                    val band = size.width * MorphSpec.SIDE_FADE_FRACTION * sideFade
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            0f to Color.Transparent,
-                            1f to Color.Black,
-                            startX = 0f,
-                            endX = band
-                        ),
-                        size = androidx.compose.ui.geometry.Size(band, size.height),
-                        blendMode = BlendMode.DstIn
-                    )
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            0f to Color.Black,
-                            1f to Color.Transparent,
-                            startX = size.width - band,
-                            endX = size.width
-                        ),
-                        size = androidx.compose.ui.geometry.Size(band, size.height),
-                        topLeft = Offset(size.width - band, 0f),
-                        blendMode = BlendMode.DstIn
-                    )
-                }
             }
     ) {
-        ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 40.dp)
+        ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 40.dp, lightweight = false)
+        // The same bottom fade the landed hero draws, so the hand-over at LANDED has no step.
+        FullBleedFade(field, Modifier.fillMaxSize())
     }
 }
 
@@ -3916,6 +4297,7 @@ private fun LyricDots(modifier: Modifier = Modifier) {
 private fun PhonePlayer(
     view: PhoneView,
     header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     callbacks: PhoneCallbacks,
     state: PlayerState,
     track: Track?,
@@ -3928,8 +4310,6 @@ private fun PhonePlayer(
     duration: Long,
     autoOffset: Long,
     userOffset: Long,
-    dragModifier: Modifier,
-    geometry: PhoneGeometry,
     vm: com.velomusic.app.MainViewModel? = null
 ) {
     val density = LocalDensity.current
@@ -3951,8 +4331,8 @@ private fun PhonePlayer(
     var pagesAlive by remember { mutableStateOf(pageOpen) }
     // The page the last settle started from (v2.15.5). Entering any page from the player -
     // whichever page the edited order holds beside it and whichever side the swipe came
-    // from - starts the cover's lift from the player's own square, so the cover rises into
-    // the header exactly as it does for the lyrics page.
+    // from - starts the cover's lift from the player's own hero, so the cover fades into the
+    // header exactly as it does for the lyrics page.
     var previousView by remember { mutableStateOf(view) }
     LaunchedEffect(view, flowSpeed) {
         val from = previousView
@@ -3984,144 +4364,131 @@ private fun PhonePlayer(
 
     val scope = rememberCoroutineScope()
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp)
-    ) {
-        PlayerHandle(dragModifier)
-        Spacer(Modifier.height(10.dp))
-
-        Box(
+    Box(Modifier.fillMaxSize()) {
+        // ---- the 4B cover: full-bleed hero, header and title --------------------------------
+        // Edge to edge from the very top of the screen. It fades away as a page opens
+        // (header 0 -> 1) and the page's own glass field takes over.
+        BoxWithConstraints(
             Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clipToBounds()
-                // Any finger on the words - a line, the empty page, a key - is a touch that
-                // brings the quiet controls back. It is not consumed, so the line still
-                // seeks and the list still scrolls.
-                .pointerInput(view) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        touchTick++
-                        immersed = false
-                    }
-                }
+                .fillMaxSize()
+                .background(Velo.Field)
+                .graphicsLayer { alpha = (1f - header.value).coerceIn(0f, 1f) }
         ) {
-            // ---- the player's own page ------------------------------------------
+            val navPx = WindowInsets.navigationBars.getBottom(density)
+            val heroH = PlayerFullBleed.heroHeightDp(maxHeight.value, navPx / d).dp
+            // The hero artwork is drawn only once the sheet has landed
+            // (WaterFlow.fullCoverAlpha): while the move runs the flying cover IS the artwork.
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(heroH)
+                    .clipToBounds()
+                    .graphicsLayer { alpha = WaterFlow.fullCoverAlpha(flow.value) }
+            ) {
+                FullBleedHero(
+                    track = track,
+                    playing = state.playing,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Player4BHeader(
+                onClose = callbacks.onClose,
+                onMore = { track?.let(callbacks.onMoreSheet) },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
             Column(
                 Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = (1f - header.value).coerceIn(0f, 1f) }
+                    .fillMaxWidth()
+                    .align(Alignment.TopStart)
+                    .padding(
+                        top = heroH + PlayerFullBleed.TITLE_GAP_DP.dp,
+                        start = 24.dp,
+                        end = 16.dp
+                    )
             ) {
-                // The cover itself is the flying layer above this column; its room is here.
-                Spacer(Modifier.size(geometry.coverSide))
-                Spacer(Modifier.height(22.dp))
-                Row(verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                track?.title ?: "재생할 곡을 골라 주세요",
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontSize = 25.sp,
-                                    lineHeight = 31.sp,
-                                    letterSpacing = (-0.5).sp
-                                ),
-                                color = Velo.PlayerInk,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (track != null) {
-                                Spacer(Modifier.width(8.dp))
-                                QualityBadge(track.id, callbacks.onOpenAudio)
-                            }
-                        }
-                        Spacer(Modifier.height(3.dp))
-                        val artist = track?.artist.orEmpty()
-                        Text(
-                            artist.ifBlank { "VeloMusic" },
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
-                            color = Velo.PlayerInk.copy(alpha = if (artist.isNotBlank()) 0.78f else 0.56f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(enabled = artist.isNotBlank()) { callbacks.onOpenArtist(artist) }
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    LikeButton(favorite) { track?.let(callbacks.onToggleFavorite) }
-                    Spacer(Modifier.width(8.dp))
-                    RoundGlassButton(
-                        icon = VeloIcons.More,
-                        label = "노래 정보",
-                        onClick = { callbacks.onView(PlayerMode.Info) },
-                        fill = Velo.PlayerControl
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    RoundGlassButton(
-                        icon = VeloIcons.ChevronDown,
-                        label = "닫기",
-                        onClick = callbacks.onClose,
-                        fill = Velo.PlayerControl
-                    )
-                }
+                Player4BTitleRow(
+                    track = track,
+                    favorite = favorite,
+                    onToggleFavorite = callbacks.onToggleFavorite,
+                    onOpenArtist = callbacks.onOpenArtist
+                )
             }
+        }
 
-            // ---- the pages that grew out of the cover -----------------------------
-            if (pagesAlive) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val open = header.value
-                            alpha = open
-                            translationY = (1f - open) * 26f * d
+        // ---- the pages that grew out of the cover, and the controls at the foot ------------
+        Column(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .statusBarsPadding()
+                    .padding(horizontal = 24.dp)
+                    .clipToBounds()
+                    // Any finger on the words - a line, the empty page, a key - is a touch
+                    // that brings the quiet controls back. It is not consumed, so the line
+                    // still seeks and the list still scrolls.
+                    .pointerInput(view) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            touchTick++
+                            immersed = false
                         }
-                ) {
-                    // The header: the flying cover is the small album art at its left, so
-                    // its room is kept empty and the words sit beside it. Tapping that
-                    // empty room is a tap on the cover, and it comes home to the player.
-                    Row(
+                    }
+            ) {
+                if (pagesAlive) {
+                    Column(
                         Modifier
-                            .fillMaxWidth()
-                            .height(60.dp)
-                            .offset(y = (-8).dp)
-                            .pointerInput(view) {
-                                var down = 0f
-                                detectVerticalDragGestures(
-                                    onDragStart = { down = 0f },
-                                    onVerticalDrag = { change, dy -> change.consume(); down += dy },
-                                    onDragEnd = { if (down > 56f) callbacks.onView(PlayerMode.Cover) }
-                                )
-                            },
-                        verticalAlignment = Alignment.CenterVertically
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val open = header.value
+                                alpha = open
+                                translationY = (1f - open) * 26f * d
+                            }
                     ) {
-                        // The flying cover's own rectangle starts on the page's 24dp
-                        // margin, on the same line as the words and everything under them;
-                        // this row keeps its room, so a tap on it is a tap on the cover.
-                        Box(
+                        // The header: the cover's small square thumbnail at its left, the
+                        // words beside it, the heart and the way back to the cover.
+                        Row(
                             Modifier
-                                .size(72.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    // On the words the first tap on the small cover brings
-                                    // the quiet controls back; only a second tap - with them
-                                    // already on screen - leaves for the player. Everywhere
-                                    // else the cover is the way home (v2.0.1).
-                                    if (view == PhoneView.Lyrics && immersed) {
-                                        immersed = false
-                                        touchTick++
-                                    } else {
-                                        callbacks.onView(PlayerMode.Cover)
-                                    }
-                                }
-                        )
-                        Spacer(Modifier.width(6.dp))
+                                .fillMaxWidth()
+                                .height(60.dp)
+                                .offset(y = (-8).dp)
+                                .pointerInput(view) {
+                                    var down = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = { down = 0f },
+                                        onVerticalDrag = { change, dy -> change.consume(); down += dy },
+                                        onDragEnd = { if (down > 56f) callbacks.onView(PlayerMode.Cover) }
+                                    )
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(72.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        // On the words the first tap on the small cover brings
+                                        // the quiet controls back; only a second tap - with them
+                                        // already on screen - leaves for the player. Everywhere
+                                        // else the cover is the way home (v2.0.1).
+                                        if (view == PhoneView.Lyrics && immersed) {
+                                            immersed = false
+                                            touchTick++
+                                        } else {
+                                            callbacks.onView(PlayerMode.Cover)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ArtImage(
+                                    Thumbs.highRes(track?.thumbnail),
+                                    Modifier.size(60.dp),
+                                    corner = 12.dp,
+                                    iconSize = 22.dp,
+                                    lightweight = false
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 track?.title ?: "",
@@ -4155,25 +4522,25 @@ private fun PhonePlayer(
                                 }
                             }
                         }
-                        RoundGlassButton(
-                            if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline,
-                            "좋아요",
-                            { track?.let(callbacks.onToggleFavorite) },
-                            size = 38.dp,
-                            iconSize = 18.dp
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        RoundGlassButton(
-                            VeloIcons.ChevronDown,
-                            "커버",
-                            { callbacks.onView(PlayerMode.Cover) },
-                            size = 38.dp,
-                            iconSize = 18.dp
-                        )
-                    }
+                            RoundGlassButton(
+                                if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline,
+                                "좋아요",
+                                { track?.let(callbacks.onToggleFavorite) },
+                                size = 38.dp,
+                                iconSize = 18.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            RoundGlassButton(
+                                VeloIcons.ChevronDown,
+                                "커버",
+                                { callbacks.onView(PlayerMode.Cover) },
+                                size = 38.dp,
+                                iconSize = 18.dp
+                            )
+                        }
 
-                    Spacer(Modifier.height(10.dp))
-                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(Modifier.fillMaxWidth().weight(1f)) {
                         AnimatedContent(
                             targetState = view,
                             transitionSpec = {
@@ -4268,51 +4635,65 @@ private fun PhonePlayer(
                                 else -> Unit
                             }
                         }
+                        }
                     }
                 }
             }
-        }
 
-        // ---- the block that never moves: seek, the three keys, the hint ---------
-        Spacer(Modifier.height(6.dp))
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .animateContentSize(tween(320, easing = FastOutSlowInEasing))
-        ) {
-            AnimatedVisibility(
-                visible = !immersed,
-                enter = fadeIn(tween(220)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 3 },
-                exit = fadeOut(tween(280)) + slideOutVertically(tween(340, easing = FastOutSlowInEasing)) { it / 3 }
+            // ---- the block that never moves: seek, transport, and the foot's handle --------
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(tween(320, easing = FastOutSlowInEasing))
             ) {
-                Column(Modifier.fillMaxWidth()) {
-                    PlayerSeek(playhead, duration, callbacks.onSeek, playing = state.playing)
-                    Spacer(Modifier.height(14.dp))
-                    PlayerTransport(state, track)
-                    Spacer(Modifier.height(12.dp))
-                    val target = PlayerPages.next(view)
-                    PlayerHintPill(
-                        target = target,
-                        track = track,
-                        lyrics = lyrics,
-                        lyricsLoading = lyricsLoading,
-                        playhead = playhead,
-                        nextTrack = state.queue.getOrNull(state.index + 1),
-                        plays = track?.let { t -> library.playEvents.count { it.trackId == t.id } } ?: 0,
-                        onOpen = { callbacks.onView(modeOf(target)) },
-                        // A flick of the pill is one step of the tour, and the step is taken
-                        // from the page the player is actually on: the tour wraps, so the
-                        // last page's forward step is the player itself (v2.9.1).
-                        //
-                        // The sideways swipe between pages belongs to this pill alone
-                        // (v2.8.0): a drag anywhere on the player used to turn the page,
-                        // which fought the lyrics' own scrolling and the seek line.
-                        onStep = { step -> callbacks.onView(modeOf(PlayerPages.step(view, step))) }
-                    )
-                    // The extra room under the pill lifts the seek line and the three
-                    // keys by the same amount, away from the tab capsule. The pill's own
-                    // touch strip already carries the air under the bar (v2.9.1).
-                    Spacer(Modifier.height(10.dp))
+                AnimatedVisibility(
+                    visible = !immersed,
+                    enter = fadeIn(tween(220)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 3 },
+                    exit = fadeOut(tween(280)) + slideOutVertically(tween(340, easing = FastOutSlowInEasing)) { it / 3 }
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        val target = PlayerPages.next(view)
+                        Column(Modifier.padding(horizontal = 24.dp)) {
+                            PlayerSeek(playhead, duration, callbacks.onSeek, playing = state.playing)
+                            Spacer(Modifier.height(12.dp))
+                            PlayerTransport(state, track)
+                        }
+                        if (view == PhoneView.Player) {
+                            Spacer(Modifier.height(20.dp))
+                            // The 4B handle drawer: swipe up for 가사 · 대기열, sideways for the
+                            // pages, tap to open the next one; the dots name the tour.
+                            Player4BDrawer(
+                                view = view,
+                                onOpen = { callbacks.onView(modeOf(target)) },
+                                onStep = { step -> callbacks.onView(modeOf(PlayerPages.step(view, step))) },
+                                onPick = { page -> callbacks.onView(modeOf(page)) }
+                            )
+                        } else {
+                            Spacer(Modifier.height(12.dp))
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 24.dp)
+                            ) {
+                                PlayerHintPill(
+                                    target = target,
+                                    track = track,
+                                    lyrics = lyrics,
+                                    lyricsLoading = lyricsLoading,
+                                    playhead = playhead,
+                                    nextTrack = state.queue.getOrNull(state.index + 1),
+                                    plays = track?.let { t -> library.playEvents.count { it.trackId == t.id } } ?: 0,
+                                    onOpen = { callbacks.onView(modeOf(target)) },
+                                    // A flick of the pill is one step of the tour, and the step is
+                                    // taken from the page the player is actually on: the tour wraps,
+                                    // so the last page's forward step is the player itself (v2.9.1).
+                                    onStep = { step -> callbacks.onView(modeOf(PlayerPages.step(view, step))) }
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+                    }
                 }
             }
         }

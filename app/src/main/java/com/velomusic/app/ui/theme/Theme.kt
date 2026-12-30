@@ -76,6 +76,11 @@ object Velo {
     var PlayerControl by mutableStateOf(Color(0x1F0D0D12)); private set
     /** The lyrics settings sheet's frosted panel (v2.15.5). */
     var PlayerPanel by mutableStateOf(Color(0x85FFFFFF)); private set
+    /** The 4B field, drawer sheet and solid play key (v2.15.18). */
+    var PlayerField by mutableStateOf(Color(com.velomusic.app.ui.PlayerFullBleed.LIGHT_FIELD)); private set
+    var PlayerFieldSheet by mutableStateOf(Color(com.velomusic.app.ui.PlayerFullBleed.LIGHT_SHEET)); private set
+    var PlayerPlayFill by mutableStateOf(Color(com.velomusic.app.ui.PlayerFullBleed.LIGHT_PLAY_FILL)); private set
+    var PlayerOnPlay by mutableStateOf(Color(com.velomusic.app.ui.PlayerFullBleed.LIGHT_ON_PLAY)); private set
 
     /** Text and icons that sit on artwork stay white in both themes. */
     val OnArt = Color(0xFFFFFFFF)
@@ -136,6 +141,10 @@ object Velo {
             PlayerChipStrong = Color(0x2EFFFFFF)
             PlayerControl = Color(0x1FFFFFFF)
             PlayerPanel = Color(0x26FFFFFF)
+            PlayerField = Color(com.velomusic.app.ui.PlayerFullBleed.DARK_FIELD)
+            PlayerFieldSheet = Color(com.velomusic.app.ui.PlayerFullBleed.DARK_SHEET)
+            PlayerPlayFill = Color(com.velomusic.app.ui.PlayerFullBleed.DARK_PLAY_FILL)
+            PlayerOnPlay = Color(com.velomusic.app.ui.PlayerFullBleed.DARK_ON_PLAY)
         } else {
             Bg = Color(MagazineColors.LIGHT_BG)
             BgSoft = Color(MagazineColors.LIGHT_BG_DEEP)
@@ -161,6 +170,10 @@ object Velo {
             PlayerChipStrong = Color(MagazineColors.LIGHT_CARD_INSET)
             PlayerControl = Color(0x1F0D0D12)
             PlayerPanel = Color(0x85FFFFFF)
+            PlayerField = Color(com.velomusic.app.ui.PlayerFullBleed.LIGHT_FIELD)
+            PlayerFieldSheet = Color(com.velomusic.app.ui.PlayerFullBleed.LIGHT_SHEET)
+            PlayerPlayFill = Color(com.velomusic.app.ui.PlayerFullBleed.LIGHT_PLAY_FILL)
+            PlayerOnPlay = Color(com.velomusic.app.ui.PlayerFullBleed.LIGHT_ON_PLAY)
         }
         // The profile's colour is laid over the accent last, and only the accent: the rest
         // of the canvas keeps the calm the magazine design is built on (v2.15.0).

@@ -157,6 +157,13 @@ object PlayerPill {
 
     /** Whether a lift [elapsedMs] after a flick may still count as a tap. */
     fun isTap(elapsedMs: Long): Boolean = elapsedMs > TAP_GUARD_MS
+
+    /**
+     * Whether letting go of a pull that travelled [travelledY] px opens the page above: an
+     * upward pull (negative on screen) past [SWIPE_PX], the same reach as a sideways flick
+     * (v2.15.18 - the 4B handle drawer's "위로 쓸어올려").
+     */
+    fun lifts(travelledY: Float): Boolean = travelledY <= -SWIPE_PX
 }
 
 /**

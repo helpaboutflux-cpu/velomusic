@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
@@ -121,6 +122,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -190,10 +192,15 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 
 /** The shell's fixed numbers, kept here so the tests can check them without a screen. */
 object NavSpec {
-    /** Five destinations, icons only. */
+    /** Five destinations, each a thin line glyph over its short Korean label (v2.15.18). */
     const val TAB_COUNT = 5
-    const val SHOW_LABELS = false
+    const val SHOW_LABELS = true
     const val BAR_HEIGHT_DP = 64f
+    /** The separate round search key beside the capsule: 56dp, 10dp to its right. */
+    const val SEARCH_SIZE_DP = 56f
+    const val SEARCH_GAP_DP = 10f
+    /** The violet of Velo Store 6's floating bar: the active tab and the search glyph. */
+    val ACCENT: Int = 0xFF7C3AED.toInt()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1082,7 +1089,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     ) {
         val windowWidthDp = maxWidth.value
         val tablet = MagazineSpec.isTablet(windowWidthDp)
-        SideEffect { NavStackInset = if (tablet) 24.dp else 196.dp }
+        // v2.15.18: room for the floating capsule (with labels), the search key and the
+        // mini player above them, plus the navigation bar and a little air.
+        SideEffect { NavStackInset = if (tablet) 24.dp else 208.dp }
         // The floating glass (mini player, bottom bar, the banner above them, the top blur)
         // must never sit inside the node that carries `haze`: Haze 1.1.0 refuses to draw a
         // hazeChild during its own source's content pass and throws
@@ -1970,65 +1979,166 @@ internal fun ShellColumns(
     }
 }
 
+/** The violet the floating bar's active tab and search key wear - Velo Store 6's (v2.15.18). */
+private val NavViolet = Color(NavSpec.ACCENT)
+
 /**
- * The floating capsule bar: five destinations, icons only, and one animated pill that
- * slides under the selected one. The label under each icon is gone, so the bar reads as
- * five quiet symbols; the selected destination keeps its pill and a brighter icon.
+ * The Velo Store 6 floating bar's glass (v2.15.18): a white / deep-navy frosted capsule
+ * (#FFFFFFE6 light, #161820E6 dark) over a real backdrop blur, closed by a 1dp hairline
+ * border that fades from the top edge down. The shadow is the caller's.
+ */
+@OptIn(dev.chrisbanes.haze.ExperimentalHazeApi::class)
+@Composable
+private fun Modifier.navGlass(shape: androidx.compose.ui.graphics.Shape): Modifier {
+    val state = LocalHazeState.current
+    val fill = if (Velo.isDark) Color(0xFF161820).copy(alpha = 0xE6 / 255f)
+    else Color(0xFFFFFFFF).copy(alpha = 0xE6 / 255f)
+    val blur = state != null && !VeloEffects.lite
+    val base = if (blur) {
+        this
+            .clip(shape)
+            .hazeChild(
+                state = state!!,
+                style = HazeStyle(
+                    backgroundColor = if (Velo.isDark) Velo.Bg else Color.White,
+                    tints = listOf(HazeTint(fill)),
+                    blurRadius = 30.dp,
+                    noiseFactor = 0f
+                )
+            ) {
+                inputScale = HazeInputScale.Fixed(GlassBlurScale)
+            }
+    } else {
+        this.clip(shape).background(fill)
+    }
+    val rim = if (Velo.isDark) Color.White else Color.Black
+    return base.border(
+        width = 1.dp,
+        brush = Brush.verticalGradient(
+            listOf(
+                rim.copy(alpha = if (Velo.isDark) 0.18f else 0.10f),
+                rim.copy(alpha = 0.02f)
+            )
+        ),
+        shape = shape
+    )
+}
+
+/**
+ * The main shell's floating navigation, after Velo Store 6 (v2.15.18): one frosted capsule
+ * with every destination of the app - a thin line glyph over its short Korean label, the
+ * active one in violet with a short violet indicator on the capsule's top edge - and, to
+ * its right, the separate round search key in the same glass with a violet magnifier that
+ * jumps straight to 탐색 (and focuses the field, like a second tap on the tab).
  */
 @Composable
 private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
     val tabs = Tab.entries
-    BoxWithConstraints(
-        Modifier
-            .fillMaxWidth()
-            .height(NavSpec.BAR_HEIGHT_DP.dp)
-            .glass(shape = CircleShape, fill = Velo.Glass, borderAlpha = 0.16f, blurRadius = 34.dp)
-            .padding(7.dp)
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        val itemWidth = maxWidth / tabs.size
-        val index = tabs.indexOf(current).coerceAtLeast(0)
-        val position by animateFloatAsState(
-            targetValue = index.toFloat(),
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-            label = "navPill"
-        )
-
-        Box(
+        BoxWithConstraints(
             Modifier
-                .offset(x = itemWidth * position)
-                .width(itemWidth)
-                .fillMaxHeight()
-                .clip(CircleShape)
-                .background(Velo.wash(0.12f))
-        )
-
-        // Velo UI tap motion (v2.15.4): a tab's glyph answers the tap with one move. The
-        // counters live only for the bar; an idle tab schedules nothing.
-        val taps = remember { tabs.associateWith { TapTrigger() } }
-        Row(Modifier.fillMaxSize()) {
-            tabs.forEach { t ->
-                val selected = t == current
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .clickable {
-                            taps[t]?.tap()
-                            onSelect(t)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    VeloIconGlyph(
-                        icon = t.icon,
-                        tint = if (selected) Velo.Text else Velo.Muted2,
-                        trigger = taps[t]?.count ?: 0,
-                        modifier = Modifier.size(if (selected) 23.dp else 22.dp),
-                        contentDescription = t.label,
-                        active = selected
-                    )
+                .weight(1f)
+                .height(NavSpec.BAR_HEIGHT_DP.dp)
+                .shadow(
+                    elevation = 14.dp,
+                    shape = CircleShape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.10f),
+                    spotColor = Color.Black.copy(alpha = 0.16f)
+                )
+                .navGlass(CircleShape)
+        ) {
+            val itemWidth = maxWidth / tabs.size
+            val index = tabs.indexOf(current).coerceAtLeast(0)
+            val position by animateFloatAsState(
+                targetValue = index.toFloat(),
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                label = "navPill"
+            )
+            // The active indicator: a short violet bar on the capsule's top edge, over the
+            // selected tab, sliding between tabs with the selection.
+            Box(
+                Modifier
+                    .offset(x = itemWidth * position + itemWidth / 2 - 16.dp)
+                    .width(32.dp)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(NavViolet)
+            )
+            // Velo UI tap motion (v2.15.4): a tab's glyph answers the tap with one move. The
+            // counters live only for the bar; an idle tab schedules nothing.
+            val taps = remember { tabs.associateWith { TapTrigger() } }
+            Row(Modifier.fillMaxSize()) {
+                tabs.forEach { t ->
+                    val selected = t == current
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .clickable {
+                                taps[t]?.tap()
+                                onSelect(t)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            VeloTapPopIcon(
+                                icon = t.icon,
+                                tint = if (selected) NavViolet else Velo.Muted,
+                                trigger = taps[t]?.count ?: 0,
+                                modifier = Modifier.size(22.dp),
+                                contentDescription = t.label
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                t.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (selected) NavViolet else Velo.Muted,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
+        }
+        Spacer(Modifier.width(NavSpec.SEARCH_GAP_DP.dp))
+        // The separate round search key: the same glass, the violet magnifier.
+        val searchTap = remember { TapTrigger() }
+        Box(
+            Modifier
+                .size(NavSpec.SEARCH_SIZE_DP.dp)
+                .shadow(
+                    elevation = 14.dp,
+                    shape = CircleShape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.10f),
+                    spotColor = Color.Black.copy(alpha = 0.16f)
+                )
+                .navGlass(CircleShape)
+                .clickable {
+                    searchTap.tap()
+                    if (current == Tab.Search) SearchFocus.bump()
+                    onSelect(Tab.Search)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            VeloTapPopIcon(
+                icon = VeloIcons.Search,
+                tint = NavViolet,
+                trigger = searchTap.count,
+                modifier = Modifier.size(24.dp),
+                contentDescription = "검색"
+            )
         }
     }
 }

@@ -398,9 +398,11 @@ class V150Test {
     // ---- shell ----------------------------------------------------------
 
     @Test
-    fun theNavBarHasFiveIconOnlyDestinations() {
+    fun theNavBarHasFiveLabelledDestinations() {
+        // v2.15.18: the Velo Store 6 floating bar carries a short Korean label under each glyph.
         assertEquals(5, NavSpec.TAB_COUNT)
-        assertFalse(NavSpec.SHOW_LABELS)
+        assertTrue(NavSpec.SHOW_LABELS)
+        assertEquals(56f, NavSpec.SEARCH_SIZE_DP, 0.01f)
     }
 
     @Test

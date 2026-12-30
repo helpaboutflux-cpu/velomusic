@@ -80,6 +80,26 @@ object VeloIcons {
     }
 
     /**
+     * The solid next / previous keys of the 4B transport (v2.15.18): the filled triangle
+     * and bar the chosen design draws, the mirror pair of each other.
+     */
+    val NextFill by lazy {
+        icon(
+            "next_fill",
+            "M5 5.3c0-1.1 1.2-1.8 2.2-1.2l9.1 6c0.9 0.6 0.9 1.9 0 2.5l-9.1 6.1c-1 0.6-2.2-0.1-2.2-1.2z " +
+                "M18.4 5.5a0.9 0.9 0 0 1 0.9-0.9h0.2a0.9 0.9 0 0 1 0.9 0.9v13a0.9 0.9 0 0 1-0.9 0.9h-0.2a0.9 0.9 0 0 1-0.9-0.9z"
+        )
+    }
+
+    val PreviousFill by lazy {
+        icon(
+            "previous_fill",
+            "M19 5.3c0-1.1-1.2-1.8-2.2-1.2l-9.1 6c-0.9 0.6-0.9 1.9 0 2.5l9.1 6.1c1 0.6 2.2-0.1 2.2-1.2z " +
+                "M3.7 5.5a0.9 0.9 0 0 1 0.9-0.9h0.2a0.9 0.9 0 0 1 0.9 0.9v13a0.9 0.9 0 0 1-0.9 0.9h-0.2a0.9 0.9 0 0 1-0.9-0.9z"
+        )
+    }
+
+    /**
      * The shuffle of Lucide: two S-curved arrows that leave and arrive horizontally and
      * cross in the middle with round ends, instead of the flat material X.
      */
