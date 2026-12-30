@@ -72,7 +72,6 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun BackupRestoreScreen(vm: MainViewModel, onBack: () -> Unit) {
-    val library by vm.library.state.collectAsStateWithLifecycle()
     val sync by VeloSync.state.collectAsStateWithLifecycle()
     val lk by LkAuth.session.collectAsStateWithLifecycle()
     val signedIn = lk != null
@@ -179,7 +178,7 @@ fun BackupRestoreScreen(vm: MainViewModel, onBack: () -> Unit) {
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                 SettingGroup(title = "오프라인 백업 파일") {
-                    LibraryBackupCard(library, lk?.email.orEmpty())
+                    LibraryBackupCard(vm.library, lk?.email.orEmpty())
                 }
             }
         }

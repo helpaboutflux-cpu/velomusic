@@ -274,7 +274,7 @@ class V21517Test {
     @Test
     fun theAccountGroupCarriesTheBackupKeysForEveryState() {
         val me = source("ui/BackupRestoreScreen.kt")
-        assertTrue(me.contains("LibraryBackupCard(library, lk?.email.orEmpty())"))
+        assertTrue(me.contains("LibraryBackupCard(vm.library, lk?.email.orEmpty())"))
         // SAF create/open, no popup
         assertTrue(me.contains("ActivityResultContracts.CreateDocument(LibraryBackup.MIME)"))
         assertTrue(me.contains("ActivityResultContracts.OpenDocument()"))

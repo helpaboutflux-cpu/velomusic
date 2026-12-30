@@ -248,7 +248,7 @@ class V21519Test {
         assertTrue(page.contains("VeloSync.syncNow()"))
         assertTrue(page.contains("VeloSync.recoverNow()"))
         assertTrue(page.contains("VeloSync.inspectNow()"))
-        assertTrue(page.contains("LibraryBackupCard(library, lk?.email.orEmpty())"))
+        assertTrue(page.contains("LibraryBackupCard(vm.library, lk?.email.orEmpty())"))
         assertTrue(page.contains("복구 진단"))
         assertTrue(page.contains("이 시점 합치기"))
 
