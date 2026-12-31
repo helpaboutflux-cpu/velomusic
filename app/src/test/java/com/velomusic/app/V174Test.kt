@@ -150,15 +150,15 @@ class V174Test {
 
     @Test
     fun theMiniWordsLeaveBeforeThePlayerWordsArriveAreComplete() {
-        // v2.15.24: the bar's words are gone by 0.12; the page's controls come in over
-        // 0.15 -> 0.50. The two windows never overlap.
+        // v2.15.26: the bar's words are gone by 0.10; the page's controls come in over
+        // 0.25 -> 0.60. The two windows never overlap and the flight between them is empty.
         assertEquals(1f, WaterFlow.miniLayerAlpha(0f), 0.001f)
-        assertEquals(0f, WaterFlow.miniLayerAlpha(0.12f), 0.001f)
+        assertEquals(0f, WaterFlow.miniLayerAlpha(0.10f), 0.001f)
         assertEquals(0f, WaterFlow.miniLayerAlpha(1f), 0.001f)
         assertEquals(0f, WaterFlow.fullLayerAlpha(0f), 0.001f)
-        assertEquals(0f, WaterFlow.fullLayerAlpha(0.15f), 0.001f)
-        assertTrue(WaterFlow.fullLayerAlpha(0.30f) > 0.1f && WaterFlow.fullLayerAlpha(0.30f) < 0.9f)
-        assertEquals(1f, WaterFlow.fullLayerAlpha(0.50f), 0.001f)
+        assertEquals(0f, WaterFlow.fullLayerAlpha(0.25f), 0.001f)
+        assertTrue(WaterFlow.fullLayerAlpha(0.425f) > 0.1f && WaterFlow.fullLayerAlpha(0.425f) < 0.9f)
+        assertEquals(1f, WaterFlow.fullLayerAlpha(0.60f), 0.001f)
         assertEquals(1f, WaterFlow.fullLayerAlpha(1f), 0.001f)
         var t = 0f
         while (t <= 1f) {
@@ -171,9 +171,9 @@ class V174Test {
 
     @Test
     fun thePlayerPageLandsWithoutAnOffset() {
-        // v2.15.24: the page rises 16dp into place over the 0.15 -> 0.50 window.
+        // v2.15.26: the page rises 16dp into place over the 0.25 -> 0.60 window.
         assertEquals(0f, WaterFlow.fullLayerRise(1f, 2.75f), 0.001f)
-        assertEquals(0f, WaterFlow.fullLayerRise(0.50f, 2.75f), 0.001f)
+        assertEquals(0f, WaterFlow.fullLayerRise(0.60f, 2.75f), 0.001f)
         assertEquals(
             WaterFlow.FULL_CONTENT_RISE_DP * 2.75f,
             WaterFlow.fullLayerRise(0f, 2.75f),

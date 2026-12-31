@@ -48,16 +48,16 @@ class V21524Test {
 
     @Test
     fun versionIs21524() {
-        assertEquals("2.15.25", BuildConfig.VERSION_NAME)
-        assertEquals(80, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.26", BuildConfig.VERSION_NAME)
+        assertEquals(81, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 80"))
-        assertTrue(gradle.contains("versionName = \"2.15.25\""))
+        assertTrue(gradle.contains("versionCode = 81"))
+        assertTrue(gradle.contains("versionName = \"2.15.26\""))
         assertTrue(
-            File(app, "release-notes-2.15.25.md").isFile ||
-                File("release-notes-2.15.25.md").isFile ||
-                File("../release-notes-2.15.25.md").isFile ||
-                File("../../release-notes-2.15.25.md").isFile
+            File(app, "release-notes-2.15.26.md").isFile ||
+                File("release-notes-2.15.26.md").isFile ||
+                File("../release-notes-2.15.26.md").isFile ||
+                File("../../release-notes-2.15.26.md").isFile
         )
     }
 
@@ -220,11 +220,11 @@ class V21524Test {
         // Opaque from the bar to the hero on the card's own sliver, then steps aside at LANDED.
         assertTrue(flying.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
         // One plain continuous lerp of the rectangle - no MorphSpec grow-late curve, no clamp.
-        // (v2.15.25: the 4B look fills the card through WaterFlow.coverFlightRect, which lerps
-        // the classic/vinyl looks and locks 4B to the card's own width; the card path is
-        // WaterFlow.lerpRect(cardFrom, screen, raw).)
-        assertTrue(flying.contains("WaterFlow.lerpRect(cardFrom, screen, raw)"))
-        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, card, raw, fullBleed)"))
+        // v2.15.26: the 4B look flies the same straight diagonal lerp as every other look
+        // (WaterFlow.coverFlightRect(miniCover, fullCover, p)) - the v2.15.25 full-width lock
+        // is gone.
+        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, raw)"))
+        assertFalse(flying.contains("fullBleedCoverRect"))
         assertFalse(flying.contains("MorphSpec.coverRect("))
         // The artwork is the same Crop picture in every look; the 4B foot fade comes on over
         // coverFadeAlpha so the tile end is the plain thumbnail the bar draws.
@@ -245,21 +245,21 @@ class V21524Test {
 
     @Test
     fun theBarRowLeavesBeforeThePageContentArrives() {
-        // The bar's own row: gone cleanly by 0.12, drifting down as it leaves.
+        // The bar's own row: gone cleanly by 0.10, drifting down as it leaves (v2.15.26).
         assertEquals(1f, WaterFlow.miniLayerAlpha(0f), 0.001f)
         assertEquals(1f, WaterFlow.miniRowAlpha(0f), 0.001f)
-        assertEquals(0f, WaterFlow.miniLayerAlpha(0.12f), 0.001f)
-        assertEquals(0f, WaterFlow.miniRowAlpha(0.12f), 0.001f)
+        assertEquals(0f, WaterFlow.miniLayerAlpha(0.10f), 0.001f)
+        assertEquals(0f, WaterFlow.miniRowAlpha(0.10f), 0.001f)
         assertEquals(0f, WaterFlow.miniRowLeave(0f), 0.001f)
-        assertEquals(1f, WaterFlow.miniRowLeave(0.12f), 0.001f)
-        // The page's own controls: in over 0.15 -> 0.50, rising 16dp into place.
+        assertEquals(1f, WaterFlow.miniRowLeave(0.10f), 0.001f)
+        // The page's own controls: in over 0.25 -> 0.60, rising 16dp into place (v2.15.26).
         assertEquals(0f, WaterFlow.fullLayerAlpha(0f), 0.001f)
-        assertEquals(0f, WaterFlow.fullLayerAlpha(0.15f), 0.001f)
-        assertEquals(1f, WaterFlow.fullLayerAlpha(0.50f), 0.001f)
+        assertEquals(0f, WaterFlow.fullLayerAlpha(0.25f), 0.001f)
+        assertEquals(1f, WaterFlow.fullLayerAlpha(0.60f), 0.001f)
         assertEquals(1f, WaterFlow.fullLayerAlpha(1f), 0.001f)
         assertEquals(16f, WaterFlow.FULL_CONTENT_RISE_DP, 0.001f)
         assertEquals(16f * 2.75f, WaterFlow.fullLayerRise(0f, 2.75f), 0.01f)
-        assertEquals(0f, WaterFlow.fullLayerRise(0.50f, 2.75f), 0.001f)
+        assertEquals(0f, WaterFlow.fullLayerRise(0.60f, 2.75f), 0.001f)
         assertEquals(0f, WaterFlow.fullLayerRise(1f, 2.75f), 0.001f)
 
         // No frame shows both rows: the product is exactly zero across the whole move.
@@ -270,9 +270,10 @@ class V21524Test {
             assertTrue("the page rises monotonically", WaterFlow.fullLayerRise(t, 2.75f) >= 0f)
             t += 0.005f
         }
-        // Windows: the bar's fade ends before the page's starts.
-        assertTrue(WaterFlow.miniLayerAlpha(0.12f) == 0f)
-        assertTrue(WaterFlow.fullLayerAlpha(0.15f) == 0f)
+        // Windows: the bar's fade ends before the page's starts - and the flight between
+        // them (0.10 .. 0.25) is empty.
+        assertTrue(WaterFlow.miniLayerAlpha(0.10f) == 0f)
+        assertTrue(WaterFlow.fullLayerAlpha(0.25f) == 0f)
 
         val ui = source("ui/PlayerScreen.kt")
         assertTrue(ui.contains("alpha = WaterFlow.miniRowAlpha(f) * WaterFlow.cardAlpha(f)"))

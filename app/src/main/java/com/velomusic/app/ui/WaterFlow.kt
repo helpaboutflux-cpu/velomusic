@@ -390,11 +390,14 @@ object WaterFlow {
      */
     fun barPresence(t: Float): Float = 1f - smoothstep(0.10f, 0.55f, t)
 
-    /** The mini player's words and keys (v2.15.24): gone cleanly by 0.12. */
-    fun miniLayerAlpha(t: Float): Float = 1f - smoothstep(0f, 0.12f, t)
+    /**
+     * The mini player's words and keys (v2.15.26): gone cleanly by 0.10, so the flight is
+     * clean - the bar's small row is only on the card while the card is still the bar.
+     */
+    fun miniLayerAlpha(t: Float): Float = 1f - smoothstep(0f, 0.10f, t)
 
-    /** How far the bar's own row has slid down on its way out (0 -> 1 over 0 -> 0.12). */
-    fun miniRowLeave(t: Float): Float = smoothstep(0f, 0.12f, t)
+    /** How far the bar's own row has slid down on its way out (0 -> 1 over 0 -> 0.10). */
+    fun miniRowLeave(t: Float): Float = smoothstep(0f, 0.10f, t)
 
     /**
      * How much of the player's own dark base the card still carries (v2.6.0).
@@ -456,13 +459,14 @@ object WaterFlow {
     fun previousKeyAlpha(t: Float): Float = smoothstep(0.10f, 0.34f, t)
 
     /**
-     * The player's own title, seek, transport and keys (v2.15.24).
+     * The player's own title, seek, transport and keys (v2.15.26).
      *
-     * The bar's row is gone by 0.12; the page's own content comes in over 0.15 -> 0.50,
+     * The bar's row is gone by 0.10; the page's own content comes in over 0.25 -> 0.60,
      * rising 16dp into place ([fullLayerRise]) at the same time. The two windows do not
-     * overlap: no frame shows the mini row and the page's controls at the same time.
+     * overlap and the stretch between them is empty, so the diagonal flight shows only the
+     * card and the cover - no small bar text inside a half-grown box, no overlap at all.
      */
-    fun fullLayerAlpha(t: Float): Float = smoothstep(0.15f, 0.50f, t)
+    fun fullLayerAlpha(t: Float): Float = smoothstep(0.25f, 0.60f, t)
 
     /**
      * How far the words and the keys have travelled from the page to the bar.
@@ -549,22 +553,24 @@ object WaterFlow {
     fun coverProgress(t: Float): Float = clamp01(t)
 
     // ------------------------------------------------------------------------------------
-    // v2.15.25: the flight lands on the bar at rest, and the 4B cover fills the card
+    // v2.15.25-26: the flight lands on the bar at rest, and flies one straight diagonal
     // ------------------------------------------------------------------------------------
     //
-    // The listener's capture of v2.15.24 showed two things the move got wrong:
+    // The listener's capture of v2.15.24 showed the closing card and cover falling THROUGH
+    // the tab bar to the bottom of the screen, behind the system navigation bar, and then
+    // jumping to the mini player. The dock slides out of the screen while the player opens
+    // (App.kt), and onGloballyPositioned reports the translated rect - so the bar's measured
+    // rect became a rect pushed off the bottom of the screen, and the close flew to it. The
+    // landing rect is the bar at rest, and a measurement is only the bar while the dock is
+    // home ([restingDockRect]). That gate stays for good.
     //
-    //  - the closing card and cover fell THROUGH the tab bar to the bottom of the screen,
-    //    behind the system navigation bar, and then jumped to the mini player. The dock
-    //    slides out of the screen while the player opens (App.kt), and onGloballyPositioned
-    //    reports the translated rect - so the bar's measured rect became a rect pushed off
-    //    the bottom of the screen, and the close flew to it. The landing rect is the bar at
-    //    rest, and a measurement is only the bar while the dock is home ([restingDockRect]);
-    //  - the 4B cover lerped from the 44dp tile to the hero rectangle: at p = 0.8 it was a
-    //    third of the screen short of the card's right edge and the brown field showed
-    //    through. The 4B cover now keeps the card's full width the whole way
-    //    ([coverFlightRect]): it is the hero scaled with the card, so the right edge sits on
-    //    the card's right edge at every frame and the gap is 0px.
+    // v2.15.25 then locked the 4B cover to the card's full width to close a right-hand gap,
+    // which made the cover a huge banner that slid straight down with the card and only
+    // swept left to the tile in its last 0.15 - an L-shaped path with a late snap. The
+    // listener's answer (v2.15.26): "그냥 처음부터 대각선으로 내려갔다 올라갔다 하면 되지".
+    // So the cover is one plain [lerpRect] from the mini tile to its landing rect for every
+    // look: its centre lies on the straight diagonal between the two centres at every frame
+    // ([coverDiagonalErrorPx] == 0), and it grows and shrinks continuously with the card.
 
     /** The player's move at which the dock counts as home: below this it is still the bar. */
     const val DOCK_REST_EPSILON = 0.0005f
@@ -590,20 +596,6 @@ object WaterFlow {
     fun restingDockRect(current: WfRect?, measured: WfRect, expand: Float): WfRect? =
         if (dockMeasuredAtRest(expand)) measured else current
 
-    /**
-     * Where the 4B cover is at [p] while it fills the card: the card's full width (left..right)
-     * at the card's top, with the hero's own aspect kept - the hero picture scaled with the
-     * card. At p = 1 the card is the screen and this is the hero rectangle, pixel for pixel.
-     */
-    fun fullBleedCoverRect(target: WfRect, card: WfRect): WfRect {
-        val aspect = if (target.width > 0.5f) target.height / target.width else 1f
-        return WfRect(card.left, card.top, card.right, card.top + card.width * aspect)
-    }
-
-    /** The 4B cover is the card's full width from here on: below it the strip hands over to the
-     * mini player's 44dp tile (the last 0.15 of the move, a frame or two on the curve).
-     */
-    const val FULLBLEED_COVER_LOCK = 0.15f
 
     // ---- v2.15.25: the settings speed dial -----------------------------------------------
     //
@@ -648,30 +640,37 @@ object WaterFlow {
     }
 
     /**
-     * The flying cover's rectangle at [p] (v2.15.25).
+     * The flying cover's rectangle at [p] (v2.15.26) - one straight diagonal for every look.
      *
-     * - **클래식 · 바이닐**: the plain continuous lerp from the mini tile to that look's own
-     *   landing rectangle ([coverProgress]).
-     * - **풀블리드 (4B)**: the cover fills the card's width for the whole move -
-     *   `rect.left == card.left` and `rect.right == card.right` (right gap 0px) for every
-     *   p in [FULLBLEED_COVER_LOCK, 1] - scaling and descending with the card
-     *   ([fullBleedCoverRect]). At p = 0 it is the mini player's own tile
-     *   (`rect == miniCover`), with [smoothstep] handing over between the two in the first
-     *   0.15; at p = 1 it is the hero exactly.
+     * The rectangle is the plain continuous [lerpRect] of left, top, width and height from
+     * the mini player's own tile (p = 0) to the look's landing rectangle (p = 1): the 4B
+     * hero, the classic square or the vinyl label. No look is locked to the card's width any
+     * more - that lock (`fullBleedCoverRect`, v2.15.25) made the cover a full-width banner
+     * that went straight down and swept left only in its last 0.15. With one linear lerp the
+     * cover's centre travels the straight line between the two centres, so it flies down and
+     * left (or up and right) diagonally from the first frame to the last, with no corner and
+     * no late snap.
      */
-    fun coverFlightRect(
-        miniCover: WfRect,
-        target: WfRect,
-        card: WfRect,
-        p: Float,
-        fullBleed: Boolean
-    ): WfRect {
-        val t = clamp01(p)
-        if (!fullBleed) return lerpRect(miniCover, target, coverProgress(t))
-        val locked = fullBleedCoverRect(target, card)
-        val k = smoothstep(0f, FULLBLEED_COVER_LOCK, t)
-        if (k >= 1f) return locked
-        return lerpRect(miniCover, locked, k)
+    fun coverFlightRect(miniCover: WfRect, target: WfRect, p: Float): WfRect =
+        lerpRect(miniCover, target, coverProgress(clamp01(p)))
+
+    /**
+     * How far (px) the cover's centre at [p] strays from the straight line between the
+     * mini tile's centre and the landing rect's centre. Zero for the linear flight above -
+     * the number the v2.15.26 test pins so the path can never bend back into an L.
+     */
+    fun coverDiagonalErrorPx(miniCover: WfRect, target: WfRect, p: Float): Float {
+        val rect = coverFlightRect(miniCover, target, p)
+        val x0 = miniCover.centerX
+        val y0 = miniCover.centerY
+        val x1 = target.centerX
+        val y1 = target.centerY
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val length = kotlin.math.sqrt(dx * dx + dy * dy)
+        if (length < 0.0001f) return 0f
+        // Perpendicular distance of the cover's centre from the line through both centres.
+        return kotlin.math.abs(dy * (rect.centerX - x0) - dx * (rect.centerY - y0)) / length
     }
 
     /**

@@ -12,7 +12,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * v2.15.25 — the device capture of v2.15.24 caught two things the morph got wrong:
+ * v2.15.26 — the device capture of v2.15.24 caught two things the morph got wrong:
  *
  *  1. **닫힐 때 커버·카드가 화면 맨 바닥으로 추락** ("닫을때 애니메이션을 봐바 어디로 접히는지")
  *     - the dock (mini bar + capsule + search key) slides down out of the screen while the
@@ -25,9 +25,9 @@ import java.io.File
  *       bar and never under the navigation bar;
  *  2. **커버 우측 갈색 빈 틈** — the 4B cover lerped from the 44dp tile to the hero on its own
  *     while the card was already full width, leaving a third of the card showing the brown
- *     field on the right. The 4B cover now fills the card's width at every frame
- *     (`WaterFlow.coverFlightRect`): `rect.right == card.right` (0px gap) for p in
- *     [0.15, 1.0], `rect == miniCover` at p = 0, the hero exactly at p = 1.
+ *     field on the right. v2.15.25 locked the 4B cover to the card's width; v2.15.26 replaced
+ *     that banner with one straight diagonal lerp for every look (`WaterFlow.coverFlightRect`),
+ *     so no look is locked to the card any more.
  *
  *  Plus the settings speed dial: the material slider's 4dp x 44dp vertical handle poked out of
  *  the track's left edge at 0.50x — the app's own round 20dp handle travels inside the track.
@@ -43,16 +43,16 @@ class V21525Test {
 
     @Test
     fun versionIs21525() {
-        assertEquals("2.15.25", BuildConfig.VERSION_NAME)
-        assertEquals(80, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.26", BuildConfig.VERSION_NAME)
+        assertEquals(81, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 80"))
-        assertTrue(gradle.contains("versionName = \"2.15.25\""))
+        assertTrue(gradle.contains("versionCode = 81"))
+        assertTrue(gradle.contains("versionName = \"2.15.26\""))
         assertTrue(
-            File(app, "release-notes-2.15.25.md").isFile ||
-                File("release-notes-2.15.25.md").isFile ||
-                File("../release-notes-2.15.25.md").isFile ||
-                File("../../release-notes-2.15.25.md").isFile
+            File(app, "release-notes-2.15.26.md").isFile ||
+                File("release-notes-2.15.26.md").isFile ||
+                File("../release-notes-2.15.26.md").isFile ||
+                File("../../release-notes-2.15.26.md").isFile
         )
     }
 
@@ -146,94 +146,62 @@ class V21525Test {
         assertTrue(ui.contains("val coverFrom = FlowBounds.miniCover ?: WaterFlow.fallbackCover(cardFrom, d)"))
     }
 
-    // ---- 2. the 4B cover fills the card - right gap 0px --------------------------------
+    // ---- 2. the cover flight: one straight diagonal lerp for every look (v2.15.26) ------
 
     private val heroH = PlayerFullBleed.heroHeightDp(851f, 24f) * d
     private val hero = WfRect.of(0f, 0f, widthPx, heroH)
     private val screen = WfRect(0f, 0f, widthPx, heightPx)
 
     @Test
-    fun theFullBleedCoverFillsTheCardAtEveryFrame() {
+    fun theCoverFliesOnePlainLerpForEveryLook() {
         val mini = restCover
-
-        // p = 0: the mini player's own tile, pixel for pixel.
-        val at0 = WaterFlow.coverFlightRect(mini, hero, restCard, 0f, fullBleed = true)
-        assertEquals(mini.left, at0.left, 0.001f)
-        assertEquals(mini.top, at0.top, 0.001f)
-        assertEquals(mini.width, at0.width, 0.001f)
-        assertEquals(mini.height, at0.height, 0.001f)
-
-        // p = 1: the hero itself.
-        val at1 = WaterFlow.coverFlightRect(mini, hero, screen, 1f, fullBleed = true)
-        assertEquals(hero.left, at1.left, 0.01f)
-        assertEquals(hero.top, at1.top, 0.01f)
-        assertEquals(hero.width, at1.width, 0.01f)
-        assertEquals(hero.height, at1.height, 0.01f)
-
-        // Every frame from 0.15 on: the cover's left and right edges sit on the card's own
-        // edges - the right-hand gap that showed the brown field in the listener's capture
-        // is 0px at every one of them.
-        var p = 0.15f
-        var prevWidth = -1f
-        var prevTop = Float.MAX_VALUE
-        while (p <= 1.0001f) {
-            val card = WaterFlow.lerpRect(restCard, screen, p)
-            val rect = WaterFlow.coverFlightRect(mini, hero, card, p, fullBleed = true)
-            val gapRight = card.right - rect.right
-            val gapLeft = rect.left - card.left
-            assertEquals("right gap is 0 at $p", 0f, gapRight, 0.01f)
-            assertEquals("left gap is 0 at $p", 0f, gapLeft, 0.01f)
-            assertEquals("cover width is the card's width at $p", card.width, rect.width, 0.01f)
-            // The picture is scaled uniformly (the hero's aspect kept): no squashed frames.
-            assertEquals("hero aspect kept at $p", hero.width / hero.height, rect.width / rect.height, 0.002f)
-            // It scales with the card and rises with its top edge as the sheet opens.
-            assertTrue("width follows the card at $p", rect.width >= prevWidth - 0.01f)
-            assertTrue("top rises with the card at $p", rect.top <= prevTop + 0.01f)
-            // The card's clip keeps the cover inside the card's own horizontal band.
-            assertTrue("cover stays inside the card's width at $p", rect.left >= card.left - 0.01f && rect.right <= card.right + 0.01f)
-            prevWidth = rect.width
-            prevTop = rect.top
-            p += 0.01f
+        val looks = listOf(
+            "full-bleed" to hero,
+            "classic" to WfRect.of((widthPx - 300f * d) / 2f, 60f * d, 300f * d, 300f * d),
+            "vinyl" to WfRect.of(widthPx * 0.39f, heightPx * 0.36f, widthPx * 0.61f, heightPx * 0.36f + widthPx * 0.22f)
+        )
+        for ((name, target) in looks) {
+            // p = 0 is the mini player's own tile, pixel for pixel; p = 1 the landing rect.
+            val at0 = WaterFlow.coverFlightRect(mini, target, 0f)
+            assertEquals("$name p=0 left", mini.left, at0.left, 0.001f)
+            assertEquals("$name p=0 top", mini.top, at0.top, 0.001f)
+            assertEquals("$name p=0 width", mini.width, at0.width, 0.001f)
+            assertEquals("$name p=0 height", mini.height, at0.height, 0.001f)
+            val at1 = WaterFlow.coverFlightRect(mini, target, 1f)
+            assertEquals("$name p=1 left", target.left, at1.left, 0.001f)
+            assertEquals("$name p=1 top", target.top, at1.top, 0.001f)
+            assertEquals("$name p=1 width", target.width, at1.width, 0.001f)
+            assertEquals("$name p=1 height", target.height, at1.height, 0.001f)
+            // Every frame is the plain lerp: no look is held to the card's width any more.
+            var p = 0f
+            while (p <= 1.0001f) {
+                val r = WaterFlow.coverFlightRect(mini, target, p)
+                val lerped = WaterFlow.lerpRect(mini, target, p)
+                assertEquals("$name left at $p", lerped.left, r.left, 0.001f)
+                assertEquals("$name top at $p", lerped.top, r.top, 0.001f)
+                assertEquals("$name right at $p", lerped.right, r.right, 0.001f)
+                assertEquals("$name bottom at $p", lerped.bottom, r.bottom, 0.001f)
+                p += 0.01f
+            }
         }
-
-        // The hand-over from the strip to the mini tile is continuous: just below 0.15 the
-        // right edge is already (within a fraction of a pixel) on the card's right edge.
-        val cardAt149 = WaterFlow.lerpRect(restCard, screen, 0.149f)
-        val at149 = WaterFlow.coverFlightRect(mini, hero, cardAt149, 0.149f, fullBleed = true)
-        assertTrue("no jump at the hand-over", cardAt149.right - at149.right < 0.5f)
-        // And below it the cover shrinks all the way into the tile.
-        val at05 = WaterFlow.coverFlightRect(mini, hero, WaterFlow.lerpRect(restCard, screen, 0.05f), 0.05f, fullBleed = true)
-        assertTrue(at05.width < at149.width)
-        assertTrue(at05.width > mini.width)
-
-        // Classic and vinyl keep their own plain lerp to their landing rect.
-        val classicTarget = WfRect.of((widthPx - 300f * d) / 2f, 60f * d, 300f * d, 300f * d)
-        for (t in listOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
-            val card = WaterFlow.lerpRect(restCard, screen, t)
-            val r = WaterFlow.coverFlightRect(mini, classicTarget, card, t, fullBleed = false)
-            val lerped = WaterFlow.lerpRect(mini, classicTarget, WaterFlow.coverProgress(t))
-            assertEquals(lerped.left, r.left, 0.001f)
-            assertEquals(lerped.top, r.top, 0.001f)
-            assertEquals(lerped.right, r.right, 0.001f)
-            assertEquals(lerped.bottom, r.bottom, 0.001f)
-        }
+        // The v2.15.25 full-width banner is gone from the maths and the screen.
+        val flow = source("ui/WaterFlow.kt")
+        assertFalse(flow.contains("fun fullBleedCoverRect("))
+        assertFalse(flow.contains("FULLBLEED_COVER_LOCK"))
+        val ui = source("ui/PlayerScreen.kt")
+        assertFalse(ui.contains("fullBleedCoverRect"))
     }
 
     @Test
-    fun theFlyingCoverDrawsTheFullBleedRectFromTheCardPath() {
+    fun theFlyingCoverDrawsOneStraightDiagonalFromTheTile() {
         val ui = source("ui/PlayerScreen.kt")
         val flying = ui.substringAfter("private fun FlyingCover(").substringBefore("private fun FlyingWords(")
-        assertTrue(flying.contains("cardFrom: WfRect"))
-        assertTrue(flying.contains("screen: WfRect"))
-        assertTrue(flying.contains("val fullBleed = style == PlayerStyle.FullBleed"))
-        assertTrue(flying.contains("val card = WaterFlow.lerpRect(cardFrom, screen, raw)"))
-        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, card, raw, fullBleed)"))
+        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, raw)"))
+        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, f)"))
+        assertFalse(flying.contains("fullBleed ="))
+        assertFalse(flying.contains("cardFrom"))
         // Opaque the whole move, steps aside at LANDED (v2.15.24).
         assertTrue(flying.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
-        // The call site hands the card path over.
-        val call = ui.substringAfter("FlyingCover(\n                    track = track,").substringBefore("field = Velo.Field,")
-        assertTrue(call.contains("cardFrom = cardFrom"))
-        assertTrue(call.contains("screen = screen"))
     }
 
     // ---- 3. the speed dial keeps its round handle inside the track ---------------------
@@ -288,8 +256,8 @@ class V21525Test {
         assertEquals(0f, WaterFlow.cardAlpha(0f), 0.001f)
         assertEquals(1f, WaterFlow.cardAlpha(0.04f), 0.001f)
         assertEquals(1f, WaterFlow.cardAlpha(0.5f), 0.001f)
-        assertEquals(0f, WaterFlow.fullLayerAlpha(0.15f), 0.001f)
-        assertEquals(1f, WaterFlow.fullLayerAlpha(0.5f), 0.001f)
+        assertEquals(0f, WaterFlow.fullLayerAlpha(0.25f), 0.001f)
+        assertEquals(1f, WaterFlow.fullLayerAlpha(0.60f), 0.001f)
         assertEquals(0f, WaterFlow.dockExit(0f), 0.001f)
         assertEquals(1f, WaterFlow.dockExit(1f), 0.001f)
         assertEquals(0.25f, WaterFlow.SCRIM_MAX, 0.001f)
