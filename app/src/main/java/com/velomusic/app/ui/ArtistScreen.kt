@@ -66,7 +66,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.core.graphics.drawable.toBitmap
 import coil.compose.AsyncImage
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.UiState
@@ -271,7 +270,9 @@ fun ArtistScreen(
                     }
                     if (following) {
                         Spacer(Modifier.height(12.dp))
-                        FanDaysBar(days = library.followDays(artistName))
+                        // v2.15.23: the bar wears the page's own accent (the picture's hue, or
+                        // the neutral ink) - never the app-wide profile accent (violet).
+                        FanDaysBar(days = library.followDays(artistName), accent = accent)
                     }
                 }
             }
@@ -787,34 +788,25 @@ private fun ArtistHero(
     Box(Modifier.fillMaxWidth().height(photoHeight + bleed).clipToBounds()) {
         if (art != null) {
             AsyncImage(
-                model = rememberImageRequest(Thumbs.highRes(art) ?: art, crossfadeMs = 140, lightweight = false),
+                // v2.15.23: the hero is read for its colour, so it is decoded into a software
+                // bitmap (allowHardware = false) - a hardware bitmap cannot be read on the CPU.
+                model = rememberImageRequest(
+                    Thumbs.highRes(art) ?: art,
+                    crossfadeMs = 140,
+                    lightweight = false,
+                    allowHardware = false
+                ),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 // v2.15.22: the seed is taken from the bitmap that really loaded - the same
                 // node Coil draws - and taken again whenever the loaded url changes, so a
                 // thumbnail that gives way to the real profile picture a moment later
                 // recolours the page again.
+                // v2.15.23: through ArtistSeed.fromDrawable, which copies a hardware result
+                // into a software bitmap and guards every step - the raw bitmap read here
+                // threw on Bitmap.Config.HARDWARE and closed the page (the v2.15.22 crash).
                 onSuccess = { state ->
-                    val drawable = state.result.drawable
-                    val bitmap = (drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-                        ?: runCatching { drawable.toBitmap() }.getOrNull()
-                    if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
-                        val longest = maxOf(bitmap.width, bitmap.height)
-                        val small = if (longest > ArtistSeed.MAX_SIDE) {
-                            val scale = ArtistSeed.MAX_SIDE / longest.toFloat()
-                            android.graphics.Bitmap.createScaledBitmap(
-                                bitmap,
-                                maxOf(1, (bitmap.width * scale).toInt()),
-                                maxOf(1, (bitmap.height * scale).toInt()),
-                                true
-                            )
-                        } else bitmap
-                        val w = small.width
-                        val h = small.height
-                        val pixels = IntArray(w * h)
-                        small.getPixels(pixels, 0, w, 0, 0, w, h)
-                        onPicture(art, ArtistSeed.pick(pixels, w, h))
-                    }
+                    onPicture(art, ArtistSeed.fromDrawable(state.result.drawable))
                 },
                 modifier = Modifier
                     .fillMaxWidth()

@@ -93,15 +93,24 @@ import com.velomusic.app.util.formatDuration
  * already the ones the list needed. 90ms is still a soft arrival and a third of the cost.
  */
 @Composable
-fun rememberImageRequest(model: Any?, crossfadeMs: Int = 90, lightweight: Boolean = false): ImageRequest {
+fun rememberImageRequest(
+    model: Any?,
+    crossfadeMs: Int = 90,
+    lightweight: Boolean = false,
+    /** v2.15.23: false decodes into a software bitmap the CPU can read (the artist hero
+     *  samples its pixels for the page colour); a hardware bitmap throws on getPixels. */
+    allowHardware: Boolean = true
+): ImageRequest {
     val context = LocalContext.current
-    return remember(context, model, crossfadeMs, lightweight) {
+    return remember(context, model, crossfadeMs, lightweight, allowHardware) {
         ImageRequest.Builder(context).data(model).crossfade(crossfadeMs).apply {
             // v2.15.10: a list thumbnail needs no alpha channel - RGB_565 halves the decoded
             // bitmap's memory on a long scroll. The disk cache is Coil's own 128MB one
             // (VeloApp.newImageLoader) and stays on for every cover. Heroes ask for full
             // colour (lightweight = false), so their quality is untouched.
             if (lightweight) bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
+            // v2.15.23: a picture whose pixels are read must not be a hardware bitmap.
+            if (!allowHardware) allowHardware(false)
         }.build()
     }
 }

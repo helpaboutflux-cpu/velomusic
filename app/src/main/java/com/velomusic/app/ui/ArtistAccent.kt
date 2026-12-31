@@ -1,11 +1,15 @@
 package com.velomusic.app.ui
 
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.core.graphics.drawable.toBitmap
 
 /** The three tones the artist page is painted with (v2.15.22). */
 data class ArtistFieldColors(
@@ -134,12 +138,90 @@ fun rememberArtistField(seed: Color?, dark: Boolean): ArtistFieldColors {
  * Reads the bitmap the page really shows (the loaded result, never the URL) - scaled down to
  * at most [MAX_SIDE] pixels so the pixel walk stays a few milliseconds - and hands it to
  * [CoverSeed.pick]. Pure enough to call from a background thread.
+ *
+ * v2.15.23 - the crash fix. In v2.15.22 the hero's Coil `onSuccess` called
+ * `Bitmap.createScaledBitmap` / `getPixels` straight on `state.result.drawable`'s bitmap. On
+ * Android 8+ Coil decodes to a **`Bitmap.Config.HARDWARE`** bitmap by default, and those two
+ * calls throw `IllegalArgumentException` / `IllegalStateException` on a hardware bitmap - so
+ * the artist page closed about a second after it opened, the moment the hero photo arrived.
+ * Now every bitmap is copied to a software ARGB_8888 bitmap first ([toSoftware]) and every
+ * step is guarded: a missing, recycled, hardware or 0-side bitmap answers null (the page's
+ * neutral paper) and never throws.
  */
 object ArtistSeed {
     const val MAX_SIDE = 96
 
+    /** A small software copy's pixels, ready for [pick]. */
+    class Sample(val pixels: IntArray, val width: Int, val height: Int)
+
+    /** The ARGB colour of a small sample's pixels, or null when it has no chroma. */
     fun pick(pixels: IntArray, width: Int, height: Int): Color? {
-        val argb = CoverSeed.pick(pixels, width, height) ?: return null
+        if (width <= 0 || height <= 0) return null
+        if (pixels.size.toLong() < width.toLong() * height.toLong()) return null
+        val argb = runCatching { CoverSeed.pick(pixels, width, height) }.getOrNull() ?: return null
         return Color(argb)
     }
+
+    /**
+     * A readable software bitmap for [source], or null when there is nothing to read.
+     *
+     * A `Bitmap.Config.HARDWARE` bitmap (Coil's default on Android 8+) cannot be read on the
+     * CPU at all - it is copied into a software ARGB_8888 bitmap here. A bitmap that already
+     * is software comes back as it is. Never throws.
+     */
+    fun toSoftware(source: Bitmap?): Bitmap? {
+        if (source == null) return null
+        return runCatching {
+            if (source.isRecycled || source.width <= 0 || source.height <= 0) return@runCatching null
+            if (source.config == Bitmap.Config.HARDWARE) {
+                source.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                source
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * The pixels of a software copy shrunk to at most [maxSide] on its longest side, or null
+     * when the bitmap cannot be read. The scaled copy is only read, never kept.
+     */
+    fun sample(bitmap: Bitmap?, maxSide: Int = MAX_SIDE): Sample? {
+        val soft = toSoftware(bitmap) ?: return null
+        return runCatching {
+            val longest = maxOf(soft.width, soft.height)
+            val small: Bitmap
+            val w: Int
+            val h: Int
+            if (maxSide > 0 && longest > maxSide) {
+                val scale = maxSide / longest.toFloat()
+                w = maxOf(1, (soft.width * scale).toInt())
+                h = maxOf(1, (soft.height * scale).toInt())
+                small = Bitmap.createScaledBitmap(soft, w, h, true)
+            } else {
+                small = soft
+                w = soft.width
+                h = soft.height
+            }
+            if (w <= 0 || h <= 0) return@runCatching null
+            val pixels = IntArray(w * h)
+            small.getPixels(pixels, 0, w, 0, 0, w, h)
+            Sample(pixels, w, h)
+        }.getOrNull()
+    }
+
+    /** The seed colour of [bitmap], or null when it has none or cannot be read. Never throws. */
+    fun fromBitmap(bitmap: Bitmap?): Color? = runCatching {
+        val s = sample(bitmap) ?: return@runCatching null
+        pick(s.pixels, s.width, s.height)
+    }.getOrNull()
+
+    /** The seed colour of Coil's loaded result (a drawable), or null. Never throws. */
+    fun fromDrawable(drawable: Drawable?): Color? = runCatching {
+        if (drawable == null) return@runCatching null
+        val bitmap = when (drawable) {
+            is BitmapDrawable -> drawable.bitmap
+            else -> drawable.toBitmap()
+        }
+        fromBitmap(bitmap)
+    }.getOrNull()
 }

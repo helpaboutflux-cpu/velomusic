@@ -32,16 +32,16 @@ class V21522Test {
 
     @Test
     fun versionIs21522() {
-        assertEquals("2.15.22", BuildConfig.VERSION_NAME)
-        assertEquals(77, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.23", BuildConfig.VERSION_NAME)
+        assertEquals(78, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 77"))
-        assertTrue(gradle.contains("versionName = \"2.15.22\""))
+        assertTrue(gradle.contains("versionCode = 78"))
+        assertTrue(gradle.contains("versionName = \"2.15.23\""))
         assertTrue(
-            File(app, "release-notes-2.15.22.md").isFile ||
-                File("release-notes-2.15.22.md").isFile ||
-                File("../release-notes-2.15.22.md").isFile ||
-                File("../../release-notes-2.15.22.md").isFile
+            File(app, "release-notes-2.15.23.md").isFile ||
+                File("release-notes-2.15.23.md").isFile ||
+                File("../release-notes-2.15.23.md").isFile ||
+                File("../../release-notes-2.15.23.md").isFile
         )
     }
 
@@ -205,7 +205,7 @@ class V21522Test {
         assertTrue(preview.contains("val roll = remember { Animatable(1f) }"))
         assertTrue(preview.contains("roll.animateTo(1f, tween(LyricRollSpec.DURATION_MS, easing = LyricRollSpec.EASING))"))
         assertTrue(preview.contains("val from = settled"))
-        assertTrue(preview.contains(".height(LyricRollSpec.HEIGHT_DP.dp)"))
+        assertTrue(preview.contains(".height(LyricRollSpec.WINDOW_DP.dp)"))
         assertTrue(preview.contains(".clipToBounds()"))
         // key(index) rows: the leaving line, the singing line, the next line.
         assertTrue(preview.contains("key(old) {"))
@@ -219,7 +219,7 @@ class V21522Test {
         assertTrue(preview.contains("translationY = LyricRollSpec.incomingRiseDp(p) * density"))
         assertTrue(preview.contains("alpha = LyricRollSpec.incomingAlpha(p)"))
         assertTrue(preview.contains("translationY = LyricRollSpec.outgoingRiseDp(p) * density"))
-        assertTrue(preview.contains("alpha = LyricRollSpec.outgoingAlpha(p)"))
+        assertTrue(preview.contains("alpha = LyricRollSpec.outgoingAlpha(fade)"))
         // The word sweep still takes the singing row once landed, and the drawer's gesture
         // is untouched (no clickable / pointerInput in the preview).
         assertTrue(preview.contains("DrawerWordLine(line = line, playhead = playhead, ink = ink, style = style)"))
@@ -365,7 +365,7 @@ class V21522Test {
         assertTrue(screen.contains("var seed by remember { mutableStateOf<Color?>(null) }"))
         assertTrue(screen.contains("var seededUrl by remember { mutableStateOf<String?>(null) }"))
         assertTrue(screen.contains("if (url != null && url != seededUrl) {"))
-        assertTrue(screen.contains("onPicture(art, ArtistSeed.pick(pixels, w, h))"))
+        assertTrue(screen.contains("onPicture(art, ArtistSeed.fromDrawable(state.result.drawable))"))
         assertTrue(screen.contains("onSuccess = { state ->"))
         assertTrue(screen.contains("val artistColors = rememberArtistField(seed, Velo.isDark)"))
         val accent = source("ui/ArtistAccent.kt")

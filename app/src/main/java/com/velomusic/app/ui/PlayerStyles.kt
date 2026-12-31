@@ -148,6 +148,35 @@ object LyricRollSpec {
     /** The next line's resting ink share; the singing line is at full ink. */
     const val NEXT_ALPHA = 0.50f
 
+    /**
+     * v2.15.23 - the fog around the window. The two lines keep their 38dp, but the window
+     * adds [FADE_TOP_DP] of air above the singing line and [FADE_BOTTOM_DP] below the next
+     * line, and a vertical `BlendMode.DstIn` mask fades both edges to nothing. A line leaving
+     * upward melts into the top fog instead of hitting a hard clip edge and vanishing at once.
+     */
+    const val FADE_TOP_DP = 8f
+    const val FADE_BOTTOM_DP = 5f
+    const val WINDOW_DP = HEIGHT_DP + FADE_TOP_DP + FADE_BOTTOM_DP
+
+    /**
+     * The leaving line's own fade curve (v2.15.23): slow to start, quick through the middle,
+     * soft landing (`CubicBezierEasing(0.35, 0, 0.25, 1)`). v2.15.22 faded it as `1 - p` on
+     * the roll's fast-out clock, which spent most of the ink in the first frames and read as a
+     * blink. Now it is driven over the whole roll with this curve.
+     */
+    val OUTGOING_EASING: Easing = CubicBezierEasing(0.35f, 0f, 0.25f, 1f)
+
+    /** The leaving line also shrinks a hair (1 -> 0.96) as it melts into the fog. */
+    const val OUTGOING_SCALE_END = 0.96f
+
+    /**
+     * The leaving line's blur, in whole steps from 0 to [OUTGOING_BLUR_MAX_DP] dp. Quantised
+     * so the render effect behind `Modifier.blur` is rebuilt at most [OUTGOING_BLUR_STEPS]
+     * times per roll instead of every frame (a render effect rebuilt per frame drops frames).
+     */
+    const val OUTGOING_BLUR_STEPS = 3
+    const val OUTGOING_BLUR_MAX_DP = 6f
+
     /** Downward offset (dp) of the promoting row at progress [p]: second row's centre -> first's. */
     fun activeRiseDp(p: Float): Float = (1f - p.coerceIn(0f, 1f)) * ACTIVE_LINE_DP
 
@@ -172,6 +201,16 @@ object LyricRollSpec {
     /** Offset (dp) of the leaving line at [p]: one singing line height upward -> 0. */
     fun outgoingRiseDp(p: Float): Float = -p.coerceIn(0f, 1f) * ACTIVE_LINE_DP
 
-    /** Ink of the leaving line at [p]: 1 -> 0. */
-    fun outgoingAlpha(p: Float): Float = 1f - p.coerceIn(0f, 1f)
+    /** Ink of the leaving line at [p] (0..1 over the roll): 1 -> 0 on [OUTGOING_EASING]. */
+    fun outgoingAlpha(p: Float): Float = 1f - OUTGOING_EASING.transform(p.coerceIn(0f, 1f))
+
+    /** Scale of the leaving line at [p]: 1 -> 0.96. */
+    fun outgoingScale(p: Float): Float = 1f - (1f - OUTGOING_SCALE_END) * p.coerceIn(0f, 1f)
+
+    /** Blur (dp) of the leaving line at [p], in [OUTGOING_BLUR_STEPS] whole steps. */
+    fun outgoingBlurDp(p: Float): Float {
+        val t = p.coerceIn(0f, 1f)
+        val step = (t * OUTGOING_BLUR_STEPS).toInt().coerceIn(0, OUTGOING_BLUR_STEPS)
+        return OUTGOING_BLUR_MAX_DP * step / OUTGOING_BLUR_STEPS
+    }
 }

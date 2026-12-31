@@ -116,9 +116,14 @@ private val CONFETTI_COLORS = listOf(
  * starts again on the next hundred - so the counter has something to look at on a page the
  * listener visits often. A follow with no recorded date says only that they are a fan; no
  * number is invented.
+ *
+ * v2.15.23: the filled bar takes the page's own [accent] (the colour picked from the artist's
+ * picture, or the neutral ink) instead of the app-wide `Velo.Accent`. That app accent carries
+ * the listener's profile colour, which is violet in the light theme - the dot left violet on
+ * the artist page after v2.15.22 had removed every other violet point.
  */
 @Composable
-fun FanDaysBar(days: Int, modifier: Modifier = Modifier) {
+fun FanDaysBar(days: Int, modifier: Modifier = Modifier, accent: Color = Velo.Text) {
     val inHundred = if (days <= 0) 0 else if (days % 100 == 0) 100 else days % 100
     val progress = (inHundred / 100f).coerceIn(0.04f, 1f)
     Row(
@@ -149,7 +154,7 @@ fun FanDaysBar(days: Int, modifier: Modifier = Modifier) {
                     .fillMaxWidth(progress)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(Velo.Accent)
+                    .background(accent)
             )
         }
     }

@@ -34,6 +34,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import com.velomusic.app.net.YouTubeSource
 import kotlin.math.PI
 import kotlin.math.sin
@@ -149,6 +150,7 @@ import com.velomusic.app.player.StreamResolver
 import com.velomusic.app.ui.theme.VeloNumberStyle
 import kotlin.math.roundToInt
 import com.velomusic.app.util.formatTime
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -4085,9 +4087,12 @@ private fun Player4BDrawer(
             if (previewLines != null) {
                 // v2.15.20: the lyrics have arrived (already cleaned by LyricMeta.clean):
                 // show the line being sung and the one after it.
-                Spacer(Modifier.height(PlayerFullBleed.DRAWER_LYRIC_TOP_DP.dp))
+                // v2.15.23: the preview's own window now carries FADE_TOP_DP / FADE_BOTTOM_DP
+                // of fog above and below the two lines; the spacers give that air back, so
+                // the drawer keeps exactly its old height.
+                Spacer(Modifier.height((PlayerFullBleed.DRAWER_LYRIC_TOP_DP - LyricRollSpec.FADE_TOP_DP).dp))
                 Player4BLyricPreview(lines = previewLines, playhead = playhead)
-                Spacer(Modifier.height(PlayerFullBleed.DRAWER_LYRIC_BOTTOM_DP.dp))
+                Spacer(Modifier.height((PlayerFullBleed.DRAWER_LYRIC_BOTTOM_DP - LyricRollSpec.FADE_BOTTOM_DP).dp))
             } else {
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -4148,6 +4153,18 @@ private fun Player4BDrawer(
  * progress is read inside each row's graphics layer, so a frame of the roll only moves the
  * three layers - nothing recomposes - and once the roll lands the top row is the same
  * [DrawerWordLine] word sweep as before.
+ *
+ * v2.15.23 - no more blink. Three things made the roll read as a flicker and are gone:
+ *  - the window keeps [LyricRollSpec.FADE_TOP_DP] of air above the singing line and
+ *    [LyricRollSpec.FADE_BOTTOM_DP] below the next one, drawn in an offscreen layer with a
+ *    vertical `BlendMode.DstIn` mask that fades both edges to nothing - the leaving line melts
+ *    into the top fog instead of being cut at a hard clip edge;
+ *  - the leaving line fades on its own slow-start veil ([LyricRollSpec.outgoingAlpha]) over
+ *    the whole roll, shrinking a hair and blurring in whole steps as it goes (no render
+ *    effect rebuilt per frame, no ink dropping in the first frames);
+ *  - the first composed frame after the singing line moves on is already at the roll's start
+ *    ([starting]): the new line never flashes at the top slot at full ink for one frame
+ *    before the clock snaps back to the second slot.
  */
 @Composable
 private fun Player4BLyricPreview(
@@ -4178,100 +4195,149 @@ private fun Player4BLyricPreview(
     // soft-start long-settle curve whenever the singing line moves on. `leaving` is the line
     // it moved on from - drawn above and pushed out while the new one takes its place.
     val roll = remember { Animatable(1f) }
+    // v2.15.23: the leaving line's own veil, 0 -> 1 straight over the same roll. The fade
+    // curve itself is [LyricRollSpec.outgoingAlpha] (slow start, soft landing), so the old
+    // line no longer drops most of its ink in the first frames.
+    val veil = remember { Animatable(0f) }
     var settled by remember { mutableStateOf(shown) }
     var leaving by remember { mutableStateOf<Int?>(null) }
+    val shownNow = rememberUpdatedState(shown)
     LaunchedEffect(shown) {
         val from = settled
-        settled = shown
         if (from == shown) return@LaunchedEffect
         leaving = from
+        settled = shown
         roll.snapTo(0f)
-        roll.animateTo(1f, tween(LyricRollSpec.DURATION_MS, easing = LyricRollSpec.EASING))
+        veil.snapTo(0f)
+        coroutineScope {
+            launch { veil.animateTo(1f, tween(LyricRollSpec.DURATION_MS, easing = LinearEasing)) }
+            roll.animateTo(1f, tween(LyricRollSpec.DURATION_MS, easing = LyricRollSpec.EASING))
+        }
         leaving = null
+    }
+    // v2.15.23: for the first composed frame after `shown` moves on - before the effect above
+    // has snapped the clocks - the roll is treated as already at its start: the new line sits
+    // in the second slot at half ink instead of flashing at the top slot at full ink for one
+    // frame and jumping back down.
+    val starting = settled != shown
+    val leavingLine = if (starting) settled else leaving
+    // The leaving line's blur, in whole steps: the derived state only changes twice a roll, so
+    // the composition (and the render effect behind Modifier.blur) is not rebuilt per frame.
+    val leavingBlur by remember {
+        androidx.compose.runtime.derivedStateOf {
+            LyricRollSpec.outgoingBlurDp(if (settled != shownNow.value) 0f else veil.value)
+        }
     }
     Box(
         modifier
             .fillMaxWidth()
-            .height(LyricRollSpec.HEIGHT_DP.dp)
+            .height(LyricRollSpec.WINDOW_DP.dp)
             .clipToBounds()
-    ) {
-        // 1) The line that just stopped being sung leaves upward as the next one takes over.
-        //    Keyed by its own index, so a new roll never reuses the old row's state.
-        leaving?.let { old ->
-            key(old) {
-                Text(
-                    lines.getOrNull(old)?.text.orEmpty(),
-                    style = style,
-                    color = ink.copy(alpha = 0.94f),
-                    maxLines = 1,
-                    textAlign = TextAlign.Center,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 28.dp)
-                        .graphicsLayer {
-                            val p = roll.value
-                            translationY = LyricRollSpec.outgoingRiseDp(p) * density
-                            alpha = LyricRollSpec.outgoingAlpha(p)
-                        }
+            // v2.15.23: the fog. The window is drawn into an offscreen layer and a vertical
+            // DstIn mask fades its top and bottom edges to nothing. The resting lines sit at
+            // full ink inside the mask's solid span (FADE_TOP_DP .. FADE_TOP_DP + HEIGHT_DP);
+            // a line leaving upward dissolves through the top band instead of being cut.
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        LyricRollSpec.FADE_TOP_DP / LyricRollSpec.WINDOW_DP to Color.Black,
+                        (LyricRollSpec.FADE_TOP_DP + LyricRollSpec.HEIGHT_DP) / LyricRollSpec.WINDOW_DP to Color.Black,
+                        1f to Color.Transparent
+                    ),
+                    blendMode = BlendMode.DstIn
                 )
             }
-        }
-        // 2) The singing line: the row that was waiting under it - same index, same node -
-        //    rises from the second slot into the first, grows and turns to full ink.
-        key(shown) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 28.dp)
-                    .graphicsLayer {
-                        val p = roll.value
-                        translationY = LyricRollSpec.activeRiseDp(p) * density
-                        val sc = LyricRollSpec.activeScale(p)
-                        scaleX = sc
-                        scaleY = sc
-                        alpha = LyricRollSpec.activeAlpha(p)
-                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    }
-            ) {
-                val line = lines.getOrNull(shown)
-                if (line != null && line.hasWords && DrawerSweep.ranges(line) != null) {
-                    // v2.15.21: a line with word timings is sung word by word - the sung words
-                    // and the word being sung in full ink, the rest dimmed.
-                    DrawerWordLine(line = line, playhead = playhead, ink = ink, style = style)
-                } else {
-                    // A line-timed (or plain) lyric keeps the line-level bold preview.
+    ) {
+        Box(Modifier.fillMaxWidth().padding(top = LyricRollSpec.FADE_TOP_DP.dp)) {
+            // 1) The line that just stopped being sung leaves upward as the next one takes over.
+            //    Keyed by its own index, so a new roll never reuses the old row's state.
+            leavingLine?.let { old ->
+                key(old) {
                     Text(
-                        line?.text.orEmpty(),
+                        lines.getOrNull(old)?.text.orEmpty(),
                         style = style,
                         color = ink.copy(alpha = 0.94f),
                         maxLines = 1,
                         textAlign = TextAlign.Center,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 28.dp)
+                            .graphicsLayer {
+                                val p = if (settled != shown) 0f else roll.value
+                                val fade = if (settled != shown) 0f else veil.value
+                                translationY = LyricRollSpec.outgoingRiseDp(p) * density
+                                val sc = LyricRollSpec.outgoingScale(fade)
+                                scaleX = sc
+                                scaleY = sc
+                                alpha = LyricRollSpec.outgoingAlpha(fade)
+                                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            }
+                            // v2.15.23: a light blur that grows in whole steps as the line
+                            // melts into the fog (no-op below Android 12).
+                            .blur(leavingBlur.dp, BlurredEdgeTreatment.Unbounded)
                     )
                 }
             }
-        }
-        // 3) The new next line rolls up from below the clip into the second slot.
-        val nextIndex = shown + 1
-        key(nextIndex) {
-            Text(
-                lines.getOrNull(nextIndex)?.takeIf { it.text.isNotBlank() }?.text.orEmpty(),
-                style = nextStyle,
-                color = ink.copy(alpha = 0.50f),
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = (LyricRollSpec.ACTIVE_LINE_DP + LyricRollSpec.GAP_DP).dp, start = 28.dp, end = 28.dp)
-                    .graphicsLayer {
-                        val p = roll.value
-                        translationY = LyricRollSpec.incomingRiseDp(p) * density
-                        alpha = LyricRollSpec.incomingAlpha(p)
+            // 2) The singing line: the row that was waiting under it - same index, same node -
+            //    rises from the second slot into the first, grows and turns to full ink.
+            key(shown) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp)
+                        .graphicsLayer {
+                            val p = if (settled != shown) 0f else roll.value
+                            translationY = LyricRollSpec.activeRiseDp(p) * density
+                            val sc = LyricRollSpec.activeScale(p)
+                            scaleX = sc
+                            scaleY = sc
+                            alpha = LyricRollSpec.activeAlpha(p)
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                        }
+                ) {
+                    val line = lines.getOrNull(shown)
+                    if (line != null && line.hasWords && DrawerSweep.ranges(line) != null) {
+                        // v2.15.21: a line with word timings is sung word by word - the sung words
+                        // and the word being sung in full ink, the rest dimmed.
+                        DrawerWordLine(line = line, playhead = playhead, ink = ink, style = style)
+                    } else {
+                        // A line-timed (or plain) lyric keeps the line-level bold preview.
+                        Text(
+                            line?.text.orEmpty(),
+                            style = style,
+                            color = ink.copy(alpha = 0.94f),
+                            maxLines = 1,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-            )
+                }
+            }
+            // 3) The new next line rolls up from below the fog into the second slot.
+            val nextIndex = shown + 1
+            key(nextIndex) {
+                Text(
+                    lines.getOrNull(nextIndex)?.takeIf { it.text.isNotBlank() }?.text.orEmpty(),
+                    style = nextStyle,
+                    color = ink.copy(alpha = 0.50f),
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = (LyricRollSpec.ACTIVE_LINE_DP + LyricRollSpec.GAP_DP).dp, start = 28.dp, end = 28.dp)
+                        .graphicsLayer {
+                            val p = if (settled != shown) 0f else roll.value
+                            translationY = LyricRollSpec.incomingRiseDp(p) * density
+                            alpha = LyricRollSpec.incomingAlpha(p)
+                        }
+                )
+            }
         }
     }
 }
