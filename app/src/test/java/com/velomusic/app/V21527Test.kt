@@ -42,16 +42,16 @@ class V21527Test {
 
     @Test
     fun versionIs21527() {
-        assertEquals("2.15.27", BuildConfig.VERSION_NAME)
-        assertEquals(82, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.28", BuildConfig.VERSION_NAME)
+        assertEquals(83, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 82"))
-        assertTrue(gradle.contains("versionName = \"2.15.27\""))
+        assertTrue(gradle.contains("versionCode = 83"))
+        assertTrue(gradle.contains("versionName = \"2.15.28\""))
         assertTrue(
-            File(app, "release-notes-2.15.27.md").isFile ||
-                File("release-notes-2.15.27.md").isFile ||
-                File("../release-notes-2.15.27.md").isFile ||
-                File("../../release-notes-2.15.27.md").isFile
+            File(app, "release-notes-2.15.28.md").isFile ||
+                File("release-notes-2.15.28.md").isFile ||
+                File("../release-notes-2.15.28.md").isFile ||
+                File("../../release-notes-2.15.28.md").isFile
         )
     }
 
@@ -269,10 +269,12 @@ class V21527Test {
 
     @Test
     fun theTopScrimFadesOnASmoothstepCurve() {
+        // v2.15.28: the window moved later at the listener's ask ("열릴때도 위에 어두운 부분
+        // 있잖아 그게 부드럽게 나타나게 해줘") - smoothstep(0.55, 1.00), ending at the landing.
         assertEquals(0f, WaterFlow.topScrimAlpha(0f), 0.0001f)
         assertEquals(0f, WaterFlow.topScrimAlpha(0.30f), 0.0001f)
-        assertEquals(0.5f, WaterFlow.topScrimAlpha(0.625f), 0.001f)
-        assertEquals(1f, WaterFlow.topScrimAlpha(0.95f), 0.0001f)
+        assertEquals(0f, WaterFlow.topScrimAlpha(0.55f), 0.0001f)
+        assertEquals(0.5f, WaterFlow.topScrimAlpha(0.775f), 0.001f)
         assertEquals(1f, WaterFlow.topScrimAlpha(1f), 0.0001f)
         var prev = -1f
         var t = 0f
@@ -284,8 +286,8 @@ class V21527Test {
             t += 0.005f
         }
         // S-shape: slow at the edges, fastest at the middle.
-        val a = WaterFlow.topScrimAlpha(0.40f)
-        val b = WaterFlow.topScrimAlpha(0.75f)
+        val a = WaterFlow.topScrimAlpha(0.60f)
+        val b = WaterFlow.topScrimAlpha(0.90f)
         assertTrue("slow start", a < 0.2f)
         assertTrue("slow finish", b > 0.7f && b < 0.95f)
 
@@ -294,8 +296,8 @@ class V21527Test {
         assertTrue(header.contains("flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,"))
         assertTrue(header.contains(".graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }"))
         assertTrue(header.contains("PlayerFullBleed.topScrimStops()"))
-        // The 4B header call hands the sheet's clock in.
-        assertTrue(ui.contains("Player4BHeader(\n                flow = flow,"))
+        // v2.15.28: the header is called from PlayerOverlay above the flying cover now.
+        assertTrue(ui.contains("Player4BHeader(\n                        flow = animated,"))
     }
 
     // ---- 6. one glass recipe: the collapsed mini player's strength for every floating bar

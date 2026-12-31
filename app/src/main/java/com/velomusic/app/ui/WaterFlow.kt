@@ -343,6 +343,18 @@ object WaterFlow {
     }
 
     /**
+     * The closing move's own value p at clock fraction [x] (v2.15.28).
+     *
+     * Opening runs `animateTo(1f, tween(easing = PLAYER_FLOW_EASE))` -> p = E(x), a fast
+     * leave and a long settle onto the page. Closing runs the same tween to 0 -> p = 1 - E(x).
+     * That is an ease-OUT of the card's distance to the bar too: the distance from home is E(x),
+     * which starts steep and lands flat, so the sheet decelerates into the dock
+     * (|p(0.9) - p(1.0)| = 0.0002 < |p(0.0) - p(0.1)| = 0.40). This is the exact value Compose's
+     * tween writes on the way down; V21528Test pins it and prints its samples.
+     */
+    fun closeProgress(x: Float): Float = 1f - PLAYER_FLOW_EASE.transform(clamp01(x))
+
+    /**
      * The card's own opacity (v2.15.24): 0 at the very bar, 1 from 0.04 on, 1 everywhere
      * after. The only transparent stretch is the one frame in which the real mini player
      * hands over to the card - the huge translucent sheet that let the home show through
@@ -476,6 +488,146 @@ object WaterFlow {
         )
     }
 
+    // ---- v2.15.28: the title never sits under the flying cover ---------------------------
+    //
+    // The listener's capture of v2.15.27 (work/_vid_5648/f_15.jpg, f_39.jpg) showed the cover
+    // eating the title mid-flight: the words travelled back toward the bar's own block while
+    // the cover (which grows far faster to the right) swept over them, leaving "...tmas Is
+    // You" sticking out from behind the picture. f_14.jpg showed the same one moment before
+    // landing: the open page's own title block sat at full ink while the cover's bottom edge
+    // was still crossing it. The rule is now geometric, and the same functions the screen
+    // draws with are the ones V21528Test checks:
+    //
+    //  - the morphing mini title is pushed ahead of the cover: its left edge never sits left
+    //    of cover.right + 12dp ([clusterTitleRect]), so the two rectangles share no pixel;
+    //  - the mini cluster (title and the play / next keys) leaves inside the first 22% of the
+    //    move ([morphExit]), so none of the bar's row is left floating in the wash;
+    //  - the open page's own title block is shown only once the cover has cleared it
+    //    ([pageTitleReveal]): 0 while the cover still touches the block (plus 12dp of air),
+    //    then eased in over the rest of the move to the landing.
+
+    /** Air kept between the flying cover and any title it passes (dp). */
+    const val TITLE_COVER_GAP_DP = 12f
+
+    /** The morphing mini cluster is gone by this much of the open (v2.15.28). */
+    const val MORPH_EXIT_END = 0.22f
+
+    /**
+     * The mini cluster's own exit as the cover starts to grow: 1 at the bar, 0 from
+     * [MORPH_EXIT_END] on. It is the gate multiplied onto [miniInfoAlpha] /
+     * [miniButtonAlpha] on the screen - the cluster leaves together, before the cover can
+     * reach any of it.
+     */
+    fun morphExit(t: Float): Float = 1f - smoothstep(0f, MORPH_EXIT_END, clamp01(t))
+
+    /** True when the two rectangles share at least one pixel of area (touching edges do not count). */
+    fun rectsOverlap(a: WfRect, b: WfRect): Boolean =
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+
+    /** [rect] grown by [gap] on every side. */
+    fun growRect(rect: WfRect, gap: Float): WfRect =
+        WfRect(rect.left - gap, rect.top - gap, rect.right + gap, rect.bottom + gap)
+
+    /**
+     * The flying title's rectangle (v2.15.28): its travelling block [base] (what
+     * [clusterTextRect] gives) pushed to the right of [cover] with [gapPx] of air and cut
+     * off at its own travelling right edge, so it can never lie under the picture. At p = 0
+     * the cover's right edge plus the same 12dp is the bar's own text left, so the title
+     * starts on the real bar's pixels and is only pushed as the cover grows.
+     */
+    fun clusterTitleRect(base: WfRect, cover: WfRect, gapPx: Float): WfRect {
+        val left = maxOf(base.left, cover.right + gapPx)
+        val right = maxOf(left, base.right)
+        return WfRect(left, base.top, right, base.bottom)
+    }
+
+    /**
+     * The last progress at which the cover ([coverFrom] -> [coverTo], a plain lerpRect) still
+     * overlaps [rect] grown by [gapPx]; 0 when it never does.
+     *
+     * Every cover edge is linear in p, so the stretch where the cover touches the rectangle
+     * is one interval of p: each of the four overlap inequalities clips it from one side,
+     * and its upper end is the progress from which the cover has cleared the rectangle for
+     * good. Nothing is sampled - the number is exact for any device.
+     */
+    fun coverClearProgress(coverFrom: WfRect, coverTo: WfRect, rect: WfRect, gapPx: Float): Float {
+        val g = growRect(rect, gapPx)
+        var lo = 0f
+        var hi = 1f
+        // Edge a(p) = a0 + d*p must stay below (or above) bound.
+        fun below(a0: Float, a1: Float, bound: Float): Boolean {
+            val d = a1 - a0
+            if (d == 0f) return a0 < bound
+            val cut = (bound - a0) / d
+            if (d > 0f) { if (cut < hi) hi = cut } else { if (cut > lo) lo = cut }
+            return lo < hi
+        }
+        fun above(a0: Float, a1: Float, bound: Float): Boolean {
+            val d = a1 - a0
+            if (d == 0f) return a0 > bound
+            val cut = (bound - a0) / d
+            if (d > 0f) { if (cut > lo) lo = cut } else { if (cut < hi) hi = cut }
+            return lo < hi
+        }
+        // Overlap: cover.left < g.right, cover.right > g.left, cover.top < g.bottom, cover.bottom > g.top.
+        if (!below(coverFrom.left, coverTo.left, g.right)) return 0f
+        if (!above(coverFrom.right, coverTo.right, g.left)) return 0f
+        if (!below(coverFrom.top, coverTo.top, g.bottom)) return 0f
+        if (!above(coverFrom.bottom, coverTo.bottom, g.top)) return 0f
+        if (lo >= hi || hi <= 0f) return 0f
+        return hi.coerceIn(0f, 1f)
+    }
+
+    /**
+     * How visible the open page's own title block may be at [p] (v2.15.28).
+     *
+     * 0 while the flying cover still touches the block ([coverClearProgress] with [gapPx]
+     * of air), then an ease from the progress at which the cover has cleared it to the
+     * landing, so the page's title fades in under the landing artwork and is never sliced by
+     * the cover's edge (f_14.jpg). 1 when the cover never touches the block at all.
+     */
+    fun pageTitleReveal(p: Float, coverFrom: WfRect, coverTo: WfRect, title: WfRect, gapPx: Float): Float {
+        val t = clamp01(p)
+        val clear = coverClearProgress(coverFrom, coverTo, title, gapPx)
+        if (clear <= 0f) return 1f
+        val span = ((1f - clear) * 0.9f).coerceAtLeast(0.0001f)
+        return smoothstep(clear, clear + span, t)
+    }
+
+    // ---- v2.15.28: the card's wash while in flight ----------------------------------------
+    //
+    // f_15.jpg / f_39.jpg also showed the right half of the growing card as a flat dark
+    // brown box: the blurred album field WAS under it (backdropAlpha is 1 from 0.18) but the
+    // glass frost above it was still the full 0.78 dark tint, so only 22% of the wash came
+    // through. While the sheet is in flight the frost now thins to a light veil over the
+    // blurred album - the bar's own glass at p = 0, a fifth of the full tint from 0.22 on -
+    // and the page's own field settles over it on fieldBackdropAlpha (0.55 -> 0.94).
+
+    /** Share of the full frost ([GLASS_TINT_DARK]) the flight keeps over the wash. */
+    const val FLIGHT_FROST_DARK_SHARE = 0.24f
+    const val FLIGHT_FROST_LIGHT_SHARE = 0.34f
+
+    /** The collapsed mini bar's own dark glass (Velo.Glass 0x99 on dark, clamped to 0.60). */
+    const val BAR_GLASS_ALPHA_DARK = 0.60f
+
+    /** From this progress on the frost is at its flight strength. */
+    const val FLIGHT_FROST_SETTLE = 0.22f
+
+    /**
+     * The frosted tint over the blurred album while the card is in flight (v2.15.28).
+     *
+     * At the bar it is the mini player's own glass (0.60 dark / 0.92 light) so the hand-over
+     * is the same pixels; as the sheet leaves the bar the frost thins to [tintAlpha] times
+     * the flight share, so the blurred album reads as the wash behind the cover instead of a
+     * flat dark box.
+     */
+    fun flightFrostAlpha(t: Float, dark: Boolean, tintAlpha: Float): Float {
+        val bar = if (dark) BAR_GLASS_ALPHA_DARK else GlassBarStyle.LIGHT_TINT_ALPHA
+        val share = if (dark) FLIGHT_FROST_DARK_SHARE else FLIGHT_FROST_LIGHT_SHARE
+        val k = smoothstep(0f, FLIGHT_FROST_SETTLE, clamp01(t))
+        return lerp(bar, tintAlpha * share, k)
+    }
+
     /**
      * The open page's own opaque field (the album-tinted canvas the 4B page paints): it
      * must not show through the still-travelling card, so it comes in late, once the cover
@@ -485,11 +637,18 @@ object WaterFlow {
     fun fieldBackdropAlpha(t: Float): Float = smoothstep(0.55f, 0.94f, t)
 
     /**
-     * The top dim behind the status bar and the 4B header (Player4BHeader's black gradient):
-     * fades in on a smoothstep tied to the sheet's progress instead of popping on with the
-     * page, and fades back out the same way on close.
+     * The top dim behind the status bar and the 4B header (Player4BHeader's black gradient).
+     *
+     * v2.15.27 faded it on smoothstep(0.30, 0.95). v2.15.28: the listener asked for the dark
+     * part at the top to come in softly on a bright cover ("열릴때도 위에 어두운 부분 있잖아
+     * 그게 부드럽게 나타나게 해줘"), so the window starts much later and ends at the landing
+     * - smoothstep(0.55, 1.00) - and the header is drawn above the flying cover so the fade
+     * runs over the cover itself instead of popping on at LANDED.
      */
-    fun topScrimAlpha(t: Float): Float = smoothstep(0.30f, 0.95f, t)
+    const val TOP_SCRIM_START = 0.55f
+    const val TOP_SCRIM_END = 1.00f
+
+    fun topScrimAlpha(t: Float): Float = smoothstep(TOP_SCRIM_START, TOP_SCRIM_END, t)
 
     // ---- v2.15.27: the app behind the sheet (Mochy MainActivity's BackgroundZoomOnExpand) --
     //

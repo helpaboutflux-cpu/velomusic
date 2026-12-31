@@ -504,9 +504,11 @@ fun PlayerOverlay(
             }
 
             // The frosted glass tint over the blurred field: on from the very first closing
-            // frame to the last (the bar's surface is already this glass), at 0.78 / 0.88 so
-            // the blurred field shows as a clean frost and no word behind the card could ever
-            // be read through it.
+            // frame to the last (the bar's surface is already this glass).
+            // v2.15.28: its strength follows WaterFlow.flightFrostAlpha - the mini player's own
+            // glass at the bar, a light veil over the blurred album wash during the flight
+            // (the full 0.78/0.88 frost turned the whole flying card into a flat dark box,
+            // f_15.jpg / f_39.jpg), and the page's own field settling over it from 0.55 on.
             val glassTint = if (playerPalette.isDark) Color(0xFF141418) else Color.White
             val glassTintAlpha = if (playerPalette.isDark) WaterFlow.GLASS_TINT_DARK else WaterFlow.GLASS_TINT_LIGHT
             Box(
@@ -515,7 +517,13 @@ fun PlayerOverlay(
                     .graphicsLayer {
                         alpha = WaterFlow.cardAlpha(animated.value) * WaterFlow.glassAlpha(animated.value)
                     }
-                    .drawBehind { drawRect(glassTint.copy(alpha = glassTintAlpha)) }
+                    .drawBehind {
+                        drawRect(
+                            glassTint.copy(
+                                alpha = WaterFlow.flightFrostAlpha(animated.value, playerPalette.isDark, glassTintAlpha)
+                            )
+                        )
+                    }
             )
 
             // The quad that flies: the cover, from the bar's own tile to the full-bleed hero.
@@ -530,6 +538,8 @@ fun PlayerOverlay(
                     state = state,
                     track = track,
                     card = cardFrom,
+                    coverFrom = coverFrom,
+                    coverTo = coverTarget,
                     flow = animated,
                     density = d
                 )
@@ -695,6 +705,8 @@ fun PlayerOverlay(
                 view = phoneView,
                 header = header,
                 flow = animated,
+                coverFrom = coverFrom,
+                coverTo = coverTarget,
                 callbacks = callbacks,
                 vm = vm,
                 state = state,
@@ -734,6 +746,35 @@ fun PlayerOverlay(
                     field = Velo.Field,
                     style = playerStyle
                 )
+            }
+
+            // v2.15.28: the 4B header and its top scrim are drawn ABOVE the flying cover.
+            //
+            // Until now they sat in the page layer, under the opaque cover: the cover hid
+            // them for the whole flight and they popped on in one frame at LANDED (the
+            // listener's 30fps capture: n=160 bright cover with no header, n=161 the dark
+            // band and "VeloMusic" at full strength). Hoisted here they fade in over the
+            // cover itself on WaterFlow.topScrimAlpha = smoothstep(0.55, 1.00) while the
+            // card's own top edge sweeps up to the status bar, so the dark top arrives
+            // softly instead of popping. It keeps the page-open fade (1 - header.value),
+            // the page layer's window (fullLayerAlpha) and the first-frame hand-over
+            // (cardAlpha), and only the full-bleed look has this header.
+            if (!tablet && track != null && playerStyle == PlayerStyle.FullBleed) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = (1f - header.value).coerceIn(0f, 1f) *
+                                WaterFlow.fullLayerAlpha(animated.value) * WaterFlow.cardAlpha(animated.value)
+                        }
+                ) {
+                    Player4BHeader(
+                        flow = animated,
+                        onClose = onClose,
+                        onMore = { track.let(onMoreSheet) },
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
             }
         }
 
@@ -3970,15 +4011,42 @@ private fun Player4BHeader(
  * The 4B title row under the hero: the bold song title (Pretendard Bold) over the grey
  * artist name - never underlined - and, at the right, the thin line heart (outline <->
  * filled). The artist is the way to the artist page, as it has always been.
+ *
+ * v2.15.28: the row also reports its own bounds and keeps itself clear of the flying cover
+ * (WaterFlow.pageTitleReveal): while the cover still crosses the row it is not drawn at all,
+ * so its edge can never slice the title in half (v2.15.27 f_14.jpg). The tablet player and
+ * any caller that hands no cover rect keeps the row at full ink.
  */
 @Composable
 private fun Player4BTitleRow(
     track: Track?,
     favorite: Boolean,
     onToggleFavorite: (Track) -> Unit,
-    onOpenArtist: (String) -> Unit
+    onOpenArtist: (String) -> Unit,
+    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null,
+    coverFrom: WfRect? = null,
+    coverTo: WfRect? = null
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val d = LocalDensity.current.density
+    var rowRect by remember { mutableStateOf<WfRect?>(null) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { c ->
+                val b = c.boundsInRoot()
+                rowRect = WfRect(b.left, b.top, b.right, b.bottom)
+            }
+            .graphicsLayer {
+                val f = flow
+                val from = coverFrom
+                val to = coverTo
+                val r = rowRect
+                alpha = if (f != null && from != null && to != null && r != null)
+                    WaterFlow.pageTitleReveal(f.value, from, to, r, WaterFlow.TITLE_COVER_GAP_DP * d)
+                else 1f
+            },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Column(
             Modifier
                 .weight(1f)
@@ -4683,12 +4751,21 @@ private fun FlyingKeys(
  * move (alpha = 1 - p / 0.5), exactly as Mochy's mini cluster does. The open page's own
  * title and controls fade in later ((p - 0.25) / 0.60) on those same anchors, so the two
  * converge in place and no stale ghost is ever drawn at another position.
+ *
+ * v2.15.28: the words can no longer travel UNDER the cover. The block the cover's right edge
+ * would eat is pushed ahead of it (WaterFlow.clusterTitleRect: left never sits left of
+ * cover.right + 12dp, cut off at the block's own right edge), and the whole cluster - words
+ * and both keys - leaves inside the first 22% (WaterFlow.morphExit) as the cover starts to
+ * grow, so no half-cut "...tmas Is You" (f_15.jpg) and no keys left floating in the wash
+ * (f_39.jpg) can be drawn at any frame.
  */
 @Composable
 private fun MorphingMiniRow(
     state: PlayerState,
     track: Track,
     card: WfRect,
+    coverFrom: WfRect,
+    coverTo: WfRect,
     flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     density: Float
 ) {
@@ -4697,16 +4774,20 @@ private fun MorphingMiniRow(
     val playX = remember(card, density) { WaterFlow.miniPlayCenterX(card, density) }
     val nextX = remember(card, density) { WaterFlow.miniNextCenterX(card, density) }
     val centerY = card.centerY
+    val gapPx = WaterFlow.TITLE_COVER_GAP_DP * density
     Box(Modifier.fillMaxSize()) {
         // The words: title over "artist — album", the bar's own type, moved and widened to the
-        // page's title block as p runs 0 -> 1 and gone by half open.
+        // page's title block as p runs 0 -> 1, pushed to the right of the growing cover and
+        // gone (with the keys) by 0.22.
         Box(
             Modifier
                 .morphPlace {
                     val full = MorphBounds.fullTitle ?: miniText
-                    WaterFlow.clusterTextRect(miniText, full, flow.value)
+                    val base = WaterFlow.clusterTextRect(miniText, full, flow.value)
+                    val cover = WaterFlow.coverFlightRect(coverFrom, coverTo, flow.value)
+                    WaterFlow.clusterTitleRect(base, cover, gapPx)
                 }
-                .graphicsLayer { alpha = WaterFlow.miniInfoAlpha(flow.value) },
+                .graphicsLayer { alpha = WaterFlow.miniInfoAlpha(flow.value) * WaterFlow.morphExit(flow.value) },
             contentAlignment = Alignment.CenterStart
         ) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
@@ -4779,7 +4860,9 @@ private fun MorphingMiniKey(
                 val grow = WaterFlow.miniButtonScale(p)
                 scaleX = grow
                 scaleY = grow
-                alpha = WaterFlow.miniButtonAlpha(p)
+                // v2.15.28: the keys leave with the words (morphExit) instead of hanging in
+                // the wash until half open.
+                alpha = WaterFlow.miniButtonAlpha(p) * WaterFlow.morphExit(p)
             },
         contentAlignment = Alignment.Center
     ) {
@@ -4877,6 +4960,9 @@ private fun PhonePlayer(
     view: PhoneView,
     header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    /** v2.15.28: the flying cover's tile and landing rect - the title row stays clear of it. */
+    coverFrom: WfRect,
+    coverTo: WfRect,
     callbacks: PhoneCallbacks,
     state: PlayerState,
     track: Track?,
@@ -5018,12 +5104,9 @@ private fun PhonePlayer(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            Player4BHeader(
-                flow = flow,
-                onClose = callbacks.onClose,
-                onMore = { track?.let(callbacks.onMoreSheet) },
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
+            // v2.15.28: the 4B header (and its top scrim) moved up to PlayerOverlay, drawn
+            // above the flying cover so it can fade in over the cover instead of popping on
+            // at LANDED from underneath it.
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -5038,7 +5121,10 @@ private fun PhonePlayer(
                     track = track,
                     favorite = favorite,
                     onToggleFavorite = callbacks.onToggleFavorite,
-                    onOpenArtist = callbacks.onOpenArtist
+                    onOpenArtist = callbacks.onOpenArtist,
+                    flow = flow,
+                    coverFrom = coverFrom,
+                    coverTo = coverTo
                 )
             }
         }
@@ -5077,6 +5163,8 @@ private fun PhonePlayer(
                         active = view == PhoneView.Player,
                         header = header,
                         flow = flow,
+                        coverFrom = coverFrom,
+                        coverTo = coverTo,
                         dragModifier = dragModifier,
                         state = state,
                         track = track,
@@ -5094,6 +5182,8 @@ private fun PhonePlayer(
                         active = view == PhoneView.Player,
                         header = header,
                         flow = flow,
+                        coverFrom = coverFrom,
+                        coverTo = coverTo,
                         state = state,
                         track = track,
                         favorite = favorite,
@@ -6861,6 +6951,8 @@ private fun ClassicCoverPage(
     active: Boolean,
     header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    coverFrom: WfRect,
+    coverTo: WfRect,
     dragModifier: Modifier,
     state: PlayerState,
     track: Track?,
@@ -6906,7 +6998,10 @@ private fun ClassicCoverPage(
             onClose = onClose,
             onToggleFavorite = onToggleFavorite,
             onOpenArtist = onOpenArtist,
-            onOpenAudio = onOpenAudio
+            onOpenAudio = onOpenAudio,
+            flow = flow,
+            coverFrom = coverFrom,
+            coverTo = coverTo
         )
         Spacer(Modifier.weight(1f))
     }
@@ -6925,9 +7020,33 @@ private fun ClassicTitleRow(
     onClose: () -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onOpenArtist: (String) -> Unit,
-    onOpenAudio: () -> Unit
+    onOpenAudio: () -> Unit,
+    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null,
+    coverFrom: WfRect? = null,
+    coverTo: WfRect? = null
 ) {
-    Row(verticalAlignment = Alignment.Top) {
+    val d = LocalDensity.current.density
+    var rowRect by remember { mutableStateOf<WfRect?>(null) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            // v2.15.28: the classic title block stays clear of the flying cover too -
+            // 0 while the cover still crosses it, eased in once it has cleared.
+            .onGloballyPositioned { c ->
+                val b = c.boundsInRoot()
+                rowRect = WfRect(b.left, b.top, b.right, b.bottom)
+            }
+            .graphicsLayer {
+                val f = flow
+                val from = coverFrom
+                val to = coverTo
+                val r = rowRect
+                alpha = if (f != null && from != null && to != null && r != null)
+                    WaterFlow.pageTitleReveal(f.value, from, to, r, WaterFlow.TITLE_COVER_GAP_DP * d)
+                else 1f
+            },
+        verticalAlignment = Alignment.Top
+    ) {
         Column(
             Modifier
                 .weight(1f)
@@ -7125,6 +7244,8 @@ private fun VinylCoverPage(
     active: Boolean,
     header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    coverFrom: WfRect,
+    coverTo: WfRect,
     state: PlayerState,
     track: Track?,
     favorite: Boolean,
@@ -7222,7 +7343,10 @@ private fun VinylCoverPage(
             track = track,
             favorite = favorite,
             onToggleFavorite = onToggleFavorite,
-            onOpenArtist = onOpenArtist
+            onOpenArtist = onOpenArtist,
+            flow = flow,
+            coverFrom = coverFrom,
+            coverTo = coverTo
         )
         Spacer(Modifier.height(8.dp))
     }

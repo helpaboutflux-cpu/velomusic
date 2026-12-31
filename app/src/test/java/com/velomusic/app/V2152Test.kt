@@ -571,7 +571,7 @@ class V2152Test {
     @Test
     fun thisBuildIs2152() {
         val text = gradle()
-        assertTrue(text.contains("versionCode = 82"))
-        assertTrue(text.contains("versionName = \"2.15.27\""))
+        assertTrue(text.contains("versionCode = 83"))
+        assertTrue(text.contains("versionName = \"2.15.28\""))
     }
 }
