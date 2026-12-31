@@ -130,6 +130,15 @@ import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.ui.unit.IntOffset
 
 /**
  * The page a home card key opens: one of this app's own lists, an artist, a real YouTube
@@ -268,6 +277,16 @@ object NavSpec {
         0.62f to 0.98f,
         1.00f to 1.00f
     )
+
+    // ---- v2.15.22: the double tap on the bar and the full-menu panel it unfolds ---------
+
+    /** How quickly two taps on the capsule count as one double tap (ms). */
+    const val DOUBLE_TAP_MS = 280L
+
+    /** The panel's corner, its minimum touch target and its shortcut columns. */
+    const val MENU_RADIUS_DP = 28f
+    const val MENU_CELL_DP = 48f
+    const val MENU_COLUMNS = 4
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -282,6 +301,9 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(Tab.Music) }
     var detail by remember { mutableStateOf<Route?>(null) }
+    // v2.15.22: the full menu the floating bar's double tap unfolds (the panel above the
+    // capsule, its scrim and the system back key all close it).
+    var navMenuOpen by remember { mutableStateOf(false) }
     // The tabs that have been opened, in the order they were first reached (v2.14.2). A tab is
     // composed once and then kept: switching only changes which one is laid out and drawn.
     // A plain set on purpose - the frame that adds the new tab draws it out of this same pass,
@@ -1728,11 +1750,36 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // two copies of the title can never be seen at once.
         val miniFade by remember(playerOpen) {
             derivedStateOf {
-                if (!playerOpen) 1f
-                else com.velomusic.app.ui.WaterFlow.barPresence(playerExpand.value)
+                // v2.15.22: the bar's own alpha is the exact complement of the overlay card's
+                // hand-over (WaterFlow.playerHandover): as the card comes down onto the bar
+                // the real mini player - its frosted glass with the live blur, and its cover
+                // - fades in on the same curve instead of snapping on at the last frame.
+                // Closed (progress 0) it is 1, fully open (1) it is 0.
+                com.velomusic.app.ui.WaterFlow.miniBarHandover(playerExpand.value)
             }
         }
         if (!tablet && floatingRowNeeded) {
+            // v2.15.22: the full-menu panel's scrim - the whole screen dims under the panel
+            // the bar's double tap unfolds; a tap anywhere on it puts the panel away. It sits
+            // under the dock column (drawn after this block) so the bar stays bright.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = navMenuOpen,
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.34f))
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null
+                        ) { navMenuOpen = false }
+                )
+            }
+            // The system back key closes the panel before it leaves the app.
+            BackHandler(enabled = navMenuOpen) { navMenuOpen = false }
             // v2.15.19: the soft bottom scrim behind the floating bar stack. The gap between
             // the capsule and the round search key used to show the list's own text through
             // it; the scrim fades the page into its background there and lets every touch
@@ -1782,13 +1829,44 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         }
                         Spacer(Modifier.height(9.dp))
                     }
-                    FloatingNavBar(current = tab) { t ->
-                        // A second tap on 검색 while search is already open focuses the
-                        // field and brings the keyboard up, the way a search key should.
-                        if (t == Tab.Search && tab == Tab.Search) SearchFocus.bump()
-                        tab = t
-                        detail = null
+                    // v2.15.22: the full-menu panel unfolds upward from just above the capsule
+                    // (a spring with the soft-start long-settle shape); nothing pops up as a
+                    // dialog - it is a frosted glass sheet inside the dock column itself.
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = navMenuOpen,
+                        enter = fadeIn(tween(200)) + slideInVertically(
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f, visibilityThreshold = IntOffset.VisibilityThreshold)
+                        ) { it },
+                        exit = fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it }
+                    ) {
+                        NavMenuPanel(
+                            current = tab,
+                            onTab = { t ->
+                                navMenuOpen = false
+                                if (t == Tab.Search && tab == Tab.Search) SearchFocus.bump()
+                                tab = t
+                                detail = null
+                            },
+                            onRoute = { route ->
+                                navMenuOpen = false
+                                detail = route
+                            }
+                        )
                     }
+                    if (navMenuOpen) Spacer(Modifier.height(9.dp))
+                    FloatingNavBar(
+                        current = tab,
+                        onSelect = { t ->
+                            // A second tap on 검색 while search is already open focuses the
+                            // field and brings the keyboard up, the way a search key should.
+                            if (t == Tab.Search && tab == Tab.Search) SearchFocus.bump()
+                            navMenuOpen = false
+                            tab = t
+                            detail = null
+                        },
+                        menuOpen = navMenuOpen,
+                        onToggleMenu = { navMenuOpen = !navMenuOpen }
+                    )
                 }
             }
         }
@@ -2154,10 +2232,22 @@ private fun BottomNavScrim(rise: Float, modifier: Modifier = Modifier) {
  * field when the search page is already open).
  */
 @Composable
-private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
+private fun FloatingNavBar(
+    current: Tab,
+    onSelect: (Tab) -> Unit,
+    /** v2.15.22: whether the full-menu panel is unfolded above the capsule. */
+    menuOpen: Boolean = false,
+    /** A quick double tap on the capsule asks the shell to toggle that panel. */
+    onToggleMenu: () -> Unit = {}
+) {
     // v2.15.19: 탐색 is reached by the separate round search key, so the capsule carries the
     // four remaining destinations (홈 · 보관함 · 유튜브 · 나) at equal widths.
     val tabs = ShellTabs
+    // The double tap is watched in the Initial pass without consuming anything: every tab
+    // keeps its own clickable and answers a single tap at once (no waiting out the double
+    // tap window), and a second tap inside [NavSpec.DOUBLE_TAP_MS] of the first toggles the
+    // full-menu panel. The search key beside the capsule is not part of it.
+    val currentToggle by rememberUpdatedState(onToggleMenu)
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -2174,6 +2264,33 @@ private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
                     spotColor = Color.Black.copy(alpha = 0.16f)
                 )
                 .navGlass(CircleShape)
+                .pointerInput(Unit) {
+                    var lastUp = 0L
+                    var lastPos = Offset.Zero
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val up = waitForUpOrCancellation(PointerEventPass.Initial)
+                        if (up != null) {
+                            val slop = viewConfiguration.touchSlop * 2f
+                            val tap = (up.position - down.position).getDistance() <= slop &&
+                                up.uptimeMillis - down.uptimeMillis <= 400L
+                            if (tap) {
+                                val now = up.uptimeMillis
+                                val quickAgain = lastUp != 0L && now - lastUp in 1..NavSpec.DOUBLE_TAP_MS &&
+                                    (down.position - lastPos).getDistance() <= slop * 2f
+                                if (quickAgain) {
+                                    lastUp = 0L
+                                    currentToggle()
+                                } else {
+                                    lastUp = now
+                                    lastPos = down.position
+                                }
+                            } else {
+                                lastUp = 0L
+                            }
+                        }
+                    }
+                }
         ) {
             val itemWidth = maxWidth / tabs.size
             // -1 while the search page is on screen: it has no tab in the capsule, so no
@@ -2272,6 +2389,143 @@ private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
                 contentDescription = "검색"
             )
         }
+    }
+}
+
+/** One shortcut of the full-menu panel (v2.15.22): only screens the app really has. */
+private data class NavShortcut(val label: String, val icon: ImageVector, val route: Route)
+
+/** The five screens of the shell, the search page (탐색) included. */
+private val NavMenuTabs: List<Triple<String, Tab, ImageVector>> = listOf(
+    Triple("홈", Tab.Music, VeloIcons.Home),
+    Triple("탐색", Tab.Search, VeloIcons.Search),
+    Triple("보관함", Tab.Library, VeloIcons.Library),
+    Triple("유튜브", Tab.YouTube, VeloIcons.YouTube),
+    Triple("나", Tab.Me, VeloIcons.Person)
+)
+
+/** The real pages behind the bar's double tap: every one is an existing Route. */
+private val NavMenuShortcuts: List<NavShortcut> = listOf(
+    NavShortcut("좋아요", VeloIcons.Heart, Route.SavedList("liked", "all")),
+    NavShortcut("재생목록", VeloIcons.Queue, Route.Playlists),
+    NavShortcut("기록", VeloIcons.Clock, Route.SavedList("history", "all")),
+    NavShortcut("통계", VeloIcons.Chart, Route.Stats),
+    NavShortcut("Moment", VeloIcons.Sparkle, Route.MomentHome),
+    NavShortcut("백업 · 복구", VeloIcons.Cloud, Route.BackupRestore),
+    NavShortcut("저장 공간", VeloIcons.Download, Route.Storage),
+    NavShortcut("로컬 파일", VeloIcons.Music, Route.LocalFiles),
+    NavShortcut("설정", VeloIcons.Settings, Route.Settings)
+)
+
+/**
+ * The full menu the floating bar's double tap unfolds (v2.15.22) - an inline frosted glass
+ * panel right above the capsule, not a dialog. The five shell screens on top, then every
+ * real shortcut of the app on a four-column grid, each cell at least 48dp tall.
+ */
+@Composable
+private fun NavMenuPanel(
+    current: Tab,
+    onTab: (Tab) -> Unit,
+    onRoute: (Route) -> Unit
+) {
+    val shape = RoundedCornerShape(NavSpec.MENU_RADIUS_DP.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 14.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.10f),
+                spotColor = Color.Black.copy(alpha = 0.16f)
+            )
+            .navGlass(shape)
+            .padding(horizontal = 12.dp, vertical = 14.dp)
+    ) {
+        Text(
+            "전체 메뉴",
+            style = MaterialTheme.typography.labelMedium,
+            color = Velo.Muted2,
+            modifier = Modifier.padding(horizontal = 6.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth()) {
+            NavMenuTabs.forEach { (label, t, icon) ->
+                NavMenuItem(
+                    label = label,
+                    icon = icon,
+                    selected = t == current,
+                    modifier = Modifier.weight(1f)
+                ) { onTab(t) }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "바로가기",
+            style = MaterialTheme.typography.labelMedium,
+            color = Velo.Muted2,
+            modifier = Modifier.padding(horizontal = 6.dp)
+        )
+        Spacer(Modifier.height(4.dp))
+        NavMenuShortcuts.chunked(NavSpec.MENU_COLUMNS).forEach { rowItems ->
+            Row(Modifier.fillMaxWidth()) {
+                rowItems.forEach { item ->
+                    NavMenuItem(
+                        label = item.label,
+                        icon = item.icon,
+                        selected = false,
+                        modifier = Modifier.weight(1f)
+                    ) { onRoute(item.route) }
+                }
+                repeat(NavSpec.MENU_COLUMNS - rowItems.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/** One cell of the full-menu panel: a glyph over its word, 48dp tall at the least. */
+@Composable
+private fun NavMenuItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val tint = if (selected) NavViolet else Velo.Text
+    Column(
+        modifier
+            .heightIn(min = NavSpec.MENU_CELL_DP.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(if (selected) NavViolet.copy(alpha = 0.14f) else Velo.wash(0.05f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

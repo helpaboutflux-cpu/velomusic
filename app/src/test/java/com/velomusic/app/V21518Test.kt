@@ -38,16 +38,16 @@ class V21518Test {
 
     @Test
     fun versionIs21518() {
-        assertEquals("2.15.21", BuildConfig.VERSION_NAME)
-        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.22", BuildConfig.VERSION_NAME)
+        assertEquals(77, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 76"))
-        assertTrue(gradle.contains("versionName = \"2.15.21\""))
+        assertTrue(gradle.contains("versionCode = 77"))
+        assertTrue(gradle.contains("versionName = \"2.15.22\""))
         assertTrue(
-            File(app, "release-notes-2.15.21.md").isFile ||
-                File("release-notes-2.15.21.md").isFile ||
-                File("../release-notes-2.15.21.md").isFile ||
-                File("../../release-notes-2.15.21.md").isFile
+            File(app, "release-notes-2.15.22.md").isFile ||
+                File("release-notes-2.15.22.md").isFile ||
+                File("../release-notes-2.15.22.md").isFile ||
+                File("../../release-notes-2.15.22.md").isFile
         )
     }
 
@@ -157,7 +157,7 @@ class V21518Test {
         // The artist name is never underlined.
         assertFalse(ui.contains("TextDecoration.Underline"))
         // Water Flow: the flying cover sits above the page and steps aside at LANDED.
-        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else 1f"))
+        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.flyingCoverHandover(raw)"))
         assertTrue(ui.contains("WaterFlow.fullCoverAlpha(flow.value)"))
         // Tablet gets the same field and hero.
         assertTrue(ui.contains("Modifier.fillMaxSize().background(Velo.Field)"))

@@ -66,16 +66,16 @@ class V21516Test {
 
     @Test
     fun versionIs21516() {
-        assertEquals("2.15.21", BuildConfig.VERSION_NAME)
-        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.22", BuildConfig.VERSION_NAME)
+        assertEquals(77, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 76"))
-        assertTrue(gradle.contains("versionName = \"2.15.21\""))
+        assertTrue(gradle.contains("versionCode = 77"))
+        assertTrue(gradle.contains("versionName = \"2.15.22\""))
         assertTrue(
-            File(app, "release-notes-2.15.21.md").isFile ||
-                File("release-notes-2.15.21.md").isFile ||
-                File("../release-notes-2.15.21.md").isFile ||
-                File("../../release-notes-2.15.21.md").isFile
+            File(app, "release-notes-2.15.22.md").isFile ||
+                File("release-notes-2.15.22.md").isFile ||
+                File("../release-notes-2.15.22.md").isFile ||
+                File("../../release-notes-2.15.22.md").isFile
         )
     }
 
@@ -243,11 +243,11 @@ class V21516Test {
         // one row of three keys: 재생 (solid violet), 셔플 (outline), heart = follow
         assertTrue(screen.contains("ArtistFilledButton(\"재생\""))
         assertTrue(screen.contains("ArtistLineButton(\"셔플\""))
-        assertTrue(screen.contains("ArtistFollowHeart(following = following)"))
+        assertTrue(screen.contains("ArtistFollowHeart(following = following, accent = accent)"))
         assertTrue(screen.contains("vm.library.toggleFollow(artistName)"))
         assertFalse("no separate follow pill", screen.contains("ArtistLineButton(\"팔로우\""))
         assertFalse("no separate follow button", screen.contains("Text(\n                            \"팔로우\""))
-        assertTrue("the heart shows a violet wave while playing", screen.contains("PlayingBars(color = VeloViolet, animate = playing)"))
+        assertTrue("the heart shows the page accent wave while playing", screen.contains("PlayingBars(color = accent, animate = playing)"))
         // the sections
         assertTrue(screen.contains("\"지금 인기 있는 곡\""))
         assertTrue(screen.contains("\"디스코그래피\""))

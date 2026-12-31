@@ -2,7 +2,9 @@ package com.velomusic.app.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.graphics.drawable.toBitmap
 import coil.compose.AsyncImage
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.UiState
@@ -75,6 +79,7 @@ import com.velomusic.app.data.Track
 import com.velomusic.app.player.PlaybackManager
 import com.velomusic.app.ui.theme.Velo
 import com.velomusic.app.util.formatTime
+import kotlinx.coroutines.launch
 
 /**
  * The artist page, re-cut around the `A+C` hybrid the listener chose (v2.15.16).
@@ -189,8 +194,20 @@ fun ArtistScreen(
     var pickerOpen by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
-    // The page's own paper: editorial white, or the deep charcoal stage of the dark design.
-    val paper = artistPaper()
+    // The page's own paper (v2.15.22): it follows the picture the hero really loaded. The
+    // seed is taken from the loaded bitmap itself (AsyncImage onSuccess) and re-taken every
+    // time the loaded picture changes - a thumbnail that is replaced by the real profile
+    // picture a moment later recolours the whole page.
+    var seed by remember { mutableStateOf<Color?>(null) }
+    var seededUrl by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(artistName) {
+        seed = null
+        seededUrl = null
+    }
+    val artistColors = rememberArtistField(seed, Velo.isDark)
+    val paper = artistColors.paper
+    val accent = artistColors.accent
+    val onAccent = artistColors.onAccent
     // The compact bar takes the artist's name once the big name has scrolled away.
     val compactBar by remember {
         derivedStateOf {
@@ -216,7 +233,15 @@ fun ArtistScreen(
                     verified = artistVerified(page),
                     meta = artistMetaLine(page),
                     listState = listState,
-                    paper = paper
+                    paper = paper,
+                    accent = accent,
+                    onAccent = onAccent,
+                    onPicture = { url, color ->
+                        if (url != null && url != seededUrl) {
+                            seededUrl = url
+                            seed = color
+                        }
+                    }
                 )
             }
 
@@ -228,17 +253,18 @@ fun ArtistScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        ArtistFilledButton("재생", VeloIcons.Play, enabled = songs.isNotEmpty()) {
+                        ArtistFilledButton("재생", VeloIcons.Play, enabled = songs.isNotEmpty(), accent = accent, onAccent = onAccent) {
                             if (songs.isNotEmpty()) onPlay(songs, 0)
                         }
                         ArtistLineButton("셔플", VeloIcons.Shuffle, enabled = songs.size > 1) {
                             if (songs.isNotEmpty()) onPlay(songs.shuffled(), 0)
                         }
                         Spacer(Modifier.weight(1f))
-                        // The heart IS the follow (v2.15.16): pressing it fills a violet heart
-                        // and writes the same library follow the old 팔로우 key did, so the
-                        // artist stays in 보관함·아티스트 and syncs over LK exactly as before.
-                        ArtistFollowHeart(following = following) {
+                        // The heart IS the follow (v2.15.16): pressing it fills a heart in the
+                        // page's own accent (the picture's hue, v2.15.22) and writes the same
+                        // library follow the old 팔로우 key did, so the artist stays in
+                        // 보관함·아티스트 and syncs over LK exactly as before.
+                        ArtistFollowHeart(following = following, accent = accent) {
                             vm.library.toggleFollow(artistName)
                             if (!following) celebrations++
                         }
@@ -277,6 +303,7 @@ fun ArtistScreen(
                         track = track,
                         current = current,
                         playing = current && player.playing,
+                        accent = accent,
                         selected = if (selection.active) selection.holds(track) else null,
                         onClick = {
                             if (selection.active) {
@@ -746,7 +773,11 @@ private fun ArtistHero(
     verified: Boolean,
     meta: String?,
     listState: LazyListState,
-    paper: Color
+    paper: Color,
+    accent: Color,
+    onAccent: Color,
+    /** The loaded picture's url and the colour the page should take from its bitmap. */
+    onPicture: (String?, Color?) -> Unit = { _, _ -> }
 ) {
     val bleed = statusBarBleed()
     val photoHeight = 400.dp
@@ -759,6 +790,32 @@ private fun ArtistHero(
                 model = rememberImageRequest(Thumbs.highRes(art) ?: art, crossfadeMs = 140, lightweight = false),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                // v2.15.22: the seed is taken from the bitmap that really loaded - the same
+                // node Coil draws - and taken again whenever the loaded url changes, so a
+                // thumbnail that gives way to the real profile picture a moment later
+                // recolours the page again.
+                onSuccess = { state ->
+                    val drawable = state.result.drawable
+                    val bitmap = (drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                        ?: runCatching { drawable.toBitmap() }.getOrNull()
+                    if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+                        val longest = maxOf(bitmap.width, bitmap.height)
+                        val small = if (longest > ArtistSeed.MAX_SIDE) {
+                            val scale = ArtistSeed.MAX_SIDE / longest.toFloat()
+                            android.graphics.Bitmap.createScaledBitmap(
+                                bitmap,
+                                maxOf(1, (bitmap.width * scale).toInt()),
+                                maxOf(1, (bitmap.height * scale).toInt()),
+                                true
+                            )
+                        } else bitmap
+                        val w = small.width
+                        val h = small.height
+                        val pixels = IntArray(w * h)
+                        small.getPixels(pixels, 0, w, 0, 0, w, h)
+                        onPicture(art, ArtistSeed.pick(pixels, w, h))
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(photoHeight + bleed)
@@ -829,7 +886,7 @@ private fun ArtistHero(
                 )
                 if (verified) {
                     Spacer(Modifier.width(7.dp))
-                    ArtistVerifiedBadge()
+                    ArtistVerifiedBadge(accent = accent, onAccent = onAccent)
                 }
             }
             if (meta != null) {
@@ -846,14 +903,14 @@ private fun ArtistHero(
     }
 }
 
-/** The violet official mark beside the name, drawn only from real channel data. */
+/** The official mark beside the name: the page's own accent disc with its ink check. */
 @Composable
-private fun ArtistVerifiedBadge() {
+private fun ArtistVerifiedBadge(accent: Color, onAccent: Color) {
     Box(
-        Modifier.size(19.dp).clip(CircleShape).background(VeloViolet),
+        Modifier.size(19.dp).clip(CircleShape).background(accent),
         contentAlignment = Alignment.Center
     ) {
-        Icon(VeloIcons.Check, contentDescription = "공식 아티스트", tint = Color.White, modifier = Modifier.size(11.dp))
+        Icon(VeloIcons.Check, contentDescription = "공식 아티스트", tint = onAccent, modifier = Modifier.size(11.dp))
     }
 }
 
@@ -945,12 +1002,14 @@ private fun ArtistTopBar(
     }
 }
 
-/** ① 재생: the one solid `#7C3AED` pill of the row. */
+/** ① 재생: the one solid pill of the row, in the page's own accent (v2.15.22: the picture's hue). */
 @Composable
 private fun ArtistFilledButton(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     enabled: Boolean,
+    accent: Color,
+    onAccent: Color,
     onClick: () -> Unit
 ) {
     val tap = rememberTapTrigger()
@@ -958,7 +1017,7 @@ private fun ArtistFilledButton(
         Modifier
             .height(46.dp)
             .clip(CircleShape)
-            .background(if (enabled) VeloViolet else VeloViolet.copy(alpha = 0.38f))
+            .background(if (enabled) accent else accent.copy(alpha = 0.38f))
             .clickable(enabled = enabled) {
                 tap.tap()
                 onClick()
@@ -966,12 +1025,12 @@ private fun ArtistFilledButton(
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Icon(icon, null, tint = onAccent, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(7.dp))
         Text(
             label,
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-            color = Color.White,
+            color = onAccent,
             maxLines = 1
         )
     }
@@ -1008,34 +1067,51 @@ private fun ArtistLineButton(
 /**
  * ③ The heart - the follow itself (v2.15.16).
  *
- * Off: an outline heart in a hairline circle. On: a filled violet heart, a violet hairline
- * and a whisper of violet behind it. It toggles `library.toggleFollow`, the same state the
- * old 팔로우 pill wrote and LK syncs.
+ * Off: the outline heart in a hairline circle. On: a filled heart in the page's own accent
+ * (the colour picked from the artist's picture, v2.15.22 - no violet), an accent hairline
+ * and a whisper of accent behind it. The glyph is the player's own heart - the same
+ * [VeloIcons.Heart] / [VeloIcons.HeartOutline] vector the cover's like draws, square 1:1 at
+ * 21dp - where the motion icon used to squash it. It toggles `library.toggleFollow`, the
+ * same state the old 팔로우 pill wrote and LK syncs.
  */
 @Composable
-private fun ArtistFollowHeart(following: Boolean, onToggle: () -> Unit) {
-    val tap = rememberTapTrigger()
+private fun ArtistFollowHeart(following: Boolean, accent: Color, onToggle: () -> Unit) {
     val tint by animateFloatAsState(if (following) 1f else 0f, tween(220), label = "followFill")
+    val scale = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
     Box(
         Modifier
-            .size(46.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .background(VeloViolet.copy(alpha = 0.12f * tint))
-            .border(1.dp, lerpColor(Velo.Line, VeloViolet, tint), CircleShape)
             .clickable {
-                tap.tap()
                 onToggle()
+                scope.launch {
+                    scale.snapTo(0.78f)
+                    scale.animateTo(1f, spring(dampingRatio = 0.34f, stiffness = 520f))
+                }
             },
         contentAlignment = Alignment.Center
     ) {
-        VeloIconGlyph(
-            icon = if (following) VeloIcons.Heart else VeloIcons.HeartOutline,
-            tint = if (following) VeloViolet else Velo.Text,
-            trigger = tap.count,
-            size = 21.dp,
-            contentDescription = if (following) "팔로잉" else "팔로우",
-            active = following
-        )
+        Box(
+            Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.12f * tint))
+                .border(1.dp, lerpColor(Velo.Line, accent, tint), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                if (following) VeloIcons.Heart else VeloIcons.HeartOutline,
+                contentDescription = if (following) "팔로잉" else "팔로우",
+                tint = if (following) accent else Velo.Text,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer {
+                        scaleX = scale.value
+                        scaleY = scale.value
+                    }
+            )
+        }
     }
 }
 
@@ -1062,6 +1138,7 @@ private fun ArtistPopularRow(
     track: Track,
     current: Boolean,
     playing: Boolean,
+    accent: Color,
     selected: Boolean?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -1077,7 +1154,7 @@ private fun ArtistPopularRow(
     ) {
         Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
             if (current) {
-                PlayingBars(color = VeloViolet, animate = playing)
+                PlayingBars(color = accent, animate = playing)
             } else {
                 Text(
                     rank.toString(),
@@ -1119,7 +1196,7 @@ private fun ArtistPopularRow(
                 track.title,
                 style = MaterialTheme.typography.titleMedium,
                 fontSize = 15.sp,
-                color = if (current) VeloViolet else Velo.Text,
+                color = if (current) accent else Velo.Text,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

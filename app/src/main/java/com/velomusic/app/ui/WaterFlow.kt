@@ -1,5 +1,7 @@
 package com.velomusic.app.ui
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.runtime.compositionLocalOf
 import kotlin.math.pow
 import com.velomusic.app.data.FlowPace
@@ -407,6 +409,42 @@ object WaterFlow {
      * rectangle (the small tile, the big square), so the swap cannot be seen.
      */
     fun fullCoverAlpha(t: Float): Float = if (t >= LANDED) 1f else 0f
+
+    // ---- v2.15.22: the hand-over at the foot of the move (the mini player's return) ------
+    //
+    // Closing the player left the overlay's card sitting on the bar with its flat surface
+    // still opaque (miniSurfaceAlpha is 1 below 0.02) and then the whole overlay was removed
+    // in one frame - "탁 바뀌는게 보여": the bar's frosted blur and its cover arrived in a
+    // single step, and the flying cover vanished a frame before the bar's own tile showed.
+    // The last stretch of the move is now one cross-fade between the overlay's card and the
+    // real mini player: the card's own pieces fade out over [0, HANDOVER_FLOW] and the bar
+    // (its glass, its backdrop blur and its row) fades in on exactly the complement, both
+    // on the soft-start long-settle curve. The cover swaps over a shorter span of its own
+    // ([COVER_HANDOVER_FLOW]) while the flying cover is already within a few per cent of the
+    // bar's tile, so no frame is ever without a cover and no frame snaps.
+
+    /** The progress span over which the card hands over to the real mini player. */
+    const val HANDOVER_FLOW = 0.22f
+
+    /** The shorter span the flying cover and the bar's own tile cross-fade over. */
+    const val COVER_HANDOVER_FLOW = 0.05f
+
+    /** Soft start, long settle: the curve of the roll, the style sheet and the hand-over. */
+    val HANDOVER_EASE: Easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+    private fun handover(x: Float): Float = HANDOVER_EASE.transform(clamp01(x))
+
+    /** The overlay card's own alpha at [t]: 0 at the bar, 1 once the card has left it behind. */
+    fun playerHandover(t: Float): Float = handover(t / HANDOVER_FLOW)
+
+    /** The real mini player's alpha at [t]: the exact complement of [playerHandover]. */
+    fun miniBarHandover(t: Float): Float = 1f - playerHandover(t)
+
+    /** The flying cover's alpha at [t] near the bar: fades out as the bar's own tile fades in. */
+    fun flyingCoverHandover(t: Float): Float = handover(t / COVER_HANDOVER_FLOW)
+
+    /** The real mini player's tile alpha at [t]: the exact complement of [flyingCoverHandover]. */
+    fun miniTileHandover(t: Float): Float = 1f - flyingCoverHandover(t)
 
     /**
      * How much the mini player's own row has to grow to fill the card at this frame.

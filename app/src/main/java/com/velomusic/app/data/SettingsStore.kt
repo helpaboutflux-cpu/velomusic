@@ -79,6 +79,24 @@ enum class LibraryStart(val label: String, val detail: String) {
     }
 }
 
+/**
+ * The phone player's look (v2.15.22).
+ *
+ * A long press on the player's cover opens the chooser for these three; 설정 > 화면·모션 >
+ * 플레이어 스타일 carries the same three cards. [FullBleed] is the 4B cover the app has drawn
+ * since v2.15.18 and the default for a fresh install; [Classic] is the v2.15.17 cover (airy
+ * margins, the large square artwork, the lyric hint pill); [Vinyl] is the turning record.
+ */
+enum class PlayerStyle(val label: String, val detail: String) {
+    FullBleed("풀블리드", "화면 가득 채운 커버와 단어별 가사 미리보기 (기본)"),
+    Classic("클래식", "여백 있는 큰 정사각 커버와 하단 가사 힌트 필"),
+    Vinyl("바이닐", "천천히 돌아가는 LP 레코드판과 앨범 라벨");
+
+    companion object {
+        fun of(name: String?): PlayerStyle = entries.firstOrNull { it.name == name } ?: FullBleed
+    }
+}
+
 /** The shelf a library visit starts on, from the saved choice and the last tab used. */
 fun libraryStartView(start: LibraryStart, last: String?): String = when (start) {
     LibraryStart.Music -> "Music"
@@ -834,6 +852,23 @@ class SettingsStore private constructor(context: Context) {
         set(value) {
             prefs.edit().putString("player_pages", value).apply()
         }
+
+    // ---- v2.15.22: the player's look ("playerStyle") ----------------------------------
+
+    private val _playerStyle = MutableStateFlow(PlayerStyle.of(prefs.getString("playerStyle", null)))
+
+    /**
+     * 풀블리드 (default) · 클래식 · 바이닐: which of the three covers the phone player draws.
+     *
+     * Saved under the key `playerStyle`, so the choice survives restarts and the settings
+     * page and the long-press sheet read and write the same value.
+     */
+    val playerStyle: StateFlow<PlayerStyle> = _playerStyle.asStateFlow()
+
+    fun setPlayerStyle(style: PlayerStyle) {
+        prefs.edit().putString("playerStyle", style.name).apply()
+        _playerStyle.value = style
+    }
 
     /** The order as the player reads it, resolved against the pages this build has. */
     fun playerPageOrder(): List<com.velomusic.app.ui.PhoneView> =

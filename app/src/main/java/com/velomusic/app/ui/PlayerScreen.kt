@@ -80,6 +80,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -97,6 +98,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -105,6 +107,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -126,6 +129,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 
 import com.velomusic.app.data.LibraryStore
+import com.velomusic.app.data.PlayerStyle
 import com.velomusic.app.data.PlaylistBuilder
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.Track
@@ -160,8 +164,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlin.math.cos
 
 private enum class PlayerMode { Cover, Info, Lyrics, Queue, Artist, More, Recommended, Explore }
 
@@ -224,6 +233,8 @@ fun PlayerOverlay(
     val palette = rememberArtworkPalette(track?.thumbnail)
     val settings = remember { SettingsStore.get(context) }
     val onlyPlayerDark by settings.playerDark.collectAsStateWithLifecycle()
+    // v2.15.22: 풀블리드 (default) · 클래식 · 바이닐 - the look of the phone player's cover.
+    val playerStyle by settings.playerStyle.collectAsStateWithLifecycle()
     // Light app, dark player: the player's own palette is swapped for this subtree only, so
     // the home behind it during a collapse drag keeps its light page.
     val playerOwnsDark = onlyPlayerDark && !Velo.isDark
@@ -386,6 +397,28 @@ fun PlayerOverlay(
         val cardFrom = FlowBounds.miniCard
             ?: WaterFlow.fallbackCard(widthPx, heightPx, d, navBottomPx)
         val coverFrom = FlowBounds.miniCover ?: WaterFlow.fallbackCover(cardFrom, d)
+        // v2.15.22: each of the three looks has its own landing rectangle for the flying
+        // cover - the 4B full-bleed hero, the classic square (v2.15.17's geometry: centred,
+        // 36dp under the status bar) or the vinyl record's centre label, measured by the
+        // record itself and handed up through [vinylLabel].
+        val classicCoverPx = MagazineSpec.coverSize(maxWidth.value, maxHeight.value) * d
+        val classicCoverRect = WfRect.of(
+            (widthPx - classicCoverPx) / 2f,
+            statusTopPx + PlayerStyleSpec.CLASSIC_COVER_TOP_DP * d,
+            classicCoverPx,
+            classicCoverPx
+        )
+        var vinylLabel by remember { mutableStateOf<WfRect?>(null) }
+        val coverTarget = when (playerStyle) {
+            PlayerStyle.Classic -> classicCoverRect
+            PlayerStyle.Vinyl -> vinylLabel ?: WfRect.of(
+                widthPx * 0.39f,
+                heightPx * 0.36f,
+                widthPx * 0.22f,
+                widthPx * 0.22f
+            )
+            else -> fullCover
+        }
 
         // One full-screen layout with a moving window on it.
         //
@@ -423,7 +456,7 @@ fun PlayerOverlay(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = WaterFlow.miniSurfaceAlpha(animated.value) }
+                    .graphicsLayer { alpha = WaterFlow.miniSurfaceAlpha(animated.value) * WaterFlow.playerHandover(animated.value) }
                     .background(
                         androidx.compose.ui.graphics.lerp(
                             Velo.Surface,
@@ -438,7 +471,7 @@ fun PlayerOverlay(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = WaterFlow.glassAlpha(animated.value) }
+                    .graphicsLayer { alpha = WaterFlow.glassAlpha(animated.value) * WaterFlow.playerHandover(animated.value) }
                     .background(Velo.Glass)
             )
 
@@ -448,7 +481,7 @@ fun PlayerOverlay(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = WaterFlow.backdropAlpha(animated.value) }
+                    .graphicsLayer { alpha = WaterFlow.backdropAlpha(animated.value) * WaterFlow.playerHandover(animated.value) }
             ) {
                 AlbumBackdrop(track, palette, playing = state.playing)
             }
@@ -478,7 +511,7 @@ fun PlayerOverlay(
                     .fillMaxSize()
                     .graphicsLayer {
                         val flow = animated.value
-                        alpha = WaterFlow.fullLayerAlpha(flow)
+                        alpha = WaterFlow.fullLayerAlpha(flow) * WaterFlow.playerHandover(flow)
                         translationY = WaterFlow.fullLayerRise(flow, heightPx)
                     }
             ) {
@@ -639,7 +672,11 @@ fun PlayerOverlay(
                 playhead = playhead,
                 duration = duration,
                 autoOffset = autoOffset,
-                userOffset = userOffset
+                userOffset = userOffset,
+                style = playerStyle,
+                dragModifier = dragModifier,
+                classicCoverDp = (classicCoverPx / d).dp,
+                onVinylLabel = { vinylLabel = it }
             )
         }
             // the player's own page, revealed by the card growing underneath it
@@ -657,9 +694,10 @@ fun PlayerOverlay(
                     // measures its cover with `onGloballyPositioned` for exactly this hand-
                     // over (v2.9.1).
                     miniCover = coverFrom,
-                    fullCover = fullCover,
+                    fullCover = coverTarget,
                     density = d,
-                    field = Velo.Field
+                    field = Velo.Field,
+                    style = playerStyle
                 )
             }
         }
@@ -4101,6 +4139,15 @@ private fun Player4BDrawer(
  *
  * It is laid out inside the drawer box and is not clickable itself: a tap or an upward flick
  * on it reaches the drawer's own gesture and opens the lyrics page as before.
+ *
+ * v2.15.22 - the rolling promotion: the two lines no longer cross-fade apart. One fixed-height
+ * clipped window ([LyricRollSpec.HEIGHT_DP]) holds the leaving line, the singing line and the
+ * next line, and one progress [0..1] moves them: the next line that was waiting under the
+ * singing line rises into the top slot, grows from 12.5sp to 15sp and turns from half ink to
+ * full ink; the old singing line leaves upward; a new next line rolls up from below. The
+ * progress is read inside each row's graphics layer, so a frame of the roll only moves the
+ * three layers - nothing recomposes - and once the roll lands the top row is the same
+ * [DrawerWordLine] word sweep as before.
  */
 @Composable
 private fun Player4BLyricPreview(
@@ -4118,68 +4165,112 @@ private fun Player4BLyricPreview(
     }
     // Before the first line's stamp the opening line comes up, the way it will be sung.
     val shown = if (index < 0) 0 else index
-    val current = lines.getOrNull(shown)
-    val next = lines.getOrNull(shown + 1)?.takeIf { it.text.isNotBlank() }
-    Column(
+    val style = MaterialTheme.typography.titleMedium.copy(
+        fontSize = PlayerFullBleed.DRAWER_LYRIC_SP.sp,
+        lineHeight = PlayerFullBleed.DRAWER_LYRIC_LINE_SP.sp,
+        fontWeight = FontWeight.Bold
+    )
+    val nextStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontSize = PlayerFullBleed.DRAWER_NEXT_SP.sp,
+        lineHeight = PlayerFullBleed.DRAWER_NEXT_LINE_SP.sp
+    )
+    // The roll's own clock: 1 at rest, 0 -> 1 over [LyricRollSpec.DURATION_MS] on the
+    // soft-start long-settle curve whenever the singing line moves on. `leaving` is the line
+    // it moved on from - drawn above and pushed out while the new one takes its place.
+    val roll = remember { Animatable(1f) }
+    var settled by remember { mutableStateOf(shown) }
+    var leaving by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(shown) {
+        val from = settled
+        settled = shown
+        if (from == shown) return@LaunchedEffect
+        leaving = from
+        roll.snapTo(0f)
+        roll.animateTo(1f, tween(LyricRollSpec.DURATION_MS, easing = LyricRollSpec.EASING))
+        leaving = null
+    }
+    Box(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .height(LyricRollSpec.HEIGHT_DP.dp)
+            .clipToBounds()
     ) {
-        AnimatedContent(
-            targetState = shown,
-            transitionSpec = {
-                val forward = targetState >= initialState
-                (
-                    slideInVertically(tween(280, easing = FastOutSlowInEasing)) { h -> if (forward) h else -h } +
-                        fadeIn(tween(220))
-                    ).togetherWith(
-                    slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { h -> if (forward) -h else h } +
-                        fadeOut(tween(160))
-                )
-            },
-            label = "previewLine"
-        ) { lineIndex ->
-            val line = lines.getOrNull(lineIndex)
-            val style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = PlayerFullBleed.DRAWER_LYRIC_SP.sp,
-                lineHeight = PlayerFullBleed.DRAWER_LYRIC_LINE_SP.sp,
-                fontWeight = FontWeight.Bold
-            )
-            if (line != null && line.hasWords && DrawerSweep.ranges(line) != null) {
-                // v2.15.21: a line with word timings is sung word by word - the sung words
-                // and the word being sung in full ink, the rest dimmed.
-                DrawerWordLine(line = line, playhead = playhead, ink = ink, style = style)
-            } else {
-                // A line-timed (or plain) lyric keeps the line-level bold preview.
+        // 1) The line that just stopped being sung leaves upward as the next one takes over.
+        //    Keyed by its own index, so a new roll never reuses the old row's state.
+        leaving?.let { old ->
+            key(old) {
                 Text(
-                    line?.text.orEmpty(),
+                    lines.getOrNull(old)?.text.orEmpty(),
                     style = style,
                     color = ink.copy(alpha = 0.94f),
                     maxLines = 1,
                     textAlign = TextAlign.Center,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp)
+                        .graphicsLayer {
+                            val p = roll.value
+                            translationY = LyricRollSpec.outgoingRiseDp(p) * density
+                            alpha = LyricRollSpec.outgoingAlpha(p)
+                        }
                 )
             }
         }
-        Spacer(Modifier.height(PlayerFullBleed.DRAWER_LYRIC_GAP_DP.dp))
-        AnimatedContent(
-            targetState = next?.text ?: "",
-            transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) },
-            label = "previewNext"
-        ) { nextText ->
+        // 2) The singing line: the row that was waiting under it - same index, same node -
+        //    rises from the second slot into the first, grows and turns to full ink.
+        key(shown) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp)
+                    .graphicsLayer {
+                        val p = roll.value
+                        translationY = LyricRollSpec.activeRiseDp(p) * density
+                        val sc = LyricRollSpec.activeScale(p)
+                        scaleX = sc
+                        scaleY = sc
+                        alpha = LyricRollSpec.activeAlpha(p)
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    }
+            ) {
+                val line = lines.getOrNull(shown)
+                if (line != null && line.hasWords && DrawerSweep.ranges(line) != null) {
+                    // v2.15.21: a line with word timings is sung word by word - the sung words
+                    // and the word being sung in full ink, the rest dimmed.
+                    DrawerWordLine(line = line, playhead = playhead, ink = ink, style = style)
+                } else {
+                    // A line-timed (or plain) lyric keeps the line-level bold preview.
+                    Text(
+                        line?.text.orEmpty(),
+                        style = style,
+                        color = ink.copy(alpha = 0.94f),
+                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+        // 3) The new next line rolls up from below the clip into the second slot.
+        val nextIndex = shown + 1
+        key(nextIndex) {
             Text(
-                nextText,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = PlayerFullBleed.DRAWER_NEXT_SP.sp,
-                    lineHeight = PlayerFullBleed.DRAWER_NEXT_LINE_SP.sp
-                ),
+                lines.getOrNull(nextIndex)?.takeIf { it.text.isNotBlank() }?.text.orEmpty(),
+                style = nextStyle,
                 color = ink.copy(alpha = 0.50f),
                 maxLines = 1,
                 textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = (LyricRollSpec.ACTIVE_LINE_DP + LyricRollSpec.GAP_DP).dp, start = 28.dp, end = 28.dp)
+                    .graphicsLayer {
+                        val p = roll.value
+                        translationY = LyricRollSpec.incomingRiseDp(p) * density
+                        alpha = LyricRollSpec.incomingAlpha(p)
+                    }
             )
         }
     }
@@ -4269,18 +4360,31 @@ private fun FlyingCover(
     miniCover: WfRect,
     fullCover: WfRect,
     density: Float,
-    field: Color
+    field: Color,
+    /** v2.15.22: the look it lands on decides its resting corner and what it draws. */
+    style: PlayerStyle = PlayerStyle.FullBleed
 ) {
     if (fullCover.isEmpty) return
     val fullW = fullCover.width
     val fullH = fullCover.height
+    // At rest: the 4B hero is square, the classic cover keeps its 26dp corners, and the
+    // vinyl cover IS the round centre label of the record (a circle at half its side).
+    val restRadiusDp = when (style) {
+        PlayerStyle.FullBleed -> PlayerFullBleed.HERO_RADIUS_DP
+        PlayerStyle.Classic -> MagazineSpec.COVER_RADIUS_DP
+        PlayerStyle.Vinyl -> (fullW / density) / 2f
+    }
     Box(
         Modifier
             .size((fullW / density).dp, (fullH / density).dp)
             .graphicsLayer {
                 val raw = flow.value
                 // At rest the page's own hero is the cover (WaterFlow.fullCoverAlpha).
-                alpha = if (raw >= WaterFlow.LANDED) 0f else 1f
+                // v2.15.22: near the bar the flying cover cross-fades with the bar's own tile
+                // over the first 0.05 of the move (WaterFlow.flyingCoverHandover) - it used
+                // to stay at 1 and vanish with the whole overlay in one frame, leaving the
+                // bar's tile blank for the last frames of a close ("탁 바뀌는게 보여").
+                alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.flyingCoverHandover(raw)
                 val f = WaterFlow.clamp01(raw)
                 val rect = MorphSpec.coverRect(miniCover, fullCover, f, growLate = false)
                 scaleX = (rect.width / fullW).coerceIn(0.001f, 2f)
@@ -4294,7 +4398,7 @@ private fun FlyingCover(
                 // The layer scales x and y differently on the way (square tile -> portrait
                 // hero), so the corner is worked out in the box's own pixels from the x scale.
                 val shown = (WaterFlow.lerp(miniCover.width, fullW, f) / fullW).coerceIn(0.001f, 2f)
-                val radius = (WaterFlow.lerp(10f, PlayerFullBleed.HERO_RADIUS_DP, f) * density) / shown
+                val radius = (WaterFlow.lerp(10f, restRadiusDp, f) * density) / shown
                 val path = Path().apply {
                     addRoundRect(
                         RoundRect(
@@ -4311,7 +4415,12 @@ private fun FlyingCover(
     ) {
         // The same whole-artwork hero the landed page draws (v2.15.19), so the hand-over
         // at LANDED has no step: the ambient wash behind the header and the square below it.
-        FullBleedArt(track?.thumbnail, field, Modifier.fillMaxSize())
+        // The classic square and the vinyl label are plain artwork, so they fly as one.
+        if (style == PlayerStyle.FullBleed) {
+            FullBleedArt(track?.thumbnail, field, Modifier.fillMaxSize())
+        } else {
+            ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 40.dp)
+        }
     }
 }
 
@@ -4439,7 +4548,10 @@ private fun SheetBarRow(
     density: Float
 ) {
     val context = LocalContext.current
-    val row = WaterFlow.miniRowAlpha(flow.value)
+    val f = flow.value
+    // v2.15.22: the card's own copy of the bar's row hands over to the real mini player's
+    // row on the same cross-fade as the rest of the card (playerHandover).
+    val row = WaterFlow.miniRowAlpha(f) * WaterFlow.playerHandover(f)
     if (row <= 0.001f) return
     Box(
         Modifier
@@ -4547,7 +4659,15 @@ private fun PhonePlayer(
     duration: Long,
     autoOffset: Long,
     userOffset: Long,
-    vm: com.velomusic.app.MainViewModel? = null
+    vm: com.velomusic.app.MainViewModel? = null,
+    /** v2.15.22: the player's look - 풀블리드 (4B), 클래식 (v2.15.17) or 바이닐. */
+    style: PlayerStyle = PlayerStyle.FullBleed,
+    /** The drag-down-to-close handle of the classic cover (as in v2.15.17). */
+    dragModifier: Modifier = Modifier,
+    /** Side of the classic square cover, from the overlay's own geometry. */
+    classicCoverDp: Dp = 0.dp,
+    /** The vinyl record reports its centre label's rectangle for the flying cover to land on. */
+    onVinylLabel: (WfRect) -> Unit = {}
 ) {
     val density = LocalDensity.current
     val d = density.density
@@ -4555,6 +4675,14 @@ private fun PhonePlayer(
     val library by LibraryStore.get(context).state.collectAsStateWithLifecycle()
     val settings = remember { SettingsStore.get(context) }
     val flowSpeed = LocalFlowSpeed.current
+    val haptics = LocalHapticFeedback.current
+    // v2.15.22: the style sheet the cover's long press opens (an in-tree overlay, not a dialog).
+    var styleSheetOpen by remember { mutableStateOf(false) }
+    val openStyleSheet = {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        styleSheetOpen = true
+    }
+    BackHandler(enabled = styleSheetOpen) { styleSheetOpen = false }
     var translateOn by remember(track?.id) { mutableStateOf(settings.autoTranslateLyrics) }
     var syncOpen by remember { mutableStateOf(false) }
     val wordLyrics by settings.wordLyrics.collectAsStateWithLifecycle()
@@ -4602,9 +4730,23 @@ private fun PhonePlayer(
     val scope = rememberCoroutineScope()
 
     Box(Modifier.fillMaxSize()) {
+        // v2.15.22: the classic and vinyl covers sit on the album-coloured field, which fades
+        // away as a page opens exactly as the 4B cover layer below does (the pages keep the
+        // blurred artwork backdrop they have always had behind them).
+        if (style != PlayerStyle.FullBleed) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Velo.Field)
+                    .graphicsLayer { alpha = (1f - header.value).coerceIn(0f, 1f) }
+            )
+        }
         // ---- the 4B cover: full-bleed hero, header and title --------------------------------
         // Edge to edge from the very top of the screen. It fades away as a page opens
-        // (header 0 -> 1) and the page's own glass field takes over.
+        // (header 0 -> 1) and the page's own glass field takes over. Only the 풀블리드 look
+        // draws it (v2.15.22): the classic square and the vinyl record live in the top area
+        // of the page column below, next to the pages.
+        if (style == PlayerStyle.FullBleed) {
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
@@ -4621,6 +4763,11 @@ private fun PhonePlayer(
                     .height(heroH)
                     .clipToBounds()
                     .graphicsLayer { alpha = WaterFlow.fullCoverAlpha(flow.value) }
+                    // v2.15.22: hold the artwork to open the style chooser (풀블리드 · 클래식 ·
+                    // 바이닐) - the cover page's own empty canvas, away from the header keys.
+                    .then(
+                        if (view == PhoneView.Player) rememberStyleLongPress(openStyleSheet) else Modifier
+                    )
             ) {
                 FullBleedHero(
                     track = track,
@@ -4651,6 +4798,7 @@ private fun PhonePlayer(
                 )
             }
         }
+        }
 
         // ---- the pages that grew out of the cover, and the controls at the foot ------------
         Column(Modifier.fillMaxSize()) {
@@ -4679,6 +4827,42 @@ private fun PhonePlayer(
                         } else Modifier
                     )
             ) {
+                // ---- v2.15.22: the classic and vinyl covers (behind the pages) -----------------
+                if (style == PlayerStyle.Classic) {
+                    ClassicCoverPage(
+                        active = view == PhoneView.Player,
+                        header = header,
+                        flow = flow,
+                        dragModifier = dragModifier,
+                        state = state,
+                        track = track,
+                        favorite = favorite,
+                        coverDp = classicCoverDp,
+                        onOpenMore = { callbacks.onView(PlayerMode.Info) },
+                        onClose = callbacks.onClose,
+                        onToggleFavorite = callbacks.onToggleFavorite,
+                        onOpenArtist = callbacks.onOpenArtist,
+                        onOpenAudio = callbacks.onOpenAudio,
+                        onLongPress = openStyleSheet
+                    )
+                } else if (style == PlayerStyle.Vinyl) {
+                    VinylCoverPage(
+                        active = view == PhoneView.Player,
+                        header = header,
+                        flow = flow,
+                        state = state,
+                        track = track,
+                        favorite = favorite,
+                        playhead = playhead,
+                        duration = duration,
+                        onClose = callbacks.onClose,
+                        onOpenMore = { track?.let(callbacks.onMoreSheet) },
+                        onToggleFavorite = callbacks.onToggleFavorite,
+                        onOpenArtist = callbacks.onOpenArtist,
+                        onLabelRect = onVinylLabel,
+                        onLongPress = openStyleSheet
+                    )
+                }
                 if (pagesAlive) {
                     Column(
                         Modifier
@@ -4910,12 +5094,39 @@ private fun PhonePlayer(
                 ) {
                     Column(Modifier.fillMaxWidth()) {
                         val target = PlayerPages.next(view)
-                        Column(Modifier.padding(horizontal = 24.dp)) {
-                            PlayerSeek(playhead, duration, callbacks.onSeek, playing = state.playing)
-                            Spacer(Modifier.height(12.dp))
-                            PlayerTransport(state, track)
+                        if (view == PhoneView.Player && style == PlayerStyle.Classic) {
+                            // v2.15.22: the classic foot (v2.15.17) - the remaining time on the
+                            // seek line, the three round keys and the lyric hint pill.
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 24.dp)
+                            ) {
+                                ClassicSeek(playhead, duration, callbacks.onSeek, playing = state.playing)
+                                Spacer(Modifier.height(14.dp))
+                                ClassicTransport(state, track)
+                                Spacer(Modifier.height(12.dp))
+                                PlayerHintPill(
+                                    target = target,
+                                    track = track,
+                                    lyrics = lyrics,
+                                    lyricsLoading = lyricsLoading,
+                                    playhead = playhead,
+                                    nextTrack = state.queue.getOrNull(state.index + 1),
+                                    plays = track?.let { t -> library.playEvents.count { it.trackId == t.id } } ?: 0,
+                                    onOpen = { callbacks.onView(modeOf(target)) },
+                                    onStep = { step -> callbacks.onView(modeOf(PlayerPages.step(view, step))) }
+                                )
+                            }
+                        } else {
+                            Column(Modifier.padding(horizontal = 24.dp)) {
+                                PlayerSeek(playhead, duration, callbacks.onSeek, playing = state.playing)
+                                Spacer(Modifier.height(12.dp))
+                                PlayerTransport(state, track)
+                            }
                         }
-                        if (view == PhoneView.Player) {
+                        if (view == PhoneView.Player && style != PlayerStyle.Classic) {
                             Spacer(Modifier.height(20.dp))
                             // The 4B handle drawer: swipe up for 가사 · 대기열, sideways for the
                             // pages, tap to open the next one; the dots name the tour.
@@ -4955,6 +5166,44 @@ private fun PhonePlayer(
                     }
                 }
             }
+        }
+
+        // ---- v2.15.22: the style sheet, opened by holding the cover ----------------------
+        // An in-tree overlay under a scrim (no dialog): the scrim fades, the frosted panel
+        // springs up from the foot of the screen on the soft-start curve. A tap outside, the
+        // back key or picking a card closes it; picking a card switches the look at once
+        // and the choice is saved (SettingsStore.playerStyle).
+        AnimatedVisibility(
+            visible = styleSheetOpen,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(200))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.36f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { styleSheetOpen = false }
+            )
+        }
+        AnimatedVisibility(
+            visible = styleSheetOpen,
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 380f, visibilityThreshold = IntOffset.VisibilityThreshold)
+            ) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            PlayerStyleSheetPanel(
+                current = style,
+                onPick = { picked ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    settings.setPlayerStyle(picked)
+                    styleSheetOpen = false
+                }
+            )
         }
     }
 }
@@ -6325,6 +6574,538 @@ private fun AudioToggleRow(
                 tint = Velo.Muted2,
                 modifier = Modifier.size(18.dp)
             )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// v2.15.22: the player's three looks - 클래식 and 바이닐
+// ---------------------------------------------------------------------------
+
+/**
+ * A long press on the player's cover opens the style chooser (v2.15.22).
+ *
+ * Its own pointer node, away from the buttons, the seek line and the drawer: the cover's
+ * empty canvas is the only place a hold is listened to, and the key/gesture nodes above it
+ * take their own touches first (the header keys are siblings drawn later, the like and the
+ * info keys sit in the title row, and the classic cover's drag sits on its child).
+ */
+@Composable
+private fun rememberStyleLongPress(onLongPress: () -> Unit): Modifier {
+    val current by rememberUpdatedState(onLongPress)
+    return Modifier.pointerInput(Unit) {
+        detectTapGestures(onLongPress = { current() })
+    }
+}
+
+/**
+ * The 클래식 cover - the v2.15.17 phone player restored (v2.15.22).
+ *
+ * The drag handle at the top, the large square artwork with its margins and its soft shadow
+ * (the flying cover draws the artwork until the sheet has landed), the title row with the
+ * three round glass keys (heart, 노래 정보, 닫기) and the quality badge, then room for the
+ * foot under it: the seek line with the remaining time, the three round transport keys and
+ * the lyric hint pill. It fades away as a page opens, the way the 4B cover does.
+ */
+@Composable
+private fun ClassicCoverPage(
+    active: Boolean,
+    header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    dragModifier: Modifier,
+    state: PlayerState,
+    track: Track?,
+    favorite: Boolean,
+    coverDp: Dp,
+    onOpenMore: () -> Unit,
+    onClose: () -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onOpenAudio: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val cover = if (coverDp > 0.dp) coverDp else 240.dp
+    Column(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = (1f - header.value).coerceIn(0f, 1f) }
+    ) {
+        PlayerHandle(if (active) dragModifier else Modifier)
+        Spacer(Modifier.height(PlayerStyleSpec.CLASSIC_HANDLE_GAP_DP.dp))
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            // The artwork is the flying cover's until the sheet has landed (as the 4B hero
+            // is); the same node listens for the style sheet's long press.
+            Box(
+                Modifier
+                    .graphicsLayer { alpha = WaterFlow.fullCoverAlpha(flow.value) }
+                    .then(if (active) rememberStyleLongPress(onLongPress) else Modifier)
+            ) {
+                PlayerCoverArt(
+                    track = track,
+                    size = cover,
+                    dragModifier = if (active) dragModifier else Modifier,
+                    opacity = 1f,
+                    playing = state.playing
+                )
+            }
+        }
+        Spacer(Modifier.height(PlayerStyleSpec.CLASSIC_TITLE_GAP_DP.dp))
+        ClassicTitleRow(
+            track = track,
+            favorite = favorite,
+            onOpenMore = onOpenMore,
+            onClose = onClose,
+            onToggleFavorite = onToggleFavorite,
+            onOpenArtist = onOpenArtist,
+            onOpenAudio = onOpenAudio
+        )
+        Spacer(Modifier.weight(1f))
+    }
+}
+
+/**
+ * The v2.15.17 title row of the classic phone cover: the bold title (two lines at most) with
+ * the quality badge beside it, the artist under it, and on the right the three round glass
+ * keys - heart, 노래 정보 (the info page) and 닫기. The heart keeps a 48dp touch target.
+ */
+@Composable
+private fun ClassicTitleRow(
+    track: Track?,
+    favorite: Boolean,
+    onOpenMore: () -> Unit,
+    onClose: () -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onOpenAudio: () -> Unit
+) {
+    Row(verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    track?.title ?: "재생할 곡을 골라 주세요",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 25.sp,
+                        lineHeight = 31.sp,
+                        letterSpacing = (-0.5).sp
+                    ),
+                    color = Velo.PlayerInk,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (track != null) {
+                    Spacer(Modifier.width(8.dp))
+                    QualityBadge(track.id, onOpenAudio)
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            val artist = track?.artist.orEmpty()
+            Text(
+                artist.ifBlank { "VeloMusic" },
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
+                color = Velo.PlayerInk.copy(alpha = if (artist.isNotBlank()) 0.78f else 0.56f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(enabled = artist.isNotBlank()) { onOpenArtist(artist) }
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            ClassicLikeButton(favorite) { track?.let(onToggleFavorite) }
+        }
+        Spacer(Modifier.width(2.dp))
+        RoundGlassButton(
+            icon = VeloIcons.More,
+            label = "노래 정보",
+            onClick = onOpenMore,
+            fill = Velo.PlayerControl,
+            size = 40.dp,
+            iconSize = 19.dp,
+            hitSize = 48.dp
+        )
+        Spacer(Modifier.width(2.dp))
+        RoundGlassButton(
+            icon = VeloIcons.ChevronDown,
+            label = "닫기",
+            onClick = onClose,
+            fill = Velo.PlayerControl,
+            size = 40.dp,
+            iconSize = 19.dp,
+            hitSize = 48.dp
+        )
+    }
+}
+
+/** The classic heart: the 40dp glass disc of v2.15.17 inside a 48dp touch target. */
+@Composable
+private fun ClassicLikeButton(favorite: Boolean, onClick: () -> Unit) {
+    val scale = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+    Box(
+        Modifier
+            .size(40.dp)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .clip(CircleShape)
+            .background(Velo.PlayerControl)
+            .border(0.8.dp, Velo.PlayerInk.copy(alpha = 0.14f), CircleShape)
+            .clickable {
+                onClick()
+                scope.launch {
+                    scale.snapTo(0.78f)
+                    scale.animateTo(1f, spring(dampingRatio = 0.34f, stiffness = 520f))
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline,
+            contentDescription = "좋아요",
+            tint = if (favorite) Color(0xFFE0577C) else Velo.PlayerInk,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+/**
+ * The classic seek line (v2.15.17): the same Mochy capsule bar, with the elapsed time on the
+ * left and the time left (「-2:13」) on the right - the 4B line prints the total instead.
+ */
+@Composable
+private fun ClassicSeek(
+    playhead: Playhead,
+    duration: Long,
+    onSeek: (Long) -> Unit,
+    playing: Boolean = true
+) {
+    Column(Modifier.fillMaxWidth()) {
+        MochySeekBar(
+            position = { playhead.ms },
+            duration = duration,
+            onSeek = onSeek,
+            activeColor = Velo.PlayerInk,
+            inactiveColor = Velo.PlayerInk.copy(alpha = 0.18f),
+            playing = playing
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth()) {
+            Text(
+                formatTime(playhead.second),
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.PlayerInk.copy(alpha = 0.55f)
+            )
+            Spacer(Modifier.weight(1f))
+            val left = (duration - playhead.second).coerceAtLeast(0L)
+            Text(
+                "-" + formatTime(left),
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.PlayerInk.copy(alpha = 0.55f)
+            )
+        }
+    }
+}
+
+/** The classic keys (v2.15.17): previous and next on 56dp chips, play on the 78dp disc. */
+@Composable
+private fun ClassicTransport(state: PlayerState, track: Track?) {
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        RoundGlassButton(
+            icon = VeloIcons.Previous,
+            label = "이전 곡",
+            onClick = { PlaybackManager.previous() },
+            fill = Velo.PlayerControl,
+            size = 56.dp,
+            iconSize = 24.dp
+        )
+        Spacer(Modifier.width(20.dp))
+        TransportKey(
+            size = 78.dp,
+            icon = if (state.playing) VeloIcons.Pause else VeloIcons.Play,
+            label = if (state.playing) "일시정지" else "재생",
+            iconSize = 32.dp,
+            pulse = 1f,
+            onTap = { if (track != null) PlaybackManager.playPause(context) }
+        )
+        Spacer(Modifier.width(20.dp))
+        RoundGlassButton(
+            icon = VeloIcons.Next,
+            label = "다음 곡",
+            onClick = { PlaybackManager.next() },
+            fill = Velo.PlayerControl,
+            size = 56.dp,
+            iconSize = 24.dp
+        )
+    }
+}
+
+/**
+ * The 바이닐 cover (v2.15.22): the album colour field, the header in the field's own ink,
+ * the turning LP and the 4B title row; the seek line, the five keys and the drawer with the
+ * rolling two-line lyric preview are the shared foot under it.
+ */
+@Composable
+private fun VinylCoverPage(
+    active: Boolean,
+    header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    state: PlayerState,
+    track: Track?,
+    favorite: Boolean,
+    playhead: Playhead,
+    duration: Long,
+    onClose: () -> Unit,
+    onOpenMore: () -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onLabelRect: (WfRect) -> Unit,
+    onLongPress: () -> Unit
+) {
+    val ink = Velo.PlayerInk
+    Column(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = (1f - header.value).coerceIn(0f, 1f) }
+    ) {
+        // The header, in the field's own ink (no scrim is needed on the plain field).
+        val taps = remember { List(2) { TapTrigger() } }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(PlayerFullBleed.HEADER_HEIGHT_DP.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(PlayerFullBleed.HEADER_KEY_DP.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        taps[0].tap()
+                        onClose()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                VeloTapPopIcon(
+                    VeloIcons.ChevronDown,
+                    tint = ink,
+                    trigger = taps[0].count,
+                    modifier = Modifier.size(PlayerFullBleed.HEADER_ICON_DP.dp),
+                    contentDescription = "닫기"
+                )
+            }
+            Text(
+                "VeloMusic",
+                Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = PlayerFullBleed.HEADER_TITLE_SP.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = ink,
+                maxLines = 1
+            )
+            Box(
+                Modifier
+                    .size(PlayerFullBleed.HEADER_KEY_DP.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        taps[1].tap()
+                        onOpenMore()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                VeloTapPopIcon(
+                    VeloIcons.More,
+                    tint = ink,
+                    trigger = taps[1].count,
+                    modifier = Modifier.size(PlayerFullBleed.HEADER_ICON_DP.dp),
+                    contentDescription = "더보기"
+                )
+            }
+        }
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            val disc = minOf(maxWidth - 16.dp, maxHeight - 8.dp).coerceAtLeast(140.dp)
+            VinylRecord(
+                track = track,
+                playhead = playhead,
+                duration = duration,
+                side = disc,
+                flow = flow,
+                active = active,
+                onLongPress = onLongPress,
+                onLabelRect = onLabelRect
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Player4BTitleRow(
+            track = track,
+            favorite = favorite,
+            onToggleFavorite = onToggleFavorite,
+            onOpenArtist = onOpenArtist
+        )
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/**
+ * The turntable itself (v2.15.22).
+ *
+ * A black disc with concentric grooves and the album art as its round centre label, turning
+ * with the song: the angle is the playhead over one slow turn ([VinylSpec.rotationDeg]), read
+ * inside the record's graphics layer, so it turns at the display's pace while the music plays
+ * and stands still the moment it pauses - and no extra clock runs. Over it a fixed gloss and
+ * a clean tonearm whose stylus walks inward with the song, read in the draw phase. The
+ * record measures its own square and reports the centre label's rectangle for the flying
+ * cover to land on.
+ */
+@Composable
+private fun VinylRecord(
+    track: Track?,
+    playhead: Playhead,
+    duration: Long,
+    side: Dp,
+    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    active: Boolean,
+    onLongPress: () -> Unit,
+    onLabelRect: (WfRect) -> Unit
+) {
+    val ink = Velo.PlayerInk
+    val labelSide = side * VinylSpec.LABEL_FRACTION
+    Box(
+        Modifier
+            .size(side)
+            .onGloballyPositioned { coords ->
+                val b = coords.boundsInRoot()
+                val s = b.width
+                val labelPx = s * VinylSpec.LABEL_FRACTION
+                onLabelRect(
+                    WfRect.of(
+                        b.left + (s - labelPx) / 2f,
+                        b.top + (s - labelPx) / 2f,
+                        labelPx,
+                        labelPx
+                    )
+                )
+            }
+            .then(if (active) rememberStyleLongPress(onLongPress) else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier
+                .size(side)
+                .graphicsLayer {
+                    // The clock is read here, in the layer: a frame of the song only turns
+                    // the record - nothing recomposes - and a pause stops the clock itself.
+                    rotationZ = VinylSpec.rotationDeg(playhead.ms)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val c = center
+                val r = size.minDimension / 2f * VinylSpec.DISC_FRACTION
+                drawCircle(color = VinylSpec.DISC_COLOR, radius = r, center = c)
+                drawCircle(
+                    color = VinylSpec.GLOSS.copy(alpha = 0.10f),
+                    radius = r,
+                    center = c,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+                for (i in 0 until VinylSpec.GROOVE_COUNT) {
+                    drawCircle(
+                        color = VinylSpec.GLOSS.copy(alpha = if (i % 2 == 0) 0.055f else 0.032f),
+                        radius = r * VinylSpec.grooveFraction(i),
+                        center = c,
+                        style = Stroke(width = 0.7.dp.toPx())
+                    )
+                }
+                drawCircle(
+                    color = VinylSpec.LABEL_RING,
+                    radius = r * VinylSpec.LABEL_FRACTION + 2.dp.toPx(),
+                    center = c
+                )
+            }
+            // The centre label: the album art itself, a circle. It shows the moment the
+            // flying cover has landed on it (WaterFlow.fullCoverAlpha).
+            Box(
+                Modifier
+                    .size(labelSide)
+                    .graphicsLayer { alpha = WaterFlow.fullCoverAlpha(flow.value) }
+                    .clip(CircleShape)
+            ) {
+                ArtImage(
+                    track?.thumbnail,
+                    Modifier.fillMaxSize(),
+                    corner = 0.dp,
+                    iconSize = 28.dp,
+                    lightweight = false
+                )
+            }
+        }
+        // The spindle hole at the very centre: it never turns.
+        Box(
+            Modifier
+                .size(side * VinylSpec.SPINDLE_FRACTION)
+                .clip(CircleShape)
+                .background(Velo.Field)
+                .border(1.dp, VinylSpec.LABEL_RING, CircleShape)
+        )
+        // The fixed gloss and the tonearm: drawn over the record, never turned with it.
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val c = center
+            val r = size.minDimension / 2f * VinylSpec.DISC_FRACTION
+            val band = r * 0.30f
+            val ringR = r * 0.80f
+            drawArc(
+                color = VinylSpec.GLOSS.copy(alpha = 0.07f),
+                startAngle = -62f,
+                sweepAngle = 34f,
+                useCenter = false,
+                topLeft = Offset(c.x - ringR, c.y - ringR),
+                size = Size(ringR * 2f, ringR * 2f),
+                style = Stroke(width = band, cap = StrokeCap.Butt)
+            )
+            drawArc(
+                color = VinylSpec.GLOSS.copy(alpha = 0.05f),
+                startAngle = 118f,
+                sweepAngle = 34f,
+                useCenter = false,
+                topLeft = Offset(c.x - ringR, c.y - ringR),
+                size = Size(ringR * 2f, ringR * 2f),
+                style = Stroke(width = band, cap = StrokeCap.Butt)
+            )
+            // The stylus walks inward with the song; the clock is read in the draw phase.
+            val progress = VinylSpec.progressOf(playhead.ms, duration)
+            val pivot = Offset(size.width * VinylSpec.PIVOT_X, size.height * VinylSpec.PIVOT_Y)
+            val angle = Math.toRadians(VinylSpec.STYLUS_ANGLE_DEG.toDouble())
+            val reach = r * VinylSpec.stylusFraction(progress)
+            val stylus = Offset(
+                c.x + reach * cos(angle).toFloat(),
+                c.y + reach * sin(angle).toFloat()
+            )
+            drawLine(
+                color = ink.copy(alpha = 0.50f),
+                start = pivot,
+                end = stylus,
+                strokeWidth = 2.6.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawCircle(color = ink.copy(alpha = 0.20f), radius = 9.dp.toPx(), center = pivot)
+            drawCircle(color = ink.copy(alpha = 0.72f), radius = 3.6.dp.toPx(), center = pivot)
+            drawCircle(color = ink.copy(alpha = 0.62f), radius = 5.2.dp.toPx(), center = stylus)
         }
     }
 }

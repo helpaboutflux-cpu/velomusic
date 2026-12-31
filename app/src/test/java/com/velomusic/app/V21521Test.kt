@@ -30,7 +30,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /**
- * v2.15.21 — 4B 하단 가사 미리보기 단어별(word-by-word) 싱크, 앨범 커버 색 추출·플레이어 필드
+ * v2.15.22 — 4B 하단 가사 미리보기 단어별(word-by-word) 싱크, 앨범 커버 색 추출·플레이어 필드
  * 강화(라이트 L 0.87 / 다크 L 0.17), 그리고 플레이어에서 좋아요를 누른 뒤 시간이 지나면
  * 꺼지던 버그(계정의 오래된 hiddenLikes tombstone 이 방금 켠 좋아요를 덮어쓰던 문제)의 수정.
  */
@@ -47,15 +47,15 @@ class V21521Test {
 
     @Test
     fun versionIs21521() {
-        assertEquals("2.15.21", BuildConfig.VERSION_NAME)
-        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.22", BuildConfig.VERSION_NAME)
+        assertEquals(77, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 76"))
-        assertTrue(gradle.contains("versionName = \"2.15.21\""))
+        assertTrue(gradle.contains("versionCode = 77"))
+        assertTrue(gradle.contains("versionName = \"2.15.22\""))
         assertTrue(
-            File(app, "release-notes-2.15.21.md").isFile ||
-                File("release-notes-2.15.21.md").isFile ||
-                File("../release-notes-2.15.21.md").isFile
+            File(app, "release-notes-2.15.22.md").isFile ||
+                File("release-notes-2.15.22.md").isFile ||
+                File("../release-notes-2.15.22.md").isFile
         )
     }
 
@@ -236,7 +236,7 @@ class V21521Test {
             "노랑" to Color(0xFFF2C230),
             "회색" to Color(0xFF808080)
         )
-        val report = StringBuilder("\n[PlayerField v2.15.21] 커버 샘플별 필드 (light / dark) — hex · WCAG 대비\n")
+        val report = StringBuilder("\n[PlayerField v2.15.22] 커버 샘플별 필드 (light / dark) — hex · WCAG 대비\n")
         for ((name, seed) in samples) {
             val light = PlayerField.field(seed, dark = false)
             val dark = PlayerField.field(seed, dark = true)

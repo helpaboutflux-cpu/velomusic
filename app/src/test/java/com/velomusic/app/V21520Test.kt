@@ -35,15 +35,15 @@ class V21520Test {
 
     @Test
     fun versionIs21520() {
-        assertEquals("2.15.21", BuildConfig.VERSION_NAME)
-        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.22", BuildConfig.VERSION_NAME)
+        assertEquals(77, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 76"))
-        assertTrue(gradle.contains("versionName = \"2.15.21\""))
+        assertTrue(gradle.contains("versionCode = 77"))
+        assertTrue(gradle.contains("versionName = \"2.15.22\""))
         assertTrue(
-            File(app, "release-notes-2.15.21.md").isFile ||
-                File("release-notes-2.15.21.md").isFile ||
-                File("../release-notes-2.15.21.md").isFile
+            File(app, "release-notes-2.15.22.md").isFile ||
+                File("release-notes-2.15.22.md").isFile ||
+                File("../release-notes-2.15.22.md").isFile
         )
     }
 
@@ -110,7 +110,7 @@ class V21520Test {
         assertEquals(PlayerField.hueOf(seed), PlayerField.hueOf(light), 3f)
         assertEquals(PlayerField.hueOf(seed), PlayerField.hueOf(dark), 3f)
 
-        // Light: a light tint with a clear chroma (v2.15.21: L 0.87, was 0.945); dark: a deep
+        // Light: a light tint with a clear chroma (v2.15.22: L 0.87, was 0.945); dark: a deep
         // rich tone instead of pure black (L 0.17, was 0.115).
         assertEquals(PlayerField.LIGHT_L, PlayerField.hsl(light)[2], 0.002f)
         assertEquals(PlayerField.DARK_L, PlayerField.hsl(dark)[2], 0.002f)
@@ -162,7 +162,7 @@ class V21520Test {
         assertTrue(ui.contains("LocalPlayerPalette provides playerPalette"))
         val palette = source("ui/Palette.kt")
         assertTrue(palette.contains("val seed: Color? = null"))
-        // v2.15.21: the seed is the cover's own picked colour (CoverSeed) and is null when the
+        // v2.15.22: the seed is the cover's own picked colour (CoverSeed) and is null when the
         // cover has no chroma at all, so the field falls back to its warm tone.
         assertTrue(palette.contains("CoverSeed.pick(pixels, w, h)"))
         assertTrue(palette.contains("fromColor(picked ?: swatch!!.rgb, seed = picked?.let { Color(it) })"))
@@ -321,7 +321,10 @@ class V21520Test {
         assertTrue(preview.contains("color = ink.copy(alpha = 0.94f)"))
         assertTrue(preview.contains("color = ink.copy(alpha = 0.50f)"))
         assertTrue(preview.contains("Lrc.activeIndex(lines, playhead.lyricMs)"))
-        assertTrue(preview.contains("AnimatedContent("))
+        // v2.15.22: the two lines no longer cross-fade apart - one clipped window rolls them
+        // (LyricRollSpec): the next line rises into the singing slot and is promoted.
+        assertTrue(preview.contains("LyricRollSpec.HEIGHT_DP.dp"))
+        assertTrue(preview.contains("LyricRollSpec.activeRiseDp(p)"))
         // The page dots still follow the preview in the same drawer.
         assertTrue(drawer.contains("PlayerPages.order"))
         // Sizes: the preview's constants stay inside the drawer's old height budget.

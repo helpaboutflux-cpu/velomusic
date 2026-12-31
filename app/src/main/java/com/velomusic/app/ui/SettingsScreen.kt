@@ -381,6 +381,17 @@ fun SettingsScreen(
         }
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
+                // v2.15.22: 풀블리드 · 클래식 · 바이닐 - the same three cards as the player's
+                // long-press style sheet, so the look can be chosen here too.
+                SettingGroup(
+                    title = "플레이어 스타일"
+                ) {
+                    PlayerStyleSection()
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(
                     title = "보관함 · 재생목록"
                 ) {

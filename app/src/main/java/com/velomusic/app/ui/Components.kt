@@ -857,7 +857,12 @@ fun MiniPlayer(
                 .fillMaxWidth()
                 .graphicsLayer {
                     val progress = expandProgress?.value ?: 0f
-                    alpha = 1f - smoothstep01(progress / 0.10f)
+                    // v2.15.22: the bar's whole row rides the bar's own hand-over (the
+                    // wrapper's graphicsLayer alpha = WaterFlow.miniBarHandover, App.kt), so
+                    // the row itself stays whole: it used to be hidden on its own until the
+                    // last 0.10 of the move, which left the bar's words absent while the
+                    // card's copy was already fading out ("탁 바뀌는게 보여").
+                    alpha = 1f
                     translationX = swipeOffset.value
                 }
                 .pointerInput(expandProgress, track.id) {
@@ -926,17 +931,23 @@ fun MiniPlayer(
                 }
                 .pressScale(onClick = onOpen, scale = 0.985f),
             cover = {
-                ArtImage(
-                    track.thumbnail,
-                    Modifier
-                        .size(44.dp)
-                        .onGloballyPositioned { coordinates ->
-                            val bounds = coordinates.boundsInRoot()
-                            FlowBounds.miniCover =
-                                WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
-                        },
-                    corner = 10.dp
-                )
+                // v2.15.22: the tile cross-fades with the flying cover over the first 0.05 of
+                // the move (WaterFlow.miniTileHandover) - the same span the flying cover
+                // fades in over - so the cover never blinks or snaps at either end.
+                val progress = expandProgress?.value ?: 0f
+                Box(Modifier.graphicsLayer { alpha = WaterFlow.miniTileHandover(progress) }) {
+                    ArtImage(
+                        track.thumbnail,
+                        Modifier
+                            .size(44.dp)
+                            .onGloballyPositioned { coordinates ->
+                                val bounds = coordinates.boundsInRoot()
+                                FlowBounds.miniCover =
+                                    WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                            },
+                        corner = 10.dp
+                    )
+                }
             }
         )
         }
