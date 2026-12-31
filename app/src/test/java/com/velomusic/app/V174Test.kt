@@ -4,6 +4,7 @@ import com.velomusic.app.ui.FlowBounds
 import com.velomusic.app.ui.WaterFlow
 import com.velomusic.app.ui.WfRect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -150,38 +151,39 @@ class V174Test {
 
     @Test
     fun theMiniWordsLeaveBeforeThePlayerWordsArriveAreComplete() {
-        // v2.15.26: the bar's words are gone by 0.10; the page's controls come in over
-        // 0.25 -> 0.60. The two windows never overlap and the flight between them is empty.
+        // v2.15.27 (Mochy morph): the mini cluster travels to the page's own place and is
+        // gone by half open (alpha = 1 - p / 0.5); the page's own content fades in on
+        // Mochy's (p - 0.25) / 0.60 window (0.25 -> 0.85). The two converge in place.
         assertEquals(1f, WaterFlow.miniLayerAlpha(0f), 0.001f)
-        assertEquals(0f, WaterFlow.miniLayerAlpha(0.10f), 0.001f)
+        assertEquals(0.5f, WaterFlow.miniLayerAlpha(0.25f), 0.001f)
+        assertEquals(0f, WaterFlow.miniLayerAlpha(0.5f), 0.001f)
         assertEquals(0f, WaterFlow.miniLayerAlpha(1f), 0.001f)
         assertEquals(0f, WaterFlow.fullLayerAlpha(0f), 0.001f)
         assertEquals(0f, WaterFlow.fullLayerAlpha(0.25f), 0.001f)
         assertTrue(WaterFlow.fullLayerAlpha(0.425f) > 0.1f && WaterFlow.fullLayerAlpha(0.425f) < 0.9f)
-        assertEquals(1f, WaterFlow.fullLayerAlpha(0.60f), 0.001f)
+        assertEquals(1f, WaterFlow.fullLayerAlpha(0.85f), 0.001f)
         assertEquals(1f, WaterFlow.fullLayerAlpha(1f), 0.001f)
         var t = 0f
         while (t <= 1f) {
-            val both = WaterFlow.miniLayerAlpha(t) * WaterFlow.fullLayerAlpha(t)
-            assertEquals("the two rows never share a frame at $t", 0f, both, 0.0001f)
             assertEquals(WaterFlow.miniLayerAlpha(t), WaterFlow.miniRowAlpha(t), 0.0001f)
+            // The page's own content never arrives before the mini cluster is on its way out.
+            if (t <= 0.25f) assertEquals("page content at $t", 0f, WaterFlow.fullLayerAlpha(t), 0.0001f)
             t += 0.005f
         }
     }
 
     @Test
     fun thePlayerPageLandsWithoutAnOffset() {
-        // v2.15.26: the page rises 16dp into place over the 0.25 -> 0.60 window.
-        assertEquals(0f, WaterFlow.fullLayerRise(1f, 2.75f), 0.001f)
-        assertEquals(0f, WaterFlow.fullLayerRise(0.60f, 2.75f), 0.001f)
-        assertEquals(
-            WaterFlow.FULL_CONTENT_RISE_DP * 2.75f,
-            WaterFlow.fullLayerRise(0f, 2.75f),
-            0.01f
-        )
-        assertEquals(16f, WaterFlow.FULL_CONTENT_RISE_DP, 0.001f)
-        // A small lift, not a slide across the screen.
-        assertTrue(WaterFlow.fullLayerRise(0f, 2.75f) < 2.75f * 24f)
+        // v2.15.27: the page no longer rises into place - its content fades in at its own
+        // coordinates on Mochy's 0.25 -> 0.85 window, so the anchors the flying cluster aims
+        // at are the page's final ones.
+        assertEquals(0.25f, WaterFlow.FULL_LAYER_START, 0.001f)
+        assertEquals(0.60f, WaterFlow.FULL_LAYER_SPAN, 0.001f)
+        assertEquals(0f, WaterFlow.fullLayerAlpha(0.25f), 0.001f)
+        assertEquals(1f, WaterFlow.fullLayerAlpha(0.85f), 0.001f)
+        val app = java.io.File(if (java.io.File("src/main").isDirectory) "." else "app")
+        val ui = java.io.File(app, "src/main/java/com/velomusic/app/ui/PlayerScreen.kt").readText()
+        assertFalse("the page no longer rises", ui.contains("WaterFlow.fullLayerRise"))
     }
 
     @Test

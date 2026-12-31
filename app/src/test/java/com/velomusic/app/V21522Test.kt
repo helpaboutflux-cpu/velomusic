@@ -32,16 +32,16 @@ class V21522Test {
 
     @Test
     fun versionIs21522() {
-        assertEquals("2.15.26", BuildConfig.VERSION_NAME)
-        assertEquals(81, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.27", BuildConfig.VERSION_NAME)
+        assertEquals(82, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 81"))
-        assertTrue(gradle.contains("versionName = \"2.15.26\""))
+        assertTrue(gradle.contains("versionCode = 82"))
+        assertTrue(gradle.contains("versionName = \"2.15.27\""))
         assertTrue(
-            File(app, "release-notes-2.15.26.md").isFile ||
-                File("release-notes-2.15.26.md").isFile ||
-                File("../release-notes-2.15.26.md").isFile ||
-                File("../../release-notes-2.15.26.md").isFile
+            File(app, "release-notes-2.15.27.md").isFile ||
+                File("release-notes-2.15.27.md").isFile ||
+                File("../release-notes-2.15.27.md").isFile ||
+                File("../../release-notes-2.15.27.md").isFile
         )
     }
 
@@ -311,7 +311,10 @@ class V21522Test {
         assertTrue(ui.contains("WaterFlow.glassAlpha(animated.value)"))
         assertTrue(ui.contains("WaterFlow.backdropAlpha(animated.value)"))
         assertTrue(ui.contains("WaterFlow.fullLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
-        assertTrue(ui.contains("alpha = WaterFlow.miniRowAlpha(f) * WaterFlow.cardAlpha(f)"))
+        // v2.15.27: the bar's own row is the morphing mini cluster now (one element, moved to
+        // the page's anchors and faded by 1 - p / 0.5) instead of a copy that vanished at 0.10.
+        assertTrue(ui.contains("alpha = WaterFlow.miniInfoAlpha(flow.value)"))
+        assertTrue(ui.contains("alpha = WaterFlow.miniButtonAlpha(p)"))
         assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
         val appUi = source("ui/App.kt")
         assertTrue(appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))

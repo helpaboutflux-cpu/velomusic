@@ -82,6 +82,43 @@ val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 const val GlassBlurScale: Float = 0.6f
 
 /**
+ * The one glass recipe of every floating bar (v2.15.27).
+ *
+ * The listener saw the bottom capsule bar (`홈 · 보관함 · 유튜브 · 나` + the round search key) and
+ * the collapsed mini player bar sitting one above the other with visibly different frost:
+ * the capsule had its own `navGlass` (blur 30dp, tint 0.90, 1dp rim at 0.18) while the mini
+ * player used [glass] (blur 36dp, tint 0.92 / 0.32..0.62, 0.8dp rim at 0.14). The values are
+ * now fixed here to the collapsed mini player's own strength - the listener's "접힌 플레이어의
+ * 강도로 통일해줘" - and both bars are built from this one object, so the two capsules read as
+ * one set of the same material.
+ */
+object GlassBarStyle {
+    /** The blur radius the bars' backdrop is worked out at (the mini player's 36dp). */
+    const val BLUR_RADIUS_DP: Float = 36f
+
+    /** The hairline rim: the mini player's 0.8dp at 0.14 over the dark canvas. */
+    const val BORDER_WIDTH_DP: Float = 0.8f
+    const val BORDER_ALPHA: Float = 0.14f
+
+    /** The frost tint: white 0.92 on the light canvas and the glass fill clamped 0.32..0.62 on the dark one. */
+    const val LIGHT_TINT_ALPHA: Float = 0.92f
+    const val DARK_TINT_MIN: Float = 0.32f
+    const val DARK_TINT_MAX: Float = 0.62f
+
+    /** On the light canvas the rim is the dark ink at this share of [BORDER_ALPHA]. */
+    const val LIGHT_RIM_FACTOR: Float = 0.7f
+
+    /** The frost over the blurred backdrop for a fill on the current canvas. */
+    fun frost(fill: Color, dark: Boolean): Color =
+        if (dark) fill.copy(alpha = fill.alpha.coerceIn(DARK_TINT_MIN, DARK_TINT_MAX))
+        else Color.White.copy(alpha = LIGHT_TINT_ALPHA)
+
+    /** The hairline's top alpha on the current canvas. */
+    fun rimAlpha(dark: Boolean, borderAlpha: Float = BORDER_ALPHA): Float =
+        if (dark) borderAlpha else borderAlpha * LIGHT_RIM_FACTOR
+}
+
+/**
  * Frosted glass over the content behind it.
  *
  * On a screen that provides a [HazeState] this is a real backdrop blur: the pixels behind
@@ -97,21 +134,18 @@ const val GlassBlurScale: Float = 0.6f
 fun Modifier.glass(
     shape: Shape = VeloShapes.Bar,
     fill: Color = Velo.Glass,
-    borderAlpha: Float = 0.14f,
-    borderWidth: Dp = 0.7.dp,
-    blurRadius: Dp = 28.dp,
+    borderAlpha: Float = GlassBarStyle.BORDER_ALPHA,
+    borderWidth: Dp = GlassBarStyle.BORDER_WIDTH_DP.dp,
+    blurRadius: Dp = GlassBarStyle.BLUR_RADIUS_DP.dp,
     blurScale: Float = GlassBlurScale
 ): Modifier {
     val state = LocalHazeState.current
     // The bar is a frosted panel, not a see-through one: the backdrop blur melts what is
-    // behind it, and the fill stays a bright, almost opaque frost on top (0.85-0.92 white
-    // in light mode). Lowering the alpha instead let artwork and text show through
-    // unblurred wherever the blur was thin, which is what made light mode look messy.
-    val frost = if (Velo.isDark) {
-        fill.copy(alpha = fill.alpha.coerceIn(0.32f, 0.62f))
-    } else {
-        Color.White.copy(alpha = 0.92f)
-    }
+    // behind it, and the fill stays a bright, almost opaque frost on top (0.92 white in
+    // light mode). Lowering the alpha instead let artwork and text show through unblurred
+    // wherever the blur was thin, which is what made light mode look messy. Every bar reads
+    // the same numbers from [GlassBarStyle] (v2.15.27).
+    val frost = GlassBarStyle.frost(fill, Velo.isDark)
     // A live backdrop blur is a full-frame texture and a blur pass per bar per frame. A
     // low-RAM device, a build without RenderEffect, or the listener's "효과 줄이기" keeps
     // the same bar as an opaque frost instead (v2.13.0).
@@ -154,7 +188,7 @@ fun Modifier.glass(
     // A soft glass highlight: the top edge catches white light on the dark canvas and a
     // faint dark rim on the light canvas, so the bar keeps its edge in both themes.
     val rim = if (Velo.isDark) Color.White else Color.Black
-    val rimAlpha = if (Velo.isDark) borderAlpha else borderAlpha * 0.7f
+    val rimAlpha = GlassBarStyle.rimAlpha(Velo.isDark, borderAlpha)
     return base.border(
         width = borderWidth,
         brush = Brush.verticalGradient(

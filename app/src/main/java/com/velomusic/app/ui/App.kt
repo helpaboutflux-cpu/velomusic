@@ -1248,7 +1248,19 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     // they will stay, so the landing never moves the page under it.
                     val rise = WaterFlow.homeProgress(intro.value)
                     translationY = (1f - rise) * 22.dp.toPx()
-                    alpha = 0.12f + 0.88f * rise
+                    // v2.15.27 (Mochy MainActivity's BackgroundZoomOnExpand): while the
+                    // player opens, the app behind zooms out a little (1.00 -> 0.94) and
+                    // fades away over the last quarter of the move (alpha = (1 - p) / 0.25)
+                    // in an offscreen layer, so the sheet reads as a layer above a page that
+                    // steps back - and the dock's fall below has real depth behind it.
+                    val expand = playerExpand.value
+                    val scale = WaterFlow.behindScale(expand)
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = (0.12f + 0.88f * rise) * WaterFlow.behindAlpha(expand)
+                    if (expand > 0.001f && expand < 0.999f) {
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                    }
                 }
         ) {
             // The five tab pages are their own layer under the pages above them, and
@@ -1802,7 +1814,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         // through it.
                         val exit = WaterFlow.dockExit(playerExpand.value)
                         translationY = (1f - rise) * 22.dp.toPx() + exit * (size.height + 24.dp.toPx())
-                        alpha = 0.12f + 0.88f * rise
+                        // v2.15.27 (Mochy's barMotion): alongside the slide the dock also
+                        // fades on progress / 0.6 - alpha = 1 - p / 0.6 - so by 60% of the
+                        // open it is wholly gone.
+                        alpha = (0.12f + 0.88f * rise) * WaterFlow.dockAlpha(playerExpand.value)
                     },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -2167,46 +2182,22 @@ internal fun ShellColumns(
 private val NavViolet = Color(NavSpec.ACCENT)
 
 /**
- * The Velo Store 6 floating bar's glass (v2.15.18): a white / deep-navy frosted capsule
- * (#FFFFFFE6 light, #161820E6 dark) over a real backdrop blur, closed by a 1dp hairline
- * border that fades from the top edge down. The shadow is the caller's.
+ * The Velo Store 6 floating bar's glass, unified with the collapsed mini player (v2.15.27).
+ *
+ * The capsule and the round search key used to carry their own recipe (0x161820 / 0xE6 tint,
+ * 30dp blur, 1dp rim at 0.18) which read heavier than the mini player bar above them (36dp
+ * blur, 0.92 / 0.32..0.62 frost, 0.8dp rim at 0.14). Both now come from [GlassBarStyle] and
+ * the same [glass] modifier, at the collapsed mini player's strength - one material, one set.
  */
-@OptIn(dev.chrisbanes.haze.ExperimentalHazeApi::class)
 @Composable
-private fun Modifier.navGlass(shape: androidx.compose.ui.graphics.Shape): Modifier {
-    val state = LocalHazeState.current
-    val fill = if (Velo.isDark) Color(0xFF161820).copy(alpha = 0xE6 / 255f)
-    else Color(0xFFFFFFFF).copy(alpha = 0xE6 / 255f)
-    val blur = state != null && !VeloEffects.lite
-    val base = if (blur) {
-        this
-            .clip(shape)
-            .hazeChild(
-                state = state!!,
-                style = HazeStyle(
-                    backgroundColor = if (Velo.isDark) Velo.Bg else Color.White,
-                    tints = listOf(HazeTint(fill)),
-                    blurRadius = 30.dp,
-                    noiseFactor = 0f
-                )
-            ) {
-                inputScale = HazeInputScale.Fixed(GlassBlurScale)
-            }
-    } else {
-        this.clip(shape).background(fill)
-    }
-    val rim = if (Velo.isDark) Color.White else Color.Black
-    return base.border(
-        width = 1.dp,
-        brush = Brush.verticalGradient(
-            listOf(
-                rim.copy(alpha = if (Velo.isDark) 0.18f else 0.10f),
-                rim.copy(alpha = 0.02f)
-            )
-        ),
-        shape = shape
+private fun Modifier.navGlass(shape: androidx.compose.ui.graphics.Shape): Modifier =
+    glass(
+        shape = shape,
+        fill = Velo.Glass,
+        borderAlpha = GlassBarStyle.BORDER_ALPHA,
+        borderWidth = GlassBarStyle.BORDER_WIDTH_DP.dp,
+        blurRadius = GlassBarStyle.BLUR_RADIUS_DP.dp
     )
-}
 
 /**
  * The bottom scrim behind the floating bar stack (v2.15.19): transparent at its top, the

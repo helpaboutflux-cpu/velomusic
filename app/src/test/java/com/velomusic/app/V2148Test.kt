@@ -60,9 +60,11 @@ class V2148Test {
         assertTrue(glass.contains("tints = listOf(HazeTint(frost))"))
         assertTrue(glass.contains("blurRadius = radius"))
         assertTrue(glass.contains("noiseFactor = 0f"))
-        // The frost the bar shows in both themes is untouched.
-        assertTrue(glass.contains("Color.White.copy(alpha = 0.92f)"))
-        assertTrue(glass.contains("fill.alpha.coerceIn(0.32f, 0.62f)"))
+        // The frost the bar shows in both themes is untouched - and now comes from the one
+        // shared recipe GlassBarStyle (v2.15.27), so every floating bar reads the same values.
+        assertTrue(glass.contains("Color.White.copy(alpha = LIGHT_TINT_ALPHA)"))
+        assertTrue(glass.contains("fill.copy(alpha = fill.alpha.coerceIn(DARK_TINT_MIN, DARK_TINT_MAX))"))
+        assertTrue(glass.contains("object GlassBarStyle"))
     }
 
     @Test
@@ -88,8 +90,8 @@ class V2148Test {
     @Test
     fun `the release is shrunk and optimized`() {
         val gradle = gradle()
-        assertTrue(gradle.contains("versionCode = 81"))
-        assertTrue(gradle.contains("versionName = \"2.15.26\""))
+        assertTrue(gradle.contains("versionCode = 82"))
+        assertTrue(gradle.contains("versionName = \"2.15.27\""))
         assertTrue(gradle.contains("isMinifyEnabled = true"))
         assertTrue(gradle.contains("isShrinkResources = true"))
         // The optimizer pass is the difference from v2.14.6/7: the -optimize defaults, plus

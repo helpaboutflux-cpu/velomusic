@@ -315,7 +315,9 @@ class V2149Test {
         assertFalse(live.contains("PlaybackManager.state.collectAsStateWithLifecycle()"))
         // The mini player itself still draws the same row (design unchanged).
         assertTrue(components.contains("MiniPlayerRow("))
-        assertTrue(components.contains("blurRadius = 36.dp"))
+        // v2.15.27: the collapsed mini player's glass reads its strength from GlassBarStyle
+        // (36dp blur), the same object the bottom capsule bar is built from.
+        assertTrue(components.contains("blurRadius = GlassBarStyle.BLUR_RADIUS_DP.dp"))
     }
 
     // ------------------------------------------------------------------
@@ -443,8 +445,8 @@ class V2149Test {
     @Test
     fun `the release is 2_15_0`() {
         val gradle = file("build.gradle.kts", "app/build.gradle.kts")
-        assertTrue(gradle.contains("versionCode = 81"))
-        assertTrue(gradle.contains("versionName = \"2.15.26\""))
+        assertTrue(gradle.contains("versionCode = 82"))
+        assertTrue(gradle.contains("versionName = \"2.15.27\""))
         // The blur and the thumbnail sizing the listener asked to keep are untouched.
         val glass = source("ui/Glass.kt")
         assertTrue(glass.contains("const val GlassBlurScale: Float = 0.6f"))

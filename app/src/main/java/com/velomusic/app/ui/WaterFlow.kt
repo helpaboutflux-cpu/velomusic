@@ -366,8 +366,24 @@ object WaterFlow {
      */
     fun glassAlpha(t: Float): Float = 1f
 
-    /** The one blurred album field layer: over the opaque base within the first 0.22. */
-    fun backdropAlpha(t: Float): Float = smoothstep(0f, 0.22f, t)
+    // ---- v2.15.27: Mochy-Music's sheet backdrop (clean-room) -----------------------------
+    //
+    // In Mochy-Music the blurred album stays up for the whole move at a slightly larger
+    // zoom and settles to 1.00 as the sheet lands (its SheetBackdrop: scale 1.10 - 0.10 * p),
+    // and its veil is solid by 18% of the open on FastOutSlowIn. The card's blurred field now
+    // breathes the same way instead of sitting still behind the flight.
+
+    /** How far the blurred album field is zoomed at the bar: it settles to 1.00 as the sheet lands. */
+    const val BACKDROP_SCALE_FROM = 1.10f
+
+    /** The backdrop over the opening sheet is solid from this progress on (Mochy: 0.18). */
+    const val BACKDROP_SOLID_AT = 0.18f
+
+    fun backdropScale(t: Float): Float = lerp(BACKDROP_SCALE_FROM, 1f, clamp01(t))
+
+    /** The one blurred album field layer: solid over the opaque base by 18% (FastOutSlowIn). */
+    fun backdropAlpha(t: Float): Float =
+        cubicBezier(0.4f, 0f, 0.2f, 1f, clamp01(clamp01(t) / BACKDROP_SOLID_AT))
 
     /**
      * The bar's own frosted glass as the player comes down, and as it grows (v2.9.1).
@@ -390,14 +406,107 @@ object WaterFlow {
      */
     fun barPresence(t: Float): Float = 1f - smoothstep(0.10f, 0.55f, t)
 
-    /**
-     * The mini player's words and keys (v2.15.26): gone cleanly by 0.10, so the flight is
-     * clean - the bar's small row is only on the card while the card is still the bar.
-     */
-    fun miniLayerAlpha(t: Float): Float = 1f - smoothstep(0f, 0.10f, t)
+    // ---- v2.15.27: Mochy-Music's morphing cluster (clean-room) ---------------------------
+    //
+    // The listener's capture of v2.15.26 (f_55.jpg) showed what the old two-row hand-over
+    // left behind: the bar's row vanished at 0.10, and from 0.25 the open page - its opaque
+    // field and its own controls - was already drawn underneath the still-travelling cover.
+    // Mochy-Music never does that. Its MiniSongInfo and MiniPlayerButton are the SAME
+    // elements from the pill to the open player: each is placed at the lerp of its mini and
+    // full rectangles every frame, the buttons grow (1 + p) as they travel, and the whole
+    // mini cluster fades out over the first half of the open (alpha = 1 - p / 0.5). The open
+    // page's own controls are a separate layer that fades in later ((p - 0.25) / 0.60), so
+    // the two never show up at two different places at once.
 
-    /** How far the bar's own row has slid down on its way out (0 -> 1 over 0 -> 0.10). */
-    fun miniRowLeave(t: Float): Float = smoothstep(0f, 0.10f, t)
+    /** The mini cluster (words + play / next keys) is fully gone at half open (Mochy: 0.5). */
+    const val MINI_CLUSTER_FADE_END = 0.5f
+
+    /** The mini cluster's own opacity at [t]: 1 at the bar, 0 from half open on. */
+    fun miniInfoAlpha(t: Float): Float =
+        (1f - clamp01(t) / MINI_CLUSTER_FADE_END).coerceIn(0f, 1f)
+
+    /** The mini cluster's keys share the same fade (Mochy: 1 - p / 0.5). */
+    fun miniButtonAlpha(t: Float): Float = miniInfoAlpha(t)
+
+    /** The keys grow with the sheet as they travel (Mochy: scale = 1 + p, about their centre). */
+    fun miniButtonScale(t: Float): Float = 1f + clamp01(t)
+
+    /**
+     * The mini player's words and keys (v2.15.27): the same window as the morphing cluster,
+     * gone by half open - they travel to the page's own place while they fade instead of
+     * disappearing at the bar.
+     */
+    fun miniLayerAlpha(t: Float): Float = miniInfoAlpha(t)
+
+    /**
+     * The mini player's row geometry inside its measured card, in root pixels: the bar's
+     * own layout (12dp inset, 44dp tile, 12dp gap, a 40dp play key and a 40dp next key at
+     * the right end) - the same numbers MiniPlayerRow lays out, so the morphing cluster
+     * starts on the exact pixels of the real bar.
+     */
+    fun miniTextRect(card: WfRect, density: Float): WfRect {
+        val inset = 12f * density
+        val tile = 44f * density
+        val gap = 12f * density
+        val key = 40f * density
+        val left = card.left + inset + tile + gap
+        val width = (card.width - inset * 2f - tile - gap - key * 2f).coerceAtLeast(1f)
+        val height = 40f * density
+        return WfRect.of(left, card.centerY - height / 2f, width, height)
+    }
+
+    /** The centre of the bar's play key, inside its measured card. */
+    fun miniPlayCenterX(card: WfRect, density: Float): Float = card.right - 12f * density - 40f * density - 20f * density
+
+    /** The centre of the bar's next key, inside its measured card. */
+    fun miniNextCenterX(card: WfRect, density: Float): Float = card.right - 12f * density - 20f * density
+
+    /**
+     * Where the flying words sit at [p]: a lerp of the mini text block's and the page title
+     * block's left, top and width; the block keeps the mini row's height (Mochy's
+     * MiniSongInfo: textX / textY / textW lerped on p, height fixed to the pill's).
+     */
+    fun clusterTextRect(mini: WfRect, full: WfRect, p: Float): WfRect {
+        val t = clamp01(p)
+        return WfRect.of(
+            left = lerp(mini.left, full.left, t),
+            top = lerp(mini.top, full.top, t),
+            width = lerp(mini.width, full.width, t),
+            height = mini.height
+        )
+    }
+
+    /**
+     * The open page's own opaque field (the album-tinted canvas the 4B page paints): it
+     * must not show through the still-travelling card, so it comes in late, once the cover
+     * is nearly in place. Mochy's open page has no field of its own - its sheet backdrop is
+     * the blurred album - which is why its card never shows an empty coloured half.
+     */
+    fun fieldBackdropAlpha(t: Float): Float = smoothstep(0.55f, 0.94f, t)
+
+    /**
+     * The top dim behind the status bar and the 4B header (Player4BHeader's black gradient):
+     * fades in on a smoothstep tied to the sheet's progress instead of popping on with the
+     * page, and fades back out the same way on close.
+     */
+    fun topScrimAlpha(t: Float): Float = smoothstep(0.30f, 0.95f, t)
+
+    // ---- v2.15.27: the app behind the sheet (Mochy MainActivity's BackgroundZoomOnExpand) --
+    //
+    // Mochy zooms the app behind the player out a little (scale 1 - 0.06 * p) and fades it
+    // away over the last quarter of the open (alpha = (1 - p) / 0.25) in an offscreen layer,
+    // and sends its floating bar down by its own height with alpha 1 - p / 0.6.
+
+    /** How far the app behind the player is scaled down at full open (Mochy: 1 - 0.06). */
+    const val BEHIND_SCALE_TO = 0.94f
+
+    fun behindScale(t: Float): Float = lerp(1f, BEHIND_SCALE_TO, clamp01(t))
+
+    /** The app behind the player fades over the last quarter of the open (Mochy: (1 - p) / 0.25). */
+    fun behindAlpha(t: Float): Float = ((1f - clamp01(t)) / 0.25f).coerceIn(0f, 1f)
+
+    /** The floating dock's own fade as it leaves (Mochy: 1 - p / 0.6), on top of its slide. */
+    fun dockAlpha(t: Float): Float = (1f - clamp01(t) / 0.6f).coerceIn(0f, 1f)
 
     /**
      * How much of the player's own dark base the card still carries (v2.6.0).
@@ -409,12 +518,8 @@ object WaterFlow {
      */
     fun playerSurfaceBlend(t: Float): Float = smoothstep(0f, 1f, clamp01(t))
 
-    /**
-     * The bar's own row inside the landing card: gone until the card is nearly the bar,
-     * then drawn in over the last stretch. The full page's keys have already left by 0.45,
-     * so the two rows never share the screen.
-     */
-    fun miniRowAlpha(t: Float): Float = miniLayerAlpha(t)
+    /** The morphing mini cluster's opacity at [t]: the same 1 - p / 0.5 as [miniInfoAlpha]. */
+    fun miniRowAlpha(t: Float): Float = miniInfoAlpha(t)
 
     /**
      * The dim behind the opening card (v2.15.24): an even, light veil of at most 0.25 that
@@ -459,14 +564,19 @@ object WaterFlow {
     fun previousKeyAlpha(t: Float): Float = smoothstep(0.10f, 0.34f, t)
 
     /**
-     * The player's own title, seek, transport and keys (v2.15.26).
+     * The player's own title, seek, transport and keys (v2.15.27).
      *
-     * The bar's row is gone by 0.10; the page's own content comes in over 0.25 -> 0.60,
-     * rising 16dp into place ([fullLayerRise]) at the same time. The two windows do not
-     * overlap and the stretch between them is empty, so the diagonal flight shows only the
-     * card and the cover - no small bar text inside a half-grown box, no overlap at all.
+     * Mochy-Music's open page is one layer whose content fades in on
+     * `(progress - 0.25) / 0.60` - from 25% to 85% of the open. The mini cluster (words and
+     * keys, [miniInfoAlpha]) travels toward these same rectangles and fades out over the
+     * first half, so the two converge in place instead of showing a stale ghost at another
+     * position. The page no longer rises: its content fades in where it lives.
      */
-    fun fullLayerAlpha(t: Float): Float = smoothstep(0.25f, 0.60f, t)
+    const val FULL_LAYER_START = 0.25f
+    const val FULL_LAYER_SPAN = 0.60f
+
+    fun fullLayerAlpha(t: Float): Float =
+        smoothstep(FULL_LAYER_START, FULL_LAYER_START + FULL_LAYER_SPAN, t)
 
     /**
      * How far the words and the keys have travelled from the page to the bar.
@@ -490,12 +600,6 @@ object WaterFlow {
     fun partAlpha(t: Float): Float =
         (1f - fullLayerAlpha(t)) * smoothstep(0.02f, 0.12f, t)
 
-    /** How far (dp) the player's own page rises into place as its controls come in (v2.15.24). */
-    const val FULL_CONTENT_RISE_DP = 16f
-
-    /** The player's content rises the last 16dp into place over the 0.15 -> 0.50 window. */
-    fun fullLayerRise(t: Float, density: Float): Float =
-        (1f - fullLayerAlpha(t)) * FULL_CONTENT_RISE_DP * density
 
     /** The sheet has landed; from here the player's own layout is the truth. */
     const val LANDED = 0.999f
@@ -725,5 +829,33 @@ object FlowBounds {
         miniCard = null
         miniCover = null
         headerLogo = null
+    }
+}
+
+/**
+ * The open page's own anchors for the morphing mini cluster (v2.15.27), in root pixels.
+ *
+ * Mochy-Music computes its destination rectangles from constants of the pill and the open
+ * page. VeloMusic has three cover looks and a measured layout, so the open page's title
+ * block, play key and next key report their own rectangles through `onGloballyPositioned`
+ * as they are laid out (the page is always composed under the sheet, even at alpha 0), and
+ * the flying words and keys read them as their destination. [fullTitle] is the title block
+ * (4B / 바이닐 `Player4BTitleRow`, 클래식 `ClassicTitleRow`), [fullPlay] the round play key
+ * and [fullNext] the next key of the foot.
+ */
+object MorphBounds {
+    @Volatile
+    var fullTitle: WfRect? = null
+
+    @Volatile
+    var fullPlay: WfRect? = null
+
+    @Volatile
+    var fullNext: WfRect? = null
+
+    fun resetForTest() {
+        fullTitle = null
+        fullPlay = null
+        fullNext = null
     }
 }

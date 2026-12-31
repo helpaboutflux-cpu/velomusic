@@ -859,9 +859,11 @@ fun MiniPlayer(
                 .glass(
                     shape = VeloShapes.Bar,
                     fill = Velo.Glass,
-                    borderAlpha = 0.14f,
-                    borderWidth = 0.8.dp,
-                    blurRadius = 36.dp
+                    // v2.15.27: the collapsed mini player is the reference strength every
+                    // floating bar (this one and the bottom capsule below it) is built from.
+                    borderAlpha = GlassBarStyle.BORDER_ALPHA,
+                    borderWidth = GlassBarStyle.BORDER_WIDTH_DP.dp,
+                    blurRadius = GlassBarStyle.BLUR_RADIUS_DP.dp
                 )
         )
         // The same room on both sides, above and below: the cover used to sit nearer

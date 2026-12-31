@@ -67,18 +67,17 @@ class V250Test {
 
     @Test
     fun theControlsHandOverWithoutBeingDraggedToTheBar() {
-        // v2.6.0: the page's own controls fade out early in a collapse, and the bar's own
-        // row is drawn in over the last stretch. Nothing is stretched from one layout to
-        // the other, which is what made the old hand-over look broken.
-        // v2.15.26: the page's own controls come in over 0.25 -> 0.60 and the bar's own row
-        // is gone by 0.10 - the two windows never overlap.
+        // v2.15.27 (Mochy morph): the mini cluster (words + keys) is the same element from the
+        // bar to the page's place and fades out over the first half (1 - p / 0.5); the page's
+        // own content fades in on (p - 0.25) / 0.60, i.e. 0.25 -> 0.85. They converge in place.
         assertEquals(0f, WaterFlow.fullLayerAlpha(0.25f), 0.001f)
-        assertTrue(WaterFlow.fullLayerAlpha(0.60f) > 0.99f)
-        assertTrue(WaterFlow.miniRowAlpha(0.02f) in 0.8f..0.95f)
-        assertTrue(WaterFlow.miniRowAlpha(0.05f) in 0.4f..0.6f)
-        assertEquals(0f, WaterFlow.miniRowAlpha(0.10f), 0.001f)
-        assertEquals(0f, WaterFlow.miniRowAlpha(0.45f), 0.001f)
-        assertEquals(1f, WaterFlow.miniRowAlpha(0f), 0.02f)
+        assertTrue(WaterFlow.fullLayerAlpha(0.85f) > 0.99f)
+        assertTrue(WaterFlow.miniRowAlpha(0.02f) in 0.9f..1f)
+        assertTrue(WaterFlow.miniRowAlpha(0.10f) in 0.75f..0.85f)
+        assertTrue(WaterFlow.miniRowAlpha(0.45f) in 0.05f..0.15f)
+        assertEquals(0f, WaterFlow.miniRowAlpha(0.5f), 0.001f)
+        assertEquals(0f, WaterFlow.miniRowAlpha(1f), 0.001f)
+        assertEquals(1f, WaterFlow.miniRowAlpha(0f), 0.001f)
         // No jump in either curve.
         var previous = WaterFlow.miniRowAlpha(0f)
         for (i in 1..200) {

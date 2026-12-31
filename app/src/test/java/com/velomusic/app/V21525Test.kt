@@ -43,16 +43,16 @@ class V21525Test {
 
     @Test
     fun versionIs21525() {
-        assertEquals("2.15.26", BuildConfig.VERSION_NAME)
-        assertEquals(81, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.27", BuildConfig.VERSION_NAME)
+        assertEquals(82, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 81"))
-        assertTrue(gradle.contains("versionName = \"2.15.26\""))
+        assertTrue(gradle.contains("versionCode = 82"))
+        assertTrue(gradle.contains("versionName = \"2.15.27\""))
         assertTrue(
-            File(app, "release-notes-2.15.26.md").isFile ||
-                File("release-notes-2.15.26.md").isFile ||
-                File("../release-notes-2.15.26.md").isFile ||
-                File("../../release-notes-2.15.26.md").isFile
+            File(app, "release-notes-2.15.27.md").isFile ||
+                File("release-notes-2.15.27.md").isFile ||
+                File("../release-notes-2.15.27.md").isFile ||
+                File("../../release-notes-2.15.27.md").isFile
         )
     }
 
@@ -257,7 +257,7 @@ class V21525Test {
         assertEquals(1f, WaterFlow.cardAlpha(0.04f), 0.001f)
         assertEquals(1f, WaterFlow.cardAlpha(0.5f), 0.001f)
         assertEquals(0f, WaterFlow.fullLayerAlpha(0.25f), 0.001f)
-        assertEquals(1f, WaterFlow.fullLayerAlpha(0.60f), 0.001f)
+        assertEquals(1f, WaterFlow.fullLayerAlpha(0.85f), 0.001f)
         assertEquals(0f, WaterFlow.dockExit(0f), 0.001f)
         assertEquals(1f, WaterFlow.dockExit(1f), 0.001f)
         assertEquals(0.25f, WaterFlow.SCRIM_MAX, 0.001f)

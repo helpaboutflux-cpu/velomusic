@@ -39,16 +39,16 @@ class V21526Test {
 
     @Test
     fun versionIs21526() {
-        assertEquals("2.15.26", BuildConfig.VERSION_NAME)
-        assertEquals(81, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.27", BuildConfig.VERSION_NAME)
+        assertEquals(82, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 81"))
-        assertTrue(gradle.contains("versionName = \"2.15.26\""))
+        assertTrue(gradle.contains("versionCode = 82"))
+        assertTrue(gradle.contains("versionName = \"2.15.27\""))
         assertTrue(
-            File(app, "release-notes-2.15.26.md").isFile ||
-                File("release-notes-2.15.26.md").isFile ||
-                File("../release-notes-2.15.26.md").isFile ||
-                File("../../release-notes-2.15.26.md").isFile
+            File(app, "release-notes-2.15.27.md").isFile ||
+                File("release-notes-2.15.27.md").isFile ||
+                File("../release-notes-2.15.27.md").isFile ||
+                File("../../release-notes-2.15.27.md").isFile
         )
     }
 
@@ -238,40 +238,60 @@ class V21526Test {
         assertTrue("settling at halfway", ease.transform(0.5f) > 0.9f)
     }
 
-    // ---- 4. clean interior windows: mini 0..0.10, page 0.25..0.60 ----------------------
+    // ---- 4. v2.15.27 (Mochy morph): the mini cluster travels to the page's anchors ------
 
     @Test
     fun theInteriorIsEmptyDuringTheFlight() {
-        assertEquals(1f, WaterFlow.miniLayerAlpha(0f), 0.001f)
-        assertEquals(0f, WaterFlow.miniLayerAlpha(0.10f), 0.001f)
-        assertEquals(1f, WaterFlow.miniRowAlpha(0f), 0.001f)
-        assertEquals(0f, WaterFlow.miniRowAlpha(0.10f), 0.001f)
-        assertEquals(0f, WaterFlow.miniRowLeave(0f), 0.001f)
-        assertEquals(1f, WaterFlow.miniRowLeave(0.10f), 0.001f)
+        // v2.15.27: Mochy-Music's morphing cluster replaces the old two-row hand-over.
+        //  - the mini words and keys are ONE element that fades on 1 - p / 0.5 (gone at half
+        //    open), the keys growing 1 + p while they travel to the page's measured anchors;
+        //  - the page's own content fades in on Mochy's (p - 0.25) / 0.60 -> 0.25 .. 0.85;
+        //  - the page's opaque field waits until 0.55 .. 0.94, so the flying card never
+        //    shows the empty coloured half of f_55.jpg.
+        assertEquals(1f, WaterFlow.miniInfoAlpha(0f), 0.001f)
+        assertEquals(0.5f, WaterFlow.miniInfoAlpha(0.25f), 0.001f)
+        assertEquals(0f, WaterFlow.miniInfoAlpha(0.5f), 0.001f)
+        assertEquals(0f, WaterFlow.miniInfoAlpha(1f), 0.001f)
+        assertEquals(WaterFlow.miniInfoAlpha(0.3f), WaterFlow.miniButtonAlpha(0.3f), 0.0001f)
+        assertEquals(1f, WaterFlow.miniButtonScale(0f), 0.001f)
+        assertEquals(1.5f, WaterFlow.miniButtonScale(0.5f), 0.001f)
+        assertEquals(0f, WaterFlow.miniRowAlpha(0.5f), 0.001f)
         assertEquals(0f, WaterFlow.fullLayerAlpha(0f), 0.001f)
         assertEquals(0f, WaterFlow.fullLayerAlpha(0.25f), 0.001f)
-        assertEquals(1f, WaterFlow.fullLayerAlpha(0.60f), 0.001f)
+        assertTrue(WaterFlow.fullLayerAlpha(0.55f) in 0.05f..0.95f)
+        assertEquals(1f, WaterFlow.fullLayerAlpha(0.85f), 0.001f)
         assertEquals(1f, WaterFlow.fullLayerAlpha(1f), 0.001f)
+        assertEquals(0f, WaterFlow.fieldBackdropAlpha(0f), 0.001f)
+        assertEquals(0f, WaterFlow.fieldBackdropAlpha(0.55f), 0.001f)
+        assertEquals(1f, WaterFlow.fieldBackdropAlpha(0.94f), 0.001f)
+        assertEquals(1f, WaterFlow.fieldBackdropAlpha(1f), 0.001f)
         var t = 0f
         while (t <= 1f) {
-            // Never both rows on one frame.
-            assertEquals("rows overlap at $t", 0f, WaterFlow.miniRowAlpha(t) * WaterFlow.fullLayerAlpha(t), 0.00001f)
-            // The flight between the two windows shows neither row.
-            if (t in 0.101f..0.249f) {
-                assertEquals("mini row in the flight at $t", 0f, WaterFlow.miniRowAlpha(t), 0.0001f)
-                assertEquals("page content in the flight at $t", 0f, WaterFlow.fullLayerAlpha(t), 0.0001f)
+            // The cluster is gone by 0.5 and the page is whole from 0.85: no frame shows the
+            // page's own content full while the mini cluster is still on screen.
+            if (t >= 0.5f) assertEquals("cluster shows at $t", 0f, WaterFlow.miniRowAlpha(t), 0.0001f)
+            if (t >= 0.85f) {
+                assertEquals("cluster under the whole page at $t", 0f, WaterFlow.miniRowAlpha(t) * WaterFlow.fullLayerAlpha(t), 0.0001f)
             }
+            // The page's opaque field never arrives before the cover is nearly home.
+            if (t < 0.55f) assertEquals("field in the flight at $t", 0f, WaterFlow.fieldBackdropAlpha(t), 0.0001f)
             t += 0.005f
         }
-        // The page rises 16dp into place only over its own window.
-        assertEquals(16f * d, WaterFlow.fullLayerRise(0f, d), 0.01f)
-        assertEquals(16f * d, WaterFlow.fullLayerRise(0.25f, d), 0.01f)
-        assertEquals(0f, WaterFlow.fullLayerRise(0.60f, d), 0.001f)
 
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("alpha = WaterFlow.miniRowAlpha(f) * WaterFlow.cardAlpha(f)"))
         assertTrue(ui.contains("alpha = WaterFlow.fullLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
-        assertTrue(ui.contains("translationY = WaterFlow.fullLayerRise(flow, d)"))
+        assertTrue(ui.contains("private fun MorphingMiniRow("))
+        assertTrue(ui.contains("alpha = WaterFlow.miniInfoAlpha(flow.value)"))
+        assertTrue(ui.contains("alpha = WaterFlow.miniButtonAlpha(p)"))
+        assertTrue(ui.contains("val grow = WaterFlow.miniButtonScale(p)"))
+        assertTrue(ui.contains("WaterFlow.clusterTextRect(miniText, full, flow.value)"))
+        assertTrue(ui.contains("MorphBounds.fullTitle"))
+        assertTrue(ui.contains("MorphBounds.fullPlay"))
+        assertTrue(ui.contains("MorphBounds.fullNext"))
+        assertFalse("the old vanishing row is gone", ui.contains("private fun SheetBarRow("))
+        assertFalse("the page no longer rises", ui.contains("WaterFlow.fullLayerRise"))
+        // The page's field is its own late layer in all three looks.
+        assertTrue(ui.contains("WaterFlow.fieldBackdropAlpha(flow.value)"))
     }
 
     // ---- 5. the resting-dock gate stays (no fall under the navigation bar) --------------

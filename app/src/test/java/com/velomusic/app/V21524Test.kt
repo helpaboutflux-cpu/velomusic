@@ -48,16 +48,16 @@ class V21524Test {
 
     @Test
     fun versionIs21524() {
-        assertEquals("2.15.26", BuildConfig.VERSION_NAME)
-        assertEquals(81, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.27", BuildConfig.VERSION_NAME)
+        assertEquals(82, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 81"))
-        assertTrue(gradle.contains("versionName = \"2.15.26\""))
+        assertTrue(gradle.contains("versionCode = 82"))
+        assertTrue(gradle.contains("versionName = \"2.15.27\""))
         assertTrue(
-            File(app, "release-notes-2.15.26.md").isFile ||
-                File("release-notes-2.15.26.md").isFile ||
-                File("../release-notes-2.15.26.md").isFile ||
-                File("../../release-notes-2.15.26.md").isFile
+            File(app, "release-notes-2.15.27.md").isFile ||
+                File("release-notes-2.15.27.md").isFile ||
+                File("../release-notes-2.15.27.md").isFile ||
+                File("../../release-notes-2.15.27.md").isFile
         )
     }
 
@@ -245,41 +245,48 @@ class V21524Test {
 
     @Test
     fun theBarRowLeavesBeforeThePageContentArrives() {
-        // The bar's own row: gone cleanly by 0.10, drifting down as it leaves (v2.15.26).
+        // v2.15.27 (Mochy morph): the mini cluster (words + keys) is the same element from the
+        // bar to the page's own place: alpha 1 - p / 0.5 (gone by half open), the keys growing
+        // 1 + p. The page's own content fades in on Mochy's (p - 0.25) / 0.60 -> 0.25 .. 0.85
+        // and its opaque field only from 0.55 (fieldBackdropAlpha), so the flying card never
+        // shows the page's field or controls at a wrong place.
         assertEquals(1f, WaterFlow.miniLayerAlpha(0f), 0.001f)
         assertEquals(1f, WaterFlow.miniRowAlpha(0f), 0.001f)
-        assertEquals(0f, WaterFlow.miniLayerAlpha(0.10f), 0.001f)
-        assertEquals(0f, WaterFlow.miniRowAlpha(0.10f), 0.001f)
-        assertEquals(0f, WaterFlow.miniRowLeave(0f), 0.001f)
-        assertEquals(1f, WaterFlow.miniRowLeave(0.10f), 0.001f)
-        // The page's own controls: in over 0.25 -> 0.60, rising 16dp into place (v2.15.26).
+        assertEquals(0.5f, WaterFlow.miniLayerAlpha(0.25f), 0.001f)
+        assertEquals(0f, WaterFlow.miniLayerAlpha(0.5f), 0.001f)
+        assertEquals(0f, WaterFlow.miniRowAlpha(0.5f), 0.001f)
+        assertEquals(1f, WaterFlow.miniButtonAlpha(0f), 0.001f)
+        assertEquals(0f, WaterFlow.miniButtonAlpha(0.5f), 0.001f)
+        assertEquals(1f, WaterFlow.miniButtonScale(0f), 0.001f)
+        assertEquals(1.5f, WaterFlow.miniButtonScale(0.5f), 0.001f)
         assertEquals(0f, WaterFlow.fullLayerAlpha(0f), 0.001f)
         assertEquals(0f, WaterFlow.fullLayerAlpha(0.25f), 0.001f)
-        assertEquals(1f, WaterFlow.fullLayerAlpha(0.60f), 0.001f)
+        assertEquals(1f, WaterFlow.fullLayerAlpha(0.85f), 0.001f)
         assertEquals(1f, WaterFlow.fullLayerAlpha(1f), 0.001f)
-        assertEquals(16f, WaterFlow.FULL_CONTENT_RISE_DP, 0.001f)
-        assertEquals(16f * 2.75f, WaterFlow.fullLayerRise(0f, 2.75f), 0.01f)
-        assertEquals(0f, WaterFlow.fullLayerRise(0.60f, 2.75f), 0.001f)
-        assertEquals(0f, WaterFlow.fullLayerRise(1f, 2.75f), 0.001f)
-
-        // No frame shows both rows: the product is exactly zero across the whole move.
+        assertEquals(0f, WaterFlow.fieldBackdropAlpha(0f), 0.001f)
+        assertEquals(0f, WaterFlow.fieldBackdropAlpha(0.55f), 0.001f)
+        assertEquals(1f, WaterFlow.fieldBackdropAlpha(0.94f), 0.001f)
+        assertEquals(1f, WaterFlow.fieldBackdropAlpha(1f), 0.001f)
+        // The cluster is gone by 0.5 before the page's content is whole (0.85): they only
+        // meet while the cluster is fading toward the page's own anchors (0.25 -> 0.5).
         var t = 0f
         while (t <= 1f) {
-            val both = WaterFlow.miniRowAlpha(t) * WaterFlow.fullLayerAlpha(t)
-            assertEquals("the two rows share a frame at $t", 0f, both, 0.00001f)
-            assertTrue("the page rises monotonically", WaterFlow.fullLayerRise(t, 2.75f) >= 0f)
+            if (t >= 0.5f) assertEquals("cluster still shows at $t", 0f, WaterFlow.miniRowAlpha(t), 0.0001f)
+            if (t >= 0.85f) {
+                // Once the page is whole the cluster is long gone - no ghost at any place.
+                assertEquals("cluster under the whole page at $t", 0f, WaterFlow.miniRowAlpha(t), 0.0001f)
+            }
             t += 0.005f
         }
-        // Windows: the bar's fade ends before the page's starts - and the flight between
-        // them (0.10 .. 0.25) is empty.
-        assertTrue(WaterFlow.miniLayerAlpha(0.10f) == 0f)
-        assertTrue(WaterFlow.fullLayerAlpha(0.25f) == 0f)
+        assertTrue(WaterFlow.miniRowAlpha(0.25f) > 0f && WaterFlow.fullLayerAlpha(0.25f) == 0f)
 
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("alpha = WaterFlow.miniRowAlpha(f) * WaterFlow.cardAlpha(f)"))
-        assertTrue(ui.contains("val leave = WaterFlow.miniRowLeave(flow.value)"))
+        assertTrue(ui.contains("alpha = WaterFlow.miniInfoAlpha(flow.value)"))
+        assertTrue(ui.contains("alpha = WaterFlow.miniButtonAlpha(p)"))
         assertTrue(ui.contains("WaterFlow.fullLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
-        assertTrue(ui.contains("translationY = WaterFlow.fullLayerRise(flow, d)"))
+        assertTrue(ui.contains("WaterFlow.topScrimAlpha(flow.value)"))
+        assertFalse("the bar's old vanishing row is gone", ui.contains("private fun SheetBarRow("))
+        assertFalse("the page no longer rises", ui.contains("WaterFlow.fullLayerRise"))
         // The old overlap (the mini row fading until 0.45 while the page faded out) is gone.
         assertFalse(ui.contains("smoothstep(0.02f, 0.45f"))
     }

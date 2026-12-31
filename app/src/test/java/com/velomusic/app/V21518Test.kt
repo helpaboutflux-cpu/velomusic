@@ -38,16 +38,16 @@ class V21518Test {
 
     @Test
     fun versionIs21518() {
-        assertEquals("2.15.26", BuildConfig.VERSION_NAME)
-        assertEquals(81, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.27", BuildConfig.VERSION_NAME)
+        assertEquals(82, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 81"))
-        assertTrue(gradle.contains("versionName = \"2.15.26\""))
+        assertTrue(gradle.contains("versionCode = 82"))
+        assertTrue(gradle.contains("versionName = \"2.15.27\""))
         assertTrue(
-            File(app, "release-notes-2.15.26.md").isFile ||
-                File("release-notes-2.15.26.md").isFile ||
-                File("../release-notes-2.15.26.md").isFile ||
-                File("../../release-notes-2.15.26.md").isFile
+            File(app, "release-notes-2.15.27.md").isFile ||
+                File("release-notes-2.15.27.md").isFile ||
+                File("../release-notes-2.15.27.md").isFile ||
+                File("../../release-notes-2.15.27.md").isFile
         )
     }
 
@@ -186,8 +186,14 @@ class V21518Test {
         val appUi = source("ui/App.kt")
         assertTrue(appUi.contains("private fun FloatingNavBar("))
         assertTrue(appUi.contains("private fun Modifier.navGlass("))
-        assertTrue(appUi.contains("0xFF161820"))
-        assertTrue(appUi.contains("0xE6 / 255f"))
+        // v2.15.27: the capsule and the round search key no longer carry their own recipe
+        // (#161820E6 / 30dp / 1dp rim). navGlass delegates to the shared glass() modifier at
+        // the collapsed mini player's strength (GlassBarStyle), so the two bars are one set.
+        assertTrue(appUi.contains("GlassBarStyle.BLUR_RADIUS_DP.dp"))
+        assertTrue(appUi.contains("GlassBarStyle.BORDER_WIDTH_DP.dp"))
+        assertTrue(appUi.contains("GlassBarStyle.BORDER_ALPHA"))
+        assertTrue(appUi.contains("glass(\n        shape = shape,"))
+        assertFalse(appUi.contains("0xFF161820"))
         assertTrue(appUi.contains("NavSpec.ACCENT"))
         assertTrue(appUi.contains("NavSpec.SEARCH_SIZE_DP"))
         assertTrue(appUi.contains("VeloIcons.Search"))
