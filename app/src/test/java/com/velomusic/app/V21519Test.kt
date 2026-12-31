@@ -29,69 +29,63 @@ class V21519Test {
 
     @Test
     fun versionIs21519() {
-        assertEquals("2.15.19", BuildConfig.VERSION_NAME)
-        assertEquals(74, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.20", BuildConfig.VERSION_NAME)
+        assertEquals(75, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 74"))
-        assertTrue(gradle.contains("versionName = \"2.15.19\""))
+        assertTrue(gradle.contains("versionCode = 75"))
+        assertTrue(gradle.contains("versionName = \"2.15.20\""))
         assertTrue(
-            File(app, "release-notes-2.15.19.md").isFile ||
-                File("release-notes-2.15.19.md").isFile ||
-                File("../release-notes-2.15.19.md").isFile ||
-                File("../../release-notes-2.15.19.md").isFile
+            File(app, "release-notes-2.15.20.md").isFile ||
+                File("release-notes-2.15.20.md").isFile ||
+                File("../release-notes-2.15.20.md").isFile ||
+                File("../../release-notes-2.15.20.md").isFile
         )
     }
 
-    // ---- 1. the whole square artwork under the header --------------------------------------
+    // ---- 1. the 4B hero (v2.15.20: the artwork itself, edge to edge from the very top) ------
 
     @Test
-    fun theSquareArtworkStartsUnderTheHeaderAndIsNeverCut() {
-        // 360 x 800 phone: the hero is the short-screen rule 453dp (58% would be 464).
+    fun the4BHeroIsTheArtworkItselfFromTheVeryTop() {
+        // v2.15.20: the ambient wash and the square-under-the-header art are gone; the artwork
+        // fills the hero band edge to edge from y=0 (no inset, no side margin), cropped.
         val hero = PlayerFullBleed.heroHeightDp(800f, 24f)
-        val inset = PlayerFullBleed.artTopInsetDp(24f)
-        assertEquals(24f + 52f + 4f, inset, 0.01f)
-        val side = PlayerFullBleed.artSideDp(360f, hero, 24f)
-        assertEquals(360f, side, 0.01f)
-        val top = PlayerFullBleed.artTopDp(360f, hero, 24f)
-        assertEquals(hero - side, top, 0.01f)
-        assertTrue("the artwork's top stays below the header", top >= inset)
-
-        // A short screen: the square shrinks to the room under the header, never above it.
-        val shortHero = PlayerFullBleed.heroHeightDp(640f, 24f)
-        val shortSide = PlayerFullBleed.artSideDp(360f, shortHero, 24f)
-        assertTrue(shortSide in 1f..360f)
-        assertEquals(shortHero - inset, shortSide, 0.01f)
-        assertEquals(inset, PlayerFullBleed.artTopDp(360f, shortHero, 24f), 0.01f)
-
-        // The ambient veil: strongest at the top (header contrast), thinner downward.
-        val veil = PlayerFullBleed.AMBIENT_VEIL_STOPS
-        assertEquals(0f, veil.first().first, 0f)
-        assertEquals(1f, veil.last().first, 0f)
-        assertTrue(veil.first().second >= 0.8f)
+        assertEquals(0.58f, PlayerFullBleed.HERO_FRACTION, 0.01f)
+        assertTrue(hero in PlayerFullBleed.MIN_HERO_DP..(800f * 0.58f + 0.01f))
+        // The thin black top scrim: strongest at the top (header contrast), gone by its foot.
+        val scrim = PlayerFullBleed.TOP_SCRIM_STOPS
+        assertEquals(0f, scrim.first().first, 0f)
+        assertEquals(1f, scrim.last().first, 0f)
+        assertEquals(PlayerFullBleed.TOP_SCRIM_ALPHA, scrim.first().second, 0.001f)
+        assertTrue(scrim.first().second >= 0.4f)
         var prevAt = -1f
         var prevAlpha = 2f
-        veil.forEach { (at, a) ->
+        scrim.forEach { (at, a) ->
             assertTrue(at > prevAt)
             assertTrue(a <= prevAlpha)
             prevAt = at
             prevAlpha = a
         }
-        val colors = PlayerFullBleed.veilStops(Color(PlayerFullBleed.LIGHT_FIELD))
-        assertEquals(veil.size, colors.size)
-        assertEquals(0f, PlayerFullBleed.headerScrimStops(Color(PlayerFullBleed.LIGHT_FIELD)).last().second.alpha, 0.001f)
+        assertEquals(0f, PlayerFullBleed.topScrimStops().last().second.alpha, 0.001f)
+        assertEquals(
+            PlayerFullBleed.FADE_STOPS.size,
+            PlayerFullBleed.fadeStops(Color(PlayerFullBleed.LIGHT_FIELD)).size
+        )
     }
 
     @Test
-    fun the4BHeroDrawsTheWholeArtworkWithAnAmbientWash() {
+    fun the4BHeroDrawsTheArtworkEdgeToEdgeInFullBleed() {
         val ui = source("ui/PlayerScreen.kt")
         assertTrue(ui.contains("private fun FullBleedArt("))
-        assertTrue(ui.contains("PlayerFullBleed.artSideDp("))
-        assertTrue(ui.contains("PlayerFullBleed.artTopDp("))
-        assertTrue(ui.contains("PlayerFullBleed.veilStops(field)"))
-        assertTrue(ui.contains("PlayerFullBleed.AMBIENT_BLUR_DP.dp"))
-        assertTrue(ui.contains("PlayerFullBleed.headerScrimStops(Velo.Field)"))
-        // The header and the tablet close key now wear the field's own ink.
-        assertTrue(ui.contains("val ink = Velo.PlayerInk"))
+        // The artwork itself fills the whole hero band: top y=0, left/right 0dp, crop.
+        assertTrue(ui.contains("ArtImage(url, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)"))
+        assertTrue(ui.contains("FullBleedFade(field, Modifier.fillMaxSize())"))
+        // No ambient wash, no inset square any more (v2.15.20).
+        assertFalse(ui.contains("PlayerFullBleed.artSideDp("))
+        assertFalse(ui.contains("PlayerFullBleed.artTopDp("))
+        assertFalse(ui.contains("AMBIENT_BLUR_DP"))
+        // The header wears white ink over the thin black top scrim.
+        assertTrue(ui.contains("PlayerFullBleed.topScrimStops()"))
+        assertTrue(ui.contains("val ink = Color.White"))
         // The flying cover draws the same hero picture, so the LANDED hand-over has no step.
         assertTrue(ui.contains("FullBleedArt(track?.thumbnail, field, Modifier.fillMaxSize())"))
         assertTrue(ui.contains("FullBleedArt(\n                old,"))

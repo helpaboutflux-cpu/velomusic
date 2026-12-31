@@ -14,8 +14,11 @@ import androidx.compose.ui.graphics.Color
  *
  * The values are the same two palettes the app uses light and dark, so a dark player on a
  * light app is the app's own dark design, not a third look.
+ *
+ * A data class so the player can [copy] its light or dark palette with the 4B field colours
+ * of the playing cover (v2.15.20).
  */
-class PlayerPalette(
+data class PlayerPalette(
     val isDark: Boolean,
     val Bg: Color,
     val BgSoft: Color,

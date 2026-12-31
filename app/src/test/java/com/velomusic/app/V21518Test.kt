@@ -38,16 +38,16 @@ class V21518Test {
 
     @Test
     fun versionIs21518() {
-        assertEquals("2.15.19", BuildConfig.VERSION_NAME)
-        assertEquals(74, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.20", BuildConfig.VERSION_NAME)
+        assertEquals(75, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 74"))
-        assertTrue(gradle.contains("versionName = \"2.15.19\""))
+        assertTrue(gradle.contains("versionCode = 75"))
+        assertTrue(gradle.contains("versionName = \"2.15.20\""))
         assertTrue(
-            File(app, "release-notes-2.15.19.md").isFile ||
-                File("release-notes-2.15.19.md").isFile ||
-                File("../release-notes-2.15.19.md").isFile ||
-                File("../../release-notes-2.15.19.md").isFile
+            File(app, "release-notes-2.15.20.md").isFile ||
+                File("release-notes-2.15.20.md").isFile ||
+                File("../release-notes-2.15.20.md").isFile ||
+                File("../../release-notes-2.15.20.md").isFile
         )
     }
 
@@ -101,8 +101,9 @@ class V21518Test {
         assertEquals(0f, colors.first().second.alpha, 0.001f)
         assertTrue(PlayerFullBleed.FADE_START > 0.4f && PlayerFullBleed.FADE_START < 0.9f)
 
-        // The header scrim: faint black (0.28) to transparent.
-        assertEquals(0.28f, PlayerFullBleed.TOP_SCRIM_ALPHA, 0.001f)
+        // The header scrim: thin black (v2.15.20: 0.46 over the artwork from the very top) to
+        // transparent by the header's foot.
+        assertEquals(0.46f, PlayerFullBleed.TOP_SCRIM_ALPHA, 0.001f)
         assertEquals(0f, PlayerFullBleed.TOP_SCRIM_STOPS.last().second, 0.001f)
     }
 
@@ -131,7 +132,7 @@ class V21518Test {
         assertTrue(ui.contains("FullBleedHero("))
         assertTrue(ui.contains("FullBleedFade("))
         assertTrue(ui.contains("PlayerFullBleed.fadeStops(field)"))
-        assertTrue(ui.contains("PlayerFullBleed.headerScrimStops(Velo.Field)"))
+        assertTrue(ui.contains("PlayerFullBleed.topScrimStops()"))
         assertTrue(ui.contains("Player4BHeader("))
         assertTrue(ui.contains("\"VeloMusic\""))
         assertTrue(ui.contains("Player4BTitleRow("))

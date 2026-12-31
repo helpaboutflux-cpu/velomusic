@@ -32,7 +32,13 @@ import kotlinx.coroutines.withContext
 data class ArtworkPalette(
     val top: Color,
     val mid: Color,
-    val accent: Color
+    val accent: Color,
+    /**
+     * The dominant swatch of the cover itself (v2.15.20), the seed the 4B field's hue comes
+     * from. Null when the cover has not been read (or there is none): the 4B field then keeps
+     * its own fixed warm alabaster / charcoal fallback.
+     */
+    val seed: Color? = null
 ) {
     fun vertical(): Brush = Brush.verticalGradient(
         0f to top,
@@ -112,7 +118,9 @@ object ArtworkPaletteCache {
         return ArtworkPalette(
             top = Color(ColorUtils.HSLToColor(topHsl)),
             mid = Color(ColorUtils.HSLToColor(midHsl)),
-            accent = Color(ColorUtils.HSLToColor(accentHsl))
+            accent = Color(ColorUtils.HSLToColor(accentHsl)),
+            // v2.15.20: the swatch itself, untouched, so the 4B field can wear its hue.
+            seed = Color(argb)
         )
     }
 }
@@ -195,5 +203,25 @@ fun rememberArtworkPalette(url: String?): ArtworkPalette {
     val top by animateColorAsState(target.top, tween(720), label = "paletteTop")
     val mid by animateColorAsState(target.mid, tween(720), label = "paletteMid")
     val accent by animateColorAsState(target.accent, tween(720), label = "paletteAccent")
-    return ArtworkPalette(top, mid, accent)
+    return ArtworkPalette(top, mid, accent, target.seed)
+}
+
+/**
+ * The 4B field for the playing cover (v2.15.20): the album's dominant colour turned into the
+ * light or dark field of [PlayerField], cross-fading when the song changes instead of snapping.
+ * A cover with no colour yet (or none at all) keeps 4B's own warm alabaster / charcoal.
+ */
+@Composable
+fun rememberPlayerField(seed: Color?, dark: Boolean): Pair<Color, Color> {
+    val field by animateColorAsState(
+        if (seed == null) PlayerField.fallbackField(dark) else PlayerField.field(seed, dark),
+        tween(620),
+        label = "playerField"
+    )
+    val sheet by animateColorAsState(
+        if (seed == null) PlayerField.fallbackSheet(dark) else PlayerField.sheet(seed, dark),
+        tween(620),
+        label = "playerFieldSheet"
+    )
+    return field to sheet
 }

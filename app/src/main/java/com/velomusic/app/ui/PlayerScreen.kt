@@ -1,6 +1,5 @@
 package com.velomusic.app.ui
 
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
@@ -35,7 +34,6 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
 import com.velomusic.app.net.YouTubeSource
 import kotlin.math.PI
 import kotlin.math.sin
@@ -227,6 +225,15 @@ fun PlayerOverlay(
     // Light app, dark player: the player's own palette is swapped for this subtree only, so
     // the home behind it during a collapse drag keeps its light page.
     val playerOwnsDark = onlyPlayerDark && !Velo.isDark
+    // v2.15.20: the 4B field (the colour under the artwork, the fade's target, the bottom
+    // drawer's sheet and the lyrics/queue pages' own background) takes the hue of the playing
+    // cover's dominant colour - a light pastel in light mode, a deep dusk tone in dark mode.
+    // No cover colour yet: 4B's fixed warm alabaster / charcoal fallback.
+    val basePalette = if (playerOwnsDark) PlayerPalette.dark else LocalPlayerPalette.current
+    val fieldPair = rememberPlayerField(palette.seed, basePalette.isDark)
+    val playerPalette = remember(basePalette, fieldPair.first, fieldPair.second) {
+        basePalette.copy(Field = fieldPair.first, FieldSheet = fieldPair.second)
+    }
 
     val animated = expand ?: remember { Animatable(0f) }
     // The listener's own pace for the water flow moves (설정 > 애니메이션 속도).
@@ -312,7 +319,7 @@ fun PlayerOverlay(
     androidx.compose.runtime.SideEffect { playhead.offsetMs = autoOffset + userOffset }
 
     CompositionLocalProvider(
-        LocalPlayerPalette provides if (playerOwnsDark) PlayerPalette.dark else LocalPlayerPalette.current
+        LocalPlayerPalette provides playerPalette
     ) {
     BoxWithConstraints(
         Modifier
@@ -3695,11 +3702,12 @@ private fun FullBleedFade(field: Color, modifier: Modifier = Modifier) {
 }
 
 /**
- * The 4B hero's picture (v2.15.19): the whole square artwork drawn under the status bar
- * and the header, edge to edge, with the same picture filling the band behind the top as a
- * softly blurred wash veiled to the warm field. On a 360dp-wide phone the square starts
- * right under the header (never behind it); on a shorter band it is centred beside the
- * wash. Both layers melt into [field] through [FullBleedFade].
+ * The 4B hero's picture (v2.15.20): the album artwork itself, edge to edge - from the very
+ * top of the screen (behind the status bar) down to the hero's foot, and from the left edge
+ * to the right edge with no margin. [ArtImage]'s ContentScale.Crop fills the whole band
+ * whatever the cover's aspect is, so the top and the sides are full again (v2.15.19 had put
+ * the square art under the header inside a blurred wash); the foot melts into [field]
+ * through [FullBleedFade].
  *
  * Shared by the landed hero and the flying cover, so the hand-over at WaterFlow.LANDED is
  * the same picture pixel for pixel.
@@ -3712,71 +3720,21 @@ private fun FullBleedArt(
     layerAlpha: Float = 1f,
     layerScale: Float = 1f
 ) {
-    BoxWithConstraints(
+    Box(
         modifier.graphicsLayer {
             alpha = layerAlpha
             scaleX = layerScale
             scaleY = layerScale
         }
     ) {
-        val density = LocalDensity.current
-        val statusTop = with(density) {
-            WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() / density.density
-        }
-        val w = maxWidth.value
-        val h = maxHeight.value
-        val side = PlayerFullBleed.artSideDp(w, h, statusTop)
-        val top = PlayerFullBleed.artTopDp(w, h, statusTop)
-        val bandEndPx = with(density) { PlayerFullBleed.artTopInsetDp(statusTop).coerceAtLeast(1f).dp.toPx() }
-        // The ambient wash: the same artwork enlarged, blurred and veiled to the field. It
-        // gives the top band the cover's own colour instead of a flat strip, while keeping
-        // the header's contrast on a bright cover as well as a dark one.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = PlayerFullBleed.AMBIENT_SCALE
-                    scaleY = PlayerFullBleed.AMBIENT_SCALE
-                    compositingStrategy = CompositingStrategy.Offscreen
-                }
-                .then(
-                    if (Build.VERSION.SDK_INT >= 31) {
-                        Modifier.blur(PlayerFullBleed.AMBIENT_BLUR_DP.dp)
-                    } else Modifier
-                )
-        ) {
-            ArtImage(url, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)
-        }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        *PlayerFullBleed.veilStops(field).toTypedArray(),
-                        startY = 0f,
-                        endY = bandEndPx
-                    )
-                )
-        )
-        // The whole artwork: the full width when the band has room under the header, a
-        // centred square below it when the band is shorter. Nothing of its top is cropped.
-        if (side > 0f) {
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = top.dp)
-                    .size(side.dp)
-            ) {
-                ArtImage(url, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)
-            }
-        }
+        ArtImage(url, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)
         FullBleedFade(field, Modifier.fillMaxSize())
     }
 }
 
 /**
- * The full-bleed hero of the 4B cover: the hero band down to ~58% of the screen, the warm
- * field light fading into it, and the whole artwork under the header (v2.15.19). A song
+ * The full-bleed hero of the 4B cover: the hero band down to ~58% of the screen, edge to edge
+ * from the very top of the screen, and the field fading in over its foot (v2.15.20). A song
  * change is a soft cross-fade with a small settle from 4% large - the long fast-out-slow-in
  * leave the square cover has always had (v2.6.0).
  */
@@ -3830,7 +3788,7 @@ private fun FullBleedHero(
 /**
  * The 4B cover header, drawn over the artwork: a chevron-down to close on the left, the
  * app's name centred, and the "..." key (the song's own sheet) on the right. All three
- * wear white ink over a faint black scrim (0.28 -> transparent) so they stay legible on a
+ * wear white ink over a thin black scrim (0.46 -> transparent) so they stay legible on a
  * bright cover as well as a dark one.
  */
 @Composable
@@ -3839,16 +3797,17 @@ private fun Player4BHeader(
     onMore: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // v2.15.19: the header sits on the field-veiled wash, not on the raw artwork, so its ink
-    // is the field's own ink - dark on the warm light field, white on the dark one.
-    val ink = Velo.PlayerInk
+    // v2.15.20: the artwork now runs from the very top of the screen, so the header sits on
+    // the raw cover, whatever its brightness. White ink over a thin black gradient scrim keeps
+    // the keys and the title legible on a bright cover as well as on a dark one.
+    val ink = Color.White
     val taps = remember { List(2) { TapTrigger() } }
     Box(
         modifier
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    *PlayerFullBleed.headerScrimStops(Velo.Field).toTypedArray()
+                    *PlayerFullBleed.topScrimStops().toTypedArray()
                 )
             )
             .statusBarsPadding()
@@ -3990,10 +3949,18 @@ private fun Player4BTitleRow(
  * opens it too, and the page dots name every page of the tour with the current one filled
  * (a tap on a dot jumps straight to that page). Its sheet is [Velo.FieldSheet] with the
  * field's own ink, so it melts into the 4B background in both themes.
+ *
+ * v2.15.20: the drawer shows the live lyric preview again - the line being sung in bold with
+ * the next line under it - where the old player's foot pill carried it (v2.15.17). The
+ * fixed caption 「위로 쓸어올려 가사 · 대기열」 stands in only while there are no lyrics yet
+ * (loading, or none found). The preview is plain text inside the same drawer box, so a tap
+ * or an upward flick on it is still the drawer's own gesture and opens the lyrics page.
  */
 @Composable
 private fun Player4BDrawer(
     view: PhoneView,
+    lyrics: Lyrics?,
+    playhead: Playhead,
     onOpen: () -> Unit,
     onStep: (Int) -> Unit,
     onPick: (PhoneView) -> Unit
@@ -4074,17 +4041,26 @@ private fun Player4BDrawer(
                     .clip(CircleShape)
                     .background(ink.copy(alpha = 0.16f))
             )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "위로 쓸어올려 가사 · 대기열",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = PlayerFullBleed.DRAWER_CAPTION_SP.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = ink.copy(alpha = 0.86f),
-                maxLines = 1
-            )
-            Spacer(Modifier.height(10.dp))
+            val previewLines = lyrics?.lines?.takeIf { it.isNotEmpty() }
+            if (previewLines != null) {
+                // v2.15.20: the lyrics have arrived (already cleaned by LyricMeta.clean):
+                // show the line being sung and the one after it.
+                Spacer(Modifier.height(PlayerFullBleed.DRAWER_LYRIC_TOP_DP.dp))
+                Player4BLyricPreview(lines = previewLines, playhead = playhead)
+                Spacer(Modifier.height(PlayerFullBleed.DRAWER_LYRIC_BOTTOM_DP.dp))
+            } else {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "위로 쓸어올려 가사 · 대기열",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = PlayerFullBleed.DRAWER_CAPTION_SP.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = ink.copy(alpha = 0.86f),
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(10.dp))
+            }
             // One dot per page of the tour (PlayerPages.order); the current page filled.
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val order = PlayerPages.order
@@ -4108,6 +4084,92 @@ private fun Player4BDrawer(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The live lyric preview on the 4B cover's bottom drawer (v2.15.20).
+ *
+ * It brings back what the foot pill of the pre-4B player showed (v2.15.17): the lyric line
+ * being sung right now, in bold at full ink, with the next line trailing under it in a
+ * lighter tone. Every line has already been through `LyricMeta.clean`, so the credit block
+ * and the title heading never appear here. A new line rises into place; the ink is the
+ * field's own [Velo.PlayerInk], which the pastel / deep field of the cover keeps readable.
+ *
+ * It is laid out inside the drawer box and is not clickable itself: a tap or an upward flick
+ * on it reaches the drawer's own gesture and opens the lyrics page as before.
+ */
+@Composable
+private fun Player4BLyricPreview(
+    lines: List<LyricLine>,
+    playhead: Playhead,
+    modifier: Modifier = Modifier
+) {
+    val ink = Velo.PlayerInk
+    // The clock is read inside derivedStateOf: only a change of line recomposes the preview,
+    // never the playhead's own frame clock (the same rule as the lyrics page's highlight).
+    val index by remember(lines) {
+        androidx.compose.runtime.derivedStateOf {
+            if (lines.isEmpty()) -1 else Lrc.activeIndex(lines, playhead.lyricMs)
+        }
+    }
+    // Before the first line's stamp the opening line comes up, the way it will be sung.
+    val shown = if (index < 0) 0 else index
+    val current = lines.getOrNull(shown)
+    val next = lines.getOrNull(shown + 1)?.takeIf { it.text.isNotBlank() }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AnimatedContent(
+            targetState = shown,
+            transitionSpec = {
+                val forward = targetState >= initialState
+                (
+                    slideInVertically(tween(280, easing = FastOutSlowInEasing)) { h -> if (forward) h else -h } +
+                        fadeIn(tween(220))
+                    ).togetherWith(
+                    slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { h -> if (forward) -h else h } +
+                        fadeOut(tween(160))
+                )
+            },
+            label = "previewLine"
+        ) { lineIndex ->
+            Text(
+                lines.getOrNull(lineIndex)?.text.orEmpty(),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = PlayerFullBleed.DRAWER_LYRIC_SP.sp,
+                    lineHeight = PlayerFullBleed.DRAWER_LYRIC_LINE_SP.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = ink.copy(alpha = 0.94f),
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Spacer(Modifier.height(PlayerFullBleed.DRAWER_LYRIC_GAP_DP.dp))
+        AnimatedContent(
+            targetState = next?.text ?: "",
+            transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) },
+            label = "previewNext"
+        ) { nextText ->
+            Text(
+                nextText,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = PlayerFullBleed.DRAWER_NEXT_SP.sp,
+                    lineHeight = PlayerFullBleed.DRAWER_NEXT_LINE_SP.sp
+                ),
+                color = ink.copy(alpha = 0.50f),
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -4550,18 +4612,22 @@ private fun PhonePlayer(
                                 translationY = (1f - open) * 26f * d
                             }
                     ) {
+                        // v2.15.20: the page header used to be a 60dp row lifted 8dp, so the
+                        // 72dp box of the small cover reached ~14dp above the status bar and
+                        // its top edge was clipped. A little air under the status bar and a
+                        // row as tall as the cover's own tap box keep all of it in view.
+                        Spacer(Modifier.height(PlayerFullBleed.PAGE_HEADER_TOP_DP.dp))
                         // The header: the cover's small square thumbnail at its left, the
                         // words beside it, the heart and the way back to the cover.
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .height(60.dp)
-                                .offset(y = (-8).dp),
+                                .height(PlayerFullBleed.PAGE_HEADER_HEIGHT_DP.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 Modifier
-                                    .size(72.dp)
+                                    .size(PlayerFullBleed.PAGE_ART_BOX_DP.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         // On the words the first tap on the small cover brings
@@ -4579,7 +4645,7 @@ private fun PhonePlayer(
                             ) {
                                 ArtImage(
                                     Thumbs.highRes(track?.thumbnail),
-                                    Modifier.size(60.dp),
+                                    Modifier.size(PlayerFullBleed.PAGE_ART_DP.dp),
                                     corner = 12.dp,
                                     iconSize = 22.dp,
                                     lightweight = false
@@ -4778,6 +4844,8 @@ private fun PhonePlayer(
                             // pages, tap to open the next one; the dots name the tour.
                             Player4BDrawer(
                                 view = view,
+                                lyrics = lyrics,
+                                playhead = playhead,
                                 onOpen = { callbacks.onView(modeOf(target)) },
                                 onStep = { step -> callbacks.onView(modeOf(PlayerPages.step(view, step))) },
                                 onPick = { page -> callbacks.onView(modeOf(page)) }
