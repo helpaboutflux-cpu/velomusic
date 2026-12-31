@@ -147,6 +147,12 @@ object PlayerFullBleed {
     const val DRAWER_NEXT_SP = 12.5f
     const val DRAWER_NEXT_LINE_SP = 16f
 
+    /**
+     * v2.15.21: the dim tone of a word in the singing line that has not been sung yet.
+     * The words already sung - and the word being sung - are drawn in the full ink.
+     */
+    const val DRAWER_LYRIC_DIM_ALPHA = 0.36f
+
     /** Air between the handle and the preview, and between the preview and the page dots. */
     const val DRAWER_LYRIC_TOP_DP = 11f
     const val DRAWER_LYRIC_BOTTOM_DP = 6f

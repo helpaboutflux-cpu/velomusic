@@ -209,6 +209,52 @@ object NavSpec {
     const val SEARCH_GAP_DP = 10f
     /** The violet of Velo Store 6's floating bar: the active tab and the search glyph. */
     val ACCENT: Int = 0xFF7C3AED.toInt()
+
+    // ---- the active tab's indicator (v2.15.21) ------------------------------------------
+    // The indicator used to be a 32dp bar glued to the capsule's very top edge. On the end
+    // tabs (홈, 나) that edge is already curving away - a 64dp capsule has a 32dp round end,
+    // and the centre of the first tab sits only ~33dp from the capsule's end - so the bar ran
+    // into the round corner and its outer corner was cut off diagonally ("저기가 잘려").
+    // It is now a short rounded capsule (22dp) centred over the tab and set [INDICATOR_TOP_DP]
+    // below the top edge, where the capsule's outline has receded far enough that even the
+    // outer tabs' indicator sits wholly inside the glass. [indicatorLeftDp] also keeps it
+    // inside the safe span on very narrow screens.
+
+    const val INDICATOR_W_DP = 22f
+    const val INDICATOR_H_DP = 3f
+    const val INDICATOR_TOP_DP = 5f
+    /** Extra clearance kept between the capsule's end and the indicator. */
+    const val INDICATOR_MARGIN_DP = 1f
+
+    /**
+     * The smallest distance from the capsule's end at which the indicator's top outer corner
+     * (y = [INDICATOR_TOP_DP], the indicator's closest line to the curving outline) still lies
+     * inside the round end.
+     *
+     * The capsule is a stadium: its round end is a circle of radius [BAR_HEIGHT_DP]/2 centred
+     * at (radius, radius). At the indicator's top line y the circle's inner boundary is at
+     * x = r - sqrt(r² - (r - y)²); below that line the outline only recedes further inwards
+     * (towards the flat top), so the top line decides.
+     */
+    fun indicatorSafeEndDp(): Float {
+        val r = BAR_HEIGHT_DP / 2f
+        val y = INDICATOR_TOP_DP
+        val dy = (r - y).coerceAtLeast(0f)
+        return (r - kotlin.math.sqrt(r * r - dy * dy)).coerceAtLeast(0f) + INDICATOR_MARGIN_DP
+    }
+
+    /**
+     * The indicator's left edge (dp) inside a capsule [barWidthDp] wide whose tabs are each
+     * [tabWidthDp] wide, for the animated tab [position]: centred over that tab, and never
+     * closer to either end than [indicatorSafeEndDp] - so it can never be clipped by the
+     * capsule's round ends, on the 홈 and 나 tabs included.
+     */
+    fun indicatorLeftDp(barWidthDp: Float, tabWidthDp: Float, position: Float): Float {
+        val safe = indicatorSafeEndDp()
+        val maxLeft = barWidthDp - safe - INDICATOR_W_DP
+        val desired = tabWidthDp * position + tabWidthDp / 2f - INDICATOR_W_DP / 2f
+        return if (maxLeft < safe) safe else desired.coerceIn(safe, maxLeft)
+    }
     /**
      * The soft bottom scrim behind the floating bar and the search key (v2.15.19): the
      * list's own text used to show through the gap between the capsule and the round key.
@@ -2138,14 +2184,18 @@ private fun FloatingNavBar(current: Tab, onSelect: (Tab) -> Unit) {
                 animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
                 label = "navPill"
             )
-            // The active indicator: a short violet bar on the capsule's top edge, over the
-            // selected tab, sliding between tabs with the selection.
+            // The active indicator (v2.15.21): a short violet capsule centred over the tab,
+            // a few dips below the capsule's top edge where the round ends have receded - so
+            // on 홈 and 나 it stays wholly inside the glass instead of being cut by the corner.
             if (index >= 0) {
                 Box(
                     Modifier
-                        .offset(x = itemWidth * position + itemWidth / 2 - 16.dp)
-                        .width(32.dp)
-                        .height(3.dp)
+                        .offset(
+                            x = NavSpec.indicatorLeftDp(maxWidth.value, itemWidth.value, position).dp,
+                            y = NavSpec.INDICATOR_TOP_DP.dp
+                        )
+                        .width(NavSpec.INDICATOR_W_DP.dp)
+                        .height(NavSpec.INDICATOR_H_DP.dp)
                         .clip(CircleShape)
                         .background(NavViolet)
                 )

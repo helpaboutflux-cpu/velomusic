@@ -35,15 +35,15 @@ class V21520Test {
 
     @Test
     fun versionIs21520() {
-        assertEquals("2.15.20", BuildConfig.VERSION_NAME)
-        assertEquals(75, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.21", BuildConfig.VERSION_NAME)
+        assertEquals(76, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 75"))
-        assertTrue(gradle.contains("versionName = \"2.15.20\""))
+        assertTrue(gradle.contains("versionCode = 76"))
+        assertTrue(gradle.contains("versionName = \"2.15.21\""))
         assertTrue(
-            File(app, "release-notes-2.15.20.md").isFile ||
-                File("release-notes-2.15.20.md").isFile ||
-                File("../release-notes-2.15.20.md").isFile
+            File(app, "release-notes-2.15.21.md").isFile ||
+                File("release-notes-2.15.21.md").isFile ||
+                File("../release-notes-2.15.21.md").isFile
         )
     }
 
@@ -110,13 +110,14 @@ class V21520Test {
         assertEquals(PlayerField.hueOf(seed), PlayerField.hueOf(light), 3f)
         assertEquals(PlayerField.hueOf(seed), PlayerField.hueOf(dark), 3f)
 
-        // Light: a very light pastel tint; dark: a deep dusk tone instead of pure black.
+        // Light: a light tint with a clear chroma (v2.15.21: L 0.87, was 0.945); dark: a deep
+        // rich tone instead of pure black (L 0.17, was 0.115).
         assertEquals(PlayerField.LIGHT_L, PlayerField.hsl(light)[2], 0.002f)
         assertEquals(PlayerField.DARK_L, PlayerField.hsl(dark)[2], 0.002f)
-        assertTrue("light field is bright", luminance(light) > 0.75f)
-        assertTrue("dark field is deep, not black", luminance(dark) in 0.005f..0.04f)
-        assertTrue(PlayerField.hsl(light)[1] in 0.15f..0.5f)
-        assertTrue(PlayerField.hsl(dark)[1] in 0.10f..0.42f)
+        assertTrue("light field is light enough for dark ink", luminance(light) > 0.45f)
+        assertTrue("dark field is deep, not black", luminance(dark) in 0.01f..0.09f)
+        assertTrue("light field keeps a clear tint", PlayerField.hsl(light)[1] in 0.30f..0.62f)
+        assertTrue("dark field keeps a clear tint", PlayerField.hsl(dark)[1] in 0.25f..0.60f)
 
         // Contrast: dark ink on the light field, white ink on the dark field (WCAG).
         val darkInk = Color(0xFF0D0D12)
@@ -161,7 +162,10 @@ class V21520Test {
         assertTrue(ui.contains("LocalPlayerPalette provides playerPalette"))
         val palette = source("ui/Palette.kt")
         assertTrue(palette.contains("val seed: Color? = null"))
-        assertTrue(palette.contains("seed = Color(argb)"))
+        // v2.15.21: the seed is the cover's own picked colour (CoverSeed) and is null when the
+        // cover has no chroma at all, so the field falls back to its warm tone.
+        assertTrue(palette.contains("CoverSeed.pick(pixels, w, h)"))
+        assertTrue(palette.contains("fromColor(picked ?: swatch!!.rgb, seed = picked?.let { Color(it) })"))
         assertTrue(palette.contains("fun rememberPlayerField(seed: Color?, dark: Boolean)"))
         assertTrue(palette.contains("animateColorAsState("))
         // PlayerPalette is a data class so the player can copy its palette with the field.

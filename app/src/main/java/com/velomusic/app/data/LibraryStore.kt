@@ -34,6 +34,18 @@ data class LibraryState(
      * them back: the heart that was turned off stays off until it is turned on again.
      */
     val hiddenLikes: Set<String> = emptySet(),
+    /**
+     * When each removal in [hiddenLikes] happened (v2.15.21).
+     *
+     * A removal is a tombstone that keeps the account's copy from putting a heart back. It
+     * used to carry no time at all, so a sync could not tell an old removal from one made a
+     * moment ago: an account still holding this song in its `hiddenLikes` turned a heart that
+     * had just been turned on here off again on the next sync. With the stamp the merge is
+     * last-writer-wins - a like newer than the removal keeps the heart on and lifts the
+     * tombstone, a removal newer than the like still spreads from device to device. A removal
+     * from an older build has no entry here and keeps its old absolute rule.
+     */
+    val hiddenLikeTimes: Map<String, Long> = emptyMap(),
     /** Artists the listener follows, in the order they were followed. */
     val followedArtists: List<String> = emptyList(),
     /** When each followed artist was followed, for the day counter on the page (v2.7.0). */
@@ -276,6 +288,7 @@ class LibraryStore private constructor(
                 likedTimes = offsets(root.optJSONObject("likedTimes")),
                 playEvents = events(root.optJSONArray("playEvents")),
                 hiddenLikes = stringSet(root.optJSONArray("hiddenLikes")),
+                hiddenLikeTimes = offsets(root.optJSONObject("hiddenLikeTimes")),
                 followedArtists = stringList(root.optJSONArray("followedArtists")),
                 followedAt = offsets(root.optJSONObject("followedAt")),
                 releaseWatch = strings(root.optJSONObject("releaseWatch")),
@@ -483,6 +496,9 @@ class LibraryStore private constructor(
             })
             put("playEvents", JSONArray().apply { snapshot.playEvents.forEach { put(it.toJson()) } })
             put("hiddenLikes", JSONArray().apply { snapshot.hiddenLikes.forEach { put(it) } })
+            put("hiddenLikeTimes", JSONObject().apply {
+                snapshot.hiddenLikeTimes.forEach { (id, at) -> put(id, at) }
+            })
             put("followedArtists", JSONArray().apply { snapshot.followedArtists.forEach { put(it) } })
             put("followedAt", JSONObject().apply {
                 snapshot.followedAt.forEach { (artist, at) -> put(artist, at) }
@@ -649,19 +665,26 @@ class LibraryStore private constructor(
     // ---- favorites -------------------------------------------------------
 
     fun toggleFavorite(track: Track) {
+        val now = System.currentTimeMillis()
         mutate { st ->
             if (st.isFavorite(track.id)) {
                 st.copy(
                     favorites = st.favorites.filterNot { it.id == track.id },
                     hiddenLikes = st.hiddenLikes + track.id,
+                    // v2.15.21: the removal carries its own time, so a sync can tell it from
+                    // the account's older copy instead of guessing.
+                    hiddenLikeTimes = st.hiddenLikeTimes + (track.id to now),
                     likedTimes = st.likedTimes - track.id
                 )
             } else {
                 val times = st.likedTimes.toMutableMap()
-                times.putIfAbsent(track.id, System.currentTimeMillis())
+                times[track.id] = now
                 st.copy(
                     favorites = listOf(track) + st.favorites,
+                    // v2.15.21: turning the heart on lifts the tombstone here AND its stamp,
+                    // and the like is stamped after the removal it replaces.
                     hiddenLikes = st.hiddenLikes - track.id,
+                    hiddenLikeTimes = st.hiddenLikeTimes - track.id,
                     likedTimes = times
                 )
             }
@@ -1260,7 +1283,8 @@ class LibraryStore private constructor(
             recent = emptyList(),
             playEvents = emptyList(),
             likedTimes = emptyMap(),
-            hiddenLikes = emptySet()
+            hiddenLikes = emptySet(),
+            hiddenLikeTimes = emptyMap()
         )
     }
 

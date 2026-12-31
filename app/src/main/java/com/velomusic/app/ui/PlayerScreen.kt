@@ -111,6 +111,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -160,6 +161,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 
 private enum class PlayerMode { Cover, Info, Lyrics, Queue, Artist, More, Recommended, Explore }
 
@@ -4138,19 +4140,28 @@ private fun Player4BLyricPreview(
             },
             label = "previewLine"
         ) { lineIndex ->
-            Text(
-                lines.getOrNull(lineIndex)?.text.orEmpty(),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = PlayerFullBleed.DRAWER_LYRIC_SP.sp,
-                    lineHeight = PlayerFullBleed.DRAWER_LYRIC_LINE_SP.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = ink.copy(alpha = 0.94f),
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
+            val line = lines.getOrNull(lineIndex)
+            val style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = PlayerFullBleed.DRAWER_LYRIC_SP.sp,
+                lineHeight = PlayerFullBleed.DRAWER_LYRIC_LINE_SP.sp,
+                fontWeight = FontWeight.Bold
             )
+            if (line != null && line.hasWords && DrawerSweep.ranges(line) != null) {
+                // v2.15.21: a line with word timings is sung word by word - the sung words
+                // and the word being sung in full ink, the rest dimmed.
+                DrawerWordLine(line = line, playhead = playhead, ink = ink, style = style)
+            } else {
+                // A line-timed (or plain) lyric keeps the line-level bold preview.
+                Text(
+                    line?.text.orEmpty(),
+                    style = style,
+                    color = ink.copy(alpha = 0.94f),
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
         Spacer(Modifier.height(PlayerFullBleed.DRAWER_LYRIC_GAP_DP.dp))
         AnimatedContent(
@@ -4171,6 +4182,72 @@ private fun Player4BLyricPreview(
                 modifier = Modifier.fillMaxWidth()
             )
         }
+    }
+}
+
+/**
+ * The 4B drawer's line being sung, word by word (v2.15.21).
+ *
+ * The same line is drawn twice on top of itself: underneath in the dim tone of a word not
+ * sung yet ([PlayerFullBleed.DRAWER_LYRIC_DIM_ALPHA]), above in the full ink of [ink], the
+ * upper copy clipped to the edge the singing has reached ([DrawerSweep.edgePx]). Everything
+ * before the edge - the words already sung and the part of the word being sung - shows in
+ * full ink; everything after it stays dimmed. The playhead is read inside the draw lambda of
+ * [drawWithContent], so a frame of the song only redraws this one text: no recomposition and
+ * no annotated string is built for the 30-60 colour steps a second.
+ *
+ * When the line carries no word timing (or its tokens cannot be mapped onto the text) the
+ * caller draws the plain line-level bold preview instead, so the drawer never goes empty.
+ */
+@Composable
+private fun DrawerWordLine(
+    line: LyricLine,
+    playhead: Playhead,
+    ink: Color,
+    style: TextStyle,
+    modifier: Modifier = Modifier
+) {
+    val dim = ink.copy(alpha = PlayerFullBleed.DRAWER_LYRIC_DIM_ALPHA)
+    // The layout of the dim copy: the upper copy is laid out with the same constraints, so
+    // its glyphs sit at the same x, and the edge is measured on this one.
+    var layout by remember(line.text) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Text(
+            line.text,
+            style = style,
+            color = dim,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout = it },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            line.text,
+            style = style,
+            color = ink,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawWithContent {
+                    val l = layout ?: return@drawWithContent
+                    if (line.text.isEmpty()) return@drawWithContent
+                    val lastIndex = line.text.lastIndex
+                    // The clock is read here, in the draw phase: each frame re-runs this
+                    // lambda only, never the composition around it.
+                    val place = DrawerSweep.place(line, playhead.lyricMs) ?: return@drawWithContent
+                    val edge = DrawerSweep.edgePx(
+                        place,
+                        left = { i -> l.getBoundingBox(i.coerceIn(0, lastIndex)).left },
+                        right = { i -> l.getBoundingBox(i.coerceIn(0, lastIndex)).right },
+                        width = l.size.width.toFloat()
+                    )
+                    if (edge <= 0f) return@drawWithContent
+                    clipRect(right = edge) { this@drawWithContent.drawContent() }
+                }
+        )
     }
 }
 

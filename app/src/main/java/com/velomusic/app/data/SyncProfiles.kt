@@ -44,6 +44,9 @@ object SyncProfiles {
     ): JSONObject = JSONObject().apply {
         put("favorites", JSONArray().apply { state.favorites.forEach { put(it.toJson()) } })
         put("hiddenLikes", JSONArray().apply { state.hiddenLikes.forEach { put(it) } })
+        // v2.15.21: when each removed like was removed, so the merge can tell an old tombstone
+        // from a removal made after a like (last-writer-wins). Older clients ignore the key.
+        put("hiddenLikeTimes", JSONObject().apply { state.hiddenLikeTimes.forEach { (id, at) -> put(id, at) } })
         put("followedArtists", JSONArray().apply { state.followedArtists.forEach { put(it) } })
         put("followedAt", JSONObject().apply { state.followedAt.forEach { (a, at) -> put(a, at) } })
         put("hiddenHistoryArtists", JSONArray().apply { state.hiddenHistoryArtists.forEach { put(it) } })
@@ -195,7 +198,7 @@ object SyncProfiles {
         val out = JSONObject()
         FLAT_KEYS.forEach { key -> p.opt(key)?.let { out.put(key, it) } }
         listOf(
-            "hiddenHistoryArtists", "followedAt", "hiddenAlbums", "taste", "blocks",
+            "hiddenHistoryArtists", "followedAt", "hiddenAlbums", "hiddenLikeTimes", "taste", "blocks",
             "queue", "queueTitle", "queueAt", "savedAt"
         ).forEach { key -> p.opt(key)?.let { out.put(key, it) } }
         return out

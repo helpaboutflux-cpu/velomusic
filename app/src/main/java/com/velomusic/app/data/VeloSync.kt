@@ -70,6 +70,7 @@ object SyncMerge {
         put("device", device)
         put("favorites", JSONArray().apply { state.favorites.forEach { put(it.toJson()) } })
         put("hiddenLikes", JSONArray().apply { state.hiddenLikes.forEach { put(it) } })
+        put("hiddenLikeTimes", JSONObject().apply { state.hiddenLikeTimes.forEach { (id, at) -> put(id, at) } })
         put("followedArtists", JSONArray().apply { state.followedArtists.forEach { put(it) } })
         put("followedAt", JSONObject().apply { state.followedAt.forEach { (a, at) -> put(a, at) } })
         put("hiddenHistoryArtists", JSONArray().apply { state.hiddenHistoryArtists.forEach { put(it) } })
@@ -171,18 +172,74 @@ object SyncMerge {
     fun merge(local: LibraryState, remote: JSONObject?): LibraryState {
         if (remote == null) return local
 
+        val remoteSavedAt = remote.optLong("savedAt")
         val remoteFavorites = tracks(remote.optJSONArray("favorites"))
-        val favorites = ArrayList<Track>(local.favorites)
-        val known = favorites.mapTo(HashSet()) { it.id }
-        remoteFavorites.forEach { track ->
-            if (track.id.isNotBlank() && track.id !in local.hiddenLikes && known.add(track.id)) {
+        val remoteLikedTimes = stamps(remote.optJSONObject("likedTimes"))
+        val remoteHiddenTimes = stamps(remote.optJSONObject("hiddenLikeTimes"))
+        val remoteHidden = ids(remote.optJSONArray("hiddenLikes"))
+
+        // v2.15.21 - hearts are last-writer-wins episodes.
+        //
+        // The tombstone in `hiddenLikes` is what keeps an unlike from coming back through a
+        // sync. It used to be a plain union with no sense of time, and the union was then
+        // applied to this phone's own likes: a heart turned on here a moment ago (which lifts
+        // the local tombstone) was turned off again on the next sync, because the account's
+        // copy still listed the song in its `hiddenLikes` from an earlier unlike - the
+        // "플레이어에서 좋아요를 누르고 시간이 지나니까 좋아요가 꺼져" report.
+        //
+        // Now every like (`likedTimes`) and every removal (`hiddenLikeTimes`) carries the
+        // moment it happened. A song is liked after the merge when its newest like is later
+        // than its newest removal; a removal wins a tie, as it always did. A tombstone an
+        // older build wrote has no stamp: this phone's stays absolute (a removal here is
+        // never undone by a sync) and the account's takes the time the document was written.
+        val candidates = LinkedHashMap<String, Track>()
+        local.favorites.forEach { if (it.id.isNotBlank()) candidates.putIfAbsent(it.id, it) }
+        remoteFavorites.forEach { if (it.id.isNotBlank()) candidates.putIfAbsent(it.id, it) }
+
+        val tombstones = LinkedHashSet<String>()
+        local.hiddenLikes.forEach { if (it.isNotBlank()) tombstones.add(it) }
+        remoteHidden.forEach { if (it.isNotBlank()) tombstones.add(it) }
+
+        /** When the latest removal of [id] happened, or null when nobody has removed it. */
+        fun removedAt(id: String): Long? {
+            var latest: Long? = null
+            if (id in local.hiddenLikes) {
+                latest = local.hiddenLikeTimes[id]?.takeIf { it > 0L } ?: Long.MAX_VALUE
+            }
+            if (id in remoteHidden) {
+                val at = remoteHiddenTimes[id]?.takeIf { it > 0L } ?: remoteSavedAt
+                if (latest == null || at > latest) latest = at
+            }
+            return latest
+        }
+
+        /** When the newest like of [id] happened (0 when neither copy knows). */
+        fun likedAt(id: String): Long {
+            val mine = local.likedTimes[id]?.takeIf { it > 0L } ?: 0L
+            val theirs = remoteLikedTimes[id]?.takeIf { it > 0L } ?: 0L
+            return maxOf(mine, theirs)
+        }
+
+        val likedIds = HashSet<String>()
+        val favorites = ArrayList<Track>(candidates.size)
+        candidates.forEach { (id, track) ->
+            val removed = removedAt(id)
+            if (removed == null || likedAt(id) > removed) {
+                likedIds.add(id)
                 favorites.add(track)
             }
         }
 
-        val hidden = LinkedHashSet(local.hiddenLikes)
-        remote.optJSONArray("hiddenLikes")?.let { arr ->
-            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let { hidden.add(it) }
+        // The tombstones that survive: every removal no later like lifted. A lifted one is
+        // dropped here for good, so the account stops carrying it to the next sync.
+        val hidden = LinkedHashSet<String>()
+        val hiddenTimes = LinkedHashMap<String, Long>()
+        tombstones.forEach { id ->
+            val removed = removedAt(id) ?: return@forEach
+            if (id !in likedIds) {
+                hidden.add(id)
+                if (removed != Long.MAX_VALUE) hiddenTimes[id] = removed
+            }
         }
 
         val playlists = mergePlaylists(local.playlists, playlists(remote.optJSONArray("playlists")))
@@ -194,11 +251,15 @@ object SyncMerge {
         }
         val events = mergeEvents(local.playEvents, events(remote.optJSONArray("events")))
             .filterNot { event -> hiddenArtists.any { hidden -> sameArtist(hidden, event.artist) } }
+        // Only kept likes keep their like time: a stale time left behind by a like that was
+        // removed must not decide a later comparison.
         val likedTimes = mergeLikeTimes(local.likedTimes, remote.optJSONObject("likedTimes"))
+            .filterKeys { it in likedIds }
 
         return local.copy(
-            favorites = favorites.filterNot { it.id in hidden },
+            favorites = favorites,
             hiddenLikes = hidden,
+            hiddenLikeTimes = hiddenTimes,
             playlists = playlists,
             playEvents = events,
             likedTimes = likedTimes,
@@ -208,6 +269,27 @@ object SyncMerge {
             albums = mergeAlbums(local, remote),
             hiddenAlbums = mergedHiddenAlbums(local, remote)
         )
+    }
+
+    /** The ids of one JSON array of strings, blanks dropped. */
+    private fun ids(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { out.add(it) }
+        return out
+    }
+
+    /** One JSON object of `id -> time` stamps, positive values only. */
+    private fun stamps(obj: JSONObject?): Map<String, Long> {
+        if (obj == null) return emptyMap()
+        val out = HashMap<String, Long>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val at = obj.optLong(key)
+            if (at > 0L) out[key] = at
+        }
+        return out
     }
 
     /** The albums removed here and there, as one set: a removal is never undone by a sync. */

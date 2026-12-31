@@ -6,46 +6,50 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * The 4B field follows the album cover (v2.15.20).
+ * The 4B field follows the album cover (v2.15.20, strengthened in v2.15.21).
  *
  * The cover page's field - the colour under the artwork, the target of the 8-stop fade, the
  * bottom drawer's sheet and the background of the lyrics and queue pages - used to be one
  * fixed warm beige in light mode (#F5F3EF) and one charcoal in dark mode (#0E0F13), whichever
  * song was playing. Now the dominant colour of the playing cover gives the field its hue:
  *
- *  - light mode keeps the hue and lifts it into a very light, soft pastel tint (so dark ink
- *    still reads on it at a high contrast);
- *  - dark mode keeps the hue and sinks it into a deep, dusky tone instead of pure black (so
- *    white ink still reads on it at a high contrast).
+ *  - light mode keeps the hue and lifts it into a clear, light tint of the cover (v2.15.21:
+ *    lightness 0.87 and a stronger chroma than the first 0.945 pastel, which sat so close to
+ *    white that the cover's colour could hardly be felt);
+ *  - dark mode keeps the hue and sinks it into a deep, rich tone instead of pure black
+ *    (v2.15.21: lightness 0.17, stronger chroma than the first 0.115 dusk).
  *
  * Only the hue of the seed is carried; its own lightness never decides how dark or light the
- * field is, so a near-black cover and a near-white cover still give a readable field. A cover
- * with almost no colour (a grey or black-and-white sleeve) gives an almost neutral field.
+ * field is, so a near-black cover and a near-white cover still give a readable field. The
+ * lightness and chroma limits were chosen so the field's own ink always keeps a WCAG
+ * contrast of at least 7:1: the dark ink (#0D0D12 PlayerInk) on the light field even at the
+ * most saturated yellow, and white ink on the dark field at the most saturated yellow.
  *
  * Plain Kotlin on purpose: no Android types, so the conversion, the limits and the resulting
  * contrast can be checked in a unit test without a device.
  */
 object PlayerField {
 
-    // ---- light mode: a very light pastel tint of the cover's hue ---------------------------
+    // ---- light mode: a clear, light tint of the cover's hue (v2.15.21: was 0.945) ---------
 
-    const val LIGHT_L = 0.945f
-    const val LIGHT_SHEET_L = 0.972f
-    /** Share of the seed's own saturation kept in the light field (pastel, never neon). */
-    const val LIGHT_SAT = 0.60f
-    const val LIGHT_MAX_SAT = 0.50f
+    /** Lightness of the field: still light enough for dark ink, strong enough to see the hue. */
+    const val LIGHT_L = 0.87f
+    const val LIGHT_SHEET_L = 0.925f
+    /** Share of the seed's own saturation kept in the light field. */
+    const val LIGHT_SAT = 0.80f
+    const val LIGHT_MAX_SAT = 0.60f
     /** The sheet's saturation share and cap (a hair softer than the field it sits on). */
-    const val LIGHT_SHEET_SAT = 0.80f
-    const val LIGHT_SHEET_MAX_SAT = 0.46f
+    const val LIGHT_SHEET_SAT = 0.85f
+    const val LIGHT_SHEET_MAX_SAT = 0.52f
 
-    // ---- dark mode: a deep dusk tone of the cover's hue, never black -------------------------
+    // ---- dark mode: a deep, rich tone of the cover's hue, never black (v2.15.21: was 0.115) --
 
-    const val DARK_L = 0.115f
-    const val DARK_SHEET_L = 0.165f
-    const val DARK_SAT = 0.55f
-    const val DARK_MAX_SAT = 0.42f
+    const val DARK_L = 0.17f
+    const val DARK_SHEET_L = 0.215f
+    const val DARK_SAT = 0.85f
+    const val DARK_MAX_SAT = 0.58f
     const val DARK_SHEET_SAT = 0.85f
-    const val DARK_SHEET_MAX_SAT = 0.38f
+    const val DARK_SHEET_MAX_SAT = 0.50f
 
     /** The field when there is no cover colour to follow: 4B's own warm alabaster / charcoal. */
     fun fallbackField(dark: Boolean): Color =

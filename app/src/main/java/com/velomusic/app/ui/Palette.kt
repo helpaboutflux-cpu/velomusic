@@ -102,11 +102,21 @@ object ArtworkPaletteCache {
             ?: palette.dominantSwatch
             ?: palette.mutedSwatch
             ?: palette.darkVibrantSwatch
-            ?: return null
-        return fromColor(swatch.rgb)
+        // v2.15.21: the field's seed is no longer the first Palette swatch - on a mostly
+        // white, black or grey cover even "vibrant" is a washed-out grey and the field lost
+        // the cover's colour. Read the pixels instead: the fullest hue of the cover, the
+        // bottom band (where the artwork fades into the field) counting most. A cover with
+        // no chroma at all answers null and the field keeps its own fallback tone.
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        runCatching { bitmap.getPixels(pixels, 0, w, 0, 0, w, h) }
+        val picked = if (w > 0 && h > 0) CoverSeed.pick(pixels, w, h) else null
+        if (picked == null && swatch == null) return null
+        return fromColor(picked ?: swatch!!.rgb, seed = picked?.let { Color(it) })
     }
 
-    fun fromColor(argb: Int): ArtworkPalette {
+    fun fromColor(argb: Int, seed: Color? = Color(argb)): ArtworkPalette {
         val hsl = FloatArray(3)
         ColorUtils.colorToHSL(argb, hsl)
         val hue = hsl[0]
@@ -119,8 +129,9 @@ object ArtworkPaletteCache {
             top = Color(ColorUtils.HSLToColor(topHsl)),
             mid = Color(ColorUtils.HSLToColor(midHsl)),
             accent = Color(ColorUtils.HSLToColor(accentHsl)),
-            // v2.15.20: the swatch itself, untouched, so the 4B field can wear its hue.
-            seed = Color(argb)
+            // v2.15.20/21: the cover's own colour, so the 4B field can wear its hue; null when
+            // the cover is achromatic (the field then keeps its own fallback tone).
+            seed = seed
         )
     }
 }
