@@ -716,9 +716,13 @@ fun PlayerOverlay(
                     flow = animated,
                     // The bar's thumbnail, at the rectangle it really occupies: the bar
                     // measures its cover with `onGloballyPositioned` for exactly this hand-
-                    // over (v2.9.1).
+                    // over (v2.9.1), and since v2.15.25 only while the dock is at rest.
                     miniCover = coverFrom,
                     fullCover = coverTarget,
+                    // The card's own path (bar -> screen), so the 4B cover can fill it edge to
+                    // edge at every frame instead of lerping to the hero on its own (v2.15.25).
+                    cardFrom = cardFrom,
+                    screen = screen,
                     density = d,
                     field = Velo.Field,
                     style = playerStyle
@@ -4447,6 +4451,9 @@ private fun FlyingCover(
     flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     miniCover: WfRect,
     fullCover: WfRect,
+    /** Where the card starts (the mini bar at rest) and where it lands (the whole screen). */
+    cardFrom: WfRect,
+    screen: WfRect,
     density: Float,
     field: Color,
     /** v2.15.22: the look it lands on decides its resting corner and what it draws. */
@@ -4455,6 +4462,7 @@ private fun FlyingCover(
     if (fullCover.isEmpty) return
     val fullW = fullCover.width
     val fullH = fullCover.height
+    val fullBleed = style == PlayerStyle.FullBleed
     // At rest: the 4B hero is square, the classic cover keeps its 26dp corners, and the
     // vinyl cover IS the round centre label of the record (a circle at half its side).
     val restRadiusDp = when (style) {
@@ -4472,14 +4480,13 @@ private fun FlyingCover(
                 // WaterFlow.cardAlpha - no cross-fade), and steps aside at LANDED, where the
                 // page's own hero is the very same rectangle and the very same picture.
                 alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)
-                // A plain continuous lerp of left, top, width and height from the mini tile to
-                // the look's landing rectangle: the first closing frame already shrinks it and
-                // the last frame is the tile, pixel for pixel. No late snap, no holdback.
-                val rect = WaterFlow.lerpRect(
-                    miniCover,
-                    fullCover,
-                    WaterFlow.coverProgress(WaterFlow.clamp01(raw))
-                )
+                // v2.15.25: the cover's rectangle at this frame. The classic and vinyl looks
+                // keep their continuous lerp from the tile to their own landing rect; the 4B
+                // cover fills the CARD - card.left..card.right at the card's top, hero aspect
+                // kept - so it shrinks and descends with the card and the right gap is 0px at
+                // every frame (WaterFlow.coverFlightRect).
+                val card = WaterFlow.lerpRect(cardFrom, screen, raw)
+                val rect = WaterFlow.coverFlightRect(miniCover, fullCover, card, raw, fullBleed)
                 scaleX = (rect.width / fullW).coerceIn(0.001f, 2f)
                 scaleY = (rect.height / fullH).coerceIn(0.001f, 2f)
                 translationX = rect.centerX - fullW / 2f
@@ -4489,9 +4496,11 @@ private fun FlyingCover(
                 val f = WaterFlow.clamp01(flow.value)
                 // 10dp at the bar's tile, melting to the look's resting corner in step with
                 // the rectangle (5dp at the halfway frame of the full-bleed hero). The layer
-                // scales x and y differently on the way (square tile -> portrait hero), so
-                // the corner is worked out in the box's own pixels from the x scale.
-                val shown = (WaterFlow.lerp(miniCover.width, fullW, f) / fullW).coerceIn(0.001f, 2f)
+                // scales the box to the frame's rect, so the corner is worked out in the
+                // box's own pixels from that frame's own width.
+                val card = WaterFlow.lerpRect(cardFrom, screen, f)
+                val rect = WaterFlow.coverFlightRect(miniCover, fullCover, card, f, fullBleed)
+                val shown = (rect.width / fullW).coerceIn(0.001f, 2f)
                 val radius = (WaterFlow.lerp(WaterFlow.COVER_RADIUS_DP, restRadiusDp, f) * density) / shown
                 val path = Path().apply {
                     addRoundRect(

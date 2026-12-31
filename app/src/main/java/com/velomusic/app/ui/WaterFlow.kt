@@ -548,6 +548,132 @@ object WaterFlow {
      */
     fun coverProgress(t: Float): Float = clamp01(t)
 
+    // ------------------------------------------------------------------------------------
+    // v2.15.25: the flight lands on the bar at rest, and the 4B cover fills the card
+    // ------------------------------------------------------------------------------------
+    //
+    // The listener's capture of v2.15.24 showed two things the move got wrong:
+    //
+    //  - the closing card and cover fell THROUGH the tab bar to the bottom of the screen,
+    //    behind the system navigation bar, and then jumped to the mini player. The dock
+    //    slides out of the screen while the player opens (App.kt), and onGloballyPositioned
+    //    reports the translated rect - so the bar's measured rect became a rect pushed off
+    //    the bottom of the screen, and the close flew to it. The landing rect is the bar at
+    //    rest, and a measurement is only the bar while the dock is home ([restingDockRect]);
+    //  - the 4B cover lerped from the 44dp tile to the hero rectangle: at p = 0.8 it was a
+    //    third of the screen short of the card's right edge and the brown field showed
+    //    through. The 4B cover now keeps the card's full width the whole way
+    //    ([coverFlightRect]): it is the hero scaled with the card, so the right edge sits on
+    //    the card's right edge at every frame and the gap is 0px.
+
+    /** The player's move at which the dock counts as home: below this it is still the bar. */
+    const val DOCK_REST_EPSILON = 0.0005f
+
+    /** Air under the dock that the slide-out adds beyond its own height (App.kt). */
+    const val DOCK_SLIDE_EXTRA_DP = 24f
+
+    /** How far the dock has slid down (px) at the player's progress [expand] (App.kt). */
+    fun dockSlide(expand: Float, dockHeightPx: Float, density: Float): Float =
+        clamp01(expand) * (dockHeightPx + DOCK_SLIDE_EXTRA_DP * density)
+
+    /** True while the player's move has not started, i.e. the dock (and the bar in it) is home. */
+    fun dockMeasuredAtRest(expand: Float): Boolean = expand <= DOCK_REST_EPSILON
+
+    /**
+     * The mini player's rect after a layout pass measured [measured] with the player's move at [expand].
+     *
+     * While the dock is sliding out (expand > 0) the measured rect has been pushed down
+     * toward the bottom of the screen and is not the bar; the last rect measured at rest
+     * ([current]) is kept instead. A null [current] stays null, so the caller falls back to
+     * the documented bar place rather than to a rect under the navigation bar.
+     */
+    fun restingDockRect(current: WfRect?, measured: WfRect, expand: Float): WfRect? =
+        if (dockMeasuredAtRest(expand)) measured else current
+
+    /**
+     * Where the 4B cover is at [p] while it fills the card: the card's full width (left..right)
+     * at the card's top, with the hero's own aspect kept - the hero picture scaled with the
+     * card. At p = 1 the card is the screen and this is the hero rectangle, pixel for pixel.
+     */
+    fun fullBleedCoverRect(target: WfRect, card: WfRect): WfRect {
+        val aspect = if (target.width > 0.5f) target.height / target.width else 1f
+        return WfRect(card.left, card.top, card.right, card.top + card.width * aspect)
+    }
+
+    /** The 4B cover is the card's full width from here on: below it the strip hands over to the
+     * mini player's 44dp tile (the last 0.15 of the move, a frame or two on the curve).
+     */
+    const val FULLBLEED_COVER_LOCK = 0.15f
+
+    // ---- v2.15.25: the settings speed dial -----------------------------------------------
+    //
+    // The material slider's handle (material3 1.3) is a 4dp x 44dp vertical bar that at the
+    // slow end sits with its centre on the first pixel of the track - on the listener's phone
+    // it read as a white stick poking out of the track's left edge. The dial below is drawn
+    // by the app itself: a 20dp round handle whose centre travels from radius to width-radius,
+    // so the handle always sits wholly inside the track and never leaves it at either end.
+
+    /** The dial's round handle diameter (dp). */
+    const val DIAL_THUMB_DP = 20f
+
+    /** The dial's track thickness (dp). */
+    const val DIAL_TRACK_DP = 4f
+
+    /** The dial's touch height (dp). */
+    const val DIAL_TOUCH_DP = 44f
+
+    /** The handle's centre x (px) on a dial [widthPx] wide for [value] in [range]. */
+    fun dialThumbX(value: Float, range: ClosedFloatingPointRange<Float>, widthPx: Float, density: Float): Float {
+        val r = DIAL_THUMB_DP / 2f * density
+        val travel = (widthPx - 2f * r).coerceAtLeast(1f)
+        val span = (range.endInclusive - range.start).let { if (it <= 0f) 1f else it }
+        val f = ((value - range.start) / span).coerceIn(0f, 1f)
+        return r + travel * f
+    }
+
+    /** The value a finger at [xPx] picks on a dial [widthPx] wide, snapped to [step]. */
+    fun dialValueAt(
+        xPx: Float,
+        range: ClosedFloatingPointRange<Float>,
+        widthPx: Float,
+        density: Float,
+        step: Float
+    ): Float {
+        val r = DIAL_THUMB_DP / 2f * density
+        val travel = (widthPx - 2f * r).coerceAtLeast(1f)
+        val f = ((xPx - r) / travel).coerceIn(0f, 1f)
+        val raw = range.start + f * (range.endInclusive - range.start)
+        val snapped = range.start + kotlin.math.round((raw - range.start) / step) * step
+        return snapped.coerceIn(range.start, range.endInclusive)
+    }
+
+    /**
+     * The flying cover's rectangle at [p] (v2.15.25).
+     *
+     * - **클래식 · 바이닐**: the plain continuous lerp from the mini tile to that look's own
+     *   landing rectangle ([coverProgress]).
+     * - **풀블리드 (4B)**: the cover fills the card's width for the whole move -
+     *   `rect.left == card.left` and `rect.right == card.right` (right gap 0px) for every
+     *   p in [FULLBLEED_COVER_LOCK, 1] - scaling and descending with the card
+     *   ([fullBleedCoverRect]). At p = 0 it is the mini player's own tile
+     *   (`rect == miniCover`), with [smoothstep] handing over between the two in the first
+     *   0.15; at p = 1 it is the hero exactly.
+     */
+    fun coverFlightRect(
+        miniCover: WfRect,
+        target: WfRect,
+        card: WfRect,
+        p: Float,
+        fullBleed: Boolean
+    ): WfRect {
+        val t = clamp01(p)
+        if (!fullBleed) return lerpRect(miniCover, target, coverProgress(t))
+        val locked = fullBleedCoverRect(target, card)
+        val k = smoothstep(0f, FULLBLEED_COVER_LOCK, t)
+        if (k >= 1f) return locked
+        return lerpRect(miniCover, locked, k)
+    }
+
     /**
      * The mini player's card rectangle, for the frames before the bar has ever measured
      * itself (a queue restored from the service on a cold start can open the player straight

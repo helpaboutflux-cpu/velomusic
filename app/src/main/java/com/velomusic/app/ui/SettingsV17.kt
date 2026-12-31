@@ -6,8 +6,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,7 +47,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -218,20 +228,14 @@ fun FlowSpeedSection(modifier: Modifier = Modifier) {
         }
 
         Spacer(Modifier.height(6.dp))
-        // The dial itself: 0.50x to 2.00x in twentieths, the value under the thumb being the
-        // value the moves run at - no apply step, no restart.
-        Slider(
+        // The dial itself: 0.50x to 2.00x in twentieths, the value under the handle being the
+        // value the moves run at - no apply step, no restart. Drawn by the app (v2.15.25):
+        // the material slider's vertical-bar handle poked out of the track's left edge at
+        // 0.50x; this round 20dp handle travels inside the track's own width.
+        FlowSpeedSlider(
             value = speed,
-            onValueChange = { settings.setFlowSpeed(it) },
-            valueRange = FlowPace.MIN..FlowPace.MAX,
-            steps = (((FlowPace.MAX - FlowPace.MIN) / FlowPace.STEP).toInt() - 1).coerceAtLeast(1),
-            colors = SliderDefaults.colors(
-                thumbColor = Velo.Text,
-                activeTrackColor = Velo.Text,
-                inactiveTrackColor = Velo.Surface3,
-                activeTickColor = Velo.Bg.copy(alpha = 0.35f),
-                inactiveTickColor = Velo.Muted2.copy(alpha = 0.4f)
-            )
+            onChange = { settings.setFlowSpeed(it) },
+            label = "애니메이션 속도"
         )
         Row(Modifier.fillMaxWidth()) {
             Text("0.50x 느리게", style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
@@ -326,18 +330,10 @@ fun IntroSpeedSection(modifier: Modifier = Modifier) {
         }
 
         Spacer(Modifier.height(6.dp))
-        Slider(
+        FlowSpeedSlider(
             value = speed,
-            onValueChange = { settings.setIntroSpeed(it) },
-            valueRange = FlowPace.MIN..FlowPace.MAX,
-            steps = (((FlowPace.MAX - FlowPace.MIN) / FlowPace.STEP).toInt() - 1).coerceAtLeast(1),
-            colors = SliderDefaults.colors(
-                thumbColor = Velo.Text,
-                activeTrackColor = Velo.Text,
-                inactiveTrackColor = Velo.Surface3,
-                activeTickColor = Velo.Bg.copy(alpha = 0.35f),
-                inactiveTickColor = Velo.Muted2.copy(alpha = 0.4f)
-            )
+            onChange = { settings.setIntroSpeed(it) },
+            label = "앱 시작 로고 속도"
         )
         Row(Modifier.fillMaxWidth()) {
             Text("0.50x 느리게", style = MaterialTheme.typography.labelSmall, color = Velo.Muted2)
@@ -382,6 +378,100 @@ fun IntroSpeedSection(modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+/**
+ * The speed dial of 설정 > 애니메이션 속도 · 앱 시작 로고 속도 (v2.15.25).
+ *
+ * material3 1.3's slider handle is a 4dp x 44dp vertical bar whose centre sits on the first
+ * pixel of the track at the slow end; on the listener's phone it read as a white stick poking
+ * out of the track's left edge at 0.50x / 0.65x. This dial is drawn here instead: a 4dp
+ * track with the filled part in ink and the step dots, and one 20dp round handle whose centre
+ * travels from radius to width - radius (WaterFlow.dialThumbX), so the handle always sits
+ * WHOLLY inside the track and the track itself spans the content width - it can never leave
+ * the track or break into a bar at either end.
+ */
+@Composable
+private fun FlowSpeedSlider(
+    value: Float,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String = "속도"
+) {
+    val range = FlowPace.MIN..FlowPace.MAX
+    val density = LocalDensity.current.density
+    var widthPx by remember { mutableIntStateOf(0) }
+    // The dial's gesture block is keyed on the dial's width only; the value it compares
+    // against is read through a state holder so a new value never restarts a drag mid-way.
+    val current = androidx.compose.runtime.rememberUpdatedState(value)
+    fun pick(x: Float) {
+        if (widthPx <= 0) return
+        val next = WaterFlow.dialValueAt(x, range, widthPx.toFloat(), density, FlowPace.STEP)
+        if (kotlin.math.abs(next - current.value) > 0.0005f) onChange(next)
+    }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(WaterFlow.DIAL_TOUCH_DP.dp)
+            .onSizeChanged { widthPx = it.width }
+            .semantics {
+                contentDescription = label
+                stateDescription = FlowPace.scale(value)
+            }
+            .pointerInput(range, widthPx) {
+                // A finger down picks the value under it and a drag scrubs it - both snapped
+                // to the twentieths the value range steps in (WaterFlow.dialValueAt).
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    pick(down.position.x)
+                    down.consume()
+                    drag(down.id) { change ->
+                        pick(change.position.x)
+                        change.consume()
+                    }
+                }
+            }
+            .drawBehind {
+                val r = WaterFlow.DIAL_THUMB_DP / 2f * density
+                val th = WaterFlow.DIAL_TRACK_DP * density
+                val cy = size.height / 2f
+                val x0 = r
+                val x1 = size.width - r
+                val cx = WaterFlow.dialThumbX(value, range, size.width, density)
+                // The track: the whole content width, inset by the handle's radius so the
+                // handle's edge meets the track's end at either extreme.
+                drawRoundRect(
+                    color = Velo.Surface3,
+                    topLeft = Offset(x0, cy - th / 2f),
+                    size = Size(x1 - x0, th),
+                    cornerRadius = CornerRadius(th / 2f, th / 2f)
+                )
+                // The filled stretch, up to the handle's centre.
+                if (cx > x0) {
+                    drawRoundRect(
+                        color = Velo.Text,
+                        topLeft = Offset(x0, cy - th / 2f),
+                        size = Size(cx - x0, th),
+                        cornerRadius = CornerRadius(th / 2f, th / 2f)
+                    )
+                }
+                // The step dots (every 0.05x between the two ends).
+                val steps = kotlin.math.round((range.endInclusive - range.start) / FlowPace.STEP).toInt()
+                if (steps > 1) {
+                    for (i in 1 until steps) {
+                        val dx = x0 + (x1 - x0) * (i / steps.toFloat())
+                        drawCircle(
+                            color = if (dx <= cx) Velo.Bg.copy(alpha = 0.35f) else Velo.Muted2.copy(alpha = 0.4f),
+                            radius = 1.1f * density,
+                            center = Offset(dx, cy)
+                        )
+                    }
+                }
+                // The round 20dp handle: centred on cx, so its left edge is at 0 at 0.50x and
+                // its right edge is at the dial's width at 2.00x - never outside the track.
+                drawCircle(color = Velo.Text, radius = r, center = Offset(cx, cy))
+            }
+    )
 }
 
 /**

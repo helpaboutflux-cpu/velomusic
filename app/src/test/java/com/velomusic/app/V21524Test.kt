@@ -48,16 +48,16 @@ class V21524Test {
 
     @Test
     fun versionIs21524() {
-        assertEquals("2.15.24", BuildConfig.VERSION_NAME)
-        assertEquals(79, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.25", BuildConfig.VERSION_NAME)
+        assertEquals(80, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 79"))
-        assertTrue(gradle.contains("versionName = \"2.15.24\""))
+        assertTrue(gradle.contains("versionCode = 80"))
+        assertTrue(gradle.contains("versionName = \"2.15.25\""))
         assertTrue(
-            File(app, "release-notes-2.15.24.md").isFile ||
-                File("release-notes-2.15.24.md").isFile ||
-                File("../release-notes-2.15.24.md").isFile ||
-                File("../../release-notes-2.15.24.md").isFile
+            File(app, "release-notes-2.15.25.md").isFile ||
+                File("release-notes-2.15.25.md").isFile ||
+                File("../release-notes-2.15.25.md").isFile ||
+                File("../../release-notes-2.15.25.md").isFile
         )
     }
 
@@ -220,8 +220,11 @@ class V21524Test {
         // Opaque from the bar to the hero on the card's own sliver, then steps aside at LANDED.
         assertTrue(flying.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
         // One plain continuous lerp of the rectangle - no MorphSpec grow-late curve, no clamp.
-        assertTrue(flying.contains("WaterFlow.lerpRect("))
-        assertTrue(flying.contains("WaterFlow.coverProgress(WaterFlow.clamp01(raw))"))
+        // (v2.15.25: the 4B look fills the card through WaterFlow.coverFlightRect, which lerps
+        // the classic/vinyl looks and locks 4B to the card's own width; the card path is
+        // WaterFlow.lerpRect(cardFrom, screen, raw).)
+        assertTrue(flying.contains("WaterFlow.lerpRect(cardFrom, screen, raw)"))
+        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, card, raw, fullBleed)"))
         assertFalse(flying.contains("MorphSpec.coverRect("))
         // The artwork is the same Crop picture in every look; the 4B foot fade comes on over
         // coverFadeAlpha so the tile end is the plain thumbnail the bar draws.

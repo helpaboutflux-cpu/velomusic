@@ -828,7 +828,17 @@ fun MiniPlayer(
             .fillMaxWidth()
             .onGloballyPositioned { coordinates ->
                 val bounds = coordinates.boundsInRoot()
-                FlowBounds.miniCard = WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                // v2.15.25: the dock this bar sits in slides down out of the screen while the
+                // player opens (App.kt), and a layout pass reports the translated rect - off
+                // the bottom of the screen. The flight always lands on the bar at rest, so a
+                // measurement is only recorded while the dock is home (restingDockRect keeps
+                // the last resting rect otherwise).
+                val expand = expandProgress?.value ?: 0f
+                FlowBounds.miniCard = WaterFlow.restingDockRect(
+                    FlowBounds.miniCard,
+                    WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
+                    expand
+                )
             }
     ) {
         // The frosted surface is its own layer so the hand-over can fade it: while the
@@ -951,8 +961,15 @@ fun MiniPlayer(
                             .size(44.dp)
                             .onGloballyPositioned { coordinates ->
                                 val bounds = coordinates.boundsInRoot()
-                                FlowBounds.miniCover =
-                                    WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                                // v2.15.25: the same resting-rect rule as the card above - the
+                                // tile the flight lands on is the tile at rest, never the
+                                // dock's translated copy at the bottom of the screen.
+                                val expand = expandProgress?.value ?: 0f
+                                FlowBounds.miniCover = WaterFlow.restingDockRect(
+                                    FlowBounds.miniCover,
+                                    WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
+                                    expand
+                                )
                             },
                         corner = 10.dp
                     )
