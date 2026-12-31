@@ -162,10 +162,17 @@ object WaterFlow {
 
     fun openingFlightMs(speed: Float = 1f): Int = FlowPace.duration(OPENING_FLIGHT_MS, speed)
 
-    /** The player's growth, expressed as the time its spring takes to settle at this pace. */
-    fun openMs(speed: Float = 1f): Int = springSettleMs(PLAYER_DAMPING, playerStiffness(speed))
+    /**
+     * The player's move at [speed] (v2.15.24).
+     *
+     * Until v2.15.23 the card grew on `spring(dampingRatio = 0.96, stiffness = 80)`: a long
+     * tail that kept creeping for nearly a second, which the listener read as slow and
+     * awkward. The card's shape now runs a plain 420ms tween on [PLAYER_FLOW_EASE], and the
+     * pace divides that time like every other tween in the app (see [playerFlowMs]).
+     */
+    fun openMs(speed: Float = 1f): Int = playerFlowMs(speed, 1f)
 
-    /** The player's shrink: the same spring, so the same time. */
+    /** The player's shrink: the same move, so the same time. */
     fun closeMs(speed: Float = 1f): Int = openMs(speed)
 
     /**
@@ -296,11 +303,71 @@ object WaterFlow {
     fun coverRadiusDp(t: Float): Float =
         lerp(COVER_RADIUS_DP, PLAYER_COVER_RADIUS_DP, clamp01(t))
 
-    /** The glass of the mini card, for the first moment of the move (it is the same bar). */
-    fun glassAlpha(t: Float): Float = 1f - smoothstep(0.05f, 0.42f, t)
+    // ------------------------------------------------------------------------------------
+    // v2.15.24: a physical morph, not a fade
+    // ------------------------------------------------------------------------------------
+    //
+    // The listener watched v2.15.23 open and close and said "애니메이션이 너무 어색해", then
+    // "페이드 자체도 너무 어색해", and finally "앨범 커버 크기를 조절해서 마지막에 탁 바뀌지 않게
+    // 해줘 닫을때부터 크기를 조절하면서 닫는거야". The shape of the move is now:
+    //
+    //  - one 420ms tween on `cubic-bezier(0.22, 1, 0.36, 1)` - a crisp leave and a long
+    //    settle - drives the card's rectangle, corner, the cover and the floating dock;
+    //  - the card is OPAQUE the whole way: its own alpha only crosses 0 -> 1 inside the first
+    //    0.04 (the single frame the real mini player hands over to it);
+    //  - the frosted glass tint and the one baked blurred album field stay on the card from
+    //    the very first closing frame, so the bar's glass is already there on the way down;
+    //  - the cover is ONE opaque picture (ContentScale.Crop) that follows a plain continuous
+    //    lerp from the mini tile to its landing rectangle: no cross-fade, no late snap;
+    //  - the bar's row leaves inside 0 -> 0.12 and the page's controls enter over 0.15 -> 0.50
+    //    rising 16dp into place - the two never share a frame;
+    //  - the floating dock slides down off the screen and the page behind dims at most 0.25.
 
-    /** The blurred album field that fills the sheet: in almost as soon as the card moves. */
-    fun backdropAlpha(t: Float): Float = smoothstep(0f, 0.32f, t)
+    /** The player's own move at 1.00x (v2.15.24): 420ms - crisp, not a slow crawl. */
+    const val PLAYER_FLOW_MS = 420
+
+    /** Soft leave with a long settle (`cubic-bezier(0.22, 1, 0.36, 1)`): the card's curve. */
+    val PLAYER_FLOW_EASE: Easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+    /**
+     * How long the player's move runs at [speed] with [remaining] of the way still to go.
+     *
+     * A move interrupted part way (a close while it is still opening, a drag let go half
+     * way) only spends the time that is left, so a reversal never restarts a full 420ms
+     * from a card that is already nearly there.
+     */
+    fun playerFlowMs(speed: Float = 1f, remaining: Float = 1f): Int {
+        val full = FlowPace.duration(PLAYER_FLOW_MS, speed)
+        val left = clamp01(remaining).coerceAtLeast(0.08f)
+        return kotlin.math.round(full * left).toInt().coerceAtLeast(1)
+    }
+
+    /**
+     * The card's own opacity (v2.15.24): 0 at the very bar, 1 from 0.04 on, 1 everywhere
+     * after. The only transparent stretch is the one frame in which the real mini player
+     * hands over to the card - the huge translucent sheet that let the home show through
+     * the middle of the move (v2.15.23) is gone.
+     */
+    const val CARD_HANDOVER_FLOW = 0.04f
+
+    fun cardAlpha(t: Float): Float = smoothstep(0f, CARD_HANDOVER_FLOW, t)
+
+    /**
+     * The frosted glass tint's own opacity over the blurred field (v2.15.24): 0.78 on the
+     * dark canvas, 0.88 on the light one. High enough that words behind the card could never
+     * be read through it, low enough that the blurred album hue still glows underneath.
+     */
+    const val GLASS_TINT_DARK = 0.78f
+    const val GLASS_TINT_LIGHT = 0.88f
+
+    /**
+     * The glass tint is on for the whole move (v2.15.24): the bar's frosted surface is
+     * already there on the first closing frame and stays under the page on the way up.
+     */
+    fun glassAlpha(t: Float): Float = 1f
+
+    /** The one blurred album field layer: over the opaque base within the first 0.22. */
+    fun backdropAlpha(t: Float): Float = smoothstep(0f, 0.22f, t)
 
     /**
      * The bar's own frosted glass as the player comes down, and as it grows (v2.9.1).
@@ -323,8 +390,11 @@ object WaterFlow {
      */
     fun barPresence(t: Float): Float = 1f - smoothstep(0.10f, 0.55f, t)
 
-    /** The mini player's words ride the growing card, then hand over to the player's. */
-    fun miniLayerAlpha(t: Float): Float = 1f - smoothstep(0.42f, 0.66f, t)
+    /** The mini player's words and keys (v2.15.24): gone cleanly by 0.12. */
+    fun miniLayerAlpha(t: Float): Float = 1f - smoothstep(0f, 0.12f, t)
+
+    /** How far the bar's own row has slid down on its way out (0 -> 1 over 0 -> 0.12). */
+    fun miniRowLeave(t: Float): Float = smoothstep(0f, 0.12f, t)
 
     /**
      * How much of the player's own dark base the card still carries (v2.6.0).
@@ -341,7 +411,29 @@ object WaterFlow {
      * then drawn in over the last stretch. The full page's keys have already left by 0.45,
      * so the two rows never share the screen.
      */
-    fun miniRowAlpha(t: Float): Float = 1f - smoothstep(0.02f, 0.45f, t)
+    fun miniRowAlpha(t: Float): Float = miniLayerAlpha(t)
+
+    /**
+     * The dim behind the opening card (v2.15.24): an even, light veil of at most 0.25 that
+     * comes in as the card opens and is gone again when it closes.
+     */
+    const val SCRIM_MAX = 0.25f
+
+    fun scrimAlpha(t: Float): Float = SCRIM_MAX * smoothstep(0f, 0.55f, t)
+
+    /**
+     * How far the floating dock (mini bar, capsule, search key) has slid down on its way
+     * out of the screen (v2.15.24): 0 at rest, 1 once the card has landed. The dock falls
+     * physically instead of turning transparent.
+     */
+    fun dockExit(t: Float): Float = clamp01(t)
+
+    /**
+     * The hero's foot fade on the flying cover (v2.15.24): 0 at the bar, where the cover is
+     * the plain thumbnail the bar itself draws, and 1 at LANDED, where it is the hero's own
+     * picture - so the hand-over at both ends is the same pixels.
+     */
+    fun coverFadeAlpha(t: Float): Float = smoothstep(0.30f, 0.95f, t)
 
     /**
      * The bar's own solid surface under the glass, as the card comes down.
@@ -350,7 +442,6 @@ object WaterFlow {
      * mini player the listener knows - a light card with dark words - or the last frames
      * read as a grey box over the home that suddenly turns white (v2.0.2).
      */
-    fun miniSurfaceAlpha(t: Float): Float = 1f - smoothstep(0.02f, 0.30f, t)
 
     /** How far the flying words and keys have taken the mini player's own ink. */
     fun miniInk(t: Float): Float = 1f - smoothstep(0f, 0.26f, t)
@@ -365,14 +456,13 @@ object WaterFlow {
     fun previousKeyAlpha(t: Float): Float = smoothstep(0.10f, 0.34f, t)
 
     /**
-     * The player's own title, seek, transport and keys (v2.6.0).
+     * The player's own title, seek, transport and keys (v2.15.24).
      *
-     * They arrive with the page as it opens and let go early as it comes down: by 0.45 the
-     * card is on its way and the full controls have faded, which leaves the middle of the
-     * move to the cover alone. The bar's own row then appears underneath it - nothing is
-     * ever dragged from one layout to the other.
+     * The bar's row is gone by 0.12; the page's own content comes in over 0.15 -> 0.50,
+     * rising 16dp into place ([fullLayerRise]) at the same time. The two windows do not
+     * overlap: no frame shows the mini row and the page's controls at the same time.
      */
-    fun fullLayerAlpha(t: Float): Float = smoothstep(0.45f, 0.75f, t)
+    fun fullLayerAlpha(t: Float): Float = smoothstep(0.15f, 0.50f, t)
 
     /**
      * How far the words and the keys have travelled from the page to the bar.
@@ -396,9 +486,12 @@ object WaterFlow {
     fun partAlpha(t: Float): Float =
         (1f - fullLayerAlpha(t)) * smoothstep(0.02f, 0.12f, t)
 
-    /** The player's content rises the last few points into place as the sheet lands. */
-    fun fullLayerRise(t: Float, heightPx: Float): Float =
-        (1f - clamp01(t)) * heightPx * 0.05f
+    /** How far (dp) the player's own page rises into place as its controls come in (v2.15.24). */
+    const val FULL_CONTENT_RISE_DP = 16f
+
+    /** The player's content rises the last 16dp into place over the 0.15 -> 0.50 window. */
+    fun fullLayerRise(t: Float, density: Float): Float =
+        (1f - fullLayerAlpha(t)) * FULL_CONTENT_RISE_DP * density
 
     /** The sheet has landed; from here the player's own layout is the truth. */
     const val LANDED = 0.999f
@@ -410,41 +503,23 @@ object WaterFlow {
      */
     fun fullCoverAlpha(t: Float): Float = if (t >= LANDED) 1f else 0f
 
-    // ---- v2.15.22: the hand-over at the foot of the move (the mini player's return) ------
+    // ---- v2.15.24: the hand-over at the foot of the move --------------------------------
     //
-    // Closing the player left the overlay's card sitting on the bar with its flat surface
-    // still opaque (miniSurfaceAlpha is 1 below 0.02) and then the whole overlay was removed
-    // in one frame - "탁 바뀌는게 보여": the bar's frosted blur and its cover arrived in a
-    // single step, and the flying cover vanished a frame before the bar's own tile showed.
-    // The last stretch of the move is now one cross-fade between the overlay's card and the
-    // real mini player: the card's own pieces fade out over [0, HANDOVER_FLOW] and the bar
-    // (its glass, its backdrop blur and its row) fades in on exactly the complement, both
-    // on the soft-start long-settle curve. The cover swaps over a shorter span of its own
-    // ([COVER_HANDOVER_FLOW]) while the flying cover is already within a few per cent of the
-    // bar's tile, so no frame is ever without a cover and no frame snaps.
+    // The overlay card and the real mini player swap over the first 0.04 of the move and
+    // nowhere else. The card is [cardAlpha] and the real bar is its exact complement, so
+    // the moment the card leaves the bar it is already opaque (no translucent middle, no
+    // '탁' on the last frame). The cover does not cross-fade at all: the flying cover is the
+    // same opaque picture on the card and on the bar's tile, and only the bar's own tile
+    // fades on the same complement.
 
-    /** The progress span over which the card hands over to the real mini player. */
-    const val HANDOVER_FLOW = 0.22f
-
-    /** The shorter span the flying cover and the bar's own tile cross-fade over. */
-    const val COVER_HANDOVER_FLOW = 0.05f
-
-    /** Soft start, long settle: the curve of the roll, the style sheet and the hand-over. */
-    val HANDOVER_EASE: Easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-
-    private fun handover(x: Float): Float = HANDOVER_EASE.transform(clamp01(x))
-
-    /** The overlay card's own alpha at [t]: 0 at the bar, 1 once the card has left it behind. */
-    fun playerHandover(t: Float): Float = handover(t / HANDOVER_FLOW)
+    /** The overlay card's own opacity at [t]: [cardAlpha] (0 at the bar, 1 from 0.04 on). */
+    fun playerHandover(t: Float): Float = cardAlpha(t)
 
     /** The real mini player's alpha at [t]: the exact complement of [playerHandover]. */
     fun miniBarHandover(t: Float): Float = 1f - playerHandover(t)
 
-    /** The flying cover's alpha at [t] near the bar: fades out as the bar's own tile fades in. */
-    fun flyingCoverHandover(t: Float): Float = handover(t / COVER_HANDOVER_FLOW)
-
-    /** The real mini player's tile alpha at [t]: the exact complement of [flyingCoverHandover]. */
-    fun miniTileHandover(t: Float): Float = 1f - flyingCoverHandover(t)
+    /** The real mini player's tile alpha at [t]: the same complement as the bar itself. */
+    fun miniTileHandover(t: Float): Float = 1f - cardAlpha(t)
 
     /**
      * How much the mini player's own row has to grow to fill the card at this frame.

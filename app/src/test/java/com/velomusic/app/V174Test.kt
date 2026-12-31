@@ -120,34 +120,68 @@ class V174Test {
 
     @Test
     fun theGlassBarGivesWayToTheField() {
+        // v2.15.24: the card is an opaque panel the whole way. Its own alpha is 0 at the
+        // very bar and 1 from 0.04 on - never translucent through the middle; the glass
+        // tint stays on for the whole move and the blurred album field comes over the opaque
+        // base within the first quarter. No frame is without either.
         assertEquals(1f, WaterFlow.glassAlpha(0f), 0.001f)
-        assertEquals(0f, WaterFlow.glassAlpha(1f), 0.001f)
+        assertEquals(1f, WaterFlow.glassAlpha(1f), 0.001f)
+        var t = 0f
+        while (t <= 1f) {
+            assertEquals("glass stays on at $t", 1f, WaterFlow.glassAlpha(t), 0.001f)
+            t += 0.02f
+        }
+        t = 0.04f
+        while (t <= 1f) {
+            assertEquals("glass stays on at $t", 1f, WaterFlow.glassAlpha(t), 0.001f)
+            assertEquals("card is opaque at $t", 1f, WaterFlow.cardAlpha(t), 0.001f)
+            t += 0.02f
+        }
+        assertEquals(0f, WaterFlow.cardAlpha(0f), 0.001f)
+        assertEquals(1f, WaterFlow.cardAlpha(0.04f), 0.001f)
         assertEquals(0f, WaterFlow.backdropAlpha(0f), 0.001f)
         assertEquals(1f, WaterFlow.backdropAlpha(1f), 0.001f)
-        // The field is in while the glass is still going out: no frame shows neither.
-        val t = 0.2f
-        assertTrue(WaterFlow.backdropAlpha(t) > 0.2f)
-        assertTrue(WaterFlow.glassAlpha(t) > 0.2f)
+        // The blurred field is in while the card is already opaque: the pair never leaves a
+        // transparent frame.
+        val q = 0.2f
+        assertTrue(WaterFlow.backdropAlpha(q) > 0.2f)
+        assertEquals(1f, WaterFlow.cardAlpha(q), 0.001f)
     }
 
     @Test
     fun theMiniWordsLeaveBeforeThePlayerWordsArriveAreComplete() {
+        // v2.15.24: the bar's words are gone by 0.12; the page's controls come in over
+        // 0.15 -> 0.50. The two windows never overlap.
         assertEquals(1f, WaterFlow.miniLayerAlpha(0f), 0.001f)
+        assertEquals(0f, WaterFlow.miniLayerAlpha(0.12f), 0.001f)
         assertEquals(0f, WaterFlow.miniLayerAlpha(1f), 0.001f)
         assertEquals(0f, WaterFlow.fullLayerAlpha(0f), 0.001f)
+        assertEquals(0f, WaterFlow.fullLayerAlpha(0.15f), 0.001f)
+        assertTrue(WaterFlow.fullLayerAlpha(0.30f) > 0.1f && WaterFlow.fullLayerAlpha(0.30f) < 0.9f)
+        assertEquals(1f, WaterFlow.fullLayerAlpha(0.50f), 0.001f)
         assertEquals(1f, WaterFlow.fullLayerAlpha(1f), 0.001f)
-        // The page's own controls have let go by 0.45 and are whole by 0.75 (v2.6.0).
-        assertEquals(0f, WaterFlow.fullLayerAlpha(0.45f), 0.001f)
-        assertEquals(0f, WaterFlow.fullLayerAlpha(0.30f), 0.001f)
-        assertTrue(WaterFlow.fullLayerAlpha(0.80f) > 0.95f)
+        var t = 0f
+        while (t <= 1f) {
+            val both = WaterFlow.miniLayerAlpha(t) * WaterFlow.fullLayerAlpha(t)
+            assertEquals("the two rows never share a frame at $t", 0f, both, 0.0001f)
+            assertEquals(WaterFlow.miniLayerAlpha(t), WaterFlow.miniRowAlpha(t), 0.0001f)
+            t += 0.005f
+        }
     }
 
     @Test
     fun thePlayerPageLandsWithoutAnOffset() {
-        assertEquals(0f, WaterFlow.fullLayerRise(1f, 2340f), 0.001f)
-        assertTrue(WaterFlow.fullLayerRise(0f, 2340f) > 0f)
+        // v2.15.24: the page rises 16dp into place over the 0.15 -> 0.50 window.
+        assertEquals(0f, WaterFlow.fullLayerRise(1f, 2.75f), 0.001f)
+        assertEquals(0f, WaterFlow.fullLayerRise(0.50f, 2.75f), 0.001f)
+        assertEquals(
+            WaterFlow.FULL_CONTENT_RISE_DP * 2.75f,
+            WaterFlow.fullLayerRise(0f, 2.75f),
+            0.01f
+        )
+        assertEquals(16f, WaterFlow.FULL_CONTENT_RISE_DP, 0.001f)
         // A small lift, not a slide across the screen.
-        assertTrue(WaterFlow.fullLayerRise(0f, 2340f) < 2340f * 0.10f)
+        assertTrue(WaterFlow.fullLayerRise(0f, 2.75f) < 2.75f * 24f)
     }
 
     @Test

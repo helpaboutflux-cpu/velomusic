@@ -29,16 +29,16 @@ class V21519Test {
 
     @Test
     fun versionIs21519() {
-        assertEquals("2.15.23", BuildConfig.VERSION_NAME)
-        assertEquals(78, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.24", BuildConfig.VERSION_NAME)
+        assertEquals(79, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 78"))
-        assertTrue(gradle.contains("versionName = \"2.15.23\""))
+        assertTrue(gradle.contains("versionCode = 79"))
+        assertTrue(gradle.contains("versionName = \"2.15.24\""))
         assertTrue(
-            File(app, "release-notes-2.15.23.md").isFile ||
-                File("release-notes-2.15.23.md").isFile ||
-                File("../release-notes-2.15.23.md").isFile ||
-                File("../../release-notes-2.15.23.md").isFile
+            File(app, "release-notes-2.15.24.md").isFile ||
+                File("release-notes-2.15.24.md").isFile ||
+                File("../release-notes-2.15.24.md").isFile ||
+                File("../../release-notes-2.15.24.md").isFile
         )
     }
 
@@ -86,8 +86,9 @@ class V21519Test {
         // The header wears white ink over the thin black top scrim.
         assertTrue(ui.contains("PlayerFullBleed.topScrimStops()"))
         assertTrue(ui.contains("val ink = Color.White"))
-        // The flying cover draws the same hero picture, so the LANDED hand-over has no step.
-        assertTrue(ui.contains("FullBleedArt(track?.thumbnail, field, Modifier.fillMaxSize())"))
+        // The flying cover draws the same hero picture - the same art and the same foot
+        // fade (v2.15.24: the fade comes on over coverFadeAlpha), so the LANDED hand-over has no step.
+        assertTrue(ui.contains("FullBleedFade(\n                field,\n                Modifier\n                    .fillMaxSize()\n                    .graphicsLayer { alpha = WaterFlow.coverFadeAlpha(flow.value) }"))
         assertTrue(ui.contains("FullBleedArt(\n                old,"))
         // The 4B numbers that did not change.
         assertEquals(0.58f, PlayerFullBleed.HERO_FRACTION, 0.01f)

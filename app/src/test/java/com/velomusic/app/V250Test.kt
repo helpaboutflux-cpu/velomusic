@@ -70,12 +70,13 @@ class V250Test {
         // v2.6.0: the page's own controls fade out early in a collapse, and the bar's own
         // row is drawn in over the last stretch. Nothing is stretched from one layout to
         // the other, which is what made the old hand-over look broken.
-        assertEquals(0f, WaterFlow.fullLayerAlpha(0.45f), 0.001f)
-        assertTrue(WaterFlow.fullLayerAlpha(0.75f) > 0.99f)
-        // v2.7.0 widened the bar's own fade to 0.45..0.02, so the keys appear gradually
-        // through the whole last half of a collapse instead of in its first fifth.
+        // v2.15.24: the page's own controls come in over 0.15 -> 0.50 and the bar's own row
+        // is gone by 0.12 - the two windows never overlap.
+        assertEquals(0f, WaterFlow.fullLayerAlpha(0.15f), 0.001f)
+        assertTrue(WaterFlow.fullLayerAlpha(0.50f) > 0.99f)
         assertTrue(WaterFlow.miniRowAlpha(0.02f) > 0.9f)
-        assertTrue(WaterFlow.miniRowAlpha(0.20f) in 0.3f..0.9f)
+        assertTrue(WaterFlow.miniRowAlpha(0.06f) in 0.05f..0.95f)
+        assertEquals(0f, WaterFlow.miniRowAlpha(0.12f), 0.001f)
         assertEquals(0f, WaterFlow.miniRowAlpha(0.45f), 0.001f)
         assertEquals(1f, WaterFlow.miniRowAlpha(0f), 0.02f)
         // No jump in either curve.

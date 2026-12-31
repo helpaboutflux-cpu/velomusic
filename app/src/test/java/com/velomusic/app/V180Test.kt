@@ -42,7 +42,9 @@ class V180Test {
         assertEquals(WaterFlow.OPENING_HOLD_MS, WaterFlow.openingHoldMs(FlowPace.NORMAL))
         assertEquals(WaterFlow.OPENING_FLIGHT_MS, WaterFlow.openingFlightMs(FlowPace.NORMAL))
         assertEquals(WaterFlow.PLAYER_STIFFNESS, WaterFlow.playerStiffness(FlowPace.NORMAL), 0.0001f)
-        assertEquals(WaterFlow.springSettleMs(), WaterFlow.openMs(FlowPace.NORMAL))
+        // v2.15.24: the player's move is the 420ms tween, so at 1.00x its own duration is the constant.
+        assertEquals(WaterFlow.playerFlowMs(FlowPace.NORMAL), WaterFlow.openMs(FlowPace.NORMAL))
+        assertEquals(WaterFlow.PLAYER_FLOW_MS, WaterFlow.openMs(FlowPace.NORMAL))
     }
 
     @Test
@@ -59,14 +61,14 @@ class V180Test {
             WaterFlow.openingFlightMs(FlowPace.NORMAL),
             WaterFlow.openingFlightMs(FlowPace.DEFAULT)
         )
-        // The player is a spring: its frequency is the square root of the stiffness, so the
-        // settle time runs as 1 / pace, not pace.
+        // v2.15.24: the player's own move is a tween now, so the pace divides its 420ms like
+        // every other tween (0.65x is longer, 1.50x is sooner).
         val normal = WaterFlow.openMs(FlowPace.NORMAL)
         assertTrue(WaterFlow.openMs(FlowPace.SLOW) > normal)
         assertTrue(normal > WaterFlow.openMs(FlowPace.FAST))
-        assertEquals(WaterFlow.springSettleMs(0.96f, 80f * 0.65f * 0.65f), WaterFlow.openMs(FlowPace.SLOW))
-        assertEquals(WaterFlow.springSettleMs(0.96f, 80f * 1.5f * 1.5f), WaterFlow.openMs(FlowPace.FAST))
-        // Opening and closing are one spring.
+        assertEquals(FlowPace.duration(WaterFlow.PLAYER_FLOW_MS, FlowPace.SLOW), WaterFlow.openMs(FlowPace.SLOW))
+        assertEquals(FlowPace.duration(WaterFlow.PLAYER_FLOW_MS, FlowPace.FAST), WaterFlow.openMs(FlowPace.FAST))
+        // Opening and closing are one move.
         assertEquals(WaterFlow.openMs(FlowPace.FAST), WaterFlow.closeMs(FlowPace.FAST))
     }
 

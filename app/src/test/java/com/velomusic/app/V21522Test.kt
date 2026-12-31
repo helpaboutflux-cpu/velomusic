@@ -32,16 +32,16 @@ class V21522Test {
 
     @Test
     fun versionIs21522() {
-        assertEquals("2.15.23", BuildConfig.VERSION_NAME)
-        assertEquals(78, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.24", BuildConfig.VERSION_NAME)
+        assertEquals(79, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 78"))
-        assertTrue(gradle.contains("versionName = \"2.15.23\""))
+        assertTrue(gradle.contains("versionCode = 79"))
+        assertTrue(gradle.contains("versionName = \"2.15.24\""))
         assertTrue(
-            File(app, "release-notes-2.15.23.md").isFile ||
-                File("release-notes-2.15.23.md").isFile ||
-                File("../release-notes-2.15.23.md").isFile ||
-                File("../../release-notes-2.15.23.md").isFile
+            File(app, "release-notes-2.15.24.md").isFile ||
+                File("release-notes-2.15.24.md").isFile ||
+                File("../release-notes-2.15.24.md").isFile ||
+                File("../../release-notes-2.15.24.md").isFile
         )
     }
 
@@ -279,19 +279,20 @@ class V21522Test {
 
     @Test
     fun theHandOverIsAComplementaryCrossFade() {
-        assertEquals(0.22f, WaterFlow.HANDOVER_FLOW, 0.001f)
-        assertEquals(0.05f, WaterFlow.COVER_HANDOVER_FLOW, 0.001f)
-        // At the bar the overlay card is gone and the real mini player is whole; open (1)
-        // the other way round; the two always add up to one.
+        // v2.15.24: the hand-over lives inside the first 0.04 only. The card's own alpha
+        // crosses 0 -> 1 there and the real bar is its exact complement; from 0.04 on the
+        // card is fully opaque (no translucent middle).
+        assertEquals(0.04f, WaterFlow.CARD_HANDOVER_FLOW, 0.001f)
         assertEquals(0f, WaterFlow.playerHandover(0f), 0.001f)
+        assertEquals(1f, WaterFlow.playerHandover(WaterFlow.CARD_HANDOVER_FLOW), 0.001f)
         assertEquals(1f, WaterFlow.playerHandover(1f), 0.001f)
-        assertEquals(1f, WaterFlow.playerHandover(WaterFlow.HANDOVER_FLOW), 0.001f)
         assertEquals(1f, WaterFlow.miniBarHandover(0f), 0.001f)
+        assertEquals(0f, WaterFlow.miniBarHandover(WaterFlow.CARD_HANDOVER_FLOW), 0.001f)
         assertEquals(0f, WaterFlow.miniBarHandover(1f), 0.001f)
         for (i in 0..100) {
             val t = i / 100f
             assertEquals(1f, WaterFlow.playerHandover(t) + WaterFlow.miniBarHandover(t), 0.001f)
-            assertEquals(1f, WaterFlow.flyingCoverHandover(t) + WaterFlow.miniTileHandover(t), 0.001f)
+            assertEquals(1f, WaterFlow.cardAlpha(t) + WaterFlow.miniTileHandover(t), 0.001f)
         }
         // Monotonic, and continuous where the overlay leaves (t -> 0): no step.
         var prev = -1f
@@ -300,23 +301,18 @@ class V21522Test {
             assertTrue(v >= prev - 0.0001f)
             prev = v
         }
-        assertTrue(WaterFlow.playerHandover(0.01f) < 0.50f)
-        assertTrue(WaterFlow.playerHandover(0.05f) > 0.50f)
-        // The cover swaps over the shorter span only, while the flying cover is already on
-        // the bar's own tile - and the real tile is whole at rest.
+        // The real tile is whole at rest and gone with the bar as soon as the card is opaque.
         assertEquals(1f, WaterFlow.miniTileHandover(0f), 0.001f)
-        assertEquals(0f, WaterFlow.miniTileHandover(WaterFlow.COVER_HANDOVER_FLOW), 0.001f)
+        assertEquals(0f, WaterFlow.miniTileHandover(WaterFlow.CARD_HANDOVER_FLOW), 0.001f)
         assertEquals(0f, WaterFlow.miniTileHandover(1f), 0.001f)
-        assertEquals(0f, WaterFlow.flyingCoverHandover(0f), 0.001f)
-        assertEquals(1f, WaterFlow.flyingCoverHandover(1f), 0.001f)
 
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("WaterFlow.miniSurfaceAlpha(animated.value) * WaterFlow.playerHandover(animated.value)"))
-        assertTrue(ui.contains("WaterFlow.glassAlpha(animated.value) * WaterFlow.playerHandover(animated.value)"))
-        assertTrue(ui.contains("WaterFlow.backdropAlpha(animated.value) * WaterFlow.playerHandover(animated.value)"))
-        assertTrue(ui.contains("WaterFlow.fullLayerAlpha(flow) * WaterFlow.playerHandover(flow)"))
-        assertTrue(ui.contains("val row = WaterFlow.miniRowAlpha(f) * WaterFlow.playerHandover(f)"))
-        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.flyingCoverHandover(raw)"))
+        assertTrue(ui.contains("WaterFlow.cardAlpha(animated.value)"))
+        assertTrue(ui.contains("WaterFlow.glassAlpha(animated.value)"))
+        assertTrue(ui.contains("WaterFlow.backdropAlpha(animated.value)"))
+        assertTrue(ui.contains("WaterFlow.fullLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
+        assertTrue(ui.contains("alpha = WaterFlow.miniRowAlpha(f) * WaterFlow.cardAlpha(f)"))
+        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
         val appUi = source("ui/App.kt")
         assertTrue(appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))
         val comp = source("ui/Components.kt")

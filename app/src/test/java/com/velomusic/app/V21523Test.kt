@@ -20,7 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import java.io.File
 
 /**
- * v2.15.23 — the v2.15.22 artist-page crash (emergency fix) and the 2-line rolling lyric's
+ * v2.15.24 — the v2.15.22 artist-page crash (emergency fix) and the 2-line rolling lyric's
  * blink:
  *
  *  1. **crash**: `ArtistScreen`'s hero `AsyncImage onSuccess` read pixels straight from Coil's
@@ -49,16 +49,16 @@ class V21523Test {
 
     @Test
     fun versionIs21523() {
-        assertEquals("2.15.23", BuildConfig.VERSION_NAME)
-        assertEquals(78, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.24", BuildConfig.VERSION_NAME)
+        assertEquals(79, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 78"))
-        assertTrue(gradle.contains("versionName = \"2.15.23\""))
+        assertTrue(gradle.contains("versionCode = 79"))
+        assertTrue(gradle.contains("versionName = \"2.15.24\""))
         assertTrue(
-            File(app, "release-notes-2.15.23.md").isFile ||
-                File("release-notes-2.15.23.md").isFile ||
-                File("../release-notes-2.15.23.md").isFile ||
-                File("../../release-notes-2.15.23.md").isFile
+            File(app, "release-notes-2.15.24.md").isFile ||
+                File("release-notes-2.15.24.md").isFile ||
+                File("../release-notes-2.15.24.md").isFile ||
+                File("../../release-notes-2.15.24.md").isFile
         )
     }
 

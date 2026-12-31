@@ -96,6 +96,7 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -259,25 +260,27 @@ fun PlayerOverlay(
     // a slow 0.50x collapse drop frames and occasionally leave half-drawn layers behind.
     var alive by remember { mutableStateOf(open) }
     LaunchedEffect(open, flowSpeed) {
-        // The player's move is a spring, not a clock: dampingRatio 0.96 and stiffness 80 at
-        // 1.00x - a move with almost no bounce whose tail keeps softening for nearly a second,
-        // which is what gives the page its weight. The pace scales the squared stiffness, so
-        // every setting is that same quiet spring, only sooner or later.
-        val playerSpring = spring<Float>(
-            dampingRatio = WaterFlow.PLAYER_DAMPING,
-            stiffness = WaterFlow.playerStiffness(flowSpeed),
-            // The spring used to stop at Compose's default 0.01 - one per cent of the way
-            // from the bar - and the snap that followed moved the flying cover the last few
-            // pixels in a single frame, right where the listener was looking. At a tenth of
-            // a thousandth the cover really arrives at the mini player's own rectangle
-            // before the overlay is put away (v2.7.0).
-            visibilityThreshold = WaterFlow.PLAYER_VISIBILITY_THRESHOLD
-        )
+        // v2.15.24: a crisp 420ms tween on cubic-bezier(0.22, 1, 0.36, 1) instead of the old
+        // low spring with its near-second tail. The card's shape, its corner, the opaque cover
+        // and the dock all run on this one clock; only the stretch still to go is timed, so
+        // an interrupted move finishes in the time it had left.
         if (open) {
             alive = true
-            animated.animateTo(1f, playerSpring)
+            animated.animateTo(
+                1f,
+                tween(
+                    durationMillis = WaterFlow.playerFlowMs(flowSpeed, 1f - animated.value),
+                    easing = WaterFlow.PLAYER_FLOW_EASE
+                )
+            )
         } else {
-            animated.animateTo(0f, playerSpring)
+            animated.animateTo(
+                0f,
+                tween(
+                    durationMillis = WaterFlow.playerFlowMs(flowSpeed, animated.value),
+                    easing = WaterFlow.PLAYER_FLOW_EASE
+                )
+            )
             // The card is exactly the bar again: a drag or an interrupted close must not
             // leave the player half-grown over the home with the bar hidden (v2.4.0).
             runCatching { animated.snapTo(0f) }
@@ -367,9 +370,9 @@ fun PlayerOverlay(
                     scope.launch {
                         animated.animateTo(
                             1f,
-                            spring(
-                                dampingRatio = WaterFlow.PLAYER_DAMPING,
-                                stiffness = WaterFlow.playerStiffness(flowSpeed)
+                            tween(
+                                durationMillis = WaterFlow.playerFlowMs(flowSpeed, 1f - animated.value),
+                                easing = WaterFlow.PLAYER_FLOW_EASE
                             )
                         )
                     }
@@ -455,38 +458,57 @@ fun PlayerOverlay(
             // to the app's surface, so a dark player over a light app dissolves instead of
             // cutting on the last frames (v2.6.0).
             val playerBase = if (playerOwnsDark) Color(0xFF0A0A0D) else Velo.Bg
+            // Read here (composition): the theme's surface only changes with the theme, while
+            // the blend factor lives in the draw phase so no frame of the move recomposes.
+            val cardBaseFrom = Velo.Surface
+            // v2.15.24: the card's own surface is opaque for the whole move - its alpha only
+            // crosses 0 -> 1 in the first 0.04 (WaterFlow.cardAlpha), so the home can never
+            // show through the middle of the sheet.
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = WaterFlow.miniSurfaceAlpha(animated.value) * WaterFlow.playerHandover(animated.value) }
-                    .background(
-                        androidx.compose.ui.graphics.lerp(
-                            Velo.Surface,
-                            playerBase,
-                            WaterFlow.playerSurfaceBlend(animated.value)
+                    .graphicsLayer { alpha = WaterFlow.cardAlpha(animated.value) }
+                    .drawBehind {
+                        // Velo.Surface at the bar, the player's own base once it opens.
+                        val mix = WaterFlow.playerSurfaceBlend(animated.value)
+                        drawRect(
+                            Color(
+                                red = cardBaseFrom.red + (playerBase.red - cardBaseFrom.red) * mix,
+                                green = cardBaseFrom.green + (playerBase.green - cardBaseFrom.green) * mix,
+                                blue = cardBaseFrom.blue + (playerBase.blue - cardBaseFrom.blue) * mix,
+                                alpha = cardBaseFrom.alpha + (playerBase.alpha - cardBaseFrom.alpha) * mix
+                            )
                         )
-                    )
-            )
-
-            // The bar's own glass, for the first moments of the move: the card the finger
-            // touched is still a glass bar until the artwork has taken over.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = WaterFlow.glassAlpha(animated.value) * WaterFlow.playerHandover(animated.value) }
-                    .background(Velo.Glass)
+                    }
             )
 
             // The album itself is the canvas: the cover, enlarged and heavily blurred, fills
             // the card, and the palette wash on top keeps the words readable. The previous
-            // song's colours are gone the moment the track changes.
+            // song's colours are gone the moment the track changes. It is the one fixed
+            // blurred layer (a baked bitmap, no RenderEffect per frame) and it sits over the
+            // opaque base, so its fade-in never exposes anything behind the card.
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = WaterFlow.backdropAlpha(animated.value) * WaterFlow.playerHandover(animated.value) }
+                    .graphicsLayer { alpha = WaterFlow.backdropAlpha(animated.value) }
             ) {
                 AlbumBackdrop(track, palette, playing = state.playing)
             }
+
+            // The frosted glass tint over the blurred field: on from the very first closing
+            // frame to the last (the bar's surface is already this glass), at 0.78 / 0.88 so
+            // the blurred field shows as a clean frost and no word behind the card could ever
+            // be read through it.
+            val glassTint = if (playerPalette.isDark) Color(0xFF141418) else Color.White
+            val glassTintAlpha = if (playerPalette.isDark) WaterFlow.GLASS_TINT_DARK else WaterFlow.GLASS_TINT_LIGHT
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = WaterFlow.cardAlpha(animated.value) * WaterFlow.glassAlpha(animated.value)
+                    }
+                    .drawBehind { drawRect(glassTint.copy(alpha = glassTintAlpha)) }
+            )
 
             // The quad that flies: the cover, from the bar's own tile to the full-bleed hero.
             // It is drawn ABOVE the page (below, after the page layer) so that the page's own
@@ -513,8 +535,8 @@ fun PlayerOverlay(
                     .fillMaxSize()
                     .graphicsLayer {
                         val flow = animated.value
-                        alpha = WaterFlow.fullLayerAlpha(flow) * WaterFlow.playerHandover(flow)
-                        translationY = WaterFlow.fullLayerRise(flow, heightPx)
+                        alpha = WaterFlow.fullLayerAlpha(flow) * WaterFlow.cardAlpha(flow)
+                        translationY = WaterFlow.fullLayerRise(flow, d)
                     }
             ) {
 
@@ -4445,14 +4467,19 @@ private fun FlyingCover(
             .size((fullW / density).dp, (fullH / density).dp)
             .graphicsLayer {
                 val raw = flow.value
-                // At rest the page's own hero is the cover (WaterFlow.fullCoverAlpha).
-                // v2.15.22: near the bar the flying cover cross-fades with the bar's own tile
-                // over the first 0.05 of the move (WaterFlow.flyingCoverHandover) - it used
-                // to stay at 1 and vanish with the whole overlay in one frame, leaving the
-                // bar's tile blank for the last frames of a close ("탁 바뀌는게 보여").
-                alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.flyingCoverHandover(raw)
-                val f = WaterFlow.clamp01(raw)
-                val rect = MorphSpec.coverRect(miniCover, fullCover, f, growLate = false)
+                // v2.15.24: one opaque cover for the whole move. It is alpha 1 from the bar to
+                // the hero (only the first 0.04 hands over from the real bar's tile,
+                // WaterFlow.cardAlpha - no cross-fade), and steps aside at LANDED, where the
+                // page's own hero is the very same rectangle and the very same picture.
+                alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)
+                // A plain continuous lerp of left, top, width and height from the mini tile to
+                // the look's landing rectangle: the first closing frame already shrinks it and
+                // the last frame is the tile, pixel for pixel. No late snap, no holdback.
+                val rect = WaterFlow.lerpRect(
+                    miniCover,
+                    fullCover,
+                    WaterFlow.coverProgress(WaterFlow.clamp01(raw))
+                )
                 scaleX = (rect.width / fullW).coerceIn(0.001f, 2f)
                 scaleY = (rect.height / fullH).coerceIn(0.001f, 2f)
                 translationX = rect.centerX - fullW / 2f
@@ -4460,11 +4487,12 @@ private fun FlyingCover(
             }
             .drawWithContent {
                 val f = WaterFlow.clamp01(flow.value)
-                // 10dp at the bar's tile, square at the hero (the design's edge-to-edge top).
-                // The layer scales x and y differently on the way (square tile -> portrait
-                // hero), so the corner is worked out in the box's own pixels from the x scale.
+                // 10dp at the bar's tile, melting to the look's resting corner in step with
+                // the rectangle (5dp at the halfway frame of the full-bleed hero). The layer
+                // scales x and y differently on the way (square tile -> portrait hero), so
+                // the corner is worked out in the box's own pixels from the x scale.
                 val shown = (WaterFlow.lerp(miniCover.width, fullW, f) / fullW).coerceIn(0.001f, 2f)
-                val radius = (WaterFlow.lerp(10f, restRadiusDp, f) * density) / shown
+                val radius = (WaterFlow.lerp(WaterFlow.COVER_RADIUS_DP, restRadiusDp, f) * density) / shown
                 val path = Path().apply {
                     addRoundRect(
                         RoundRect(
@@ -4479,11 +4507,18 @@ private fun FlyingCover(
                 clipPath(path) { this@drawWithContent.drawContent() }
             }
     ) {
-        // The same whole-artwork hero the landed page draws (v2.15.19), so the hand-over
-        // at LANDED has no step: the ambient wash behind the header and the square below it.
-        // The classic square and the vinyl label are plain artwork, so they fly as one.
+        // The same artwork in every look (ContentScale.Crop). The 4B hero also carries its
+        // foot fade: 0 at the bar (the plain thumbnail the bar itself draws) and 1 as it
+        // lands (the hero's own picture, FullBleedArt), so both hand-overs are the same
+        // pixels. The fade is read in its own layer - no frame recomposes it.
         if (style == PlayerStyle.FullBleed) {
-            FullBleedArt(track?.thumbnail, field, Modifier.fillMaxSize())
+            ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)
+            FullBleedFade(
+                field,
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = WaterFlow.coverFadeAlpha(flow.value) }
+            )
         } else {
             ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 40.dp)
         }
@@ -4614,22 +4649,25 @@ private fun SheetBarRow(
     density: Float
 ) {
     val context = LocalContext.current
-    val f = flow.value
-    // v2.15.22: the card's own copy of the bar's row hands over to the real mini player's
-    // row on the same cross-fade as the rest of the card (playerHandover).
-    val row = WaterFlow.miniRowAlpha(f) * WaterFlow.playerHandover(f)
-    if (row <= 0.001f) return
+    // v2.15.24: the bar's own row inside the card leaves inside 0 -> 0.12 (gone before the
+    // page's controls start at 0.15), drifting 10dp downward through the card's clip on its
+    // way out instead of hanging over the opening page. Every number is read in a layer or
+    // layout lambda, so no frame of the move recomposes this row.
     Box(
         Modifier
             .offset {
+                val leave = WaterFlow.miniRowLeave(flow.value)
                 androidx.compose.ui.unit.IntOffset(
                     card.left.roundToInt(),
-                    (card.top + (1f - row) * 7f * density).roundToInt()
+                    (card.top + leave * 10f * density).roundToInt()
                 )
             }
             .width((card.width / density).dp)
             .height((card.height / density).dp)
-            .graphicsLayer { alpha = row }
+            .graphicsLayer {
+                val f = flow.value
+                alpha = WaterFlow.miniRowAlpha(f) * WaterFlow.cardAlpha(f)
+            }
             .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
         MiniPlayerRow(

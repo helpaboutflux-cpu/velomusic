@@ -106,8 +106,9 @@ class V270Test {
         }
         // The wider bands mean the controls are still fading at half a collapse, instead of
         // having finished in the first fifth.
-        val midRow = WaterFlow.miniRowAlpha(0.20f)
-        assertTrue("the bar's row is still fading at 0.20: $midRow", midRow in 0.05f..0.95f)
+        // v2.15.24: the bar's row leaves inside 0 -> 0.12, so it is still fading at 0.06.
+        val midRow = WaterFlow.miniRowAlpha(0.06f)
+        assertTrue("the bar's row is still fading at 0.06: $midRow", midRow in 0.05f..0.95f)
         val midSurface = WaterFlow.playerSurfaceBlend(0.5f)
         assertTrue("the card's colour is still blending at 0.50: $midSurface", midSurface in 0.05f..0.95f)
     }

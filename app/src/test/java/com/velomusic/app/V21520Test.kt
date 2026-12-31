@@ -35,15 +35,15 @@ class V21520Test {
 
     @Test
     fun versionIs21520() {
-        assertEquals("2.15.23", BuildConfig.VERSION_NAME)
-        assertEquals(78, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.24", BuildConfig.VERSION_NAME)
+        assertEquals(79, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 78"))
-        assertTrue(gradle.contains("versionName = \"2.15.23\""))
+        assertTrue(gradle.contains("versionCode = 79"))
+        assertTrue(gradle.contains("versionName = \"2.15.24\""))
         assertTrue(
-            File(app, "release-notes-2.15.23.md").isFile ||
-                File("release-notes-2.15.23.md").isFile ||
-                File("../release-notes-2.15.23.md").isFile
+            File(app, "release-notes-2.15.24.md").isFile ||
+                File("release-notes-2.15.24.md").isFile ||
+                File("../release-notes-2.15.24.md").isFile
         )
     }
 
@@ -94,8 +94,12 @@ class V21520Test {
         assertTrue(header.contains("statusBarsPadding()"))
         // The cover band starts at the very top of the screen with no padding around it.
         assertTrue(ui.contains("val fullCover = WfRect.of(0f, 0f, widthPx, heroHeightPx)"))
-        // The flying cover is the same FullBleedArt, so LANDED hands over pixel for pixel.
-        assertTrue(ui.contains("FullBleedArt(track?.thumbnail, field, Modifier.fillMaxSize())"))
+        // The flying cover is the same artwork and the same foot fade (v2.15.24: the fade
+        // comes on over coverFadeAlpha), so LANDED hands over pixel for pixel.
+        val flying = ui.substringAfter("private fun FlyingCover(").substringBefore("private fun FlyingWords(")
+        assertTrue(flying.contains("ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)"))
+        assertTrue(flying.contains("FullBleedFade("))
+        assertTrue(flying.contains("WaterFlow.coverFadeAlpha(flow.value)"))
     }
 
     // ---- 2. the field takes the cover's dominant colour -----------------------------------

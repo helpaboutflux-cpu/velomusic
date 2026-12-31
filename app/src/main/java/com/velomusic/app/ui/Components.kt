@@ -929,9 +929,9 @@ fun MiniPlayer(
                             else scope.launch {
                                 expandProgress.animateTo(
                                     0f,
-                                    spring(
-                                        dampingRatio = WaterFlow.PLAYER_DAMPING,
-                                        stiffness = WaterFlow.playerStiffness(flowSpeed)
+                                    androidx.compose.animation.core.tween(
+                                        durationMillis = WaterFlow.playerFlowMs(flowSpeed, expandProgress.value),
+                                        easing = WaterFlow.PLAYER_FLOW_EASE
                                     )
                                 )
                             }

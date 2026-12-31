@@ -1,0 +1,344 @@
+package com.velomusic.app
+
+import com.velomusic.app.data.FlowPace
+import com.velomusic.app.ui.LyricRollSpec
+import com.velomusic.app.ui.PlayerFullBleed
+import com.velomusic.app.ui.WaterFlow
+import com.velomusic.app.ui.WfRect
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import kotlin.math.abs
+
+/**
+ * v2.15.24 — the player's open/close move, rebuilt as a physical morph instead of a fade.
+ *
+ * The listener sent a device capture of v2.15.23 and said "애니메이션이 너무 어색해", then
+ * "페이드 자체도 너무 어색해", and finally "앨범 커버 크기를 조절해서 마지막에 탁 바뀌지 않게
+ * 해줘 닫을때부터 크기를 조절하면서 닫는거야" with "블러도 닫을때부터 처음부터 블러로 한다거나".
+ *
+ * What this holds:
+ *
+ *  1. **the clock**: one 420ms tween on `cubic-bezier(0.22, 1, 0.36, 1)` - a crisp leave and a
+ *     long settle - instead of the old low spring with its near-second tail;
+ *  2. **the opaque card**: alpha is 0 at the very bar and 1 from 0.04 on (the only
+ *     transparent sliver); the frosted glass tint stays on the whole move and the blurred
+ *     album field comes over an opaque base, so the home can never show through the middle;
+ *  3. **the cover**: ONE opaque picture that follows a plain continuous lerp of its rectangle
+ *     and corner from the mini tile (p = 0) to the look's landing rectangle (p = 1) - the
+ *     midpoint is the exact midpoint, no late snap, no holdback, no cross-fade;
+ *  4. **the two rows**: the bar's row leaves inside 0 -> 0.12, the page's controls enter over
+ *     0.15 -> 0.50 rising 16dp - the windows never overlap;
+ *  5. **the dock and the dim**: the floating dock slides physically down off the screen with
+ *     the move's progress, and the page behind dims at most 0.25;
+ *  6. **the regressions stay fixed**: v2.15.23's artist crash (ArtistSeed / allowHardware),
+ *     the violet-dot removal and the lyric-roll fog, and v2.15.22's three styles and the
+ *     floating bar's double-tap menu.
+ */
+class V21524Test {
+
+    private val app = File(if (File("src/main").isDirectory) "." else "app")
+
+    private fun source(name: String): String =
+        File(app, "src/main/java/com/velomusic/app/$name").readText()
+
+    // ---- 0. version pins ---------------------------------------------------------------
+
+    @Test
+    fun versionIs21524() {
+        assertEquals("2.15.24", BuildConfig.VERSION_NAME)
+        assertEquals(79, BuildConfig.VERSION_CODE)
+        val gradle = File(app, "build.gradle.kts").readText()
+        assertTrue(gradle.contains("versionCode = 79"))
+        assertTrue(gradle.contains("versionName = \"2.15.24\""))
+        assertTrue(
+            File(app, "release-notes-2.15.24.md").isFile ||
+                File("release-notes-2.15.24.md").isFile ||
+                File("../release-notes-2.15.24.md").isFile ||
+                File("../../release-notes-2.15.24.md").isFile
+        )
+    }
+
+    // ---- 1. the clock: 420ms on the soft-leave curve -----------------------------------
+
+    @Test
+    fun theMoveIsACrisp420MsTweenOnTheSoftLeaveCurve() {
+        assertTrue("380..420ms", WaterFlow.PLAYER_FLOW_MS in 380..420)
+        assertEquals(WaterFlow.PLAYER_FLOW_MS, WaterFlow.openMs(FlowPace.NORMAL))
+        assertEquals(WaterFlow.openMs(FlowPace.NORMAL), WaterFlow.closeMs(FlowPace.NORMAL))
+        assertEquals(WaterFlow.playerFlowMs(FlowPace.NORMAL, 1f), WaterFlow.openMs(FlowPace.NORMAL))
+
+        // The pace divides the time, like every other tween in the app.
+        assertTrue(WaterFlow.playerFlowMs(FlowPace.SLOW, 1f) > WaterFlow.playerFlowMs(FlowPace.NORMAL, 1f))
+        assertTrue(WaterFlow.playerFlowMs(FlowPace.FAST, 1f) < WaterFlow.playerFlowMs(FlowPace.NORMAL, 1f))
+        // An interrupted move only spends the time it has left - never a full 420ms restart.
+        assertTrue(WaterFlow.playerFlowMs(FlowPace.NORMAL, 0.5f) < WaterFlow.playerFlowMs(FlowPace.NORMAL, 1f))
+        assertTrue(WaterFlow.playerFlowMs(FlowPace.NORMAL, 0f) >= 1)
+
+        // cubic-bezier(0.22, 1, 0.36, 1): a fast leave (most of the way by a fifth of the
+        // clock) and a long quiet settle - not a slow crawl.
+        val ease = WaterFlow.PLAYER_FLOW_EASE
+        assertEquals(0f, ease.transform(0f), 0.0001f)
+        assertEquals(1f, ease.transform(1f), 0.0001f)
+        assertTrue("fast leave", ease.transform(0.1f) > 0.30f)
+        assertTrue("well underway at a fifth", ease.transform(0.2f) > 0.6f)
+        assertTrue("settling at halfway", ease.transform(0.5f) > 0.9f)
+        var previous = 0f
+        var x = 0f
+        while (x <= 1f) {
+            val v = ease.transform(x)
+            assertTrue("monotonic at $x", v >= previous - 0.0001f)
+            previous = v
+            x += 0.01f
+        }
+    }
+
+    @Test
+    fun theOverlayRunsOnTheTweenAndNoLongerOnTheSpring() {
+        val ui = source("ui/PlayerScreen.kt")
+        assertTrue(ui.contains("durationMillis = WaterFlow.playerFlowMs(flowSpeed, 1f - animated.value)"))
+        assertTrue(ui.contains("durationMillis = WaterFlow.playerFlowMs(flowSpeed, animated.value)"))
+        assertTrue(ui.contains("easing = WaterFlow.PLAYER_FLOW_EASE"))
+        assertFalse("the player's own move no longer runs on the old spring", ui.contains("dampingRatio = WaterFlow.PLAYER_DAMPING"))
+        assertFalse(ui.contains("stiffness = WaterFlow.playerStiffness"))
+        val comp = source("ui/Components.kt")
+        assertFalse("the bar's drag return runs on the tween too", comp.contains("stiffness = WaterFlow.playerStiffness"))
+        val settings = source("ui/SettingsV17.kt")
+        assertTrue(settings.contains("easing = WaterFlow.PLAYER_FLOW_EASE"))
+    }
+
+    // ---- 2. the opaque card + the glass that is there from the first closing frame -----
+
+    @Test
+    fun theCardIsOpaqueTheWholeMoveWithOnlyTheFirstSliverTransparent() {
+        assertEquals(0.04f, WaterFlow.CARD_HANDOVER_FLOW, 0.001f)
+        assertEquals(0f, WaterFlow.cardAlpha(0f), 0.001f)
+        assertEquals(1f, WaterFlow.cardAlpha(0.04f), 0.001f)
+        var t = 0.04f
+        while (t <= 1f) {
+            assertEquals("card is fully opaque at $t", 1f, WaterFlow.cardAlpha(t), 0.0001f)
+            assertEquals("glass tint stays on at $t", 1f, WaterFlow.glassAlpha(t), 0.0001f)
+            t += 0.01f
+        }
+        // The hand-over from the real mini player is the exact complement, in the sliver only.
+        for (i in 0..100) {
+            val p = i / 100f
+            assertEquals(1f, WaterFlow.playerHandover(p) + WaterFlow.miniBarHandover(p), 0.0001f)
+            assertEquals(1f, WaterFlow.cardAlpha(p) + WaterFlow.miniTileHandover(p), 0.0001f)
+        }
+        assertEquals(1f, WaterFlow.miniBarHandover(0f), 0.001f)
+        assertEquals(0f, WaterFlow.miniBarHandover(0.04f), 0.001f)
+
+        // The blurred album field is over the opaque base within the first quarter.
+        assertEquals(0f, WaterFlow.backdropAlpha(0f), 0.001f)
+        assertEquals(1f, WaterFlow.backdropAlpha(1f), 0.001f)
+        assertTrue(WaterFlow.backdropAlpha(0.22f) > 0.99f)
+
+        // The frost is thick enough that no text behind the card can be read through it.
+        assertTrue(WaterFlow.GLASS_TINT_DARK in 0.72f..0.88f)
+        assertTrue(WaterFlow.GLASS_TINT_LIGHT in 0.72f..0.88f)
+
+        val ui = source("ui/PlayerScreen.kt")
+        // Opaque base, the one blurred field, and the glass tint over it - all read in layers.
+        assertTrue(ui.contains("alpha = WaterFlow.cardAlpha(animated.value)"))
+        assertTrue(ui.contains("alpha = WaterFlow.backdropAlpha(animated.value)"))
+        assertTrue(ui.contains("alpha = WaterFlow.cardAlpha(animated.value) * WaterFlow.glassAlpha(animated.value)"))
+        assertTrue(ui.contains("WaterFlow.GLASS_TINT_DARK"))
+        assertTrue(ui.contains("WaterFlow.GLASS_TINT_LIGHT"))
+        // The old translucent stack is gone.
+        assertFalse(ui.contains("WaterFlow.miniSurfaceAlpha"))
+        assertFalse(ui.contains("WaterFlow.flyingCoverHandover"))
+    }
+
+    // ---- 3. the cover: one opaque lerp from the first closing frame to the tile ----------
+
+    @Test
+    fun theCoverIsOneContinuousLerpFromTheHeroToTheTile() {
+        // The real geometry of a 393 x 851dp phone at 2.75x.
+        val d = 2.75f
+        val widthPx = 393f * d
+        val heightPx = 851f * d
+        val cardFrom = WaterFlow.fallbackCard(widthPx, heightPx, d, 24f * d)
+        val mini = WaterFlow.fallbackCover(cardFrom, d)
+        val heroH = PlayerFullBleed.heroHeightDp(851f, 24f) * d
+        val hero = WfRect.of(0f, 0f, widthPx, heroH)
+
+        // p = 0 is the mini player's own tile, pixel for pixel.
+        val at0 = WaterFlow.lerpRect(mini, hero, WaterFlow.coverProgress(0f))
+        assertEquals(mini.left, at0.left, 0.001f)
+        assertEquals(mini.top, at0.top, 0.001f)
+        assertEquals(mini.width, at0.width, 0.001f)
+        assertEquals(mini.height, at0.height, 0.001f)
+        // p = 1 is the hero at its exact place and size.
+        val at1 = WaterFlow.lerpRect(mini, hero, WaterFlow.coverProgress(1f))
+        assertEquals(hero.left, at1.left, 0.001f)
+        assertEquals(hero.top, at1.top, 0.001f)
+        assertEquals(hero.width, at1.width, 0.001f)
+        assertEquals(hero.height, at1.height, 0.001f)
+        // p = 0.5 is exactly halfway in left, top, width and height.
+        val mid = WaterFlow.lerpRect(mini, hero, WaterFlow.coverProgress(0.5f))
+        assertEquals((mini.left + hero.left) / 2f, mid.left, 0.001f)
+        assertEquals((mini.top + hero.top) / 2f, mid.top, 0.001f)
+        assertEquals((mini.width + hero.width) / 2f, mid.width, 0.001f)
+        assertEquals((mini.height + hero.height) / 2f, mid.height, 0.001f)
+
+        // Continuous and moving on every step of the way down, from the first closing frame
+        // (p = 1) to the tile (p = 0): no holdback, no late snap, nothing clamped flat.
+        var prevW = Float.MAX_VALUE
+        var prevH = Float.MAX_VALUE
+        var prevTop = -1f
+        var p = 1f
+        while (p >= 0f) {
+            val r = WaterFlow.lerpRect(mini, hero, WaterFlow.coverProgress(p))
+            assertTrue("width shrinks at $p", r.width <= prevW + 0.0001f)
+            assertTrue("height shrinks at $p", r.height <= prevH + 0.0001f)
+            assertTrue("top descends at $p", r.top >= prevTop - 0.0001f)
+            if (p < 1f) {
+                val next = WaterFlow.lerpRect(mini, hero, WaterFlow.coverProgress(p + 0.02f))
+                assertTrue("nothing is held still near the bar at $p", abs(r.width - next.width) > 0.5f)
+                assertTrue("nothing is held still near the hero at $p", abs(r.height - next.height) > 0.5f)
+            }
+            prevW = r.width
+            prevH = r.height
+            prevTop = r.top
+            p -= 0.02f
+        }
+
+        // The corner lerps on the same clock: 10dp at the tile, 5dp halfway, 0dp at the hero.
+        assertEquals(WaterFlow.COVER_RADIUS_DP, WaterFlow.lerp(WaterFlow.COVER_RADIUS_DP, PlayerFullBleed.HERO_RADIUS_DP, 0f), 0.001f)
+        assertEquals(5f, WaterFlow.lerp(WaterFlow.COVER_RADIUS_DP, PlayerFullBleed.HERO_RADIUS_DP, 0.5f), 0.01f)
+        assertEquals(0f, WaterFlow.lerp(WaterFlow.COVER_RADIUS_DP, PlayerFullBleed.HERO_RADIUS_DP, 1f), 0.001f)
+        assertEquals(0f, PlayerFullBleed.HERO_RADIUS_DP, 0.001f)
+    }
+
+    @Test
+    fun theFlyingCoverIsOneOpaquePictureThatNeverCrossFades() {
+        val ui = source("ui/PlayerScreen.kt")
+        val flying = ui.substringAfter("private fun FlyingCover(").substringBefore("private fun FlyingWords(")
+        // Opaque from the bar to the hero on the card's own sliver, then steps aside at LANDED.
+        assertTrue(flying.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
+        // One plain continuous lerp of the rectangle - no MorphSpec grow-late curve, no clamp.
+        assertTrue(flying.contains("WaterFlow.lerpRect("))
+        assertTrue(flying.contains("WaterFlow.coverProgress(WaterFlow.clamp01(raw))"))
+        assertFalse(flying.contains("MorphSpec.coverRect("))
+        // The artwork is the same Crop picture in every look; the 4B foot fade comes on over
+        // coverFadeAlpha so the tile end is the plain thumbnail the bar draws.
+        assertTrue(flying.contains("ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)"))
+        assertTrue(flying.contains("WaterFlow.coverFadeAlpha(flow.value)"))
+        assertEquals(0f, WaterFlow.coverFadeAlpha(0f), 0.001f)
+        assertEquals(1f, WaterFlow.coverFadeAlpha(1f), 0.001f)
+        assertEquals(0f, WaterFlow.COVER_RADIUS_DP - 10f, 0.001f)
+        // The three looks keep their own resting corner.
+        assertTrue(ui.contains("PlayerStyle.FullBleed -> PlayerFullBleed.HERO_RADIUS_DP"))
+        assertTrue(ui.contains("PlayerStyle.Classic -> MagazineSpec.COVER_RADIUS_DP"))
+        assertTrue(ui.contains("PlayerStyle.Vinyl -> (fullW / density) / 2f"))
+        // The page's own hero still takes over at LANDED on the same rectangle.
+        assertTrue(ui.contains("WaterFlow.fullCoverAlpha(flow.value)"))
+    }
+
+    // ---- 4. the two rows swap in short windows that never overlap -----------------------
+
+    @Test
+    fun theBarRowLeavesBeforeThePageContentArrives() {
+        // The bar's own row: gone cleanly by 0.12, drifting down as it leaves.
+        assertEquals(1f, WaterFlow.miniLayerAlpha(0f), 0.001f)
+        assertEquals(1f, WaterFlow.miniRowAlpha(0f), 0.001f)
+        assertEquals(0f, WaterFlow.miniLayerAlpha(0.12f), 0.001f)
+        assertEquals(0f, WaterFlow.miniRowAlpha(0.12f), 0.001f)
+        assertEquals(0f, WaterFlow.miniRowLeave(0f), 0.001f)
+        assertEquals(1f, WaterFlow.miniRowLeave(0.12f), 0.001f)
+        // The page's own controls: in over 0.15 -> 0.50, rising 16dp into place.
+        assertEquals(0f, WaterFlow.fullLayerAlpha(0f), 0.001f)
+        assertEquals(0f, WaterFlow.fullLayerAlpha(0.15f), 0.001f)
+        assertEquals(1f, WaterFlow.fullLayerAlpha(0.50f), 0.001f)
+        assertEquals(1f, WaterFlow.fullLayerAlpha(1f), 0.001f)
+        assertEquals(16f, WaterFlow.FULL_CONTENT_RISE_DP, 0.001f)
+        assertEquals(16f * 2.75f, WaterFlow.fullLayerRise(0f, 2.75f), 0.01f)
+        assertEquals(0f, WaterFlow.fullLayerRise(0.50f, 2.75f), 0.001f)
+        assertEquals(0f, WaterFlow.fullLayerRise(1f, 2.75f), 0.001f)
+
+        // No frame shows both rows: the product is exactly zero across the whole move.
+        var t = 0f
+        while (t <= 1f) {
+            val both = WaterFlow.miniRowAlpha(t) * WaterFlow.fullLayerAlpha(t)
+            assertEquals("the two rows share a frame at $t", 0f, both, 0.00001f)
+            assertTrue("the page rises monotonically", WaterFlow.fullLayerRise(t, 2.75f) >= 0f)
+            t += 0.005f
+        }
+        // Windows: the bar's fade ends before the page's starts.
+        assertTrue(WaterFlow.miniLayerAlpha(0.12f) == 0f)
+        assertTrue(WaterFlow.fullLayerAlpha(0.15f) == 0f)
+
+        val ui = source("ui/PlayerScreen.kt")
+        assertTrue(ui.contains("alpha = WaterFlow.miniRowAlpha(f) * WaterFlow.cardAlpha(f)"))
+        assertTrue(ui.contains("val leave = WaterFlow.miniRowLeave(flow.value)"))
+        assertTrue(ui.contains("WaterFlow.fullLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
+        assertTrue(ui.contains("translationY = WaterFlow.fullLayerRise(flow, d)"))
+        // The old overlap (the mini row fading until 0.45 while the page faded out) is gone.
+        assertFalse(ui.contains("smoothstep(0.02f, 0.45f"))
+    }
+
+    // ---- 5. the dock drops out physically, the page behind dims at most 0.25 ------------
+
+    @Test
+    fun theDockSlidesOutAndThePageBehindDimmsUpToAQuarter() {
+        assertEquals(0.25f, WaterFlow.SCRIM_MAX, 0.001f)
+        assertEquals(0f, WaterFlow.scrimAlpha(0f), 0.001f)
+        assertEquals(0.25f, WaterFlow.scrimAlpha(1f), 0.001f)
+        var prev = -1f
+        var t = 0f
+        while (t <= 1f) {
+            val v = WaterFlow.scrimAlpha(t)
+            assertTrue("scrim never exceeds 0.25", v <= 0.25f + 0.0001f)
+            assertTrue("scrim is monotonic", v >= prev - 0.0001f)
+            prev = v
+            t += 0.01f
+        }
+        // The dock: 0 at rest, 1 (wholly below the screen) once the card has landed.
+        assertEquals(0f, WaterFlow.dockExit(0f), 0.001f)
+        assertEquals(1f, WaterFlow.dockExit(1f), 0.001f)
+        assertEquals(0.5f, WaterFlow.dockExit(0.5f), 0.001f)
+
+        val appUi = source("ui/App.kt")
+        // The scrim behind the card, read in a layer.
+        assertTrue(appUi.contains("WaterFlow.scrimAlpha(playerExpand.value)"))
+        // The whole dock (mini bar, capsule, search key) is one Column that slides down off
+        // the screen by its own height - not an alpha fade.
+        assertTrue(appUi.contains("val exit = WaterFlow.dockExit(playerExpand.value)"))
+        assertTrue(appUi.contains("translationY = (1f - rise) * 22.dp.toPx() + exit * (size.height + 24.dp.toPx())"))
+        assertFalse("the dock no longer fades out", appUi.contains("alpha = miniFade"))
+        assertFalse(appUi.contains("val miniFade by remember"))
+        // The real mini player still hands over on the card's own complement.
+        assertTrue(appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))
+    }
+
+    // ---- 6. the earlier fixes stay fixed -----------------------------------------------
+
+    @Test
+    fun theEarlierFixesStayInPlace() {
+        // v2.15.23: artist crash (software copy + allowHardware(false)), no violet dot, roll fog.
+        val artist = source("ui/ArtistScreen.kt")
+        assertTrue(artist.contains("allowHardware = false"))
+        assertTrue(artist.contains("onPicture(art, ArtistSeed.fromDrawable(state.result.drawable))"))
+        assertFalse(artist.contains("0xFF7C3AED"))
+        val confetti = source("ui/Confetti.kt")
+        assertTrue(confetti.contains("fun FanDaysBar(days: Int, modifier: Modifier = Modifier, accent: Color = Velo.Text)"))
+        assertFalse(confetti.contains(".background(Velo.Accent)"))
+        assertTrue(LyricRollSpec.FADE_TOP_DP > 0f && LyricRollSpec.FADE_BOTTOM_DP > 0f)
+        assertTrue(LyricRollSpec.OUTGOING_BLUR_STEPS >= 2)
+
+        // v2.15.22: three styles, the double-tap full menu, the unified heart.
+        val ui = source("ui/PlayerScreen.kt")
+        assertTrue(ui.contains("PlayerStyle.FullBleed -> "))
+        assertTrue(ui.contains("ClassicCoverPage("))
+        assertTrue(ui.contains("VinylCoverPage("))
+        assertTrue(ui.contains("private fun rememberStyleLongPress(onLongPress: () -> Unit): Modifier"))
+        val appUi = source("ui/App.kt")
+        assertTrue(appUi.contains("awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)"))
+        assertTrue(appUi.contains("onToggleMenu = { navMenuOpen = !navMenuOpen }"))
+        assertTrue(appUi.contains("private fun NavMenuPanel("))
+        assertTrue(ui.contains("if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline"))
+    }
+}

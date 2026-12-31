@@ -38,16 +38,16 @@ class V21518Test {
 
     @Test
     fun versionIs21518() {
-        assertEquals("2.15.23", BuildConfig.VERSION_NAME)
-        assertEquals(78, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.24", BuildConfig.VERSION_NAME)
+        assertEquals(79, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 78"))
-        assertTrue(gradle.contains("versionName = \"2.15.23\""))
+        assertTrue(gradle.contains("versionCode = 79"))
+        assertTrue(gradle.contains("versionName = \"2.15.24\""))
         assertTrue(
-            File(app, "release-notes-2.15.23.md").isFile ||
-                File("release-notes-2.15.23.md").isFile ||
-                File("../release-notes-2.15.23.md").isFile ||
-                File("../../release-notes-2.15.23.md").isFile
+            File(app, "release-notes-2.15.24.md").isFile ||
+                File("release-notes-2.15.24.md").isFile ||
+                File("../release-notes-2.15.24.md").isFile ||
+                File("../../release-notes-2.15.24.md").isFile
         )
     }
 
@@ -156,8 +156,9 @@ class V21518Test {
         assertFalse(ui.contains("(\"-\" + formatTime((duration - playhead.second)"))
         // The artist name is never underlined.
         assertFalse(ui.contains("TextDecoration.Underline"))
-        // Water Flow: the flying cover sits above the page and steps aside at LANDED.
-        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.flyingCoverHandover(raw)"))
+        // Water Flow: the flying cover sits above the page and steps aside at LANDED
+        // (v2.15.24: one opaque cover on the card's own 0 -> 0.04 alpha, no cross-fade).
+        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
         assertTrue(ui.contains("WaterFlow.fullCoverAlpha(flow.value)"))
         // Tablet gets the same field and hero.
         assertTrue(ui.contains("Modifier.fillMaxSize().background(Velo.Field)"))

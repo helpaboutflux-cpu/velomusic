@@ -1746,19 +1746,19 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // shrinks. The real mini player is kept composed for the whole move, behind the card:
         // its glass and its backdrop blur are already live when the card comes back down, so
         // the blur fades in with the bar instead of arriving in one frame at the end (the
-        // "블러가 끊기는" report, v2.10.0). Its content has its own fade ([MiniPlayerRow]), so the
-        // two copies of the title can never be seen at once.
-        val miniFade by remember(playerOpen) {
-            derivedStateOf {
-                // v2.15.22: the bar's own alpha is the exact complement of the overlay card's
-                // hand-over (WaterFlow.playerHandover): as the card comes down onto the bar
-                // the real mini player - its frosted glass with the live blur, and its cover
-                // - fades in on the same curve instead of snapping on at the last frame.
-                // Closed (progress 0) it is 1, fully open (1) it is 0.
-                com.velomusic.app.ui.WaterFlow.miniBarHandover(playerExpand.value)
-            }
-        }
+        // "블러가 끊기는" report, v2.10.0).
         if (!tablet && floatingRowNeeded) {
+            // v2.15.24: a light, even veil behind the opening card (0 -> 0.25). It sits under
+            // the dock column (drawn after it) so the dock drops out crisp and undimmed, and
+            // its alpha is read in the layer - no frame recomposes it.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = com.velomusic.app.ui.WaterFlow.scrimAlpha(playerExpand.value)
+                    }
+                    .background(Color.Black)
+            )
             // v2.15.22: the full-menu panel's scrim - the whole screen dims under the panel
             // the bar's double tap unfolds; a tap anywhere on it puts the panel away. It sits
             // under the dock column (drawn after this block) so the bar stays bright.
@@ -1796,7 +1796,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     .graphicsLayer {
                         // The bar and the tab capsule arrive with the page, not after it.
                         val rise = WaterFlow.homeProgress(intro.value)
-                        translationY = (1f - rise) * 22.dp.toPx()
+                        // v2.15.24: and they leave physically - the whole dock (mini bar,
+                        // capsule, search key) slides down off the screen with the player's
+                        // own progress instead of turning transparent while the card grows
+                        // through it.
+                        val exit = WaterFlow.dockExit(playerExpand.value)
+                        translationY = (1f - rise) * 22.dp.toPx() + exit * (size.height + 24.dp.toPx())
                         alpha = 0.12f + 0.88f * rise
                     },
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -1810,12 +1815,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     )
                     if (shellPlayer.present) {
                         // The bar is always composed while a song is on it, and its presence
-                        // follows the player's own move: at rest it is the bar, and behind the
-                        // growing card it dissolves rather than switching off (v2.10.0).
+                        // follows the player's own move: at rest it is the bar, and for the
+                        // first 0.04 of the move the overlay card's opaque surface hands
+                        // over from it on the exact complement (v2.15.24).
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .graphicsLayer { alpha = miniFade }
+                                .graphicsLayer {
+                                    alpha = com.velomusic.app.ui.WaterFlow.miniBarHandover(playerExpand.value)
+                                }
                         ) {
                             LiveMiniPlayer(
                                 onOpen = {

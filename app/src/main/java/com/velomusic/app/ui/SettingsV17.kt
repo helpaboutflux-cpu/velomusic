@@ -240,7 +240,7 @@ fun FlowSpeedSection(modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "${FlowPace.label(speed)} · 플레이어 스프링 ≈${WaterFlow.openMs(speed)}ms",
+            "${FlowPace.label(speed)} · 플레이어 전환 ≈${WaterFlow.openMs(speed)}ms",
             style = MaterialTheme.typography.labelSmall,
             color = Velo.Muted2
         )
@@ -405,11 +405,11 @@ private fun FlowPreviewStage(speed: Float) {
         running = true
         progress.snapTo(0f)
         delay(60)
-        // The player's own spring, at the pace on the slider: the demo is the move, not a
-        // drawn imitation of it.
-        val move = spring<Float>(
-            dampingRatio = WaterFlow.PLAYER_DAMPING,
-            stiffness = WaterFlow.playerStiffness(speed)
+        // The player's own move, at the pace on the slider: the demo is the move, not a
+        // drawn imitation of it (v2.15.24: the 420ms tween on the soft-leave curve).
+        val move = androidx.compose.animation.core.tween<Float>(
+            durationMillis = WaterFlow.playerFlowMs(speed),
+            easing = WaterFlow.PLAYER_FLOW_EASE
         )
         progress.animateTo(1f, move)
         delay(420)
