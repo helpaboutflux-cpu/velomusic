@@ -3,6 +3,7 @@ package com.velomusic.app.ui
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.runtime.compositionLocalOf
+import kotlin.math.abs
 import kotlin.math.pow
 import com.velomusic.app.data.FlowPace
 
@@ -628,6 +629,209 @@ object WaterFlow {
         return lerp(bar, tintAlpha * share, k)
     }
 
+    // ---- v2.15.29: one continuous carrier for the title and the play / next keys --------
+    //
+    // The listener's f_21 -> f_22 -> f_23 capture of v2.15.28: as the sheet closed, the
+    // page's content left on the page window (fullLayerAlpha hits 0 at 0.25) while the
+    // morphing cluster had already been killed at 0.22 (morphExit) - so between the two
+    // there was no title and no key at all, and the last third of the fold was a big
+    // empty navy card with a small cover stuck to its left (f_22). And because
+    // pageTitleReveal keeps the page's own title hidden until the cover has cleared it
+    // (p > 0.967), the fold had NO title for almost its whole length.
+    //
+    // v2.15.29 removes the hand-over gap entirely: ONE carrier (title + artist, play key,
+    // next key) owns those three things for the WHOLE move, driven by the same p as the
+    // card and the cover:
+    //
+    //  - at p = 0 it sits on the real mini player's row pixels (bar typography, bar keys);
+    //    alpha = cardAlpha(p) * carrierAlpha(p) crossfades with the real bar inside 0..0.04
+    //    exactly like the card itself, so the last frame is not a cut;
+    //  - carrierAlpha(p) = 1 - pageTitleReveal(p): the page's own title / play / next keys
+    //    fade in on pageTitleReveal and the carrier fades out on its exact complement -
+    //    total ink is 1 at every p (never a dip to zero and back);
+    //  - the title block travels from the bar's text rectangle to the page's own measured
+    //    title block ([carrierTitleRect]): it rides UNDER the cover while the cover is wide
+    //    (full width, page-like) and slides around the cover's bottom-right corner to sit
+    //    BESIDE it as the cover becomes the small tile - never overlapping the cover by even
+    //    one pixel (0px invariant kept for every p);
+    //  - the play and next keys stay pinned to the card's own foot (31dp above the card's
+    //    bottom edge, 72dp / 32dp in from its right edge - the bar's own geometry on the
+    //    frame's card) while the card folds, then glide to the page's measured key anchors
+    //    as the page foot arrives (0.55 -> 0.92).
+
+    /** The phone page layer's own window (v2.15.29): only the last stretch of the open. */
+    const val PAGE_LAYER_START = 0.55f
+    const val PAGE_LAYER_END = 0.90f
+
+    /** The page layer's content (seek, drawer, other keys): 0 below 0.55, 1 from 0.90. */
+    fun pageLayerAlpha(t: Float): Float = smoothstep(PAGE_LAYER_START, PAGE_LAYER_END, clamp01(t))
+
+    /** The carrier's title block reaches the page's own anchor at this progress and holds it there. */
+    const val CARRIER_TRAVEL_END = 0.55f
+
+    /**
+     * The title block's travel clock (v2.15.29): the sheet's own p, eased over 0..0.55 so the
+     * block arrives at the page's title anchor at the same moment the page layer and the key
+     * travel begin - from 0.55 on it simply rides under the shrinking cover at the page's
+     * own title block, and the hand-over to the page title is a crossfade at the same pixels.
+     */
+    fun carrierTravel(t: Float): Float = smoothstep(0f, CARRIER_TRAVEL_END, clamp01(t))
+
+    /**
+     * The carrier's opacity: the exact complement of the page's own title ink, which is
+     * pageTitleReveal (when the cover has cleared the block) times pageLayerAlpha (when the
+     * phone page layer itself is on). carrier + page title ink == 1 at every p, for every
+     * look - never a dip to zero and back.
+     */
+    fun carrierAlpha(p: Float, coverFrom: WfRect, coverTo: WfRect, titleAnchor: WfRect, gapPx: Float): Float =
+        1f - pageTitleReveal(p, coverFrom, coverTo, titleAnchor, gapPx) * pageLayerAlpha(p)
+
+    /** The plain travelling block from the bar's text rect (p = 0) to the page's (p = 1). */
+    fun carrierTextBase(miniText: WfRect, fullTitle: WfRect, t: Float): WfRect =
+        lerpRect(miniText, fullTitle, clamp01(t))
+
+    /** Share of [base]'s width that free room beside the cover has to reach to sit beside it. */
+    const val CARRIER_BESIDE_LO = 0.55f
+    const val CARRIER_BESIDE_HI = 0.95f
+
+    /** Vertical air (dp) over which the below/beside turn is gated in as the cover reaches the block. */
+    const val CARRIER_VERT_FEATHER_DP = 24f
+
+    /** Air kept between the carrier's title block and the play key (dp). */
+    const val CARRIER_KEY_GAP_DP = 4f
+
+    /** The bar's own key insets: play centre 72dp, next centre 32dp from the card's right edge. */
+    const val CARRIER_KEY_PLAY_INSET_DP = 72f
+    const val CARRIER_KEY_NEXT_INSET_DP = 32f
+
+    /** The keys are pinned to the card foot below this p and sit on the page anchors above [CARRIER_KEY_TRAVEL_END]. */
+    const val CARRIER_KEY_TRAVEL_START = 0.55f
+    const val CARRIER_KEY_TRAVEL_END = 0.92f
+
+    fun carrierKeyTravel(t: Float): Float = smoothstep(CARRIER_KEY_TRAVEL_START, CARRIER_KEY_TRAVEL_END, clamp01(t))
+
+    /**
+     * The carrier's title block at [t] (v2.15.29): the travelling block [base] kept clear of
+     * the flying [cover] with [gapPx] of air, on one smooth path:
+     *
+     *  - while the cover is wide the block rides UNDER it - full width, its top at
+     *    cover.bottom + gap (and the free bottom edge of the card is what carries it down);
+     *  - as the cover becomes the small tile the block slides around the cover's bottom-right
+     *    corner: first right along cover.bottom + gap, then up along cover.right + gap,
+     *    until it sits BESIDE the tile - the real mini row's own layout (left = cover.right +
+     *    gap, vertically on its centre line);
+     *  - every point of that path is either below the cover or right of it, so the block and
+     *    the cover share no pixel at any p. At t = 0 the result is exactly [miniText].
+     */
+    fun carrierTitleRect(
+        miniText: WfRect,
+        fullTitle: WfRect,
+        cover: WfRect,
+        gapPx: Float,
+        vertFeatherPx: Float,
+        t: Float
+    ): WfRect {
+        val base = carrierTextBase(miniText, fullTitle, carrierTravel(t))
+        val tx = cover.right + gapPx
+        val ty = cover.bottom + gapPx
+        // Room beside the cover, as a share of the block's own width.
+        val r = if (base.width > 0.5f) (base.right - tx) / base.width else 0f
+        // The beside path only opens once the cover's bottom has reached the block.
+        val vGate = smoothstep(0f, vertFeatherPx.coerceAtLeast(1f), ty - base.top)
+        val s = smoothstep(CARRIER_BESIDE_LO, CARRIER_BESIDE_HI, r) * vGate
+        val h = base.height
+        return when {
+            s <= 0f -> {
+                val top = maxOf(base.top, ty)
+                WfRect(base.left, top, base.right, top + h)
+            }
+            s >= 1f -> WfRect(maxOf(base.left, tx), base.top, base.right, base.bottom)
+            s < 0.5f -> {
+                val left = lerp(base.left, tx, s / 0.5f)
+                WfRect(left, ty, base.right, ty + h)
+            }
+            else -> {
+                val top = lerp(ty, base.top, (s - 0.5f) / 0.5f)
+                WfRect(tx, top, base.right, top + h)
+            }
+        }
+    }
+
+    /**
+     * The title block kept clear of the play key [playKey] with [gapPx] of air (v2.15.29).
+     *
+     * While the keys are pinned to the card foot ([keyTravel] = 0) the block's right edge
+     * stops [gapPx] short of the play key's left edge, so the words and the keys share the
+     * small card without ever touching. As the keys leave for the page anchors the limit
+     * eases back to the block's own right edge on the same [keyTravel] clock - continuous in
+     * p, no pop when the key passes below the block. At the bar the block already ends 4dp
+     * before the key, so nothing is trimmed there.
+     */
+    fun carrierTitleClearOfKey(title: WfRect, playKey: WfRect, gapPx: Float, keyTravel: Float): WfRect {
+        val limit = lerp(playKey.left - gapPx, title.right, clamp01(keyTravel))
+        val right = maxOf(title.left + 1f, minOf(title.right, limit))
+        return if (right >= title.right) title else WfRect(title.left, title.top, right, title.bottom)
+    }
+
+    /**
+     * The play / next key's rectangle at [p] (v2.15.29).
+     *
+     * Pinned to the frame's card foot ([card] is the card at this p): 72dp / 32dp in from
+     * its right edge and [restHalfHeightPx] above its bottom edge - which at p = 0 is the
+     * measured bar's own key centres - then gliding to the page's measured [anchor] over
+     * [CARRIER_KEY_TRAVEL_START] .. [CARRIER_KEY_TRAVEL_END] and growing from [miniBoxPx] to
+     * the anchor's own size.
+     */
+    fun carrierKeyRect(
+        card: WfRect,
+        anchor: WfRect?,
+        p: Float,
+        density: Float,
+        restHalfHeightPx: Float,
+        miniBoxPx: Float,
+        next: Boolean
+    ): WfRect {
+        val w = carrierKeyTravel(p)
+        val px = card.right - (if (next) CARRIER_KEY_NEXT_INSET_DP else CARRIER_KEY_PLAY_INSET_DP) * density
+        val py = card.bottom - restHalfHeightPx
+        val cx = if (anchor != null) lerp(px, anchor.centerX, w) else px
+        val cy = if (anchor != null) lerp(py, anchor.centerY, w) else py
+        val box = if (anchor != null) lerp(miniBoxPx, anchor.width, w) else miniBoxPx
+        val half = box / 2f
+        return WfRect(cx - half, cy - half, cx + half, cy + half)
+    }
+
+    // ---- v2.15.29: folding the player by dragging its cover down --------------------------
+    //
+    // The listener: "플레이어에서 커버 있는 부분을 아래로 내리면 플레이어가 접히게 해줘". The
+    // finger drives the same expand progress `p` the open/close tween drives, so the fold
+    // follows the finger (1.0 at the open page -> 0.0 at the bar) and lets go into the very
+    // same continuous move - no second animation, no seam.
+
+    /** The progress under which a released cover folds the player all the way to the bar. */
+    const val DRAG_COLLAPSE_PROGRESS = 0.72f
+
+    /** A downward fling (px/s) that folds the player whatever the progress was. */
+    const val DRAG_COLLAPSE_VELOCITY_PX_S = 900f
+
+    /** The expand progress after the finger has moved [dyPx] down from [start] on a screen [heightPx] tall. */
+    fun dragProgress(start: Float, dyPx: Float, heightPx: Float): Float =
+        if (heightPx <= 0f) clamp01(start) else clamp01(start - dyPx / heightPx)
+
+    /**
+     * Whether letting go at [progress] with a vertical velocity [velocityY] (px/s, down
+     * positive) folds the player to the bar (true) or settles back to the open page (false).
+     */
+    fun dragReleaseCollapses(progress: Float, velocityY: Float): Boolean =
+        progress < DRAG_COLLAPSE_PROGRESS || velocityY >= DRAG_COLLAPSE_VELOCITY_PX_S
+
+    /**
+     * True when the first movement of a touch is the cover fold's own gesture: a downward
+     * vertical drag - |dy| > |dx| and dy > 0 (v2.15.29). Horizontal and upward gestures are
+     * left alone for the rest of the screen.
+     */
+    fun isCoverFoldDrag(dx: Float, dy: Float): Boolean = dy > 0f && abs(dy) > abs(dx)
+
     /**
      * The open page's own opaque field (the album-tinted canvas the 4B page paints): it
      * must not show through the still-travelling card, so it comes in late, once the cover
@@ -642,8 +846,8 @@ object WaterFlow {
      * v2.15.27 faded it on smoothstep(0.30, 0.95). v2.15.28: the listener asked for the dark
      * part at the top to come in softly on a bright cover ("열릴때도 위에 어두운 부분 있잖아
      * 그게 부드럽게 나타나게 해줘"), so the window starts much later and ends at the landing
-     * - smoothstep(0.55, 1.00) - and the header is drawn above the flying cover so the fade
-     * runs over the cover itself instead of popping on at LANDED.
+     * - smoothstep(0.55, 1.00). v2.15.29: the header is back in the page layer (the
+     * listener: "열때 로고 애니메이션이 이상해 이전으로 되돌리고") - the fade curve itself stays.
      */
     const val TOP_SCRIM_START = 0.55f
     const val TOP_SCRIM_END = 1.00f

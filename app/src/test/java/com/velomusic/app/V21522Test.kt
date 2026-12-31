@@ -32,16 +32,16 @@ class V21522Test {
 
     @Test
     fun versionIs21522() {
-        assertEquals("2.15.28", BuildConfig.VERSION_NAME)
-        assertEquals(83, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.29", BuildConfig.VERSION_NAME)
+        assertEquals(84, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 83"))
-        assertTrue(gradle.contains("versionName = \"2.15.28\""))
+        assertTrue(gradle.contains("versionCode = 84"))
+        assertTrue(gradle.contains("versionName = \"2.15.29\""))
         assertTrue(
-            File(app, "release-notes-2.15.28.md").isFile ||
-                File("release-notes-2.15.28.md").isFile ||
-                File("../release-notes-2.15.28.md").isFile ||
-                File("../../release-notes-2.15.28.md").isFile
+            File(app, "release-notes-2.15.29.md").isFile ||
+                File("release-notes-2.15.29.md").isFile ||
+                File("../release-notes-2.15.29.md").isFile ||
+                File("../../release-notes-2.15.29.md").isFile
         )
     }
 
@@ -310,11 +310,13 @@ class V21522Test {
         assertTrue(ui.contains("WaterFlow.cardAlpha(animated.value)"))
         assertTrue(ui.contains("WaterFlow.glassAlpha(animated.value)"))
         assertTrue(ui.contains("WaterFlow.backdropAlpha(animated.value)"))
-        assertTrue(ui.contains("WaterFlow.fullLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
+        assertTrue(ui.contains("WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
         // v2.15.27: the bar's own row is the morphing mini cluster now (one element, moved to
         // the page's anchors and faded by 1 - p / 0.5) instead of a copy that vanished at 0.10.
-        assertTrue(ui.contains("alpha = WaterFlow.miniInfoAlpha(flow.value)"))
-        assertTrue(ui.contains("alpha = WaterFlow.miniButtonAlpha(p)"))
+        assertTrue(ui.contains("val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn"))
+        // v2.15.29: the carrier keys are laid on carrierKeyRect (pinned to the card foot,
+        // then gliding to the page anchors).
+        assertTrue(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
         assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
         val appUi = source("ui/App.kt")
         assertTrue(appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))

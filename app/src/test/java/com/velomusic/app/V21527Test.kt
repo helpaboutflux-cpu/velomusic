@@ -42,16 +42,16 @@ class V21527Test {
 
     @Test
     fun versionIs21527() {
-        assertEquals("2.15.28", BuildConfig.VERSION_NAME)
-        assertEquals(83, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.29", BuildConfig.VERSION_NAME)
+        assertEquals(84, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 83"))
-        assertTrue(gradle.contains("versionName = \"2.15.28\""))
+        assertTrue(gradle.contains("versionCode = 84"))
+        assertTrue(gradle.contains("versionName = \"2.15.29\""))
         assertTrue(
-            File(app, "release-notes-2.15.28.md").isFile ||
-                File("release-notes-2.15.28.md").isFile ||
-                File("../release-notes-2.15.28.md").isFile ||
-                File("../../release-notes-2.15.28.md").isFile
+            File(app, "release-notes-2.15.29.md").isFile ||
+                File("release-notes-2.15.29.md").isFile ||
+                File("../release-notes-2.15.29.md").isFile ||
+                File("../../release-notes-2.15.29.md").isFile
         )
     }
 
@@ -132,18 +132,20 @@ class V21527Test {
         val ui = source("ui/PlayerScreen.kt")
         val cluster = ui.substringAfter("private fun MorphingMiniRow(").substringBefore("private fun MorphingMiniKey(")
         assertTrue(cluster.contains("WaterFlow.miniTextRect(card, density)"))
-        assertTrue(cluster.contains("WaterFlow.miniPlayCenterX(card, density)"))
-        assertTrue(cluster.contains("WaterFlow.miniNextCenterX(card, density)"))
-        assertTrue(cluster.contains("WaterFlow.clusterTextRect(miniText, full, flow.value)"))
-        assertTrue(cluster.contains("MorphBounds.fullTitle ?: miniText"))
-        assertTrue(cluster.contains("alpha = WaterFlow.miniInfoAlpha(flow.value)"))
-        assertTrue(cluster.contains("endAnchor = { MorphBounds.fullPlay }"))
-        assertTrue(cluster.contains("endAnchor = { MorphBounds.fullNext }"))
+        assertTrue(cluster.contains("WaterFlow.miniTextRect(card, density)"))
+        // v2.15.29: the cluster is the one continuous carrier - it travels on the same p to
+        // the page's measured anchors (carrierTitleRect / carrierKeyRect) and its opacity is
+        // the exact complement of the page's own title reveal (carrierAlpha), not a fade out.
+        assertTrue(cluster.contains("WaterFlow.carrierTitleRect("))
+        assertTrue(cluster.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay, p, density, restHalf, miniPlayBox, next = false)"))
+        assertTrue(cluster.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullNext, p, density, restHalf, miniNextBox, next = true)"))
+        assertTrue(cluster.contains("WaterFlow.carrierAlpha(p, coverFrom, coverTo, fullTitle, gapPx)"))
+        assertTrue(cluster.contains("MorphBounds.fullTitle"))
         val key = ui.substringAfter("private fun MorphingMiniKey(").substringBefore("private fun Modifier.morphPlace(")
-        assertTrue(key.contains("WaterFlow.lerp(startX, end.centerX, p)"))
-        assertTrue(key.contains("WaterFlow.lerp(startY, end.centerY, p)"))
-        assertTrue(key.contains("val grow = WaterFlow.miniButtonScale(p)"))
-        assertTrue(key.contains("alpha = WaterFlow.miniButtonAlpha(p)"))
+        assertTrue(key.contains("val boxDp = with(LocalDensity.current) { rect.width.toDp() }"))
+        assertTrue(key.contains(".offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }"))
+        assertTrue(key.contains("VeloIconGlyph("))
+        assertTrue(key.contains("contentDescription = label"))
         // The open page reports its own anchors (title block, play key, next key).
         assertTrue(ui.contains("MorphBounds.fullTitle = WfRect(b.left, b.top, b.right, b.bottom)"))
         assertTrue(ui.contains("MorphBounds.fullPlay = WfRect(b.left, b.top, b.right, b.bottom)"))
@@ -158,7 +160,8 @@ class V21527Test {
         // The overlay draws the cluster in place of the old row and the page at its own size.
         val overlay = ui.substringAfter("fun PlayerOverlay(").substringBefore("private fun PlayerPillTutorial(")
         assertTrue(overlay.contains("MorphingMiniRow(\n                    state = state,"))
-        assertTrue(overlay.contains("alpha = WaterFlow.fullLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
+        // v2.15.29: the phone page layer's own window is pageLayerAlpha (0.55 -> 0.90).
+        assertTrue(overlay.contains("alpha = WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
     }
 
     // ---- 2. clean windows: Mochy's (p - 0.25) / 0.60 and the late field -----------------
@@ -296,8 +299,9 @@ class V21527Test {
         assertTrue(header.contains("flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,"))
         assertTrue(header.contains(".graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }"))
         assertTrue(header.contains("PlayerFullBleed.topScrimStops()"))
-        // v2.15.28: the header is called from PlayerOverlay above the flying cover now.
-        assertTrue(ui.contains("Player4BHeader(\n                        flow = animated,"))
+        // v2.15.29: the 4B header is back in the phone page layer (PhonePlayer), under the
+        // flying cover, as before v2.15.28.
+        assertTrue(ui.contains("Player4BHeader(\n                flow = flow,"))
     }
 
     // ---- 6. one glass recipe: the collapsed mini player's strength for every floating bar

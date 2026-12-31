@@ -26,8 +26,8 @@ android {
         applicationId = "com.velomusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 83
-        versionName = "2.15.28"
+        versionCode = 84
+        versionName = "2.15.29"
     }
 
     signingConfigs {

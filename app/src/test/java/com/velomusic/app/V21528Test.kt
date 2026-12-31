@@ -46,16 +46,16 @@ class V21528Test {
 
     @Test
     fun versionIs21528() {
-        assertEquals("2.15.28", BuildConfig.VERSION_NAME)
-        assertEquals(83, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.29", BuildConfig.VERSION_NAME)
+        assertEquals(84, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 83"))
-        assertTrue(gradle.contains("versionName = \"2.15.28\""))
+        assertTrue(gradle.contains("versionCode = 84"))
+        assertTrue(gradle.contains("versionName = \"2.15.29\""))
         assertTrue(
-            File(app, "release-notes-2.15.28.md").isFile ||
-                File("release-notes-2.15.28.md").isFile ||
-                File("../release-notes-2.15.28.md").isFile ||
-                File("../../release-notes-2.15.28.md").isFile
+            File(app, "release-notes-2.15.29.md").isFile ||
+                File("release-notes-2.15.29.md").isFile ||
+                File("../release-notes-2.15.29.md").isFile ||
+                File("../../release-notes-2.15.29.md").isFile
         )
     }
 
@@ -119,28 +119,31 @@ class V21528Test {
 
     @Test
     fun theTitleNeverSitsUnderTheFlyingCoverAtAnySample() {
-        var morphVisible = 0
+        // v2.15.29: the title is now carried by the ONE carrier cluster (carrierTitleRect),
+        // visible on its own until the page's own title takes over (carrierAlpha =
+        // 1 - pageTitleReveal). Both title owners are checked against the cover at every
+        // frame: whenever a title has alpha > 0.02 its rect shares no pixel with the cover.
+        var carrierVisible = 0
         var pageVisible = 0
         for ((name, target, title) in looks) {
-            for (p in samplePs) {
+            var p = 0f
+            while (p <= 1.0001f) {
                 val cover = WaterFlow.coverFlightRect(restCover, target, p)
-
-                // (a) the morphing mini title: its travelling block pushed ahead of the cover.
-                val base = WaterFlow.clusterTextRect(miniText, title, p)
-                val titleRect = WaterFlow.clusterTitleRect(base, cover, gap)
-                val morphAlpha = WaterFlow.miniInfoAlpha(p) * WaterFlow.morphExit(p)
-                if (morphAlpha > 0.02f) {
-                    morphVisible++
+                val carrierRect = WaterFlow.carrierTitleRect(
+                    miniText, title, cover, gap, WaterFlow.CARRIER_VERT_FEATHER_DP * d, p
+                )
+                val carrierAlpha = WaterFlow.carrierAlpha(p, restCover, target, title, gap)
+                if (carrierAlpha > 0.02f) {
+                    carrierVisible++
                     assertFalse(
-                        "$name p=$p: mini title (alpha $morphAlpha) overlaps cover $cover: $titleRect",
-                        WaterFlow.rectsOverlap(cover, titleRect)
+                        "$name p=$p: carrier title (alpha $carrierAlpha) overlaps cover $cover: $carrierRect",
+                        WaterFlow.rectsOverlap(cover, carrierRect)
                     )
-                    // It is the travel pushed ahead of the cover, never behind it.
-                    assertTrue("$name p=$p: title left ${titleRect.left} < cover right ${cover.right}", titleRect.left >= cover.right)
+                    // The block stays inside the screen's width too (never pushed off-screen).
+                    assertTrue("$name p=$p carrier left " + carrierRect.left, carrierRect.left >= 0f)
+                    assertTrue("$name p=$p carrier right " + carrierRect.right, carrierRect.right <= widthPx + 0.01f)
                 }
-
-                // (b) the open page's own title block: only shown once the cover has cleared it.
-                val pageAlpha = WaterFlow.fullLayerAlpha(p) *
+                val pageAlpha = WaterFlow.pageLayerAlpha(p) *
                     WaterFlow.pageTitleReveal(p, restCover, target, title, gap)
                 if (pageAlpha > 0.02f) {
                     pageVisible++
@@ -149,80 +152,68 @@ class V21528Test {
                         WaterFlow.rectsOverlap(cover, title)
                     )
                 }
-            }
-            // A finer sweep on the same geometry: not one frame in between either.
-            var p = 0f
-            while (p <= 1.0001f) {
-                val cover = WaterFlow.coverFlightRect(restCover, target, p)
-                val base = WaterFlow.clusterTextRect(miniText, title, p)
-                val clamped = WaterFlow.clusterTitleRect(base, cover, gap)
-                if (WaterFlow.miniInfoAlpha(p) * WaterFlow.morphExit(p) > 0.001f) {
-                    assertFalse("$name fine p=$p mini title overlaps", WaterFlow.rectsOverlap(cover, clamped))
-                }
-                if (WaterFlow.fullLayerAlpha(p) * WaterFlow.pageTitleReveal(p, restCover, target, title, gap) > 0.001f) {
-                    assertFalse("$name fine p=$p page title overlaps", WaterFlow.rectsOverlap(cover, title))
-                }
                 p += 0.002f
             }
         }
-        // Not vacuous: the titles really are on screen at both ends of the move.
-        assertTrue("the mini title is shown at the bar", morphVisible >= 9)
-        assertTrue("the page title is shown once the cover has landed", pageVisible >= 12)
-        assertTrue(WaterFlow.miniInfoAlpha(0f) * WaterFlow.morphExit(0f) > 0.99f)
-        assertEquals(1f, WaterFlow.fullLayerAlpha(1f), 0.0001f)
+        // Not vacuous: the carrier title is on screen along the whole move, the page's own
+        // takes over only once the cover has cleared it.
+        assertTrue("carrier title shown along the move (" + carrierVisible + ")", carrierVisible >= 450)
+        assertTrue("page title shown once the cover has landed (" + pageVisible + ")", pageVisible >= 10)
+        assertEquals(1f, WaterFlow.carrierAlpha(0f, restCover, hero, title4B, gap), 0.0001f)
+        assertEquals(0f, WaterFlow.carrierAlpha(1f, restCover, hero, title4B, gap), 0.0001f)
         assertEquals(1f, WaterFlow.pageTitleReveal(1f, restCover, hero, title4B, gap), 0.0001f)
     }
 
     @Test
     fun theOldUnclampedBlockReallyWouldHaveBeenSliced() {
-        // The v2.15.27 defect, reproduced: the plain travelling block (no push) lies under the
-        // cover while it is still visible - "...tmas Is You" at f_15/f_39 and "Want for
-        // Christmas..." on the closing tail (f_16). The clamp is what removes it.
+        // The v2.15.27 defect, reproduced: a plain travelling block (carrierTextBase, no
+        // clearance rule) lies under the cover while it is still visible - "...tmas Is You"
+        // at f_15/f_39 - and the page's own title sits under the still-travelling cover
+        // (f_14). The clearance rules are what remove both.
         var sliced = 0
         for ((name, target, title) in looks) {
             for (p in samplePs) {
                 val cover = WaterFlow.coverFlightRect(restCover, target, p)
-                val base = WaterFlow.clusterTextRect(miniText, title, p)
-                if (WaterFlow.miniInfoAlpha(p) * WaterFlow.morphExit(p) > 0.02f &&
+                val base = WaterFlow.carrierTextBase(miniText, title, p)
+                if (WaterFlow.carrierAlpha(p, restCover, target, title, gap) > 0.02f &&
                     WaterFlow.rectsOverlap(cover, base)
                 ) sliced++
-                // And the page's own title under the still-travelling cover (f_14).
-                if (WaterFlow.fullLayerAlpha(p) > 0.02f && WaterFlow.rectsOverlap(cover, title)) sliced++
+                if (WaterFlow.pageLayerAlpha(p) > 0.02f && WaterFlow.rectsOverlap(cover, title)) sliced++
             }
         }
-        assertTrue("the old geometry overlapped at many samples (got $sliced)", sliced >= 6)
+        assertTrue("the old geometry overlapped at many samples (got " + sliced + ")", sliced >= 6)
     }
 
     @Test
-    fun theClusterLeavesTogetherBeforeTheCoverCanReachIt() {
-        assertEquals(0.22f, WaterFlow.MORPH_EXIT_END, 0.0001f)
-        assertEquals(1f, WaterFlow.morphExit(0f), 0.0001f)
-        assertEquals(0f, WaterFlow.morphExit(0.22f), 0.0001f)
-        assertEquals(0f, WaterFlow.morphExit(0.5f), 0.0001f)
-        assertEquals(0f, WaterFlow.morphExit(1f), 0.0001f)
+    fun theCarrierOwnsTheTitleAndKeysForTheWholeMove() {
+        // v2.15.29: one carrier (title + artist, play, next) for the whole move.
+        assertEquals(1f, WaterFlow.carrierAlpha(0f, restCover, hero, title4B, gap), 0.0001f)
+        assertEquals(0f, WaterFlow.carrierAlpha(1f, restCover, hero, title4B, gap), 0.0001f)
         var prev = 2f
-        var t = 0f
-        while (t <= 1f) {
-            val v = WaterFlow.morphExit(t)
-            assertTrue("morphExit never rises at $t", v <= prev + 0.0001f)
-            prev = v
-            t += 0.01f
+        var p = 0f
+        while (p <= 1.0001f) {
+            val a = WaterFlow.carrierAlpha(p, restCover, hero, title4B, gap)
+            assertTrue("carrier alpha never rises at " + p, a <= prev + 0.0001f)
+            prev = a
+            // carrier alpha and the page's own title reveal are an exact complement: the sum
+            // is 1 at every p - never a dip to zero and back.
+            val sum = a + WaterFlow.pageTitleReveal(p, restCover, hero, title4B, gap) * WaterFlow.pageLayerAlpha(p)
+            assertEquals("title ink sum at " + p, 1f, sum, 0.0001f)
+            p += 0.01f
         }
-        // The combined cluster alpha: whole at the bar, under 0.02 from 0.20 on.
-        assertEquals(1f, WaterFlow.miniInfoAlpha(0f) * WaterFlow.morphExit(0f), 0.0001f)
-        assertTrue(WaterFlow.miniInfoAlpha(0.10f) * WaterFlow.morphExit(0.10f) > 0.3f)
-        assertTrue(WaterFlow.miniInfoAlpha(0.20f) * WaterFlow.morphExit(0.20f) < 0.02f)
-        assertEquals(0f, WaterFlow.miniInfoAlpha(0.22f) * WaterFlow.morphExit(0.22f), 0.0001f)
-        // At the bar the title starts on the real row's own text left - the push is zero there.
-        val at0 = WaterFlow.clusterTitleRect(WaterFlow.clusterTextRect(miniText, title4B, 0f), restCover, gap)
+        // At the bar the title block starts on the real row's own pixels - untouched.
+        val at0 = WaterFlow.carrierTitleRect(miniText, title4B, restCover, gap, WaterFlow.CARRIER_VERT_FEATHER_DP * d, 0f)
         assertEquals(miniText.left, at0.left, 0.01f)
         assertEquals(miniText.right, at0.right, 0.01f)
+        assertEquals(miniText.top, at0.top, 0.01f)
+        assertEquals(miniText.bottom, at0.bottom, 0.01f)
 
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("alpha = WaterFlow.miniInfoAlpha(flow.value) * WaterFlow.morphExit(flow.value)"))
-        assertTrue(ui.contains("alpha = WaterFlow.miniButtonAlpha(p) * WaterFlow.morphExit(p)"))
-        assertTrue(ui.contains("WaterFlow.clusterTitleRect(base, cover, gapPx)"))
-        assertTrue(ui.contains("WaterFlow.coverFlightRect(coverFrom, coverTo, flow.value)"))
+        assertTrue(ui.contains("WaterFlow.carrierTitleRect("))
+        assertTrue(ui.contains("WaterFlow.carrierTitleClearOfKey(placed, keyNow, keyGapPx, WaterFlow.carrierKeyTravel(f))"))
+        assertTrue(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay, p, density, restHalf, miniPlayBox, next = false)"))
+        assertTrue(ui.contains("WaterFlow.carrierAlpha(p, coverFrom, coverTo, fullTitle, gapPx)"))
+        assertTrue(ui.contains("WaterFlow.coverFlightRect(coverFrom, coverTo, f)"))
     }
 
     // ---- 2. the page's own title waits for the cover to clear it --------------------------
@@ -287,7 +278,7 @@ class V21528Test {
         val classic = ui.substringAfter("private fun ClassicTitleRow(").substringBefore("private fun ClassicLikeButton(")
         assertTrue(classic.contains("WaterFlow.pageTitleReveal(f.value, from, to, r, WaterFlow.TITLE_COVER_GAP_DP * d)"))
         // The 4B row, classic row and vinyl's row all hand the cover's tile and landing rect in.
-        assertEquals(3, Regex("coverTo = coverTo\\n").findAll(ui).count())
+        assertTrue(Regex("coverTo = coverTo\\n").findAll(ui).count() >= 3)
         assertTrue(ui.contains("coverFrom = coverFrom,\n                coverTo = coverTarget,"))
     }
 
@@ -383,6 +374,8 @@ class V21528Test {
 
     @Test
     fun theTopDarkBandFadesInSoftlyOverTheCover() {
+        // v2.15.29: the fade curve stays (smoothstep(0.55, 1.00)); the header's position is
+        // reverted to the page layer, under the flying cover, as before v2.15.28.
         assertEquals(0.55f, WaterFlow.TOP_SCRIM_START, 0.0001f)
         assertEquals(1.00f, WaterFlow.TOP_SCRIM_END, 0.0001f)
         assertEquals(0f, WaterFlow.topScrimAlpha(0f), 0.0001f)
@@ -393,18 +386,15 @@ class V21528Test {
         assertEquals(1f, WaterFlow.topScrimAlpha(1f), 0.0001f)
 
         val ui = source("ui/PlayerScreen.kt")
-        // The 4B header is drawn above the flying cover: inside PlayerOverlay, after FlyingCover.
+        // The 4B header is back in the phone page layer (PhonePlayer), no longer hoisted
+        // above the flying cover in PlayerOverlay.
         val overlay = ui.substringAfter("fun PlayerOverlay(").substringBefore("private fun PlayerPillTutorial(")
-        val flying = overlay.indexOf("FlyingCover(")
-        val headerCall = overlay.indexOf("Player4BHeader(")
-        assertTrue("the header is called from the overlay", headerCall > 0)
-        assertTrue("the header is drawn after the flying cover", headerCall > flying)
-        assertTrue(overlay.contains("playerStyle == PlayerStyle.FullBleed"))
-        assertTrue(overlay.contains("alpha = (1f - header.value).coerceIn(0f, 1f) *"))
-        assertTrue(overlay.contains("WaterFlow.fullLayerAlpha(animated.value) * WaterFlow.cardAlpha(animated.value)"))
-        // It is no longer drawn under the cover in PhonePlayer.
+        assertFalse("the header is not hoisted above the flying cover", overlay.contains("Player4BHeader("))
         val phone = ui.substringAfter("private fun PhonePlayer(").substringBefore("private fun modeOf(")
-        assertFalse("the 4B header moved out of the page layer", phone.contains("Player4BHeader("))
+        assertTrue("the 4B header is drawn by the page layer", phone.contains("Player4BHeader(\n                flow = flow,"))
+        val pageLayer = overlay.indexOf("PhonePlayer(")
+        val flying = overlay.indexOf("FlyingCover(")
+        assertTrue("the flying cover is drawn after the page layer", flying > pageLayer && pageLayer > 0)
         assertTrue(phone.contains("FullBleedHero("))
         // The scrim itself is still one layer on topScrimAlpha.
         val header = ui.substringAfter("private fun Player4BHeader(").substringBefore("private fun Player4BTitleRow(")

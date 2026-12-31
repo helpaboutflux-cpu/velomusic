@@ -48,16 +48,16 @@ class V21524Test {
 
     @Test
     fun versionIs21524() {
-        assertEquals("2.15.28", BuildConfig.VERSION_NAME)
-        assertEquals(83, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.29", BuildConfig.VERSION_NAME)
+        assertEquals(84, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 83"))
-        assertTrue(gradle.contains("versionName = \"2.15.28\""))
+        assertTrue(gradle.contains("versionCode = 84"))
+        assertTrue(gradle.contains("versionName = \"2.15.29\""))
         assertTrue(
-            File(app, "release-notes-2.15.28.md").isFile ||
-                File("release-notes-2.15.28.md").isFile ||
-                File("../release-notes-2.15.28.md").isFile ||
-                File("../../release-notes-2.15.28.md").isFile
+            File(app, "release-notes-2.15.29.md").isFile ||
+                File("release-notes-2.15.29.md").isFile ||
+                File("../release-notes-2.15.29.md").isFile ||
+                File("../../release-notes-2.15.29.md").isFile
         )
     }
 
@@ -281,9 +281,9 @@ class V21524Test {
         assertTrue(WaterFlow.miniRowAlpha(0.25f) > 0f && WaterFlow.fullLayerAlpha(0.25f) == 0f)
 
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("alpha = WaterFlow.miniInfoAlpha(flow.value)"))
-        assertTrue(ui.contains("alpha = WaterFlow.miniButtonAlpha(p)"))
-        assertTrue(ui.contains("WaterFlow.fullLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
+        assertTrue(ui.contains("val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn"))
+        assertTrue(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
+        assertTrue(ui.contains("WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
         assertTrue(ui.contains("WaterFlow.topScrimAlpha(flow.value)"))
         assertFalse("the bar's old vanishing row is gone", ui.contains("private fun SheetBarRow("))
         assertFalse("the page no longer rises", ui.contains("WaterFlow.fullLayerRise"))
