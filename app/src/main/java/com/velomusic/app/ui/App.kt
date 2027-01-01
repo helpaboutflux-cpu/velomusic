@@ -1812,7 +1812,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         // capsule, search key) slides down off the screen with the player's
                         // own progress instead of turning transparent while the card grows
                         // through it.
-                        val exit = WaterFlow.dockExit(playerExpand.value)
+                        // v2.15.30: only while OPENING. On a close the dock stays home at
+                        // the exact resting rect the card lands on (the listener: "애니메이션
+                        // 닫을때를 한번 봐바 위치가 중구난방이야" · "접혔을때 가 위치까지
+                        // 애니메이션이 가게"): its own buttons never slide up under the
+                        // shrinking card - they crossfade in place at rest (miniBarHandover).
+                        val exit = if (playerOpen) WaterFlow.dockExit(playerExpand.value) else 0f
                         translationY = (1f - rise) * 22.dp.toPx() + exit * (size.height + 24.dp.toPx())
                         // v2.15.27 (Mochy's barMotion): alongside the slide the dock also
                         // fades on progress / 0.6 - alpha = 1 - p / 0.6 - so by 60% of the

@@ -1472,23 +1472,14 @@ private fun PlayerSeek(
 @Composable
 private fun PlayerTransport(
     state: PlayerState,
-    track: Track?,
-    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null,
-    coverFrom: WfRect? = null,
-    coverTo: WfRect? = null
+    track: Track?
 ) {
     val context = LocalContext.current
-    val d = LocalDensity.current.density
-    // v2.15.29: the page's own play / next keys belong to the page only once the carrier
-    // cluster has handed them over (pageTitleReveal = 1 near the landing); through the rest
-    // of the move the carrier draws them, so a second play key is never on screen.
-    val pageKeyOwn: (Float) -> Float = { p ->
-        val from = coverFrom
-        val to = coverTo
-        val anchor = MorphBounds.fullTitle
-        if (flow == null || from == null || to == null || anchor == null) 1f
-        else WaterFlow.pageTitleReveal(p, from, to, anchor, WaterFlow.TITLE_COVER_GAP_DP * d)
-    }
+    // v2.15.30: the open page's own transport keys never move and are never gated early.
+    // The listener: "애니메이션에서 일단 컨트롤 버튼은 굳이 움직이지 않아도 돼". All five keys
+    // (shuffle, previous, play, next, repeat) are laid out where they live and fade out in
+    // place with the page layer (pageLayerAlpha) on a close, and in place on an open - the
+    // mini player's own play / next keys fade in later at the bar (1 - cardAlpha, p < 0.04).
     Row(
         Modifier
             .fillMaxWidth()
@@ -1513,25 +1504,21 @@ private fun PlayerTransport(
             label = if (state.playing) "일시정지" else "재생",
             iconSize = PlayerFullBleed.PLAY_ICON_DP.dp,
             pulse = 1f,
-            // v2.15.27: the open page's play key is the flying mini play key's destination.
-            modifier = Modifier
-                .onGloballyPositioned { c ->
-                    val b = c.boundsInRoot()
-                    MorphBounds.fullPlay = WfRect(b.left, b.top, b.right, b.bottom)
-                }
-                .graphicsLayer { alpha = pageKeyOwn(flow?.value ?: 1f) }
+            // v2.15.27: the open page's play key still reports its own rectangle for the
+            // geometry report; v2.15.30: it no longer hands over to a moving carrier key.
+            modifier = Modifier.onGloballyPositioned { c ->
+                val b = c.boundsInRoot()
+                MorphBounds.fullPlay = WfRect(b.left, b.top, b.right, b.bottom)
+            }
         ) { if (track != null) PlaybackManager.playPause(context) }
         SideTransportKey(
             icon = VeloIcons.NextFill,
             label = "다음 곡",
             iconSize = PlayerFullBleed.SKIP_ICON_DP.dp,
-            // v2.15.27: the open page's next key is the flying mini next key's destination.
-            modifier = Modifier
-                .onGloballyPositioned { c ->
-                    val b = c.boundsInRoot()
-                    MorphBounds.fullNext = WfRect(b.left, b.top, b.right, b.bottom)
-                }
-                .graphicsLayer { alpha = pageKeyOwn(flow?.value ?: 1f) }
+            modifier = Modifier.onGloballyPositioned { c ->
+                val b = c.boundsInRoot()
+                MorphBounds.fullNext = WfRect(b.left, b.top, b.right, b.bottom)
+            }
         ) { PlaybackManager.next() }
         SideTransportKey(
             icon = if (state.repeatMode == Player.REPEAT_MODE_ONE) VeloIcons.RepeatOne else VeloIcons.Repeat,
@@ -2750,10 +2737,15 @@ private fun LyricText(
         label = "lyricLift"
     )
     // Tap target is the whole row; only the text itself is scaled, from its left edge.
+    // v2.15.30: no ripple and no background box behind the line that is singing. The grey
+    // rectangle the listener saw in work/_vid_6350/f_04.jpg was this clickable's bounded
+    // ripple filling the row on a tap; the line is emphasised only by its deeper ink, its
+    // ExtraBold weight, its 1.15 scale and the soft blur of its neighbours.
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(vertical = (if (active) 5f else 4.5f).times(gapScale).dp)
     ) {
         Column(
@@ -2920,9 +2912,9 @@ private fun SyncedLyrics(
                 val lineAlpha by animateFloatAsState(
                     targetValue = when {
                         isActive -> 1f
-                        distance == 1 -> 0.44f
-                        distance <= 3 -> 0.32f
-                        else -> 0.24f
+                        distance == 1 -> 0.42f
+                        distance <= 3 -> 0.30f
+                        else -> 0.22f
                     },
                     animationSpec = tween(420, easing = FastOutSlowInEasing),
                     label = "lyricAlpha"
@@ -3268,6 +3260,8 @@ private fun QueuePane(
                 if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline,
                 "좋아요",
                 { track?.let(onToggleFavorite) },
+                // v2.15.30: the same pink as the cover's heart when the song is liked.
+                tint = if (favorite) Color(0xFFE0577C) else Velo.PlayerInk,
                 size = 38.dp,
                 iconSize = 18.dp
             )
@@ -3976,9 +3970,15 @@ private fun Player4BHeader(
         modifier
             .fillMaxWidth()
     ) {
+        // v2.15.30: the scrim is no longer the header's own height (status bar + 52dp, where
+        // its bottom edge cut a visible line across the artwork - the listener's 6354
+        // capture). It is 156dp tall with the eased multi-stop alpha (topScrimStops) so the
+        // dark top melts into the cover with no boundary, and it still fades with the
+        // sheet's progress (WaterFlow.topScrimAlpha) on an open or a close.
         Box(
             Modifier
-                .matchParentSize()
+                .fillMaxWidth()
+                .height(PlayerFullBleed.TOP_SCRIM_HEIGHT_DP.dp)
                 .graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }
                 .background(
                     Brush.verticalGradient(
@@ -4782,26 +4782,29 @@ private fun FlyingKeys(
  * v2.15.27: the mini player's words and keys as ONE morphing cluster (Mochy-Music
  * `MiniSongInfo` + `MiniPlayerButton`, clean-room).
  *
- * v2.15.29: the cluster is now the ONE carrier of the title, the artist, the play key and
- * the next key for the whole move (p: 0 at the bar -> 1 at the open page), on the same
- * clock as the card and the cover:
+ * v2.15.30: the moving carrier is the WORDS ONLY (title + artist).
  *
- *  - at p = 0 it sits on the real mini bar's row pixels: bar typography, 24dp / 22dp glyphs
- *    in the bar's key boxes at the bar's own centres (WaterFlow.miniTextRect geometry);
- *  - the title block travels from the bar's text rectangle to the page's measured title
- *    block (MorphBounds.fullTitle) and is kept clear of the flying cover by
- *    WaterFlow.carrierTitleRect - under the cover while it is wide, then around its bottom
- *    right corner to sit beside it as it becomes the tile - and clear of the play key by
- *    WaterFlow.carrierTitleClearOfKey: no frame is ever an empty card, and the block and the
- *    cover share no pixel at any p;
- *  - the play / next keys stay pinned to the frame's card foot (WaterFlow.carrierKeyRect)
- *    and glide to the page's measured key anchors (MorphBounds.fullPlay / fullNext) over
- *    0.55 -> 0.92 while growing into the page's own discs / chips and glyphs;
- *  - opacity: cardAlpha(p) * carrierAlpha(p) * (1 - header) where
- *    carrierAlpha = 1 - pageTitleReveal is the exact complement of the page's own title,
- *    play and next keys - so total ink is 1 at every p, the hand-over to the page is a
- *    crossfade at the same pixels, and the last 0.04 is the same cardAlpha hand-over to the
- *    real bar as the card itself. No dip to zero, no second row, no seam.
+ * The listener's report on v2.15.29's close (work/_vid_6350 frames 19..24):
+ * "애니메이션에서 일단 컨트롤 버튼은 굳이 움직이지 않아도 돼 애니메이션 닫을때를 한번 봐바
+ * 위치가 중구난방이야". The carrier used to carry the play and next keys as well and drag them
+ * from the card's foot to the page anchors - during the fold the play/next keys sat at the
+ * card's bottom-right corner, far from the page's own keys fading behind them: scattered.
+ * Now the keys NEVER travel:
+ *
+ *  - the open page's own transport keys (PlayerTransport / ClassicTransport) stay exactly
+ *    where they are laid out and fade out in place with the page layer (pageLayerAlpha);
+ *  - the real mini player's own play / next keys stay exactly where the bar is laid out and
+ *    fade in in place with the bar hand-over (1 - cardAlpha) at p < 0.04;
+ *  - the two windows do not overlap (0.55..0.90 vs 0..0.04), so no frame draws two sets of
+ *    keys at two places.
+ *
+ * The words stay as the ONE carrier of the title and artist for the whole move, exactly as
+ * v2.15.29 built them: at p = 0 they sit on the real bar's text block (miniTextRect); they
+ * ride under the wide cover and around its bottom-right corner to sit beside the tile as it
+ * becomes the small square (carrierTitleRect - never sharing a pixel with the cover); and
+ * their ink is cardAlpha(p) * carrierAlpha(p) - the exact complement of the page's own title
+ * reveal - so the title is whole at every p and the final 0.04 hand-over is the same
+ * crossfade as the card itself.
  */
 @Composable
 private fun MorphingMiniRow(
@@ -4819,21 +4822,11 @@ private fun MorphingMiniRow(
     if (card.isEmpty) return
     val miniText = remember(card, density) { WaterFlow.miniTextRect(card, density) }
     val gapPx = WaterFlow.TITLE_COVER_GAP_DP * density
-    val keyGapPx = WaterFlow.CARRIER_KEY_GAP_DP * density
     val vertFeatherPx = WaterFlow.CARRIER_VERT_FEATHER_DP * density
     val p = flow.value
     val t = WaterFlow.carrierTravel(p)
     val fullTitle = MorphBounds.fullTitle
-    val titleAnchor = fullTitle ?: miniText
-    val cur = WaterFlow.lerpRect(card, screen, p)
-    val restHalf = card.height / 2f
-    val miniPlayBox = 32f * density
-    val miniNextBox = 30f * density
-    val wKey = WaterFlow.carrierKeyTravel(p)
     val classic = style == PlayerStyle.Classic
-
-    val playKey = WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay, p, density, restHalf, miniPlayBox, next = false)
-    val nextKey = WaterFlow.carrierKeyRect(cur, MorphBounds.fullNext, p, density, restHalf, miniNextBox, next = true)
 
     val carrierOwn = if (fullTitle != null) WaterFlow.carrierAlpha(p, coverFrom, coverTo, fullTitle, gapPx) else 1f
     val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn * (1f - (header?.value ?: 0f)).coerceIn(0f, 1f)
@@ -4874,19 +4867,16 @@ private fun MorphingMiniRow(
 
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = clusterAlpha }) {
         // The words: the bar's title over "artist — album", moved and grown to the page's
-        // own title block as p runs 0 -> 1, always clear of the cover and of the play key.
+        // own title block as p runs 0 -> 1, always clear of the cover (carrierTitleRect:
+        // under the wide cover, then around its corner beside the tile - 0px overlap).
         Box(
             Modifier
                 .morphPlace {
                     val f = flow.value
                     val cover = WaterFlow.coverFlightRect(coverFrom, coverTo, f)
-                    val placed = WaterFlow.carrierTitleRect(
+                    WaterFlow.carrierTitleRect(
                         miniText, fullTitle ?: miniText, cover, gapPx, vertFeatherPx, f
                     )
-                    val keyNow = WaterFlow.carrierKeyRect(
-                        WaterFlow.lerpRect(card, screen, f), MorphBounds.fullPlay, f, density, restHalf, miniPlayBox, next = false
-                    )
-                    WaterFlow.carrierTitleClearOfKey(placed, keyNow, keyGapPx, WaterFlow.carrierKeyTravel(f))
                 },
             contentAlignment = Alignment.CenterStart
         ) {
@@ -4913,82 +4903,6 @@ private fun MorphingMiniRow(
                 )
             }
         }
-        // The play key: the bar's play glyph growing into the page's own round play disc.
-        MorphingMiniKey(
-            icon = if (state.playing) VeloIcons.Pause else VeloIcons.Play,
-            label = if (state.playing) "일시정지" else "재생",
-            rect = playKey,
-            glyphDp = WaterFlow.lerp(24f, if (classic) 32f else PlayerFullBleed.PLAY_ICON_DP, wKey).dp,
-            tint = androidx.compose.ui.graphics.lerp(Velo.Text, Velo.OnPlay, wKey),
-            disc = Velo.PlayFill,
-            discAlpha = WaterFlow.smoothstep(0.08f, 0.55f, wKey),
-            chip = null,
-            chipAlpha = 0f
-        )
-        // The next key: the bar's next glyph to the page's own next key (the 4B / 바이닐 plain
-        // glyph, the 클래식 glass chip).
-        MorphingMiniKey(
-            icon = VeloIcons.Next,
-            label = "다음 곡",
-            rect = nextKey,
-            glyphDp = WaterFlow.lerp(22f, 24f, wKey).dp,
-            tint = androidx.compose.ui.graphics.lerp(
-                Velo.Text,
-                if (classic) Velo.PlayerInk else Velo.PlayerInk.copy(alpha = 0.84f),
-                wKey
-            ),
-            disc = if (classic) Velo.PlayerControl else null,
-            discAlpha = if (classic) WaterFlow.smoothstep(0.30f, 1f, wKey) else 0f,
-            chip = if (classic) Velo.PlayerInk.copy(alpha = 0.14f) else null,
-            chipAlpha = if (classic) WaterFlow.smoothstep(0.30f, 1f, wKey) else 0f
-        )
-    }
-}
-
-/**
- * One key of the carrier cluster (v2.15.29): laid on its own rectangle [rect] (the card's
- * foot while the card folds, the page's measured anchor once the page arrives), its glyph
- * lerped from the bar's size to the page's, and - at the page end - the page's own disc
- * (or the classic glass chip) grown in behind it.
- */
-@Composable
-private fun MorphingMiniKey(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    rect: WfRect,
-    glyphDp: Dp,
-    tint: Color,
-    disc: Color?,
-    discAlpha: Float,
-    chip: Color?,
-    chipAlpha: Float
-) {
-    val boxDp = with(LocalDensity.current) { rect.width.toDp() }
-    Box(
-        Modifier
-            .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
-            .size(boxDp),
-        contentAlignment = Alignment.Center
-    ) {
-        if (disc != null && discAlpha > 0f) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .clip(CircleShape)
-                    .background(disc.copy(alpha = discAlpha))
-                    .then(
-                        if (chip != null && chipAlpha > 0f) Modifier.border(0.8.dp, chip.copy(alpha = chipAlpha), CircleShape)
-                        else Modifier
-                    )
-            )
-        }
-        VeloIconGlyph(
-            icon,
-            tint = tint,
-            trigger = 0,
-            size = glyphDp,
-            contentDescription = label
-        )
     }
 }
 
@@ -5426,6 +5340,9 @@ private fun PhonePlayer(
                                 if (favorite) VeloIcons.Heart else VeloIcons.HeartOutline,
                                 "좋아요",
                                 { track?.let(callbacks.onToggleFavorite) },
+                                // v2.15.30: the pages' header heart is the same pink as the
+                                // full player's when the song is liked (it was black here).
+                                tint = if (favorite) Color(0xFFE0577C) else Velo.PlayerInk,
                                 size = 38.dp,
                                 iconSize = 18.dp,
                                 hitSize = 48.dp
@@ -5570,10 +5487,7 @@ private fun PhonePlayer(
                                 Spacer(Modifier.height(14.dp))
                                 ClassicTransport(
                                     state = state,
-                                    track = track,
-                                    flow = flow,
-                                    coverFrom = coverFrom,
-                                    coverTo = coverTo
+                                    track = track
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 PlayerHintPill(
@@ -5594,10 +5508,7 @@ private fun PhonePlayer(
                                 Spacer(Modifier.height(12.dp))
                                 PlayerTransport(
                                     state = state,
-                                    track = track,
-                                    flow = flow,
-                                    coverFrom = coverFrom,
-                                    coverTo = coverTo
+                                    track = track
                                 )
                             }
                         }
@@ -7329,22 +7240,11 @@ private fun ClassicSeek(
 @Composable
 private fun ClassicTransport(
     state: PlayerState,
-    track: Track?,
-    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null,
-    coverFrom: WfRect? = null,
-    coverTo: WfRect? = null
+    track: Track?
 ) {
     val context = LocalContext.current
-    val d = LocalDensity.current.density
-    // v2.15.29: the classic page's own play / next keys wait for the carrier's hand-over, as
-    // the 4B transport does.
-    val pageKeyOwn: (Float) -> Float = { p ->
-        val from = coverFrom
-        val to = coverTo
-        val anchor = MorphBounds.fullTitle
-        if (flow == null || from == null || to == null || anchor == null) 1f
-        else WaterFlow.pageTitleReveal(p, from, to, anchor, WaterFlow.TITLE_COVER_GAP_DP * d)
-    }
+    // v2.15.30: the classic page's own keys stay put too - they fade in place with the page
+    // layer (pageLayerAlpha) and no moving carrier key replaces them (see PlayerTransport).
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -7365,13 +7265,12 @@ private fun ClassicTransport(
             label = if (state.playing) "일시정지" else "재생",
             iconSize = 32.dp,
             pulse = 1f,
-            // v2.15.27: the classic page's play key is the flying mini play key's destination.
-            modifier = Modifier
-                .onGloballyPositioned { c ->
-                    val b = c.boundsInRoot()
-                    MorphBounds.fullPlay = WfRect(b.left, b.top, b.right, b.bottom)
-                }
-                .graphicsLayer { alpha = pageKeyOwn(flow?.value ?: 1f) },
+            // v2.15.27: the classic play key reports its own rectangle; v2.15.30: it is
+            // drawn only here, at its fixed place, and fades with the page layer.
+            modifier = Modifier.onGloballyPositioned { c ->
+                val b = c.boundsInRoot()
+                MorphBounds.fullPlay = WfRect(b.left, b.top, b.right, b.bottom)
+            },
             onTap = { if (track != null) PlaybackManager.playPause(context) }
         )
         Spacer(Modifier.width(20.dp))
@@ -7382,13 +7281,10 @@ private fun ClassicTransport(
             fill = Velo.PlayerControl,
             size = 56.dp,
             iconSize = 24.dp,
-            // v2.15.27: the classic page's next key is the flying mini next key's destination.
-            modifier = Modifier
-                .onGloballyPositioned { c ->
-                    val b = c.boundsInRoot()
-                    MorphBounds.fullNext = WfRect(b.left, b.top, b.right, b.bottom)
-                }
-                .graphicsLayer { alpha = pageKeyOwn(flow?.value ?: 1f) }
+            modifier = Modifier.onGloballyPositioned { c ->
+                val b = c.boundsInRoot()
+                MorphBounds.fullNext = WfRect(b.left, b.top, b.right, b.bottom)
+            }
         )
     }
 }

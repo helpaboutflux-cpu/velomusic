@@ -199,14 +199,26 @@ fun ArtistScreen(
     // picture a moment later recolours the whole page.
     var seed by remember { mutableStateOf<Color?>(null) }
     var seededUrl by remember { mutableStateOf<String?>(null) }
+    // v2.15.30: the hero picture's bottom-edge colour (the last 18% of its rows). It becomes
+    // the page's paper below the name and its ink follows that colour's luminance - dark
+    // edges included (the ILLIT logo's black field gives a dark page with white ink).
+    var edge by remember { mutableStateOf<Color?>(null) }
+    var edgedUrl by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(artistName) {
         seed = null
         seededUrl = null
+        edge = null
+        edgedUrl = null
     }
     val artistColors = rememberArtistField(seed, Velo.isDark)
-    val paper = artistColors.paper
-    val accent = artistColors.accent
-    val onAccent = artistColors.onAccent
+    val surface = rememberArtistSurface(edge, Velo.isDark)
+    val paper = surface.background
+    // The point colour follows the picture's vivid hue (blue on the ILLIT logo); its tone is
+    // deep on a light paper and light on a dark one, so the button, the check mark and the
+    // accent doses always contrast with the surface under them.
+    val darkSurface = ArtistField.isDarkSurface(surface.background)
+    val accent = ArtistField.accent(seed, darkSurface)
+    val onAccent = ArtistField.onAccent(seed, darkSurface)
     // The compact bar takes the artist's name once the big name has scrolled away.
     val compactBar by remember {
         derivedStateOf {
@@ -214,6 +226,10 @@ fun ArtistScreen(
         }
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalArtistSurface provides surface,
+        LocalSectionSurface provides surface
+    ) {
     Box(Modifier.fillMaxSize().background(paper).blockTaps()) {
         LazyColumn(
             state = listState,
@@ -239,6 +255,12 @@ fun ArtistScreen(
                         if (url != null && url != seededUrl) {
                             seededUrl = url
                             seed = color
+                        }
+                    },
+                    onEdge = { url, color ->
+                        if (url != null && url != edgedUrl) {
+                            edgedUrl = url
+                            edge = color
                         }
                     }
                 )
@@ -339,7 +361,7 @@ fun ArtistScreen(
                         Row(
                             Modifier
                                 .clip(CircleShape)
-                                .border(1.dp, Velo.Line, CircleShape)
+                                .border(1.dp, pageLine(), CircleShape)
                                 .clickable { onOpenAllSongs(artistName) }
                                 .padding(start = 15.dp, end = 9.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -347,11 +369,11 @@ fun ArtistScreen(
                             Text(
                                 "모든 노래 (" + songs.size + ")",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Velo.Text,
+                                color = pageInk(),
                                 maxLines = 1
                             )
                             Spacer(Modifier.width(2.dp))
-                            Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted, modifier = Modifier.size(16.dp))
+                            Icon(VeloIcons.ChevronRight, null, tint = pageMuted(), modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -386,7 +408,7 @@ fun ArtistScreen(
                                     album.title,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontSize = 14.sp,
-                                    color = Velo.Text,
+                                    color = pageInk(),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -395,7 +417,7 @@ fun ArtistScreen(
                                         album.subtitle,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontSize = 11.5.sp,
-                                        color = Velo.Muted2,
+                                        color = pageMuted2(),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -450,7 +472,7 @@ fun ArtistScreen(
                                     track.title,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontSize = 13.5.sp,
-                                    color = Velo.Text,
+                                    color = pageInk(),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -460,7 +482,7 @@ fun ArtistScreen(
                                         releasedLabel(track.releasedAt)
                                     ).joinToString(" · "),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Velo.Muted2,
+                                    color = pageMuted2(),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -530,7 +552,7 @@ fun ArtistScreen(
                                     ref.name,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontSize = 12.5.sp,
-                                    color = Velo.Text,
+                                    color = pageInk(),
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
@@ -541,7 +563,7 @@ fun ArtistScreen(
                                     ref.reason,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontSize = 10.sp,
-                                    color = Velo.Muted2,
+                                    color = pageMuted2(),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center,
@@ -589,7 +611,7 @@ fun ArtistScreen(
                                     video.title,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontSize = 13.sp,
-                                    color = Velo.Text,
+                                    color = pageInk(),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -709,7 +731,27 @@ fun ArtistScreen(
             onDismiss = { infoOpen = false }
         )
     }
+    }
 }
+
+// ---------------------------------------------------------------------------
+// v2.15.30 · the page surface (the picture's bottom edge) and its ink
+// ---------------------------------------------------------------------------
+
+/** The artist page's surface provided to every composable of the page (v2.15.30). */
+val LocalArtistSurface = androidx.compose.runtime.compositionLocalOf<ArtistSurfaceColors?> { null }
+
+@Composable
+private fun pageInk(): Color = LocalArtistSurface.current?.ink ?: Velo.Text
+
+@Composable
+private fun pageMuted(): Color = LocalArtistSurface.current?.muted ?: Velo.Muted
+
+@Composable
+private fun pageMuted2(): Color = LocalArtistSurface.current?.muted2 ?: Velo.Muted2
+
+@Composable
+private fun pageLine(): Color = LocalArtistSurface.current?.line ?: Velo.Line
 
 // ---------------------------------------------------------------------------
 // v2.15.16 · the A+C hybrid
@@ -763,9 +805,11 @@ internal fun artistTrackSubtitle(track: Track): String {
 }
 
 /**
- * The hero: the artist's picture full bleed from the top of the screen, fading into the
- * page's paper, with the bold name (never underlined), the official mark when there is
- * one and the real counts sitting on the fade.
+ * The hero: the artist's picture full bleed from the very top of the screen (v2.15.30: the
+ * image runs edge to edge behind the status bar and the app bar keys - y = 0, no paper band
+ * over it), melting through an eased multi-stop gradient into the picture's own bottom-edge
+ * colour, with the bold name (never underlined), the official mark when there is one and the
+ * real counts sitting on the fade.
  */
 @Composable
 private fun ArtistHero(
@@ -778,7 +822,9 @@ private fun ArtistHero(
     accent: Color,
     onAccent: Color,
     /** The loaded picture's url and the colour the page should take from its bitmap. */
-    onPicture: (String?, Color?) -> Unit = { _, _ -> }
+    onPicture: (String?, Color?) -> Unit = { _, _ -> },
+    /** The loaded picture's url and the colour of its bottom band (v2.15.30). */
+    onEdge: (String?, Color?) -> Unit = { _, _ -> }
 ) {
     val bleed = statusBarBleed()
     val photoHeight = 400.dp
@@ -805,8 +851,11 @@ private fun ArtistHero(
                 // v2.15.23: through ArtistSeed.fromDrawable, which copies a hardware result
                 // into a software bitmap and guards every step - the raw bitmap read here
                 // threw on Bitmap.Config.HARDWARE and closed the page (the v2.15.22 crash).
+                // v2.15.30: the bottom band's colour is read the same guarded way
+                // (edgeFromDrawable) and carried up to the page surface.
                 onSuccess = { state ->
                     onPicture(art, ArtistSeed.fromDrawable(state.result.drawable))
+                    onEdge(art, ArtistSeed.edgeFromDrawable(state.result.drawable))
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -828,30 +877,27 @@ private fun ArtistHero(
                     }
             )
         }
-        // Top scrim: paper behind the status bar and the bar's keys, so they stay readable.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(bleed + 108.dp)
-                .background(
-                    Brush.verticalGradient(
-                        0f to paper,
-                        0.50f to paper.copy(alpha = 0.70f),
-                        1f to Color.Transparent
-                    )
-                )
-        )
-        // Bottom scrim: the picture melts into the page colour under the name.
+        // v2.15.30: the old paper-coloured top scrim was removed - it painted a flat light
+        // band over the top of the picture (the listener's 6357 capture: the image started
+        // under the app bar). The picture now reaches y = 0 behind the transparent app bar;
+        // the bar itself carries only a very light soft veil for legibility.
+        // Bottom scrim (v2.15.30): the picture melts into the page colour under the name on
+        // an eased multi-stop curve - no edge, no band. The page colour IS the picture's own
+        // bottom-band average, so the last rows already are that colour.
         Box(
             Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.40f to Color.Transparent,
-                        0.64f to paper.copy(alpha = 0.88f),
-                        0.84f to paper,
-                        1f to paper
+                        0.00f to Color.Transparent,
+                        0.36f to Color.Transparent,
+                        0.50f to paper.copy(alpha = 0.06f),
+                        0.62f to paper.copy(alpha = 0.20f),
+                        0.73f to paper.copy(alpha = 0.42f),
+                        0.83f to paper.copy(alpha = 0.68f),
+                        0.91f to paper.copy(alpha = 0.88f),
+                        0.97f to paper.copy(alpha = 0.97f),
+                        1.00f to paper
                     )
                 )
         )
@@ -870,7 +916,7 @@ private fun ArtistHero(
                         lineHeight = 40.sp,
                         letterSpacing = (-1.2).sp
                     ),
-                    color = Velo.Text,
+                    color = pageInk(),
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -886,7 +932,7 @@ private fun ArtistHero(
                 Text(
                     meta,
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
-                    color = Velo.Muted,
+                    color = pageMuted(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -925,17 +971,42 @@ private fun ArtistTopBar(
     // The small label fades into the artist's name once the hero has scrolled away.
     val labelAlpha by animateFloatAsState(if (compact) 0f else 1f, tween(160), label = "barLabel")
     val nameAlpha by animateFloatAsState(if (compact) 1f else 0f, tween(200), label = "barName")
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    0f to paper,
-                    0.72f to paper.copy(alpha = 0.94f),
-                    1f to paper.copy(alpha = if (compact) 0.90f else 0f)
+    // v2.15.30: the bar floats transparent over the hero picture (the listener: "이미지가 맨
+    // 위부터 ... 이미지로 채우고", ← / 🔍 / ⋮ 투명하게 띄우고). No paper band over the image:
+    // only a very light, smooth veil for the keys' legibility while the hero is on screen
+    // (white on a bright picture edge with dark ink, black on a dark edge with light ink), and
+    // once the page has scrolled away the bar fades in its solid paper background instead.
+    val solid by animateFloatAsState(if (compact) 1f else 0f, tween(220), label = "barSolid")
+    // White ink (a dark picture edge) gets a faint black veil; dark ink a faint white one.
+    val veil = if (ArtistField.isDarkSurface(paper)) Color.Black else Color.White
+    Box(Modifier.fillMaxWidth()) {
+        // The scrolled bar's own paper: fades in only once the hero is gone (solid = 0..1).
+        Box(
+            Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = solid }
+                .background(
+                    Brush.verticalGradient(
+                        0f to paper,
+                        0.72f to paper.copy(alpha = 0.94f),
+                        1f to paper.copy(alpha = 0.90f)
+                    )
                 )
-            )
-    ) {
+        )
+        // The faint veil over the picture for the keys: a soft top-down gradient only.
+        Box(
+            Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = (1f - solid).coerceIn(0f, 1f) }
+                .background(
+                    Brush.verticalGradient(
+                        0.00f to veil.copy(alpha = 0.26f),
+                        0.45f to veil.copy(alpha = 0.11f),
+                        0.80f to veil.copy(alpha = 0.03f),
+                        1.00f to Color.Transparent
+                    )
+                )
+        )
         Row(
             Modifier
                 .fillMaxWidth()
@@ -951,13 +1022,13 @@ private fun ArtistTopBar(
                 },
                 contentAlignment = Alignment.Center
             ) {
-                VeloIconGlyph(VeloIcons.Back, Velo.Text, backTap.count, size = 22.dp, contentDescription = "뒤로")
+                VeloIconGlyph(VeloIcons.Back, pageInk(), backTap.count, size = 22.dp, contentDescription = "뒤로")
             }
             Box(Modifier.weight(1f).padding(start = 4.dp)) {
                 Text(
                     "아티스트",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Velo.Text,
+                    color = pageInk(),
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     modifier = Modifier.graphicsLayer { alpha = labelAlpha }
@@ -965,7 +1036,7 @@ private fun ArtistTopBar(
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = Velo.Text,
+                    color = pageInk(),
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -979,7 +1050,7 @@ private fun ArtistTopBar(
                 },
                 contentAlignment = Alignment.Center
             ) {
-                VeloIconGlyph(VeloIcons.Search, Velo.Text, searchTap.count, size = 22.dp, contentDescription = "검색")
+                VeloIconGlyph(VeloIcons.Search, pageInk(), searchTap.count, size = 22.dp, contentDescription = "검색")
             }
             Box(
                 Modifier.size(44.dp).clip(CircleShape).clickable {
@@ -988,7 +1059,7 @@ private fun ArtistTopBar(
                 },
                 contentAlignment = Alignment.Center
             ) {
-                VeloIconGlyph(VeloIcons.More, Velo.Text, moreTap.count, size = 22.dp, contentDescription = "아티스트 더보기")
+                VeloIconGlyph(VeloIcons.More, pageInk(), moreTap.count, size = 22.dp, contentDescription = "아티스트 더보기")
             }
         }
     }
@@ -1040,17 +1111,17 @@ private fun ArtistLineButton(
         Modifier
             .height(46.dp)
             .clip(CircleShape)
-            .border(1.dp, if (enabled) Velo.Line else Velo.Line.copy(alpha = 0.5f), CircleShape)
+            .border(1.dp, if (enabled) pageLine() else pageLine().copy(alpha = 0.5f), CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 19.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = if (enabled) Velo.Text else Velo.Muted2, modifier = Modifier.size(17.dp))
+        Icon(icon, null, tint = if (enabled) pageInk() else pageMuted2(), modifier = Modifier.size(17.dp))
         Spacer(Modifier.width(7.dp))
         Text(
             label,
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = if (enabled) Velo.Text else Velo.Muted2,
+            color = if (enabled) pageInk() else pageMuted2(),
             maxLines = 1
         )
     }
@@ -1089,13 +1160,13 @@ private fun ArtistFollowHeart(following: Boolean, accent: Color, onToggle: () ->
                 .size(46.dp)
                 .clip(CircleShape)
                 .background(accent.copy(alpha = 0.12f * tint))
-                .border(1.dp, lerpColor(Velo.Line, accent, tint), CircleShape),
+                .border(1.dp, lerpColor(pageLine(), accent, tint), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 if (following) VeloIcons.Heart else VeloIcons.HeartOutline,
                 contentDescription = if (following) "팔로잉" else "팔로우",
-                tint = if (following) accent else Velo.Text,
+                tint = if (following) accent else pageInk(),
                 modifier = Modifier
                     .size(21.dp)
                     .graphicsLayer {
@@ -1154,7 +1225,7 @@ private fun ArtistPopularRow(
                         fontSize = 14.sp,
                         fontFeatureSettings = "tnum"
                     ),
-                    color = Velo.Muted2
+                    color = pageMuted2()
                 )
             }
         }
@@ -1188,7 +1259,7 @@ private fun ArtistPopularRow(
                 track.title,
                 style = MaterialTheme.typography.titleMedium,
                 fontSize = 15.sp,
-                color = if (current) accent else Velo.Text,
+                color = if (current) accent else pageInk(),
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1198,7 +1269,7 @@ private fun ArtistPopularRow(
                 Text(
                     sub,
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
-                    color = Velo.Muted,
+                    color = pageMuted(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1212,10 +1283,10 @@ private fun ArtistPopularRow(
                     fontSize = 12.5.sp,
                     fontFeatureSettings = "tnum"
                 ),
-                color = Velo.Muted2
+                color = pageMuted2()
             )
         }
-        IconAction(VeloIcons.More, "더보기", onMore, size = 18.dp, tint = Velo.Muted2)
+        IconAction(VeloIcons.More, "더보기", onMore, size = 18.dp, tint = pageMuted2())
     }
 }
 
@@ -1285,7 +1356,7 @@ private fun ShelfCaption(title: String, note: String? = null) {
         Text(
             title,
             style = MaterialTheme.typography.labelMedium,
-            color = Velo.Muted,
+            color = pageMuted(),
             fontWeight = FontWeight.SemiBold
         )
         if (note != null) {
@@ -1293,7 +1364,7 @@ private fun ShelfCaption(title: String, note: String? = null) {
             Text(
                 note,
                 style = MaterialTheme.typography.labelSmall,
-                color = Velo.Muted2,
+                color = pageMuted2(),
                 maxLines = 1
             )
         }
@@ -1313,7 +1384,7 @@ private fun PublicPlaylistCard(
             card.title,
             style = MaterialTheme.typography.titleMedium,
             fontSize = 13.sp,
-            color = Velo.Text,
+            color = pageInk(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1324,7 +1395,7 @@ private fun PublicPlaylistCard(
                 else -> "유튜브 재생목록"
             },
             style = MaterialTheme.typography.labelSmall,
-            color = Velo.Muted2,
+            color = pageMuted2(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1345,14 +1416,14 @@ private fun PlaylistWithCard(playlist: Playlist, onClick: () -> Unit) {
             playlist.name,
             style = MaterialTheme.typography.titleMedium,
             fontSize = 13.sp,
-            color = Velo.Text,
+            color = pageInk(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             "${playlist.tracks.size}곡",
             style = MaterialTheme.typography.labelSmall,
-            color = Velo.Muted2,
+            color = pageMuted2(),
             maxLines = 1
         )
     }
@@ -1606,14 +1677,14 @@ private fun ArtistNewsCard(
             item.title,
             style = MaterialTheme.typography.titleMedium,
             fontSize = 13.sp,
-            color = Velo.Text,
+            color = pageInk(),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             item.source,
             style = MaterialTheme.typography.labelSmall,
-            color = Velo.Muted2,
+            color = pageMuted2(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

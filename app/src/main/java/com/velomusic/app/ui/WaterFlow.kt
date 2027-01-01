@@ -1063,6 +1063,28 @@ object WaterFlow {
     fun restingDockRect(current: WfRect?, measured: WfRect, expand: Float): WfRect? =
         if (dockMeasuredAtRest(expand)) measured else current
 
+    /**
+     * v2.15.30: the mini player's thumbnail (the 44dp tile) at rest - the exact landing
+     * square of the flying cover. The same gate as [restingDockRect]: the tile is read only
+     * while the dock is home, never from its translated copy while it slides away.
+     */
+    fun restingCoverRect(current: WfRect?, measured: WfRect, expand: Float): WfRect? =
+        restingDockRect(current, measured, expand)
+
+    /**
+     * v2.15.30: the folding card at [p] (1 = the open page, 0 = the folded mini bar).
+     *
+     * The card is ONE continuous clamped lerp between the real resting dock rectangle
+     * ([restingDockRect], measured in root pixels) and the screen - so at p = 0.00 every
+     * edge is the real bar's own edge (0px error, not a guess), and the radius is the bar's
+     * own 24dp (containerRadiusDp). The cover is the same lerp from the resting thumbnail
+     * ([restingCoverRect]) to the look's landing rectangle (coverFlightRect). The listener's
+     * v2.15.30 report: the card and the cover must run all the way to where the bar really
+     * sits when folded, not stop at an intermediate rectangle.
+     */
+    fun foldCardRect(dock: WfRect, screen: WfRect, p: Float): WfRect =
+        lerpRect(dock, screen, clamp01(p))
+
 
     // ---- v2.15.25: the settings speed dial -----------------------------------------------
     //

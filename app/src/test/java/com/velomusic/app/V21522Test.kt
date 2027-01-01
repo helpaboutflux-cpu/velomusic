@@ -32,16 +32,16 @@ class V21522Test {
 
     @Test
     fun versionIs21522() {
-        assertEquals("2.15.29", BuildConfig.VERSION_NAME)
-        assertEquals(84, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
+        assertEquals(85, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 84"))
-        assertTrue(gradle.contains("versionName = \"2.15.29\""))
+        assertTrue(gradle.contains("versionCode = 85"))
+        assertTrue(gradle.contains("versionName = \"2.15.30\""))
         assertTrue(
-            File(app, "release-notes-2.15.29.md").isFile ||
-                File("release-notes-2.15.29.md").isFile ||
-                File("../release-notes-2.15.29.md").isFile ||
-                File("../../release-notes-2.15.29.md").isFile
+            File(app, "release-notes-2.15.30.md").isFile ||
+                File("release-notes-2.15.30.md").isFile ||
+                File("../release-notes-2.15.30.md").isFile ||
+                File("../../release-notes-2.15.30.md").isFile
         )
     }
 
@@ -314,9 +314,10 @@ class V21522Test {
         // v2.15.27: the bar's own row is the morphing mini cluster now (one element, moved to
         // the page's anchors and faded by 1 - p / 0.5) instead of a copy that vanished at 0.10.
         assertTrue(ui.contains("val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn"))
-        // v2.15.29: the carrier keys are laid on carrierKeyRect (pinned to the card foot,
-        // then gliding to the page anchors).
-        assertTrue(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
+        // v2.15.30: the moving carrier keys were removed - the open page's own transport keys
+        // and the mini bar's own keys stay put and fade in place; the carrier is words only.
+        assertFalse(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
+        assertTrue(ui.contains("private fun MorphingMiniRow("))
         assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
         val appUi = source("ui/App.kt")
         assertTrue(appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))

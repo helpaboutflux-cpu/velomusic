@@ -46,16 +46,16 @@ class V21528Test {
 
     @Test
     fun versionIs21528() {
-        assertEquals("2.15.29", BuildConfig.VERSION_NAME)
-        assertEquals(84, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
+        assertEquals(85, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 84"))
-        assertTrue(gradle.contains("versionName = \"2.15.29\""))
+        assertTrue(gradle.contains("versionCode = 85"))
+        assertTrue(gradle.contains("versionName = \"2.15.30\""))
         assertTrue(
-            File(app, "release-notes-2.15.29.md").isFile ||
-                File("release-notes-2.15.29.md").isFile ||
-                File("../release-notes-2.15.29.md").isFile ||
-                File("../../release-notes-2.15.29.md").isFile
+            File(app, "release-notes-2.15.30.md").isFile ||
+                File("release-notes-2.15.30.md").isFile ||
+                File("../release-notes-2.15.30.md").isFile ||
+                File("../../release-notes-2.15.30.md").isFile
         )
     }
 
@@ -210,8 +210,10 @@ class V21528Test {
 
         val ui = source("ui/PlayerScreen.kt")
         assertTrue(ui.contains("WaterFlow.carrierTitleRect("))
-        assertTrue(ui.contains("WaterFlow.carrierTitleClearOfKey(placed, keyNow, keyGapPx, WaterFlow.carrierKeyTravel(f))"))
-        assertTrue(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay, p, density, restHalf, miniPlayBox, next = false)"))
+        // v2.15.30: the carrier no longer carries or clears against moving keys - the words
+        // only travel; the controls stay put and fade in place (see V21530Test).
+        assertFalse(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
+        assertFalse(ui.contains("WaterFlow.carrierTitleClearOfKey(placed"))
         assertTrue(ui.contains("WaterFlow.carrierAlpha(p, coverFrom, coverTo, fullTitle, gapPx)"))
         assertTrue(ui.contains("WaterFlow.coverFlightRect(coverFrom, coverTo, f)"))
     }

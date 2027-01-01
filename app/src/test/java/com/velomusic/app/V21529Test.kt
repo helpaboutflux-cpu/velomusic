@@ -44,16 +44,16 @@ class V21529Test {
 
     @Test
     fun versionIs21529() {
-        assertEquals("2.15.29", BuildConfig.VERSION_NAME)
-        assertEquals(84, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
+        assertEquals(85, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 84"))
-        assertTrue(gradle.contains("versionName = \"2.15.29\""))
+        assertTrue(gradle.contains("versionCode = 85"))
+        assertTrue(gradle.contains("versionName = \"2.15.30\""))
         assertTrue(
-            File(app, "release-notes-2.15.29.md").isFile ||
-                File("release-notes-2.15.29.md").isFile ||
-                File("../release-notes-2.15.29.md").isFile ||
-                File("../../release-notes-2.15.29.md").isFile
+            File(app, "release-notes-2.15.30.md").isFile ||
+                File("release-notes-2.15.30.md").isFile ||
+                File("../release-notes-2.15.30.md").isFile ||
+                File("../../release-notes-2.15.30.md").isFile
         )
     }
 
@@ -359,26 +359,31 @@ class V21529Test {
         // The phone page layer's own window, and the carrier gets the look and the screen.
         assertTrue(overlay.contains("alpha = WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
         assertTrue(overlay.contains("style = playerStyle,\n                    screen = screen,\n                    header = header"))
-        val cluster = ui.substringAfter("private fun MorphingMiniRow(").substringBefore("private fun MorphingMiniKey(")
+        val cluster = ui.substringAfter("private fun MorphingMiniRow(").substringBefore("private fun Modifier.morphPlace(")
         assertTrue(cluster.contains("val p = flow.value"))
         assertTrue(cluster.contains("WaterFlow.carrierTravel(p)"))
-        assertTrue(cluster.contains("WaterFlow.carrierKeyTravel(p)"))
         assertTrue(cluster.contains("WaterFlow.carrierTitleRect("))
-        assertTrue(cluster.contains("WaterFlow.carrierTitleClearOfKey(placed, keyNow, keyGapPx, WaterFlow.carrierKeyTravel(f))"))
         assertTrue(cluster.contains("WaterFlow.carrierAlpha(p, coverFrom, coverTo, fullTitle, gapPx)"))
         assertTrue(cluster.contains("WaterFlow.cardAlpha(p) * carrierOwn"))
+        // v2.15.30: the carrier is the WORDS only. The moving keys (carrierKeyRect /
+        // carrierTitleClearOfKey) were removed from the screen: the listener asked for the
+        // controls not to travel at all - they stay put and fade in place.
+        assertFalse(cluster.contains("WaterFlow.carrierKeyRect("))
+        assertFalse(cluster.contains("WaterFlow.carrierKeyTravel(p)"))
+        assertFalse(cluster.contains("MorphingMiniKey("))
         // No miniInfoAlpha / morphExit kill switch in the cluster any more.
         assertFalse("the cluster no longer fades out early", cluster.contains("morphExit"))
         assertFalse(cluster.contains("miniInfoAlpha"))
-        // The page's own play / next keys wait for the carrier (pageTitleReveal gate).
+        // v2.15.30: the page's own transport keys are NOT gated early any more - all five
+        // keys stay laid out in place and fade with the page layer (pageLayerAlpha).
         val transport = ui.substringAfter("private fun PlayerTransport(").substringBefore("private fun SideTransportKey(")
-        assertTrue(transport.contains("WaterFlow.pageTitleReveal(p, from, to, anchor, WaterFlow.TITLE_COVER_GAP_DP * d)"))
-        assertTrue(transport.contains(".graphicsLayer { alpha = pageKeyOwn(flow?.value ?: 1f) }"))
+        assertFalse(transport.contains("pageKeyOwn"))
+        assertFalse(transport.contains("pageTitleReveal"))
         val classic = ui.substringAfter("private fun ClassicTransport(").substringBefore("private fun VinylCoverPage(")
-        assertTrue(classic.contains(".graphicsLayer { alpha = pageKeyOwn(flow?.value ?: 1f) }"))
-        // Both transports are handed the clock and the cover's flight from the foot.
-        assertTrue(ui.contains("PlayerTransport(\n                                    state = state,\n                                    track = track,\n                                    flow = flow,"))
-        assertTrue(ui.contains("ClassicTransport(\n                                    state = state,\n                                    track = track,\n                                    flow = flow,"))
+        assertFalse(classic.contains("pageKeyOwn"))
+        // The phone's foot hands the transports only the state and the track now.
+        assertTrue(ui.contains("PlayerTransport(\n                                    state = state,\n                                    track = track\n                                )"))
+        assertTrue(ui.contains("ClassicTransport(\n                                    state = state,\n                                    track = track\n                                )"))
         // The page title row's reveal is measured on the title block itself (MorphBounds.fullTitle).
         val row4B = ui.substringAfter("private fun Player4BTitleRow(").substringBefore("private fun Player4BDrawer(")
         assertTrue(row4B.contains("titleRect = rect"))

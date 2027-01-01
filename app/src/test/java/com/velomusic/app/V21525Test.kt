@@ -43,16 +43,16 @@ class V21525Test {
 
     @Test
     fun versionIs21525() {
-        assertEquals("2.15.29", BuildConfig.VERSION_NAME)
-        assertEquals(84, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
+        assertEquals(85, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 84"))
-        assertTrue(gradle.contains("versionName = \"2.15.29\""))
+        assertTrue(gradle.contains("versionCode = 85"))
+        assertTrue(gradle.contains("versionName = \"2.15.30\""))
         assertTrue(
-            File(app, "release-notes-2.15.29.md").isFile ||
-                File("release-notes-2.15.29.md").isFile ||
-                File("../release-notes-2.15.29.md").isFile ||
-                File("../../release-notes-2.15.29.md").isFile
+            File(app, "release-notes-2.15.30.md").isFile ||
+                File("release-notes-2.15.30.md").isFile ||
+                File("../release-notes-2.15.30.md").isFile ||
+                File("../../release-notes-2.15.30.md").isFile
         )
     }
 
@@ -139,7 +139,9 @@ class V21525Test {
         // The dock still slides out with the player's own move (App.kt, v2.15.24) - the fix
         // is in what is measured, not in the slide.
         val appUi = source("ui/App.kt")
-        assertTrue(appUi.contains("val exit = WaterFlow.dockExit(playerExpand.value)"))
+        // v2.15.30: the slide is for the opening only - a close keeps the dock at rest so the
+        // card can land right on it.
+        assertTrue(appUi.contains("val exit = if (playerOpen) WaterFlow.dockExit(playerExpand.value) else 0f"))
         // The overlay reads the landing rect from the resting measurement (or the fallback).
         val ui = source("ui/PlayerScreen.kt")
         assertTrue(ui.contains("val cardFrom = FlowBounds.miniCard"))

@@ -213,6 +213,12 @@ fun SectionBar(
     onAction: (() -> Unit)? = null,
     subtitle: String? = null
 ) {
+    // v2.15.30: a page whose paper is the artist picture's own bottom-edge colour (the artist
+    // page) provides its ink here; every other page keeps the theme's tokens unchanged.
+    val surf = LocalSectionSurface.current
+    val titleInk = surf?.ink ?: Velo.Text
+    val actionInk = surf?.muted ?: Velo.Muted
+    val quietInk = surf?.muted2 ?: Velo.Muted2
     Row(
         modifier
             .fillMaxWidth()
@@ -224,13 +230,13 @@ fun SectionBar(
             Text(
                 title,
                 style = MaterialTheme.typography.titleLarge,
-                color = Velo.Text,
+                color = titleInk,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.labelMedium, color = Velo.Muted2)
+                Text(subtitle, style = MaterialTheme.typography.labelMedium, color = quietInk)
             }
         }
         if (action != null && onAction != null) {
@@ -241,13 +247,16 @@ fun SectionBar(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(action, style = MaterialTheme.typography.labelLarge, color = Velo.Muted)
+                Text(action, style = MaterialTheme.typography.labelLarge, color = actionInk)
                 Spacer(Modifier.width(3.dp))
-                Icon(VeloIcons.ChevronRight, null, tint = Velo.Muted2, modifier = Modifier.size(15.dp))
+                Icon(VeloIcons.ChevronRight, null, tint = quietInk, modifier = Modifier.size(15.dp))
             }
         }
     }
 }
+
+/** v2.15.30: the page surface a SectionBar on the artist page reads (null: the theme's own). */
+val LocalSectionSurface = androidx.compose.runtime.compositionLocalOf<ArtistSurfaceColors?> { null }
 
 /** A compact white tile: thumbnail, title, subtitle, chevron. Two per row on the phone. */
 @Composable

@@ -48,16 +48,16 @@ class V21524Test {
 
     @Test
     fun versionIs21524() {
-        assertEquals("2.15.29", BuildConfig.VERSION_NAME)
-        assertEquals(84, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
+        assertEquals(85, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 84"))
-        assertTrue(gradle.contains("versionName = \"2.15.29\""))
+        assertTrue(gradle.contains("versionCode = 85"))
+        assertTrue(gradle.contains("versionName = \"2.15.30\""))
         assertTrue(
-            File(app, "release-notes-2.15.29.md").isFile ||
-                File("release-notes-2.15.29.md").isFile ||
-                File("../release-notes-2.15.29.md").isFile ||
-                File("../../release-notes-2.15.29.md").isFile
+            File(app, "release-notes-2.15.30.md").isFile ||
+                File("release-notes-2.15.30.md").isFile ||
+                File("../release-notes-2.15.30.md").isFile ||
+                File("../../release-notes-2.15.30.md").isFile
         )
     }
 
@@ -282,7 +282,8 @@ class V21524Test {
 
         val ui = source("ui/PlayerScreen.kt")
         assertTrue(ui.contains("val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn"))
-        assertTrue(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
+        // v2.15.30: the moving carrier keys are gone; controls stay put and fade in place.
+        assertFalse(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
         assertTrue(ui.contains("WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
         assertTrue(ui.contains("WaterFlow.topScrimAlpha(flow.value)"))
         assertFalse("the bar's old vanishing row is gone", ui.contains("private fun SheetBarRow("))
@@ -316,8 +317,9 @@ class V21524Test {
         // The scrim behind the card, read in a layer.
         assertTrue(appUi.contains("WaterFlow.scrimAlpha(playerExpand.value)"))
         // The whole dock (mini bar, capsule, search key) is one Column that slides down off
-        // the screen by its own height - not an alpha fade.
-        assertTrue(appUi.contains("val exit = WaterFlow.dockExit(playerExpand.value)"))
+        // the screen by its own height - not an alpha fade. v2.15.30: only while OPENING;
+        // on a close the dock stays at rest under the landing card.
+        assertTrue(appUi.contains("val exit = if (playerOpen) WaterFlow.dockExit(playerExpand.value) else 0f"))
         assertTrue(appUi.contains("translationY = (1f - rise) * 22.dp.toPx() + exit * (size.height + 24.dp.toPx())"))
         assertFalse("the dock no longer fades out", appUi.contains("alpha = miniFade"))
         assertFalse(appUi.contains("val miniFade by remember"))

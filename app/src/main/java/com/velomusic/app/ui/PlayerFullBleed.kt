@@ -43,10 +43,24 @@ object PlayerFullBleed {
     // through the 8-stop fade. The header's keys stay legible on the raw artwork through the
     // thin black top scrim below.
 
-    /** The header scrim's stops: black at [TOP_SCRIM_ALPHA] at the top, gone by the header's foot. */
+    /**
+     * The header scrim's stops: black at [TOP_SCRIM_ALPHA] at the top (v2.15.20), then a
+     * long, eased decay to nothing over the whole scrim height (v2.15.30).
+     *
+     * The listener's capture (attachments/2027-01-01/6354): the old three-stop scrim ran out
+     * inside the status bar + header and its bottom edge cut a visible horizontal line across
+     * the bright mint artwork. The stops now fall like a quadratic tail - half the ink is
+     * gone early, the rest thins out slowly - and the scrim is [TOP_SCRIM_HEIGHT_DP] tall, so
+     * no frame shows an edge where the dark band ends.
+     */
+    const val TOP_SCRIM_HEIGHT_DP = 156f
+
     val TOP_SCRIM_STOPS: List<Pair<Float, Float>> = listOf(
         0.00f to TOP_SCRIM_ALPHA,
-        0.55f to 0.26f,
+        0.25f to 0.28f,
+        0.50f to 0.14f,
+        0.75f to 0.04f,
+        0.90f to 0.01f,
         1.00f to 0.00f
     )
 
@@ -173,7 +187,28 @@ object PlayerFullBleed {
     fun fadeStops(field: Color): List<Pair<Float, Color>> =
         FADE_STOPS.map { (at, alpha) -> at to field.copy(alpha = alpha) }
 
-    /** The thin black scrim's stops over the artwork under the header (v2.15.20). */
+    /** The thin black scrim's stops over the artwork under the header (v2.15.20/30). */
     fun topScrimStops(): List<Pair<Float, Color>> =
         TOP_SCRIM_STOPS.map { (at, alpha) -> at to Color.Black.copy(alpha = alpha) }
+
+    /**
+     * v2.15.30: how fast the scrim's ink thins at fraction [t] of its height - the fall is
+     * eased (a quadratic tail), never a straight ramp and never a step: each 25% slice
+     * sheds less ink than the one before it (0.18, 0.14, 0.10, 0.03, 0.01) so the eye sees
+     * no edge. Checked by V21530Test.
+     */
+    fun topScrimAlphaAt(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        val stops = TOP_SCRIM_STOPS
+        if (x <= stops.first().first) return stops.first().second
+        for (i in 1 until stops.size) {
+            val (at0, a0) = stops[i - 1]
+            val (at1, a1) = stops[i]
+            if (x <= at1) {
+                val f = if (at1 > at0) (x - at0) / (at1 - at0) else 1f
+                return a0 + (a1 - a0) * f
+            }
+        }
+        return stops.last().second
+    }
 }

@@ -39,16 +39,16 @@ class V21526Test {
 
     @Test
     fun versionIs21526() {
-        assertEquals("2.15.29", BuildConfig.VERSION_NAME)
-        assertEquals(84, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
+        assertEquals(85, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 84"))
-        assertTrue(gradle.contains("versionName = \"2.15.29\""))
+        assertTrue(gradle.contains("versionCode = 85"))
+        assertTrue(gradle.contains("versionName = \"2.15.30\""))
         assertTrue(
-            File(app, "release-notes-2.15.29.md").isFile ||
-                File("release-notes-2.15.29.md").isFile ||
-                File("../release-notes-2.15.29.md").isFile ||
-                File("../../release-notes-2.15.29.md").isFile
+            File(app, "release-notes-2.15.30.md").isFile ||
+                File("release-notes-2.15.30.md").isFile ||
+                File("../release-notes-2.15.30.md").isFile ||
+                File("../../release-notes-2.15.30.md").isFile
         )
     }
 
@@ -282,7 +282,8 @@ class V21526Test {
         assertTrue(ui.contains("alpha = WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
         assertTrue(ui.contains("private fun MorphingMiniRow("))
         assertTrue(ui.contains("val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn"))
-        assertTrue(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
+        // v2.15.30: moving carrier keys removed - controls stay put and fade in place.
+        assertFalse(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
         assertTrue(ui.contains("WaterFlow.carrierTravel(p)"))
         assertTrue(ui.contains("WaterFlow.carrierTitleRect("))
         assertTrue(ui.contains("MorphBounds.fullTitle"))

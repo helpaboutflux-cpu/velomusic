@@ -104,6 +104,89 @@ object ArtistField {
         val lo = minOf(la, lb)
         return ((hi + 0.05) / (lo + 0.05)).toFloat()
     }
+
+    // ---- v2.15.30: the page below the hero is the picture's own bottom edge ----------------
+    //
+    // The listener: "아티스트 저 이미지가 맨 위부터 제목 정도까지 이미지로 채우고 그 이미지의
+    // 밑에 쪽 색상을 아래로 이어서 채워줘". The hero photo now runs edge to edge from y=0,
+    // and the colour of its bottom band ([ArtistSeed.bottomColor], the last 18% of rows) is
+    // the page's paper from the title down through the buttons, the chart and the shelves. The
+    // ink (title, body, icons) is chosen by that colour's luminance so it stays sharp on a
+    // bright photo edge (dark ink) as well as on a dark one (light ink).
+
+    /** The light ink on a dark picture edge and the dark ink on a light one. */
+    val LIGHT_INK_ON_DARK = Color(0xFFF5F5F7)
+    val DARK_INK_ON_LIGHT = Color(0xFF111116)
+
+    /** The WCAG relative luminance of [c] (0 = black, 1 = white). */
+    fun luminance(c: Color): Float {
+        fun ch(v: Float): Double {
+            val x = v.toDouble()
+            return if (x <= 0.03928) x / 12.92 else Math.pow((x + 0.055) / 1.055, 2.4)
+        }
+        return (0.2126 * ch(c.red) + 0.7152 * ch(c.green) + 0.0722 * ch(c.blue)).toFloat()
+    }
+
+    /** True when a surface of colour [bg] is too dark to carry dark ink. */
+    fun isDarkSurface(bg: Color): Boolean {
+        val d = contrast(DARK_INK_ON_LIGHT, bg)
+        val l = contrast(LIGHT_INK_ON_DARK, bg)
+        return l > d
+    }
+
+    /**
+     * The ink that stays sharpest on [bg]: dark on a bright edge, white on a dark one. Chosen
+     * by the higher WCAG contrast of the two candidates, never by a guess about the theme -
+     * so the page stays readable whichever colour the picture's bottom edge turns out to be.
+     */
+    fun inkOn(bg: Color): Color =
+        if (isDarkSurface(bg)) LIGHT_INK_ON_DARK else DARK_INK_ON_LIGHT
+
+    /**
+     * The page's surface for a bottom-edge colour [edge]: the colour itself as the paper, its
+     * ink, and the muted tones derived from that ink. With no colour (no picture yet, or an
+     * unreadable bitmap) the theme's own plain paper comes back, exactly as before.
+     */
+    fun surface(edge: Color?, themeDark: Boolean): ArtistSurfaceColors {
+        val bg = edge?.copy(alpha = 1f) ?: if (themeDark) DARK_PAPER_FALLBACK else LIGHT_PAPER_FALLBACK
+        val ink = inkOn(bg)
+        return ArtistSurfaceColors(
+            background = bg,
+            ink = ink,
+            muted = ink.copy(alpha = 0.64f),
+            muted2 = ink.copy(alpha = 0.44f),
+            line = ink.copy(alpha = 0.14f)
+        )
+    }
+}
+
+/**
+ * The artist page's surface below the hero (v2.15.30): the picture's bottom-edge colour as
+ * the paper and the ink that reads on it. Plain data so it can be checked without a screen.
+ */
+data class ArtistSurfaceColors(
+    val background: Color,
+    val ink: Color,
+    val muted: Color,
+    val muted2: Color,
+    val line: Color
+)
+
+/**
+ * The artist page's animated surface (v2.15.30): when the hero's bottom-edge colour arrives
+ * (or changes with a new picture) the paper and its ink glide to it over 560ms on the same
+ * soft-start, long-settle curve as the hue field.
+ */
+@Composable
+fun rememberArtistSurface(edge: Color?, themeDark: Boolean): ArtistSurfaceColors {
+    val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val target = ArtistField.surface(edge, themeDark)
+    val background by animateColorAsState(target.background, tween(560, easing = ease), label = "artistEdgeBg")
+    val ink by animateColorAsState(target.ink, tween(560, easing = ease), label = "artistEdgeInk")
+    val muted by animateColorAsState(target.muted, tween(560, easing = ease), label = "artistEdgeMuted")
+    val muted2 by animateColorAsState(target.muted2, tween(560, easing = ease), label = "artistEdgeMuted2")
+    val line by animateColorAsState(target.line, tween(560, easing = ease), label = "artistEdgeLine")
+    return ArtistSurfaceColors(background, ink, muted, muted2, line)
 }
 
 /**
@@ -223,5 +306,68 @@ object ArtistSeed {
             else -> drawable.toBitmap()
         }
         fromBitmap(bitmap)
+    }.getOrNull()
+
+    // ---- v2.15.30: the bottom band's average colour (the page continues from the picture) --
+
+    /** Share of the picture's rows, from the bottom, whose average colour becomes the page. */
+    const val BOTTOM_BAND_FRACTION = 0.18f
+
+    /**
+     * The average colour of the bottom [band] of a picture (default: the last 18% of rows) -
+     * the colour the hero melts into, so the page below the title can wear the very same tone.
+     *
+     * Pure Kotlin over the sampled ARGB pixels (no Android bitmap call), so it can be tested
+     * without a device. Fully transparent pixels are skipped; null when nothing readable sits
+     * in the band (or the array is too small / empty) - never throws.
+     */
+    fun bottomColor(pixels: IntArray, width: Int, height: Int, band: Float = BOTTOM_BAND_FRACTION): Color? {
+        if (width <= 0 || height <= 0) return null
+        if (pixels.size.toLong() < width.toLong() * height.toLong()) return null
+        val frac = band.coerceIn(0.01f, 1f)
+        val fromRow = (height - (height * frac)).toInt().coerceIn(0, height - 1)
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        var n = 0L
+        for (y in fromRow until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                val p = pixels[row + x]
+                val a = (p ushr 24) and 0xFF
+                if (a < 128) continue
+                r += (p ushr 16) and 0xFF
+                g += (p ushr 8) and 0xFF
+                b += p and 0xFF
+                n++
+            }
+        }
+        if (n == 0L) return null
+        return Color(
+            red = (r.toDouble() / n).toFloat() / 255f,
+            green = (g.toDouble() / n).toFloat() / 255f,
+            blue = (b.toDouble() / n).toFloat() / 255f,
+            alpha = 1f
+        )
+    }
+
+    /**
+     * The bottom-edge colour of [bitmap], or null when it cannot be read. Goes through
+     * [sample] - the same software ARGB_8888 copy and guards that keep the v2.15.22 hardware
+     * bitmap crash from ever coming back - and never throws.
+     */
+    fun edgeFromBitmap(bitmap: Bitmap?): Color? = runCatching {
+        val s = sample(bitmap) ?: return@runCatching null
+        bottomColor(s.pixels, s.width, s.height)
+    }.getOrNull()
+
+    /** The bottom-edge colour of Coil's loaded drawable, or null. Never throws. */
+    fun edgeFromDrawable(drawable: Drawable?): Color? = runCatching {
+        if (drawable == null) return@runCatching null
+        val bitmap = when (drawable) {
+            is BitmapDrawable -> drawable.bitmap
+            else -> drawable.toBitmap()
+        }
+        edgeFromBitmap(bitmap)
     }.getOrNull()
 }

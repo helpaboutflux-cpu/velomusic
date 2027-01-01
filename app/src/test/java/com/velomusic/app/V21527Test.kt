@@ -42,16 +42,16 @@ class V21527Test {
 
     @Test
     fun versionIs21527() {
-        assertEquals("2.15.29", BuildConfig.VERSION_NAME)
-        assertEquals(84, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
+        assertEquals(85, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 84"))
-        assertTrue(gradle.contains("versionName = \"2.15.29\""))
+        assertTrue(gradle.contains("versionCode = 85"))
+        assertTrue(gradle.contains("versionName = \"2.15.30\""))
         assertTrue(
-            File(app, "release-notes-2.15.29.md").isFile ||
-                File("release-notes-2.15.29.md").isFile ||
-                File("../release-notes-2.15.29.md").isFile ||
-                File("../../release-notes-2.15.29.md").isFile
+            File(app, "release-notes-2.15.30.md").isFile ||
+                File("release-notes-2.15.30.md").isFile ||
+                File("../release-notes-2.15.30.md").isFile ||
+                File("../../release-notes-2.15.30.md").isFile
         )
     }
 
@@ -130,22 +130,19 @@ class V21527Test {
     @Test
     fun theMorphingClusterIsReadFromTheOpenPagesOwnAnchors() {
         val ui = source("ui/PlayerScreen.kt")
-        val cluster = ui.substringAfter("private fun MorphingMiniRow(").substringBefore("private fun MorphingMiniKey(")
-        assertTrue(cluster.contains("WaterFlow.miniTextRect(card, density)"))
+        val cluster = ui.substringAfter("private fun MorphingMiniRow(").substringBefore("private fun Modifier.morphPlace(")
         assertTrue(cluster.contains("WaterFlow.miniTextRect(card, density)"))
         // v2.15.29: the cluster is the one continuous carrier - it travels on the same p to
-        // the page's measured anchors (carrierTitleRect / carrierKeyRect) and its opacity is
-        // the exact complement of the page's own title reveal (carrierAlpha), not a fade out.
+        // the page's measured title anchor (carrierTitleRect) and its opacity is the exact
+        // complement of the page's own title reveal (carrierAlpha), not a fade out.
+        // v2.15.30: the cluster carries the WORDS only - the play / next keys stay put and
+        // fade in place (pageLayerAlpha / miniBarHandover), so the moving keys and their
+        // geometry are gone from the screen (the pure carrierKeyRect maths stays in WaterFlow).
         assertTrue(cluster.contains("WaterFlow.carrierTitleRect("))
-        assertTrue(cluster.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay, p, density, restHalf, miniPlayBox, next = false)"))
-        assertTrue(cluster.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullNext, p, density, restHalf, miniNextBox, next = true)"))
+        assertFalse(cluster.contains("MorphingMiniKey("))
+        assertFalse(cluster.contains("WaterFlow.carrierKeyRect("))
         assertTrue(cluster.contains("WaterFlow.carrierAlpha(p, coverFrom, coverTo, fullTitle, gapPx)"))
         assertTrue(cluster.contains("MorphBounds.fullTitle"))
-        val key = ui.substringAfter("private fun MorphingMiniKey(").substringBefore("private fun Modifier.morphPlace(")
-        assertTrue(key.contains("val boxDp = with(LocalDensity.current) { rect.width.toDp() }"))
-        assertTrue(key.contains(".offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }"))
-        assertTrue(key.contains("VeloIconGlyph("))
-        assertTrue(key.contains("contentDescription = label"))
         // The open page reports its own anchors (title block, play key, next key).
         assertTrue(ui.contains("MorphBounds.fullTitle = WfRect(b.left, b.top, b.right, b.bottom)"))
         assertTrue(ui.contains("MorphBounds.fullPlay = WfRect(b.left, b.top, b.right, b.bottom)"))
@@ -263,9 +260,10 @@ class V21527Test {
         assertTrue(appUi.contains("alpha = (0.12f + 0.88f * rise) * WaterFlow.behindAlpha(expand)"))
         assertTrue(appUi.contains("compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen"))
         assertTrue(appUi.contains("alpha = (0.12f + 0.88f * rise) * WaterFlow.dockAlpha(playerExpand.value)"))
-        // The v2.15.24 dock slide stays.
+        // The v2.15.24 dock slide stays (v2.15.30: on the opening only - a close keeps the
+        // dock at rest so the card lands right on it).
         assertTrue(appUi.contains("translationY = (1f - rise) * 22.dp.toPx() + exit * (size.height + 24.dp.toPx())"))
-        assertTrue(appUi.contains("val exit = WaterFlow.dockExit(playerExpand.value)"))
+        assertTrue(appUi.contains("val exit = if (playerOpen) WaterFlow.dockExit(playerExpand.value) else 0f"))
     }
 
     // ---- 5. the top scrim fades on a smoothstep tied to the progress --------------------
