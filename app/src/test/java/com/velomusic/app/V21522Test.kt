@@ -32,16 +32,16 @@ class V21522Test {
 
     @Test
     fun versionIs21522() {
-        assertEquals("2.15.31", BuildConfig.VERSION_NAME)
-        assertEquals(86, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
+        assertEquals(87, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 86"))
-        assertTrue(gradle.contains("versionName = \"2.15.31\""))
+        assertTrue(gradle.contains("versionCode = 87"))
+        assertTrue(gradle.contains("versionName = \"2.15.32\""))
         assertTrue(
-            File(app, "release-notes-2.15.31.md").isFile ||
-                File("release-notes-2.15.31.md").isFile ||
-                File("../release-notes-2.15.31.md").isFile ||
-                File("../../release-notes-2.15.31.md").isFile
+            File(app, "release-notes-2.15.32.md").isFile ||
+                File("release-notes-2.15.32.md").isFile ||
+                File("../release-notes-2.15.32.md").isFile ||
+                File("../../release-notes-2.15.32.md").isFile
         )
     }
 
@@ -369,7 +369,7 @@ class V21522Test {
         assertTrue(screen.contains("var sample by remember { mutableStateOf<ArtistSample?>(null) }"))
         assertTrue(screen.contains("var sampledUrl by remember { mutableStateOf<String?>(null) }"))
         assertTrue(screen.contains("if (url != null && colors != null) {"))
-        assertTrue(screen.contains("ArtistSeed.sampleFromDrawable(state.result.drawable)"))
+        assertTrue(screen.contains("ArtistSeed.sampleFromDrawable(loaded)"))
         assertTrue(screen.contains("onSuccess = { state ->"))
         assertTrue(screen.contains("val artistColors = rememberArtistField(seed, Velo.isDark)"))
         val accent = source("ui/ArtistAccent.kt")

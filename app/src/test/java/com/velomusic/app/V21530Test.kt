@@ -59,16 +59,16 @@ class V21530Test {
 
     @Test
     fun versionIs21530() {
-        assertEquals("2.15.31", BuildConfig.VERSION_NAME)
-        assertEquals(86, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
+        assertEquals(87, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 86"))
-        assertTrue(gradle.contains("versionName = \"2.15.31\""))
+        assertTrue(gradle.contains("versionCode = 87"))
+        assertTrue(gradle.contains("versionName = \"2.15.32\""))
         assertTrue(
-            File(app, "release-notes-2.15.31.md").isFile ||
-                File("release-notes-2.15.31.md").isFile ||
-                File("../release-notes-2.15.31.md").isFile ||
-                File("../../release-notes-2.15.31.md").isFile
+            File(app, "release-notes-2.15.32.md").isFile ||
+                File("release-notes-2.15.32.md").isFile ||
+                File("../release-notes-2.15.32.md").isFile ||
+                File("../../release-notes-2.15.32.md").isFile
         )
     }
 
@@ -361,11 +361,12 @@ class V21530Test {
         assertTrue(header.contains(".height(PlayerFullBleed.TOP_SCRIM_HEIGHT_DP.dp)"))
         assertTrue(header.contains("PlayerFullBleed.topScrimStops()"))
         assertTrue(header.contains(".graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }"))
-        // Open/close fade curve kept (smoothstep(0.55, 1.00)).
-        assertEquals(0.55f, WaterFlow.TOP_SCRIM_START, 0.0001f)
-        assertEquals(1.00f, WaterFlow.TOP_SCRIM_END, 0.0001f)
-        assertEquals(0f, WaterFlow.topScrimAlpha(0.4f), 0.0001f)
-        assertEquals(0.5f, WaterFlow.topScrimAlpha(0.775f), 0.001f)
+        // Open/close fade curve (v2.15.32: smoothstep(0.05, 0.98) over the whole move).
+        assertEquals(0.05f, WaterFlow.TOP_SCRIM_START, 0.0001f)
+        assertEquals(0.98f, WaterFlow.TOP_SCRIM_END, 0.0001f)
+        assertEquals(0f, WaterFlow.topScrimAlpha(0.05f), 0.0001f)
+        assertEquals(0.0696f, WaterFlow.topScrimAlpha(0.20f), 0.002f)
+        assertEquals(0.4759f, WaterFlow.topScrimAlpha(0.50f), 0.003f)
         assertEquals(1f, WaterFlow.topScrimAlpha(1f), 0.0001f)
     }
 
@@ -555,7 +556,7 @@ class V21530Test {
         // guarded seed functions (the v2.15.22 crash fix stays).
         // v2.15.31: one guarded sample pass over the loaded software bitmap (crossfade wrapper
         // unwrapped) with a loader fallback and the per-url colour cache.
-        assertTrue(screen.contains("val direct = ArtistSeed.sampleFromDrawable(state.result.drawable)"))
+        assertTrue(screen.contains("ArtistSeed.sampleFromDrawable(loaded)"))
         assertTrue(screen.contains("onSample(art, direct)"))
         assertTrue(screen.contains("ArtistSeed.sampleFromDrawable(again)"))
         assertTrue(screen.contains("ArtistSurfaceCache.get(art)"))

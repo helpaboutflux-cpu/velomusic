@@ -92,6 +92,40 @@ const val GlassBlurScale: Float = 0.6f
  * 강도로 통일해줘" - and both bars are built from this one object, so the two capsules read as
  * one set of the same material.
  */
+/**
+ * v2.15.32: the colour the floating dock's bottom scrim fades the page into.
+ *
+ * The scrim behind the mini bar / tab capsule used to paint in the app's own light canvas
+ * ([com.velomusic.app.ui.theme.Velo.Bg]) whatever page was behind it. On an artist page whose
+ * paper is the picture's dark edge (the Alan Walker page's brown-black), the bottom of the
+ * page therefore cut to WHITE exactly where the dock began. A page whose own background is
+ * not the canvas publishes its paper here while it is composed; the dock reads it and the
+ * scrim melts into that page instead.
+ */
+object PageBottomScrim {
+    var tint: Color? by mutableStateOf(null)
+
+    /** The page that published [tint]; only that page may take it away again. */
+    private var owner: Any? = null
+
+    fun show(by: Any, color: Color) {
+        owner = by
+        if (tint != color) tint = color
+    }
+
+    fun hide(by: Any) {
+        if (owner === by) {
+            owner = null
+            tint = null
+        }
+    }
+
+    fun resetForTest() {
+        owner = null
+        tint = null
+    }
+}
+
 object GlassBarStyle {
     /** The blur radius the bars' backdrop is worked out at (the mini player's 36dp). */
     const val BLUR_RADIUS_DP: Float = 36f

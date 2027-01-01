@@ -301,6 +301,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(Tab.Music) }
     var detail by remember { mutableStateOf<Route?>(null) }
+    // v2.15.32: an artist page is prepared BEFORE its route is shown - loadArtist publishes
+    // the device's own rows and the already-known channel portrait synchronously, so the
+    // page's very first frame carries the name, the picture and the songs instead of a
+    // blank paper wait (the listener: "아티스트 페이지를 들어갈때 1초정도 딜레이가 있어").
+    val openArtist: (String) -> Unit = { artistName ->
+        vm.loadArtist(artistName)
+        detail = Route.Artist(artistName)
+    }
     // v2.15.22: the full menu the floating bar's double tap unfolds (the panel above the
     // capsule, its scrim and the system back key all close it).
     var navMenuOpen by remember { mutableStateOf(false) }
@@ -1293,7 +1301,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             onTrackMore = { actionTrack = it },
                             onOpenTop100 = { detail = Route.Top100 },
                             onOpenArtists = { detail = Route.Artists },
-                            onOpenArtist = { detail = Route.Artist(it) },
+                            onOpenArtist = openArtist,
                             onOpenFull = { which -> detail = Route.BrowseList(which) },
                             onPlay = { list, index, title ->
                                 playTracks(list, index, title, single = true, source = ListenSource.Home)
@@ -1355,7 +1363,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             onTrackMore = { actionTrack = it },
                             // A tap on an artist's face or name in the results opens the
                             // artist's page (v2.13.0, the listener's request).
-                            onOpenArtist = { name -> detail = Route.Artist(name) },
+                            onOpenArtist = openArtist,
                             onOpenSettings = { detail = Route.Settings },
                             onOpenMood = { detail = Route.Mood(it) },
                             onOpenMoods = { detail = Route.Moods },
@@ -1372,7 +1380,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                             },
                             onSignOutYouTube = { vm.clearYouTubeAccount() },
                             onOpenArtists = { detail = Route.Artists },
-                            onOpenArtist = { name -> detail = Route.Artist(name) },
+                            onOpenArtist = openArtist,
                             onOpenBackup = {
                                 backupFromSettings = false
                                 detail = Route.BackupRestore
@@ -1597,7 +1605,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         // own name, not a longer list on the artist page (v2.1.0).
                         onOpenAllSongs = { name -> detail = Route.ArtistSongs(name) },
                         onOpenPlaylist = { id -> detail = Route.LocalPlaylist(id) },
-                        onOpenArtist = { other -> detail = Route.Artist(other) },
+                        onOpenArtist = openArtist,
                         onOpenAlbum = { artist, album -> detail = Route.Album(artist, album) },
                         onOpenYouTubePlaylist = { url, title, thumb ->
                             detail = Route.YtPlaylist(url, title, thumb)
@@ -1641,7 +1649,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                     route is Route.Artists -> ArtistsScreen(
                         vm = vm,
                         onBack = { detail = null },
-                        onOpenArtist = { n -> detail = Route.Artist(n) }
+                        onOpenArtist = openArtist
                     )
                     route is Route.Top100 -> Top100Screen(
                         vm = vm,
@@ -1934,7 +1942,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 // away first, so the page is what the listener sees (v2.1.0).
                 playerOpen = false
                 queueOnOpen = false
-                detail = Route.Artist(name)
+                openArtist(name)
             },
             onMoreSheet = {
                 actionContext = SheetContext.Queue
@@ -2029,7 +2037,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 onOpenArtist = { name ->
                     playerOpen = false
                     queueOnOpen = false
-                    detail = Route.Artist(name)
+                    openArtist(name)
                 },
                 onOpenVideo = { t ->
                     val playable = !t.isLocal && QueuePlan.isPlayable(t)
@@ -2216,7 +2224,10 @@ private fun Modifier.navGlass(shape: androidx.compose.ui.graphics.Shape): Modifi
  */
 @Composable
 private fun BottomNavScrim(rise: Float, modifier: Modifier = Modifier) {
-    val bg = Velo.Bg
+    // v2.15.32: a page with its own paper (the artist page's picture-edge surface) hands
+    // that colour here, so the bottom scrim melts into the page instead of cutting to the
+    // app's light canvas (the dark artist page's white band under the mini bar).
+    val bg = PageBottomScrim.tint ?: Velo.Bg
     Box(
         modifier
             .fillMaxWidth()

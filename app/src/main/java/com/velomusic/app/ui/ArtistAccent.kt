@@ -163,14 +163,30 @@ object ArtistField {
     fun surface(edge: Color?, themeDark: Boolean): ArtistSurfaceColors {
         val bg = edge?.copy(alpha = 1f) ?: if (themeDark) DARK_PAPER_FALLBACK else LIGHT_PAPER_FALLBACK
         val ink = inkOn(bg)
+        // v2.15.32: on a dark edge (the Alan Walker page's charcoal / brown hero) a 0.44 ink
+        // is only ~3:1 on the paper - the subscriber line, the outline 셔플 pill and its
+        // border, the inactive chips and the 전체보기 captions all washed out. A dark surface
+        // gets its own brighter muted tones (0.80 / 0.64 / 0.26), which keep every one of
+        // them above WCAG 4.5:1 on the darkest papers and stay visibly softer than the ink.
+        val darkBg = isDarkSurface(bg)
         return ArtistSurfaceColors(
             background = bg,
             ink = ink,
-            muted = ink.copy(alpha = 0.64f),
-            muted2 = ink.copy(alpha = 0.44f),
-            line = ink.copy(alpha = 0.14f)
+            muted = ink.copy(alpha = if (darkBg) DARK_MUTED_ALPHA else LIGHT_MUTED_ALPHA),
+            muted2 = ink.copy(alpha = if (darkBg) DARK_MUTED2_ALPHA else LIGHT_MUTED2_ALPHA),
+            line = ink.copy(alpha = if (darkBg) DARK_LINE_ALPHA else LIGHT_LINE_ALPHA)
         )
     }
+
+    /** The muted tones on a light paper (unchanged since v2.15.30). */
+    const val LIGHT_MUTED_ALPHA = 0.64f
+    const val LIGHT_MUTED2_ALPHA = 0.44f
+    const val LIGHT_LINE_ALPHA = 0.14f
+
+    /** v2.15.32: the brighter muted tones a dark paper needs to stay readable. */
+    const val DARK_MUTED_ALPHA = 0.80f
+    const val DARK_MUTED2_ALPHA = 0.64f
+    const val DARK_LINE_ALPHA = 0.26f
 }
 
 /**
@@ -240,11 +256,14 @@ object ArtistSurfaceCache {
 fun rememberArtistSurface(edge: Color?, themeDark: Boolean): ArtistSurfaceColors {
     val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     val target = ArtistField.surface(edge, themeDark)
-    val background by animateColorAsState(target.background, tween(560, easing = ease), label = "artistEdgeBg")
-    val ink by animateColorAsState(target.ink, tween(560, easing = ease), label = "artistEdgeInk")
-    val muted by animateColorAsState(target.muted, tween(560, easing = ease), label = "artistEdgeMuted")
-    val muted2 by animateColorAsState(target.muted2, tween(560, easing = ease), label = "artistEdgeMuted2")
-    val line by animateColorAsState(target.line, tween(560, easing = ease), label = "artistEdgeLine")
+    // v2.15.32: 280ms - the picture's colour is now sampled off the main thread while the
+    // picture is already on screen (the known channel portrait seeds the hero on the first
+    // frame), so the page only needs a short soft glide over the default paper.
+    val background by animateColorAsState(target.background, tween(280, easing = ease), label = "artistEdgeBg")
+    val ink by animateColorAsState(target.ink, tween(280, easing = ease), label = "artistEdgeInk")
+    val muted by animateColorAsState(target.muted, tween(280, easing = ease), label = "artistEdgeMuted")
+    val muted2 by animateColorAsState(target.muted2, tween(280, easing = ease), label = "artistEdgeMuted2")
+    val line by animateColorAsState(target.line, tween(280, easing = ease), label = "artistEdgeLine")
     return ArtistSurfaceColors(background, ink, muted, muted2, line)
 }
 

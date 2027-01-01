@@ -453,8 +453,8 @@ class V2159Test {
     fun thisBuildIs2159() {
         val text = File("app/build.gradle.kts").takeIf { it.isFile }?.readText()
             ?: File("build.gradle.kts").readText()
-        assertTrue(text.contains("versionCode = 86"))
-        assertTrue(text.contains("versionName = \"2.15.31\""))
+        assertTrue(text.contains("versionCode = 87"))
+        assertTrue(text.contains("versionName = \"2.15.32\""))
         assertTrue(
             File("release-notes-2.15.12.md").isFile ||
                 File("app/release-notes-2.15.12.md").isFile ||

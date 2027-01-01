@@ -410,9 +410,23 @@ object WaterFlow {
 
     fun backdropScale(t: Float): Float = lerp(BACKDROP_SCALE_FROM, 1f, clamp01(t))
 
-    /** The one blurred album field layer: solid over the opaque base by 18% (FastOutSlowIn). */
-    fun backdropAlpha(t: Float): Float =
-        cubicBezier(0.4f, 0f, 0.2f, 1f, clamp01(clamp01(t) / BACKDROP_SOLID_AT))
+    /**
+     * The one blurred album field layer: solid over the opaque base by 18% (FastOutSlowIn).
+     *
+     * v2.15.32: the wash also SETTLES BACK OUT below 18% - it is 0 at the bar and only grows
+     * once the card has left it ([BACKDROP_WASH_START] .. [BACKDROP_SOLID_AT]). Before, the
+     * wash was still ~30% at p = 0.05 and cleared over the last two frames of a close, so the
+     * folding card sat grey and turned white only at the hand-over (the listener's "닫을때
+     * 마지막에 탁"). Now the card's last frames are already the bar's plain frost.
+     */
+    fun backdropAlpha(t: Float): Float {
+        val x = clamp01(t)
+        val rise = cubicBezier(0.4f, 0f, 0.2f, 1f, clamp01(x / BACKDROP_SOLID_AT))
+        return rise * smoothstep(BACKDROP_WASH_START, BACKDROP_SOLID_AT, x)
+    }
+
+    /** Below this progress the album wash has fully receded: the card is the bar's own frost. */
+    const val BACKDROP_WASH_START = 0.04f
 
     /**
      * The bar's own frosted glass as the player comes down, and as it grows (v2.9.1).
@@ -716,6 +730,47 @@ object WaterFlow {
     /** Air kept between the carrier's title block and the play key (dp). */
     const val CARRIER_KEY_GAP_DP = 4f
 
+    // ---- v2.15.32: the folded bar's own keys ride the card the whole way -------------------
+    //
+    // The listener on v2.15.31: "애니메이션이 끝나도 탁 한번 끊기면서 끝나잖아 그냥 처음부터
+    // 끝까지 완벽하게 접힌 플레이어에 정확히 맞게 해야돼". The video (work/_vid_5675) showed
+    // the fold with NO keys at all from 22% of the close on - the page's transport keys had
+    // faded out with the page layer and the real bar's keys only came in at the 0.005
+    // hand-over - and then the play/next keys popped in at the very last frame. The bar's two
+    // keys now travel on the card itself: the sheet's own copy of them, pinned at the folded
+    // bar's geometry inside whatever card rectangle is on screen (40dp touch box, play centre
+    // 72dp / next centre 32dp in from the card's right edge, centre [BAR_KEY_CENTER_FROM_BOTTOM_DP]
+    // above its bottom edge - exactly MiniPlayerRow's IconAction boxes at rest), so at p = 0
+    // they sit on the real keys' own pixels (0px). They cross-fade with the page layer
+    // (alpha = cardAlpha * (1 - pageLayerAlpha)): on a close the page's keys leave over
+    // 0.55..0.90 while these take over on the card, and on the last frame the real bar's keys
+    // fade in beneath them on the same pixels.
+
+    /** The bar's key boxes (IconAction's 40dp touch box) and the play / next insets (dp). */
+    const val BAR_KEY_BOX_DP = 40f
+    const val BAR_KEY_PLAY_INSET_DP = 72f
+    const val BAR_KEY_NEXT_INSET_DP = 32f
+
+    /** At rest (64dp bar) the key centres are 32dp above the card's bottom edge - its centre line. */
+    const val BAR_KEY_CENTER_FROM_BOTTOM_DP = 32f
+
+    /**
+     * One of the folded mini bar's two keys inside the card at its current rectangle [card]:
+     * the exact 40dp box MiniPlayerRow lays out (12dp side padding, a 40dp next box then a 40dp
+     * play box), pinned to the card's foot. At p = 0 the card IS the resting bar, so this is
+     * the bar's own key box to the pixel.
+     */
+    fun barKeyRect(card: WfRect, density: Float, next: Boolean): WfRect {
+        val inset = (if (next) BAR_KEY_NEXT_INSET_DP else BAR_KEY_PLAY_INSET_DP) * density
+        val cx = card.right - inset
+        val cy = card.bottom - BAR_KEY_CENTER_FROM_BOTTOM_DP * density
+        val half = BAR_KEY_BOX_DP * density / 2f
+        return WfRect(cx - half, cy - half, cx + half, cy + half)
+    }
+
+    /** v2.15.32: the bar's key layer's own opacity: the exact complement of the page layer. */
+    fun barKeyAlpha(p: Float): Float = cardAlpha(p) * (1f - pageLayerAlpha(p)).coerceIn(0f, 1f)
+
     /** The bar's own key insets: play centre 72dp, next centre 32dp from the card's right edge. */
     const val CARRIER_KEY_PLAY_INSET_DP = 72f
     const val CARRIER_KEY_NEXT_INSET_DP = 32f
@@ -865,10 +920,19 @@ object WaterFlow {
      * - smoothstep(0.55, 1.00). v2.15.29: the header is back in the page layer (the
      * listener: "열때 로고 애니메이션이 이상해 이전으로 되돌리고") - the fade curve itself stays.
      */
-    const val TOP_SCRIM_START = 0.55f
-    const val TOP_SCRIM_END = 1.00f
+    const val TOP_SCRIM_START = 0.05f
+    const val TOP_SCRIM_END = 0.98f
 
-    fun topScrimAlpha(t: Float): Float = smoothstep(TOP_SCRIM_START, TOP_SCRIM_END, t)
+    /**
+     * v2.15.32: the top dim eases in across the WHOLE move (p 0.05 -> 0.98) instead of being
+     * bundled into the last half (0.55 -> 1.00), where the opening curve has already spent
+     * most of its distance and the dark band snapped on in a few frames ("플레이어를 펼칠때
+     * 위쪽에 흐림 효과가 아직도 부드럽게 나타나지가 않아"). The same layer is carried by the
+     * flying cover during the flight (FlyingCover's top scrim), so on a bright cover the dark
+     * top grows over the cover itself from the first stretch of the open and the landing
+     * hand-over to the page's own scrim changes nothing on screen.
+     */
+    fun topScrimAlpha(t: Float): Float = smoothstep(TOP_SCRIM_START, TOP_SCRIM_END, clamp01(t))
 
     // ---- v2.15.27: the app behind the sheet (Mochy MainActivity's BackgroundZoomOnExpand) --
     //

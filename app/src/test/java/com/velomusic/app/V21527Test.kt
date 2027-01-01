@@ -42,16 +42,16 @@ class V21527Test {
 
     @Test
     fun versionIs21527() {
-        assertEquals("2.15.31", BuildConfig.VERSION_NAME)
-        assertEquals(86, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
+        assertEquals(87, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 86"))
-        assertTrue(gradle.contains("versionName = \"2.15.31\""))
+        assertTrue(gradle.contains("versionCode = 87"))
+        assertTrue(gradle.contains("versionName = \"2.15.32\""))
         assertTrue(
-            File(app, "release-notes-2.15.31.md").isFile ||
-                File("release-notes-2.15.31.md").isFile ||
-                File("../release-notes-2.15.31.md").isFile ||
-                File("../../release-notes-2.15.31.md").isFile
+            File(app, "release-notes-2.15.32.md").isFile ||
+                File("release-notes-2.15.32.md").isFile ||
+                File("../release-notes-2.15.32.md").isFile ||
+                File("../../release-notes-2.15.32.md").isFile
         )
     }
 
@@ -213,8 +213,10 @@ class V21527Test {
         assertEquals(1f, WaterFlow.backdropAlpha(0.18f), 0.0001f)
         assertEquals(1f, WaterFlow.backdropAlpha(0.22f), 0.0001f)
         assertEquals(1f, WaterFlow.backdropAlpha(1f), 0.0001f)
-        // FastOutSlowIn: ahead of linear at the start of its short window.
-        assertTrue(WaterFlow.backdropAlpha(0.07f) > 0.07f / 0.18f)
+        // v2.15.32: the wash recedes before the bar is reached: almost gone by 0.05 and
+        // full from 0.18 on.
+        assertTrue(WaterFlow.backdropAlpha(0.05f) < 0.06f)
+        assertEquals(1f, WaterFlow.backdropAlpha(0.18f), 0.001f)
         var prev = -1f
         var t = 0f
         while (t <= 1f) {
@@ -273,9 +275,9 @@ class V21527Test {
         // v2.15.28: the window moved later at the listener's ask ("열릴때도 위에 어두운 부분
         // 있잖아 그게 부드럽게 나타나게 해줘") - smoothstep(0.55, 1.00), ending at the landing.
         assertEquals(0f, WaterFlow.topScrimAlpha(0f), 0.0001f)
-        assertEquals(0f, WaterFlow.topScrimAlpha(0.30f), 0.0001f)
-        assertEquals(0f, WaterFlow.topScrimAlpha(0.55f), 0.0001f)
-        assertEquals(0.5f, WaterFlow.topScrimAlpha(0.775f), 0.001f)
+        assertEquals(0f, WaterFlow.topScrimAlpha(0.05f), 0.0001f)
+        assertEquals(0.0696f, WaterFlow.topScrimAlpha(0.20f), 0.002f)
+        assertEquals(0.4759f, WaterFlow.topScrimAlpha(0.50f), 0.003f)
         assertEquals(1f, WaterFlow.topScrimAlpha(1f), 0.0001f)
         var prev = -1f
         var t = 0f
@@ -287,10 +289,10 @@ class V21527Test {
             t += 0.005f
         }
         // S-shape: slow at the edges, fastest at the middle.
-        val a = WaterFlow.topScrimAlpha(0.60f)
+        val a = WaterFlow.topScrimAlpha(0.10f)
         val b = WaterFlow.topScrimAlpha(0.90f)
-        assertTrue("slow start", a < 0.2f)
-        assertTrue("slow finish", b > 0.7f && b < 0.95f)
+        assertTrue("slow start", a < 0.06f)
+        assertTrue("slow finish", b > 0.9f && b < 0.995f)
 
         val ui = source("ui/PlayerScreen.kt")
         val header = ui.substringAfter("private fun Player4BHeader(").substringBefore("private fun Player4BTitleRow(")

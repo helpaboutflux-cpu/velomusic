@@ -474,6 +474,9 @@ fun PlayerOverlay(
         // is measured once, at the size it will live at, and each frame costs a rounded path
         // and a few offsets. A container whose `size` grew would re-measure the whole player
         // sixty times a second on the way up and down.
+        val darkTheme = Velo.isDark
+        val cardRimColor = if (darkTheme) Color.White else Color.Black
+        val cardRimAlpha = GlassBarStyle.rimAlpha(darkTheme, GlassBarStyle.BORDER_ALPHA)
         Box(
             Modifier
                 .fillMaxSize()
@@ -493,6 +496,34 @@ fun PlayerOverlay(
                         )
                     }
                     clipPath(rounded) { this@drawWithContent.drawContent() }
+                    // v2.15.32: the folding card carries the mini bar's own hairline rim as it
+                    // comes home (the same brush, width and strength the bar's `glass` draws),
+                    // so the last frames before the hand-over are not a rimless box that
+                    // suddenly gains the bar's edge on the swap frame.
+                    val rimIn = 1f - WaterFlow.smoothstep(0f, 0.12f, flow)
+                    if (rimIn > 0.001f) {
+                        val rim = cardRimColor
+                        val rimAlpha = cardRimAlpha * WaterFlow.cardAlpha(flow) * rimIn
+                        val w = GlassBarStyle.BORDER_WIDTH_DP * d
+                        val half = w / 2f
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                listOf(rim.copy(alpha = rimAlpha), rim.copy(alpha = 0.02f * rimIn)),
+                                startY = card.top,
+                                endY = card.bottom
+                            ),
+                            topLeft = Offset(card.left + half, card.top + half),
+                            size = Size(
+                                (card.width - w).coerceAtLeast(0f),
+                                (card.height - w).coerceAtLeast(0f)
+                            ),
+                            cornerRadius = CornerRadius(
+                                (radius - half).coerceAtLeast(0f),
+                                (radius - half).coerceAtLeast(0f)
+                            ),
+                            style = Stroke(width = w)
+                        )
+                    }
                 }
         ) {
             // The bar's own surface, under the glass: the card comes back down as the
@@ -772,6 +803,20 @@ fun PlayerOverlay(
             )
         }
             // the player's own page, revealed by the card growing underneath it
+            }
+
+            // v2.15.32: the folded mini bar's own play / next keys ride the card for the whole
+            // move (the bar's exact geometry inside the card's rectangle), cross-fading with
+            // the page's transport keys - no keyless stretch and no keys popping in at the end.
+            if (!tablet && track != null) {
+                MorphingBarKeys(
+                    state = state,
+                    card = cardFrom,
+                    screen = screen,
+                    flow = animated,
+                    density = d,
+                    header = header
+                )
             }
 
             // v2.15.18 (4B): the cover flies ABOVE the page, from the bar's own tile to the
@@ -4669,6 +4714,24 @@ private fun FlyingCover(
                     .fillMaxSize()
                     .graphicsLayer { alpha = WaterFlow.coverFadeAlpha(flow.value) }
             )
+            // v2.15.32: the hero's top dim is already on the flying cover, easing in across
+            // the whole move (WaterFlow.topScrimAlpha). Before, the dark band was the page
+            // layer's scrim UNDER this cover: it was hidden while the cover passed, then at
+            // LANDED the cover stepped aside and the full dark band appeared on top of the
+            // hero in one frame (on a bright cover, a hard pop). Now the cover carries the
+            // very same gradient and at the landing frame the page's scrim takes over on the
+            // same pixels - nothing changes on screen.
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(PlayerFullBleed.TOP_SCRIM_HEIGHT_DP.dp)
+                    .graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }
+                    .background(
+                        Brush.verticalGradient(
+                            *PlayerFullBleed.topScrimStops().toTypedArray()
+                        )
+                    )
+            )
         } else {
             ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 40.dp)
         }
@@ -4910,6 +4973,86 @@ private fun MorphingMiniRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+    }
+}
+
+/**
+ * The folded mini bar's own two keys (play/pause and next) drawn on the sheet's card for the
+ * whole move (v2.15.32).
+ *
+ * They are the exact boxes [MiniPlayerRow]'s two IconAction keys occupy, pinned to the card's
+ * foot ([WaterFlow.barKeyRect]: 40dp box, play centre 72dp / next centre 32dp from the card's
+ * right, 32dp above its bottom - which is the bar's centre line at rest). At p = 0 the card's
+ * rectangle is the resting dock, so these land on the real bar's keys to the pixel; the sheet
+ * and the bar swap on the same [WaterFlow.barKeyAlpha] / [WaterFlow.miniBarHandover] complement
+ * as the card itself. They cross-fade with the page layer's own transport keys (alpha =
+ * cardAlpha * (1 - pageLayerAlpha)), so on a close the page's keys leave in place while these
+ * are already on the card, and on an open they hand over once the page's keys are whole. No
+ * frame of the move is left without keys and none pops in at the end.
+ */
+@Composable
+private fun MorphingBarKeys(
+    state: PlayerState,
+    card: WfRect,
+    screen: WfRect,
+    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    density: Float,
+    header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
+) {
+    val context = LocalContext.current
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = WaterFlow.barKeyAlpha(flow.value) * (1f - (header?.value ?: 0f)).coerceIn(0f, 1f) }
+    ) {
+        // Play / pause: the bar's 24dp glyph in its 40dp box, Velo.Text ink.
+        Box(
+            Modifier
+                .morphPlace {
+                    WaterFlow.barKeyRect(
+                        WaterFlow.foldCardRect(card, screen, flow.value),
+                        density,
+                        next = false
+                    )
+                }
+                .clip(CircleShape)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    PlaybackManager.playPause(context)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            VeloIconGlyph(
+                if (state.playing) VeloIcons.Pause else VeloIcons.Play,
+                Velo.Text,
+                0,
+                size = 24.dp,
+                contentDescription = if (state.playing) "일시정지" else "재생"
+            )
+        }
+        // Next: the bar's 22dp glyph in its 40dp box.
+        Box(
+            Modifier
+                .morphPlace {
+                    WaterFlow.barKeyRect(
+                        WaterFlow.foldCardRect(card, screen, flow.value),
+                        density,
+                        next = true
+                    )
+                }
+                .clip(CircleShape)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    PlaybackManager.next()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            VeloIconGlyph(
+                VeloIcons.Next,
+                Velo.Text,
+                0,
+                size = 22.dp,
+                contentDescription = "다음 곡"
+            )
         }
     }
 }

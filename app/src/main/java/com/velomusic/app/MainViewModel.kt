@@ -2430,14 +2430,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // already in flight made every other artist's request return at once.
         artistJob?.cancel()
         artistLoadingKey = key
-        artistJob = viewModelScope.launch {
+        // v2.15.32: publish the first frame NOW, on the caller's thread, before the network
+        // coroutine even starts - the device's own rows for the artist plus the channel
+        // portrait the home shelf already knows ([ArtistPhotos], persisted across launches).
+        // The page therefore opens with its name, its picture and its songs on the very first
+        // frame instead of waiting ~0.6s on a blank paper for the YouTube Music answer (the
+        // listener: "아티스트 페이지를 들어갈때 1초정도 딜레이가 있어").
+        val knownFace = com.velomusic.app.data.ArtistPhotos.get(key)
+        val localRows = runCatching {
+            com.velomusic.app.data.ArtistCatalog.fromLibrary(library.state.value, key)
+        }.getOrDefault(emptyList())
+        if (localRows.isNotEmpty() || knownFace != null) {
+            _artist.value = UiState.Ready(
+                ArtistPage(name = key, avatar = knownFace, banner = knownFace, songs = localRows)
+            )
+        } else {
             _artist.value = UiState.Loading
+        }
+        artistJob = viewModelScope.launch {
             // What this device already holds for the artist, first and without a network.
             val local = runCatching {
                 com.velomusic.app.data.ArtistCatalog.fromLibrary(library.state.value, key)
             }.getOrDefault(emptyList())
             if (local.isNotEmpty()) {
-                _artist.value = UiState.Ready(ArtistPage(name = key, songs = local))
+                _artist.value = UiState.Ready(
+                    ArtistPage(name = key, avatar = knownFace, banner = knownFace, songs = local)
+                )
             }
             val aliases = com.velomusic.app.net.ArtistNames.aliasesOf(key)
             fun merge(catalogue: List<Track>, youtube: List<Track> = emptyList()): List<Track> {

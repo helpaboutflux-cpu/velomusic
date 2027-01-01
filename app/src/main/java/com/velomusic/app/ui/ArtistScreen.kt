@@ -43,7 +43,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -127,7 +129,10 @@ fun ArtistScreen(
     val ytLibrary by vm.ytLibrary.collectAsStateWithLifecycle()
     val publicPlaylists by vm.artistPlaylists.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val page = (state as? UiState.Ready)?.data
+    // v2.15.32: a page left over from the previously visited artist is never drawn for this
+    // one - it is ignored until loadArtist publishes this artist's own seeded page.
+    val rawPage = (state as? UiState.Ready)?.data
+    val page = rawPage?.takeIf { it.name.trim().equals(name.trim(), ignoreCase = true) }
     val news by vm.artistNews.collectAsStateWithLifecycle()
     LaunchedEffect(name) {
         vm.clearArtistNews(name)
@@ -138,7 +143,13 @@ fun ArtistScreen(
     }
 
     val artistName = page?.name ?: name
-    val art = page?.banner ?: page?.avatar
+    // v2.15.32: the hero starts with the face this device already knows for the artist -
+    // [ArtistPhotos] holds the channel portrait the home shelf drew on the card just tapped
+    // (persisted across launches) - and keeps that channel face ahead of the YouTube Music
+    // avatar, so the picture is there on the first frame and no longer swaps from one face
+    // to another a second and a half in.
+    val knownFace = photos[ArtistPhotos.key(artistName)] ?: photos[ArtistPhotos.key(name)]
+    val art = page?.banner ?: knownFace ?: page?.avatar
     val following = library.follows(artistName)
     // One row per song: a catalogue answer can repeat the same recording (a deluxe edition,
     // two stores), and a LazyColumn with two equal keys closes the app on the next frame.
@@ -224,6 +235,15 @@ fun ArtistScreen(
     val darkSurface = ArtistField.isDarkSurface(surface.background)
     val accent = ArtistField.accent(seed, darkSurface)
     val onAccent = ArtistField.onAccent(seed, darkSurface)
+    // v2.15.32: while this page is on screen the floating dock's bottom scrim fades into the
+    // artist's own paper (not the app's light canvas) - the dark page used to cut to white
+    // under the mini bar. The strip behind the status bar shows the same paper (edge-to-edge).
+    val scrimOwner = remember { Any() }
+    SideEffect { PageBottomScrim.show(scrimOwner, paper) }
+    DisposableEffect(scrimOwner) {
+        onDispose { PageBottomScrim.hide(scrimOwner) }
+    }
+    val statusBleed = statusBarBleed()
     // The compact bar takes the artist's name once the big name has scrolled away.
     val compactBar by remember {
         derivedStateOf {
@@ -236,6 +256,18 @@ fun ArtistScreen(
         LocalSectionSurface provides surface
     ) {
     Box(Modifier.fillMaxSize().background(paper).blockTaps()) {
+        // v2.15.32: the status-bar strip above the page wears the page's own paper too (the
+        // page's content starts under the consumed status-bar inset; without this the strip
+        // stayed the root canvas, a white band on a dark artist page).
+        if (statusBleed > 0.dp) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(statusBleed)
+                    .offset(y = -statusBleed)
+                    .background(paper)
+            )
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -856,18 +888,29 @@ private fun ArtistHero(
                 // through the loader without the crossfade wrapper (imageLoader.execute) and
                 // sampled as a software bitmap.
                 onSuccess = { state ->
-                    val direct = ArtistSeed.sampleFromDrawable(state.result.drawable)
-                    if (direct != null && direct.hasAny) {
-                        onSample(art, direct)
-                    } else {
-                        scope.launch {
-                            val again = runCatching {
-                                val req = CoilImageRequest.Builder(context)
-                                    .data(heroUrl)
-                                    .allowHardware(false)
-                                    .build()
-                                (imageLoader.execute(req) as? SuccessResult)?.drawable
-                            }.getOrNull()
+                    // v2.15.32: the pixel sampling never runs on the frame. The loaded picture
+                    // is already on screen (the known channel portrait seeds the hero on the
+                    // first frame); its colours are read on Dispatchers.Default and the page
+                    // glides onto them in 280ms (rememberArtistSurface). When the drawable is
+                    // still unreadable (a crossfade wrapper), the loader is asked once more
+                    // off the main thread and that result is sampled the same way.
+                    val loaded = state.result.drawable
+                    scope.launch {
+                        val direct = withContext(Dispatchers.Default) {
+                            ArtistSeed.sampleFromDrawable(loaded)
+                        }
+                        if (direct != null && direct.hasAny) {
+                            onSample(art, direct)
+                        } else {
+                            val again = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val req = CoilImageRequest.Builder(context)
+                                        .data(heroUrl)
+                                        .allowHardware(false)
+                                        .build()
+                                    (imageLoader.execute(req) as? SuccessResult)?.drawable
+                                }.getOrNull()
+                            }
                             val fallback = withContext(Dispatchers.Default) {
                                 ArtistSeed.sampleFromDrawable(again)
                             }
