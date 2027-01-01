@@ -70,5 +70,9 @@ content → overlayContent`)와 옛 순서 부재, 전 구간 빈 껍데기 없�
 0.45 미만인 구간은 backdrop이 불투명), p = 0 유리 마운트·`pillGlassAlpha = 1`(기울기 0)·유리 알파 배선, 스프링
 `visibilityThreshold = 0.0005`(실제 감쇠 시뮬레이션으로 도착 잔차 ≤ 0.0005 = 0.4px·마지막 프레임 스텝 < 0.002),
 닫힘 `0.05 → 0` 전 구간 연속·단조, 미니 바 패딩과 `miniCoverLocal` 0px, 아티스트 열림 경로의 메인 스레드
-차단(동기 `fromLibrary`·`ArtistSeed`·`toSoftware`·`runBlocking`·`Mutex`·I/O) 부재와 사진 고정 유지, V21519~V21533
-회귀 전부 통과.
+차단(동기 `fromLibrary`·`ArtistSeed`·`toSoftware`·`runBlocking`·`Mutex`·I/O) 부재와 사진 고정 유지,
+V21519~V21533 회귀 핀 유지.
+
+> 빌드 검증: GitHub Actions `Build VeloMusic APK` 성공(커밋 `4b6a488`). 단위 테스트(`V21534Test`)는 이
+> 작업 환경의 2GB 데이터 세그먼트 한도로 로컬 Gradle JVM이 실행되지 못했고, 저장소의 CI 워크플로에는
+> 테스트 단계가 없어(워크플로 파일 쓰기 권한 없음) 이 환경에서 실행하지 못했습니다.
