@@ -943,7 +943,8 @@ fun MiniPlayer(
                                     0f,
                                     androidx.compose.animation.core.tween(
                                         durationMillis = WaterFlow.playerFlowMs(flowSpeed, expandProgress.value),
-                                        easing = WaterFlow.PLAYER_FLOW_EASE
+                                        // v2.15.31: a drag-down release folds on the close curve.
+                                        easing = WaterFlow.CLOSE_FLOW_EASE
                                     )
                                 )
                             }
@@ -951,6 +952,16 @@ fun MiniPlayer(
                     }
                 }
                 .pressScale(onClick = onOpen, scale = 0.985f),
+            // v2.15.31: the bar's real title / artist Column reports its own rectangle (the
+            // exact p = 0 place for the flying title), gated at rest like the card and tile.
+            onTextBounds = { measured ->
+                val expand = expandProgress?.value ?: 0f
+                FlowBounds.miniText = WaterFlow.restingDockRect(
+                    FlowBounds.miniText,
+                    measured,
+                    expand
+                )
+            },
             cover = {
                 // v2.15.22: the tile cross-fades with the flying cover over the first 0.05 of
                 // the move (WaterFlow.miniTileHandover) - the same span the flying cover
@@ -996,12 +1007,25 @@ fun MiniPlayerRow(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
-    cover: @Composable () -> Unit = { ArtImage(track.thumbnail, Modifier.size(44.dp), corner = 10.dp) }
+    cover: @Composable () -> Unit = { ArtImage(track.thumbnail, Modifier.size(44.dp), corner = 10.dp) },
+    /** v2.15.31: reports the real title / artist Column bounds (root pixels) on every layout. */
+    onTextBounds: ((WfRect) -> Unit)? = null
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
         cover()
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+        Column(
+            Modifier
+                .weight(1f)
+                .then(
+                    if (onTextBounds != null) {
+                        Modifier.onGloballyPositioned { coordinates ->
+                            val b = coordinates.boundsInRoot()
+                            onTextBounds(WfRect(b.left, b.top, b.right, b.bottom))
+                        }
+                    } else Modifier
+                )
+        ) {
             Text(
                 track.title,
                 style = MaterialTheme.typography.titleMedium,

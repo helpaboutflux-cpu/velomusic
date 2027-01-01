@@ -2,6 +2,7 @@ package com.velomusic.app.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -67,6 +68,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest as CoilImageRequest
+import coil.request.SuccessResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.velomusic.app.MainViewModel
 import com.velomusic.app.UiState
 import com.velomusic.app.data.ArtistCatalog
@@ -193,23 +199,22 @@ fun ArtistScreen(
     var pickerOpen by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
-    // The page's own paper (v2.15.22): it follows the picture the hero really loaded. The
-    // seed is taken from the loaded bitmap itself (AsyncImage onSuccess) and re-taken every
-    // time the loaded picture changes - a thumbnail that is replaced by the real profile
-    // picture a moment later recolours the whole page.
-    var seed by remember { mutableStateOf<Color?>(null) }
-    var seededUrl by remember { mutableStateOf<String?>(null) }
-    // v2.15.30: the hero picture's bottom-edge colour (the last 18% of its rows). It becomes
-    // the page's paper below the name and its ink follows that colour's luminance - dark
-    // edges included (the ILLIT logo's black field gives a dark page with white ink).
-    var edge by remember { mutableStateOf<Color?>(null) }
-    var edgedUrl by remember { mutableStateOf<String?>(null) }
+    // The page's own paper (v2.15.22): it follows the picture the hero really loaded.
+    // v2.15.31: the vivid seed, the bottom-edge colour and the top-band colour are read in
+    // ONE guarded pass from the loaded software bitmap ([ArtistSeed.sampleFromDrawable]) and
+    // remembered per url in [ArtistSurfaceCache], so a revisited page (or a picture Coil
+    // serves from its memory cache) shows its real paper and bar ink on the first frame.
+    var sample by remember { mutableStateOf<ArtistSample?>(null) }
+    var sampledUrl by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(artistName) {
-        seed = null
-        seededUrl = null
-        edge = null
-        edgedUrl = null
+        sample = null
+        sampledUrl = null
     }
+    val cachedSample = remember(art) { ArtistSurfaceCache.get(art) }
+    val activeSample = if (sampledUrl != null && sampledUrl == art) sample else cachedSample
+    val seed = activeSample?.seed
+    val edge = activeSample?.edge
+    val top = activeSample?.top
     val artistColors = rememberArtistField(seed, Velo.isDark)
     val surface = rememberArtistSurface(edge, Velo.isDark)
     val paper = surface.background
@@ -251,16 +256,11 @@ fun ArtistScreen(
                     paper = paper,
                     accent = accent,
                     onAccent = onAccent,
-                    onPicture = { url, color ->
-                        if (url != null && url != seededUrl) {
-                            seededUrl = url
-                            seed = color
-                        }
-                    },
-                    onEdge = { url, color ->
-                        if (url != null && url != edgedUrl) {
-                            edgedUrl = url
-                            edge = color
+                    onSample = { url, colors ->
+                        if (url != null && colors != null) {
+                            ArtistSurfaceCache.put(url, colors)
+                            sampledUrl = url
+                            sample = colors
                         }
                     }
                 )
@@ -661,6 +661,7 @@ fun ArtistScreen(
             title = artistName,
             compact = compactBar,
             paper = paper,
+            top = top,
             onBack = onBack,
             onSearch = { onSearch(artistName) },
             onMore = { menuOpen = true }
@@ -821,41 +822,58 @@ private fun ArtistHero(
     paper: Color,
     accent: Color,
     onAccent: Color,
-    /** The loaded picture's url and the colour the page should take from its bitmap. */
-    onPicture: (String?, Color?) -> Unit = { _, _ -> },
-    /** The loaded picture's url and the colour of its bottom band (v2.15.30). */
-    onEdge: (String?, Color?) -> Unit = { _, _ -> }
+    /** The loaded picture's url and its three colours (seed, bottom edge, top band) (v2.15.31). */
+    onSample: (String?, ArtistSample?) -> Unit = { _, _ -> }
 ) {
     val bleed = statusBarBleed()
     val photoHeight = 400.dp
+    val context = LocalContext.current
+    val imageLoader = context.imageLoader
+    val scope = rememberCoroutineScope()
+    val heroUrl = remember(art) { Thumbs.highRes(art) ?: art }
     // v2.15.17: clipped to the hero's own height. The picture used to be 120dp taller
     // than this box and was translated down by the parallax, so while the page scrolled a
     // slice of it showed between the counts line and the 재생/셔플/♡ row.
     Box(Modifier.fillMaxWidth().height(photoHeight + bleed).clipToBounds()) {
         if (art != null) {
+            val request = rememberImageRequest(
+                heroUrl,
+                crossfadeMs = 140,
+                lightweight = false,
+                allowHardware = false
+            )
             AsyncImage(
                 // v2.15.23: the hero is read for its colour, so it is decoded into a software
                 // bitmap (allowHardware = false) - a hardware bitmap cannot be read on the CPU.
-                model = rememberImageRequest(
-                    Thumbs.highRes(art) ?: art,
-                    crossfadeMs = 140,
-                    lightweight = false,
-                    allowHardware = false
-                ),
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                // v2.15.22: the seed is taken from the bitmap that really loaded - the same
-                // node Coil draws - and taken again whenever the loaded url changes, so a
-                // thumbnail that gives way to the real profile picture a moment later
-                // recolours the page again.
-                // v2.15.23: through ArtistSeed.fromDrawable, which copies a hardware result
-                // into a software bitmap and guards every step - the raw bitmap read here
-                // threw on Bitmap.Config.HARDWARE and closed the page (the v2.15.22 crash).
-                // v2.15.30: the bottom band's colour is read the same guarded way
-                // (edgeFromDrawable) and carried up to the page surface.
+                // v2.15.31: the seed, the bottom band and the top band are read together from
+                // the loaded software bitmap (sampleFromDrawable unwraps Coil's crossfade
+                // wrapper to its real picture layer - the wrapper drew transparent at onSuccess
+                // and made the ILLIT page fall back to white: "색을 못불러올때거 있어").
+                // If that drawable is still unreadable, the same picture is fetched once more
+                // through the loader without the crossfade wrapper (imageLoader.execute) and
+                // sampled as a software bitmap.
                 onSuccess = { state ->
-                    onPicture(art, ArtistSeed.fromDrawable(state.result.drawable))
-                    onEdge(art, ArtistSeed.edgeFromDrawable(state.result.drawable))
+                    val direct = ArtistSeed.sampleFromDrawable(state.result.drawable)
+                    if (direct != null && direct.hasAny) {
+                        onSample(art, direct)
+                    } else {
+                        scope.launch {
+                            val again = runCatching {
+                                val req = CoilImageRequest.Builder(context)
+                                    .data(heroUrl)
+                                    .allowHardware(false)
+                                    .build()
+                                (imageLoader.execute(req) as? SuccessResult)?.drawable
+                            }.getOrNull()
+                            val fallback = withContext(Dispatchers.Default) {
+                                ArtistSeed.sampleFromDrawable(again)
+                            }
+                            if (fallback != null && fallback.hasAny) onSample(art, fallback)
+                        }
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -961,6 +979,8 @@ private fun ArtistTopBar(
     title: String,
     compact: Boolean,
     paper: Color,
+    /** v2.15.31: the hero's top-band colour; its ink matches it (white on dark, dark on light). */
+    top: Color? = null,
     onBack: () -> Unit,
     onSearch: () -> Unit,
     onMore: () -> Unit
@@ -973,12 +993,15 @@ private fun ArtistTopBar(
     val nameAlpha by animateFloatAsState(if (compact) 1f else 0f, tween(200), label = "barName")
     // v2.15.30: the bar floats transparent over the hero picture (the listener: "이미지가 맨
     // 위부터 ... 이미지로 채우고", ← / 🔍 / ⋮ 투명하게 띄우고). No paper band over the image:
-    // only a very light, smooth veil for the keys' legibility while the hero is on screen
-    // (white on a bright picture edge with dark ink, black on a dark edge with light ink), and
-    // once the page has scrolled away the bar fades in its solid paper background instead.
+    // only a very light, smooth veil for the keys' legibility while the hero is on screen.
+    // v2.15.31: the icons and text switch with the TOP band of the picture - white (#F5F5F7)
+    // over a dark top (the ILLIT logo, which had black icons on black), dark (#111116) over a
+    // bright one (the Taeyeon photo); scrolled (compact) they follow the paper surface ink.
     val solid by animateFloatAsState(if (compact) 1f else 0f, tween(220), label = "barSolid")
-    // White ink (a dark picture edge) gets a faint black veil; dark ink a faint white one.
-    val veil = if (ArtistField.isDarkSurface(paper)) Color.Black else Color.White
+    val topInk = ArtistField.barInk(top, pageInk())
+    val barInk by animateColorAsState(if (compact) pageInk() else topInk, tween(220), label = "barInk")
+    // White ink (a dark top) gets a faint black veil; dark ink a faint white one.
+    val veil = if (ArtistField.luminance(barInk) > 0.5f) Color.Black else Color.White
     Box(Modifier.fillMaxWidth()) {
         // The scrolled bar's own paper: fades in only once the hero is gone (solid = 0..1).
         Box(
@@ -1022,13 +1045,13 @@ private fun ArtistTopBar(
                 },
                 contentAlignment = Alignment.Center
             ) {
-                VeloIconGlyph(VeloIcons.Back, pageInk(), backTap.count, size = 22.dp, contentDescription = "뒤로")
+                VeloIconGlyph(VeloIcons.Back, barInk, backTap.count, size = 22.dp, contentDescription = "뒤로")
             }
             Box(Modifier.weight(1f).padding(start = 4.dp)) {
                 Text(
                     "아티스트",
                     style = MaterialTheme.typography.titleMedium,
-                    color = pageInk(),
+                    color = barInk,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     modifier = Modifier.graphicsLayer { alpha = labelAlpha }
@@ -1036,7 +1059,7 @@ private fun ArtistTopBar(
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = pageInk(),
+                    color = barInk,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1050,7 +1073,7 @@ private fun ArtistTopBar(
                 },
                 contentAlignment = Alignment.Center
             ) {
-                VeloIconGlyph(VeloIcons.Search, pageInk(), searchTap.count, size = 22.dp, contentDescription = "검색")
+                VeloIconGlyph(VeloIcons.Search, barInk, searchTap.count, size = 22.dp, contentDescription = "검색")
             }
             Box(
                 Modifier.size(44.dp).clip(CircleShape).clickable {
@@ -1059,7 +1082,7 @@ private fun ArtistTopBar(
                 },
                 contentAlignment = Alignment.Center
             ) {
-                VeloIconGlyph(VeloIcons.More, pageInk(), moreTap.count, size = 22.dp, contentDescription = "아티스트 더보기")
+                VeloIconGlyph(VeloIcons.More, barInk, moreTap.count, size = 22.dp, contentDescription = "아티스트 더보기")
             }
         }
     }

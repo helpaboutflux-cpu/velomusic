@@ -2,7 +2,11 @@ package com.velomusic.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.DrawableWrapper
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.TransitionDrawable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -143,6 +147,15 @@ object ArtistField {
         if (isDarkSurface(bg)) LIGHT_INK_ON_DARK else DARK_INK_ON_LIGHT
 
     /**
+     * v2.15.31: the floating bar's ink over the hero's top band.
+     *
+     * Light (#F5F5F7) on a dark top band (the ILLIT logo's black field), dark (#111116) on a
+     * bright one (the Taeyeon photo) - the same WCAG-contrast choice as [inkOn]. With no top
+     * sample yet (no picture, or unreadable) the page's own ink [fallback] stays.
+     */
+    fun barInk(top: Color?, fallback: Color): Color = if (top == null) fallback else inkOn(top)
+
+    /**
      * The page's surface for a bottom-edge colour [edge]: the colour itself as the paper, its
      * ink, and the muted tones derived from that ink. With no colour (no picture yet, or an
      * unreadable bitmap) the theme's own plain paper comes back, exactly as before.
@@ -171,6 +184,52 @@ data class ArtistSurfaceColors(
     val muted2: Color,
     val line: Color
 )
+
+/**
+ * The three colours one loaded artist picture gives the page (v2.15.31): the vivid seed for
+ * the point colour, the bottom band (the page paper below the hero) and the top band (the
+ * floating bar's ink over the hero). Plain data, sampled in one guarded pass.
+ */
+data class ArtistSample(
+    val seed: Color?,
+    val edge: Color?,
+    val top: Color?
+) {
+    val hasAny: Boolean get() = seed != null || edge != null || top != null
+}
+
+/**
+ * The artist picture colours remembered per url for the session (v2.15.31).
+ *
+ * Re-entering an artist (or opening the same artist from a bar / similar-artists row) used to
+ * start from the white fallback paper until the picture loaded and was sampled again - a
+ * white flash before the 560ms glide to the real edge colour. The sample is cached by url, so
+ * a revisit (and an image Coil serves from its memory cache) applies the colours on the very
+ * first frame. Bounded LRU.
+ */
+object ArtistSurfaceCache {
+    const val MAX = 64
+
+    private val entries = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, ArtistSample>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtistSample>?): Boolean =
+                size > MAX
+        }
+    )
+
+    fun get(url: String?): ArtistSample? = if (url.isNullOrBlank()) null else entries[url]
+
+    fun put(url: String?, sample: ArtistSample?) {
+        if (url.isNullOrBlank() || sample == null || !sample.hasAny) return
+        entries[url] = sample
+    }
+
+    fun size(): Int = entries.size
+
+    fun clearForTest() {
+        entries.clear()
+    }
+}
 
 /**
  * The artist page's animated surface (v2.15.30): when the hero's bottom-edge colour arrives
@@ -300,18 +359,58 @@ object ArtistSeed {
 
     /** The seed colour of Coil's loaded result (a drawable), or null. Never throws. */
     fun fromDrawable(drawable: Drawable?): Color? = runCatching {
-        if (drawable == null) return@runCatching null
-        val bitmap = when (drawable) {
-            is BitmapDrawable -> drawable.bitmap
-            else -> drawable.toBitmap()
-        }
-        fromBitmap(bitmap)
+        fromBitmap(bitmapOf(drawable))
     }.getOrNull()
+
+    // ---- v2.15.31: the drawable unwrapped to its real picture layer --------------------
+
+    /**
+     * A readable bitmap behind [drawable], or null when there is none. Never throws.
+     *
+     * Coil's `crossfade(...)` hands `onSuccess` a `CrossfadeDrawable` (a TransitionDrawable
+     * whose second layer is the picture and whose first layer is a transparent colour): at the
+     * moment the callback runs the picture layer is still at alpha 0, so drawing the wrapper
+     * (`toBitmap()`) produced an all-transparent bitmap. Every colour sampled from it read as
+     * "no colour" - the page fell back to white paper and neutral ink, and because the url was
+     * marked as done it never tried again (the listener's ILLIT page: "색을 못불러올때거 있어").
+     * The wrapper is unwrapped to its real picture layer here.
+     */
+    fun bitmapOf(drawable: Drawable?): Bitmap? {
+        if (drawable == null) return null
+        return runCatching {
+            when (drawable) {
+                is BitmapDrawable -> drawable.bitmap
+                is TransitionDrawable -> bestLayerBitmap(drawable)
+                is LayerDrawable -> bestLayerBitmap(drawable)
+                is DrawableWrapper -> bitmapOf(drawable.drawable)
+                is ColorDrawable -> null
+                else -> runCatching { drawable.toBitmap() }.getOrNull()
+            }
+        }.getOrNull()
+    }
+
+    private fun bestLayerBitmap(layers: LayerDrawable): Bitmap? {
+        var best: Bitmap? = null
+        var bestArea = Long.MIN_VALUE
+        for (i in 0 until layers.numberOfLayers) {
+            val layer = runCatching { layers.getDrawable(i) }.getOrNull() ?: continue
+            val b = bitmapOf(layer) ?: continue
+            val area = b.width.toLong() * b.height.toLong()
+            if (area > bestArea) {
+                best = b
+                bestArea = area
+            }
+        }
+        return best
+    }
 
     // ---- v2.15.30: the bottom band's average colour (the page continues from the picture) --
 
     /** Share of the picture's rows, from the bottom, whose average colour becomes the page. */
     const val BOTTOM_BAND_FRACTION = 0.18f
+
+    /** v2.15.31: share of the picture's rows, from the top, whose average is the bar's ink. */
+    const val TOP_BAND_FRACTION = 0.18f
 
     /**
      * The average colour of the bottom [band] of a picture (default: the last 18% of rows) -
@@ -321,16 +420,28 @@ object ArtistSeed {
      * without a device. Fully transparent pixels are skipped; null when nothing readable sits
      * in the band (or the array is too small / empty) - never throws.
      */
-    fun bottomColor(pixels: IntArray, width: Int, height: Int, band: Float = BOTTOM_BAND_FRACTION): Color? {
+    fun bottomColor(pixels: IntArray, width: Int, height: Int, band: Float = BOTTOM_BAND_FRACTION): Color? =
+        bandColor(pixels, width, height, band, fromTop = false)
+
+    /**
+     * v2.15.31: the average colour of the top [band] (default: the first 18% of rows) - the
+     * floating bar's ink is chosen against it (white on a dark top, dark on a bright one).
+     */
+    fun topColor(pixels: IntArray, width: Int, height: Int, band: Float = TOP_BAND_FRACTION): Color? =
+        bandColor(pixels, width, height, band, fromTop = true)
+
+    private fun bandColor(pixels: IntArray, width: Int, height: Int, band: Float, fromTop: Boolean): Color? {
         if (width <= 0 || height <= 0) return null
         if (pixels.size.toLong() < width.toLong() * height.toLong()) return null
         val frac = band.coerceIn(0.01f, 1f)
-        val fromRow = (height - (height * frac)).toInt().coerceIn(0, height - 1)
+        val rows = (height * frac).toInt().coerceIn(1, height)
+        val fromRow = if (fromTop) 0 else (height - rows).coerceIn(0, height - 1)
+        val toRow = if (fromTop) rows else height
         var r = 0L
         var g = 0L
         var b = 0L
         var n = 0L
-        for (y in fromRow until height) {
+        for (y in fromRow until toRow) {
             val row = y * width
             for (x in 0 until width) {
                 val p = pixels[row + x]
@@ -361,13 +472,33 @@ object ArtistSeed {
         bottomColor(s.pixels, s.width, s.height)
     }.getOrNull()
 
+    /** The top-band colour of [bitmap], or null when it cannot be read. Never throws. */
+    fun topFromBitmap(bitmap: Bitmap?): Color? = runCatching {
+        val s = sample(bitmap) ?: return@runCatching null
+        topColor(s.pixels, s.width, s.height)
+    }.getOrNull()
+
     /** The bottom-edge colour of Coil's loaded drawable, or null. Never throws. */
-    fun edgeFromDrawable(drawable: Drawable?): Color? = runCatching {
-        if (drawable == null) return@runCatching null
-        val bitmap = when (drawable) {
-            is BitmapDrawable -> drawable.bitmap
-            else -> drawable.toBitmap()
-        }
-        edgeFromBitmap(bitmap)
+    fun edgeFromDrawable(drawable: Drawable?): Color? = runCatching { edgeFromBitmap(bitmapOf(drawable)) }.getOrNull()
+
+    /** The top-band colour of Coil's loaded drawable, or null. Never throws. */
+    fun topFromDrawable(drawable: Drawable?): Color? = runCatching { topFromBitmap(bitmapOf(drawable)) }.getOrNull()
+
+    /**
+     * v2.15.31: seed, bottom band and top band of [bitmap] read in ONE guarded pass over the
+     * small software copy. Null when the bitmap cannot be read at all - never throws.
+     */
+    fun sampleFromBitmap(bitmap: Bitmap?): ArtistSample? = runCatching {
+        val s = sample(bitmap) ?: return@runCatching null
+        ArtistSample(
+            seed = pick(s.pixels, s.width, s.height),
+            edge = bottomColor(s.pixels, s.width, s.height),
+            top = topColor(s.pixels, s.width, s.height)
+        )
+    }.getOrNull()
+
+    /** v2.15.31: the same three colours of Coil's loaded drawable (crossfade wrapper unwrapped). */
+    fun sampleFromDrawable(drawable: Drawable?): ArtistSample? = runCatching {
+        sampleFromBitmap(bitmapOf(drawable))
     }.getOrNull()
 }

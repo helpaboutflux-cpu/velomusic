@@ -1189,6 +1189,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     ) {
         val windowWidthDp = maxWidth.value
         val tablet = MagazineSpec.isTablet(windowWidthDp)
+        // v2.15.31: the phone mini bar and the tablet now-playing bar keep separate
+        // FlowBounds slots - this tells FlowBounds which layout's bar is on screen before
+        // the bars measure (onGloballyPositioned) and before PlayerOverlay reads the card,
+        // cover and title rects in this same composition pass.
+        FlowBounds.tabletLayout = tablet
         // v2.15.18: room for the floating capsule (with labels), the search key and the
         // mini player above them, plus the navigation bar and a little air.
         SideEffect { NavStackInset = if (tablet) 24.dp else 208.dp }

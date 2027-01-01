@@ -32,16 +32,16 @@ class V21522Test {
 
     @Test
     fun versionIs21522() {
-        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
-        assertEquals(85, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.31", BuildConfig.VERSION_NAME)
+        assertEquals(86, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 85"))
-        assertTrue(gradle.contains("versionName = \"2.15.30\""))
+        assertTrue(gradle.contains("versionCode = 86"))
+        assertTrue(gradle.contains("versionName = \"2.15.31\""))
         assertTrue(
-            File(app, "release-notes-2.15.30.md").isFile ||
-                File("release-notes-2.15.30.md").isFile ||
-                File("../release-notes-2.15.30.md").isFile ||
-                File("../../release-notes-2.15.30.md").isFile
+            File(app, "release-notes-2.15.31.md").isFile ||
+                File("release-notes-2.15.31.md").isFile ||
+                File("../release-notes-2.15.31.md").isFile ||
+                File("../../release-notes-2.15.31.md").isFile
         )
     }
 
@@ -282,7 +282,8 @@ class V21522Test {
         // v2.15.24: the hand-over lives inside the first 0.04 only. The card's own alpha
         // crosses 0 -> 1 there and the real bar is its exact complement; from 0.04 on the
         // card is fully opaque (no translucent middle).
-        assertEquals(0.04f, WaterFlow.CARD_HANDOVER_FLOW, 0.001f)
+        // v2.15.31: the hand-over is now a single end-frame crossing (0.005) instead of 0.04.
+        assertEquals(0.005f, WaterFlow.CARD_HANDOVER_FLOW, 0.0005f)
         assertEquals(0f, WaterFlow.playerHandover(0f), 0.001f)
         assertEquals(1f, WaterFlow.playerHandover(WaterFlow.CARD_HANDOVER_FLOW), 0.001f)
         assertEquals(1f, WaterFlow.playerHandover(1f), 0.001f)
@@ -363,11 +364,12 @@ class V21522Test {
     fun theArtistPageRecoloursFromTheLoadedBitmapAndDropsViolet() {
         val screen = source("ui/ArtistScreen.kt")
         // The seed comes from the bitmap that really loaded, again whenever the loaded url
-        // changes (thumbnail -> real profile picture).
-        assertTrue(screen.contains("var seed by remember { mutableStateOf<Color?>(null) }"))
-        assertTrue(screen.contains("var seededUrl by remember { mutableStateOf<String?>(null) }"))
-        assertTrue(screen.contains("if (url != null && url != seededUrl) {"))
-        assertTrue(screen.contains("onPicture(art, ArtistSeed.fromDrawable(state.result.drawable))"))
+        // changes (thumbnail -> real profile picture). v2.15.31: one guarded sample pass
+        // (sampleFromDrawable) covers seed + bottom edge + top band, cached per url.
+        assertTrue(screen.contains("var sample by remember { mutableStateOf<ArtistSample?>(null) }"))
+        assertTrue(screen.contains("var sampledUrl by remember { mutableStateOf<String?>(null) }"))
+        assertTrue(screen.contains("if (url != null && colors != null) {"))
+        assertTrue(screen.contains("ArtistSeed.sampleFromDrawable(state.result.drawable)"))
         assertTrue(screen.contains("onSuccess = { state ->"))
         assertTrue(screen.contains("val artistColors = rememberArtistField(seed, Velo.isDark)"))
         val accent = source("ui/ArtistAccent.kt")

@@ -280,7 +280,10 @@ fun PlayerOverlay(
                 0f,
                 tween(
                     durationMillis = WaterFlow.playerFlowMs(flowSpeed, animated.value),
-                    easing = WaterFlow.PLAYER_FLOW_EASE
+                    // v2.15.31: the close runs its own balanced decelerating curve - p = 1 - C(x)
+                    // (WaterFlow.closeProgress) stays physically in motion past 40% of the
+                    // clock instead of dropping into the hand-over fade for the rest of it.
+                    easing = WaterFlow.CLOSE_FLOW_EASE
                 )
             )
             // The card is exactly the bar again: a drag or an interrupted close must not
@@ -4820,7 +4823,12 @@ private fun MorphingMiniRow(
     header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
 ) {
     if (card.isEmpty) return
-    val miniText = remember(card, density) { WaterFlow.miniTextRect(card, density) }
+    // v2.15.31: the p = 0 rectangle of the travelling title is the bar's OWN measured
+    // title/artist Column (FlowBounds.miniText, written by MiniPlayer's onGloballyPositioned
+    // with the same resting-dock gate as the card and the tile) - the layout estimate
+    // (WaterFlow.miniTextRect) is only the cold-start fallback before the bar ever measured.
+    val estimatedMiniText = remember(card, density) { WaterFlow.miniTextRect(card, density) }
+    val miniText = FlowBounds.miniText ?: estimatedMiniText
     val gapPx = WaterFlow.TITLE_COVER_GAP_DP * density
     val vertFeatherPx = WaterFlow.CARRIER_VERT_FEATHER_DP * density
     val p = flow.value

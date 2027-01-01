@@ -59,16 +59,16 @@ class V21530Test {
 
     @Test
     fun versionIs21530() {
-        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
-        assertEquals(85, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.31", BuildConfig.VERSION_NAME)
+        assertEquals(86, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 85"))
-        assertTrue(gradle.contains("versionName = \"2.15.30\""))
+        assertTrue(gradle.contains("versionCode = 86"))
+        assertTrue(gradle.contains("versionName = \"2.15.31\""))
         assertTrue(
-            File(app, "release-notes-2.15.30.md").isFile ||
-                File("release-notes-2.15.30.md").isFile ||
-                File("../release-notes-2.15.30.md").isFile ||
-                File("../../release-notes-2.15.30.md").isFile
+            File(app, "release-notes-2.15.31.md").isFile ||
+                File("release-notes-2.15.31.md").isFile ||
+                File("../release-notes-2.15.31.md").isFile ||
+                File("../../release-notes-2.15.31.md").isFile
         )
     }
 
@@ -553,8 +553,12 @@ class V21530Test {
         val screen = source("ui/ArtistScreen.kt")
         // The hero is read for both its vivid seed and its bottom-edge colour through the
         // guarded seed functions (the v2.15.22 crash fix stays).
-        assertTrue(screen.contains("onPicture(art, ArtistSeed.fromDrawable(state.result.drawable))"))
-        assertTrue(screen.contains("onEdge(art, ArtistSeed.edgeFromDrawable(state.result.drawable))"))
+        // v2.15.31: one guarded sample pass over the loaded software bitmap (crossfade wrapper
+        // unwrapped) with a loader fallback and the per-url colour cache.
+        assertTrue(screen.contains("val direct = ArtistSeed.sampleFromDrawable(state.result.drawable)"))
+        assertTrue(screen.contains("onSample(art, direct)"))
+        assertTrue(screen.contains("ArtistSeed.sampleFromDrawable(again)"))
+        assertTrue(screen.contains("ArtistSurfaceCache.get(art)"))
         assertTrue(screen.contains("val artistColors = rememberArtistField(seed, Velo.isDark)"))
         assertTrue(screen.contains("val surface = rememberArtistSurface(edge, Velo.isDark)"))
         assertTrue(screen.contains("val paper = surface.background"))
@@ -590,7 +594,7 @@ class V21530Test {
         assertTrue(bar.contains("veil.copy(alpha = 0.26f)"))
         assertTrue(bar.contains("veil.copy(alpha = 0.03f)"))
         assertTrue(bar.contains("Color.Transparent"))
-        assertTrue(bar.contains("VeloIconGlyph(VeloIcons.Back, pageInk()"))
+        assertTrue(bar.contains("VeloIconGlyph(VeloIcons.Back, barInk"))
         assertFalse(bar.contains("VeloIconGlyph(VeloIcons.Back, Velo.Text"))
         // The page's own sections / rows read the surface ink, not the fixed theme tokens.
         assertTrue(screen.contains("IconAction(VeloIcons.More, \"더보기\", onMore, size = 18.dp, tint = pageMuted2())"))

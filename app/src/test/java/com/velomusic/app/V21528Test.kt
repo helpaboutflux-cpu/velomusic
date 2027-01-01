@@ -46,16 +46,16 @@ class V21528Test {
 
     @Test
     fun versionIs21528() {
-        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
-        assertEquals(85, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.31", BuildConfig.VERSION_NAME)
+        assertEquals(86, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 85"))
-        assertTrue(gradle.contains("versionName = \"2.15.30\""))
+        assertTrue(gradle.contains("versionCode = 86"))
+        assertTrue(gradle.contains("versionName = \"2.15.31\""))
         assertTrue(
-            File(app, "release-notes-2.15.30.md").isFile ||
-                File("release-notes-2.15.30.md").isFile ||
-                File("../release-notes-2.15.30.md").isFile ||
-                File("../../release-notes-2.15.30.md").isFile
+            File(app, "release-notes-2.15.31.md").isFile ||
+                File("release-notes-2.15.31.md").isFile ||
+                File("../release-notes-2.15.31.md").isFile ||
+                File("../../release-notes-2.15.31.md").isFile
         )
     }
 
@@ -323,16 +323,17 @@ class V21528Test {
         assertTrue(ui.contains("WaterFlow.GLASS_TINT_LIGHT"))
     }
 
-    // ---- 4. the closing decelerates into the dock (no slam at the end) ---------------------
+    // ---- 4. the closing decelerates into the dock on its own balanced curve (v2.15.31) ----
 
     @Test
     fun theClosingDeceleratesIntoTheDock() {
-        // closeProgress is the exact value Compose's closing tween writes: 1 - E(x).
+        // v2.15.31: the close runs WaterFlow.CLOSE_FLOW_EASE (cubic-bezier(0.25, 0.55, 0.40, 1)),
+        // a balanced decelerating fold -> closeProgress(x) = 1 - C(x).
         var x = 0f
         while (x <= 1.0001f) {
             assertEquals(
-                "closeProgress matches 1 - easing at $x",
-                1f - WaterFlow.PLAYER_FLOW_EASE.transform(x),
+                "closeProgress matches 1 - CLOSE_FLOW_EASE at $x",
+                1f - WaterFlow.CLOSE_FLOW_EASE.transform(x),
                 WaterFlow.closeProgress(x),
                 0.0001f
             )
@@ -340,17 +341,18 @@ class V21528Test {
         }
         assertEquals(1f, WaterFlow.closeProgress(0f), 0.0001f)
         assertEquals(0f, WaterFlow.closeProgress(1f), 0.0001f)
-        // The samples the listener's f_16 -> f_17 tail is made of (clock fractions of the move).
-        assertEquals(0.326f, WaterFlow.closeProgress(0.2f), 0.002f)
-        assertEquals(0.0386f, WaterFlow.closeProgress(0.5f), 0.002f)
-        assertEquals(0.0015f, WaterFlow.closeProgress(0.8f), 0.001f)
-        assertEquals(0.00016f, WaterFlow.closeProgress(0.9f), 0.001f)
-        // Slow arrival: the last tenth of the clock moves almost nothing, the first tenth 0.40.
+        // Samples of the fold (clock fractions of the move): the card is still visibly moving
+        // at 40% (p = 0.256) and the hand-over band (p < 0.005) is only the last ~10%.
+        assertEquals(0.566f, WaterFlow.closeProgress(0.2f), 0.003f)
+        assertEquals(0.256f, WaterFlow.closeProgress(0.4f), 0.003f)
+        assertEquals(0.092f, WaterFlow.closeProgress(0.6f), 0.003f)
+        assertEquals(0.0194f, WaterFlow.closeProgress(0.8f), 0.002f)
+        assertEquals(0.00448f, WaterFlow.closeProgress(0.9f), 0.0015f)
+        // Slow arrival: the last tenth of the clock moves only 0.0045, the first tenth 0.22.
         val firstTenth = kotlin.math.abs(WaterFlow.closeProgress(0f) - WaterFlow.closeProgress(0.1f))
         val lastTenth = kotlin.math.abs(WaterFlow.closeProgress(0.9f) - WaterFlow.closeProgress(1f))
         assertTrue("last tenth ($lastTenth) must be slower than the first ($firstTenth)", lastTenth < firstTenth)
-        assertTrue("the card has landed by 0.9 of the close", lastTenth < 0.001f)
-        assertTrue(firstTenth > 0.3f)
+        assertTrue(firstTenth > 0.2f)
         // The step shrinks all the way down: no late kick, no snap.
         var prevStep = Float.MAX_VALUE
         var t = 0f
@@ -366,8 +368,9 @@ class V21528Test {
 
         val ui = source("ui/PlayerScreen.kt")
         val overlay = ui.substringAfter("fun PlayerOverlay(").substringBefore("private fun PlayerPillTutorial(")
-        // The closing tween: the same clock, run to 0 - its value is 1 - E(x) = closeProgress.
+        // The closing tween runs to 0 on the close curve: value = 1 - CLOSE_FLOW_EASE(x) = closeProgress.
         assertTrue(overlay.contains("durationMillis = WaterFlow.playerFlowMs(flowSpeed, animated.value)"))
+        assertTrue(overlay.contains("easing = WaterFlow.CLOSE_FLOW_EASE"))
         assertTrue(overlay.contains("easing = WaterFlow.PLAYER_FLOW_EASE"))
         assertTrue(overlay.contains("animated.animateTo(\n                0f,"))
     }

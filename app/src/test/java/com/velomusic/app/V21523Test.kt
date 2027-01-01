@@ -49,16 +49,16 @@ class V21523Test {
 
     @Test
     fun versionIs21523() {
-        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
-        assertEquals(85, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.31", BuildConfig.VERSION_NAME)
+        assertEquals(86, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 85"))
-        assertTrue(gradle.contains("versionName = \"2.15.30\""))
+        assertTrue(gradle.contains("versionCode = 86"))
+        assertTrue(gradle.contains("versionName = \"2.15.31\""))
         assertTrue(
-            File(app, "release-notes-2.15.30.md").isFile ||
-                File("release-notes-2.15.30.md").isFile ||
-                File("../release-notes-2.15.30.md").isFile ||
-                File("../../release-notes-2.15.30.md").isFile
+            File(app, "release-notes-2.15.31.md").isFile ||
+                File("release-notes-2.15.31.md").isFile ||
+                File("../release-notes-2.15.31.md").isFile ||
+                File("../../release-notes-2.15.31.md").isFile
         )
     }
 
@@ -69,7 +69,7 @@ class V21523Test {
         val screen = source("ui/ArtistScreen.kt")
         // The hero request asks Coil for a software bitmap (allowHardware(false)).
         assertTrue(screen.contains("allowHardware = false"))
-        assertTrue(screen.contains("allowHardware = false\n                )"))
+        assertTrue(screen.contains("allowHardware = false\n            )"))
         val comp = source("ui/Components.kt")
         assertTrue(comp.contains("allowHardware: Boolean = true"))
         assertTrue(comp.contains("if (!allowHardware) allowHardware(false)"))
@@ -78,10 +78,10 @@ class V21523Test {
         assertFalse("no raw getPixels in the hero", hero.contains("getPixels"))
         assertFalse("no raw createScaledBitmap in the hero", hero.contains("createScaledBitmap"))
         assertFalse("no raw toBitmap in the hero", hero.contains("toBitmap"))
-        assertTrue(hero.contains("onPicture(art, ArtistSeed.fromDrawable(state.result.drawable))"))
+        assertTrue(hero.contains("ArtistSeed.sampleFromDrawable(state.result.drawable)"))
         // And the page still recolours whenever a different picture finishes loading.
-        assertTrue(screen.contains("if (url != null && url != seededUrl) {"))
-        assertTrue(screen.contains("var seed by remember { mutableStateOf<Color?>(null) }"))
+        assertTrue(screen.contains("if (url != null && colors != null) {"))
+        assertTrue(screen.contains("var sample by remember { mutableStateOf<ArtistSample?>(null) }"))
         assertTrue(screen.contains("val artistColors = rememberArtistField(seed, Velo.isDark)"))
 
         val accent = source("ui/ArtistAccent.kt")
@@ -94,7 +94,7 @@ class V21523Test {
         assertTrue(accent.contains("fun fromBitmap(bitmap: Bitmap?): Color? = runCatching {"))
         assertTrue(accent.contains("fun fromDrawable(drawable: Drawable?): Color? = runCatching {"))
         assertTrue(accent.contains("is BitmapDrawable -> drawable.bitmap"))
-        assertTrue(accent.contains("else -> drawable.toBitmap()"))
+        assertTrue(accent.contains("else -> runCatching { drawable.toBitmap() }"))
         // The pixel read itself is guarded too.
         val sample = accent.substringAfter("fun sample(bitmap: Bitmap?, maxSide: Int = MAX_SIDE): Sample? {")
             .substringBefore("fun fromBitmap(")

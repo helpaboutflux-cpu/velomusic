@@ -327,8 +327,22 @@ object WaterFlow {
     /** The player's own move at 1.00x (v2.15.24): 420ms - crisp, not a slow crawl. */
     const val PLAYER_FLOW_MS = 420
 
-    /** Soft leave with a long settle (`cubic-bezier(0.22, 1, 0.36, 1)`): the card's curve. */
+    /** Soft leave with a long settle (`cubic-bezier(0.22, 1, 0.36, 1)`): the card's opening curve. */
     val PLAYER_FLOW_EASE: Easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+    /**
+     * The closing move's own curve (v2.15.31): `cubic-bezier(0.25, 0.55, 0.40, 1)`.
+     *
+     * The listener on v2.15.30: "열때는 괜찮은거 같은데 닫을때 접힌 플레이어의 요소 위치보다 더 가
+     * 안맞고 마지막에 페이드로 바껴". The opening curve (0.22, 1, 0.36, 1) is a steep ease-out:
+     * run to 0 it dropped p below 0.04 (the hand-over fade) in the first ~160ms and kept the
+     * sheet there for the remaining 60% of the close - a long ghost fade. The close now runs
+     * its own balanced, decelerating curve: p(0.4) is still 0.256 (the card is visibly still
+     * travelling at 40% of the clock, a step of 0.097 per 0.1 of time), the last tenth moves
+     * only 0.0045, and p stays under 0.005 for 10.6% of the clock (44ms at 420ms) instead of
+     * 32% before. V21531Test pins and prints the samples.
+     */
+    val CLOSE_FLOW_EASE: Easing = CubicBezierEasing(0.25f, 0.55f, 0.4f, 1f)
 
     /**
      * How long the player's move runs at [speed] with [remaining] of the way still to go.
@@ -344,24 +358,26 @@ object WaterFlow {
     }
 
     /**
-     * The closing move's own value p at clock fraction [x] (v2.15.28).
+     * The closing move's own value p at clock fraction [x] (v2.15.31).
      *
      * Opening runs `animateTo(1f, tween(easing = PLAYER_FLOW_EASE))` -> p = E(x), a fast
-     * leave and a long settle onto the page. Closing runs the same tween to 0 -> p = 1 - E(x).
-     * That is an ease-OUT of the card's distance to the bar too: the distance from home is E(x),
-     * which starts steep and lands flat, so the sheet decelerates into the dock
-     * (|p(0.9) - p(1.0)| = 0.0002 < |p(0.0) - p(0.1)| = 0.40). This is the exact value Compose's
-     * tween writes on the way down; V21528Test pins it and prints its samples.
+     * leave and a long settle onto the page. Closing runs a tween to 0 with [CLOSE_FLOW_EASE]
+     * -> p = 1 - C(x): a balanced decelerating fold where p(0.4) is still 0.256, the card
+     * keeps travelling physically all the way down, and the hand-over fade zone (p < 0.005)
+     * lasts only the final 10.6% of the clock. This is the exact value Compose's tween writes
+     * on the way down; V21531Test pins and prints its samples.
      */
-    fun closeProgress(x: Float): Float = 1f - PLAYER_FLOW_EASE.transform(clamp01(x))
+    fun closeProgress(x: Float): Float = 1f - CLOSE_FLOW_EASE.transform(clamp01(x))
 
     /**
-     * The card's own opacity (v2.15.24): 0 at the very bar, 1 from 0.04 on, 1 everywhere
-     * after. The only transparent stretch is the one frame in which the real mini player
-     * hands over to the card - the huge translucent sheet that let the home show through
-     * the middle of the move (v2.15.23) is gone.
+     * The card's own opacity (v2.15.24): 0 at the very bar, 1 from [CARD_HANDOVER_FLOW] on.
+     *
+     * v2.15.31: the hand-over is now a single end-frame crossing (0.005 of the move, about
+     * one frame at 420ms) instead of the first 0.04. With the old close curve that 0.04 window
+     * was entered 160ms before the end and the real bar's row sat faded over the almost-landed
+     * card for the rest of the close - the listener's "마지막에 페이드로 바뀜".
      */
-    const val CARD_HANDOVER_FLOW = 0.04f
+    const val CARD_HANDOVER_FLOW = 0.005f
 
     fun cardAlpha(t: Float): Float = smoothstep(0f, CARD_HANDOVER_FLOW, t)
 
@@ -1013,9 +1029,9 @@ object WaterFlow {
      *
      * It used to run 12% ahead, so the cover reached its final square at 0.88 while the
      * spring still had a long, quiet tail to run - the listener saw the growth stop at
-     * around 90% and then nothing until the overlay went away. Now the cover keeps moving
-     * on the same spring to the last frame, and lands exactly on the player's own cover
-     * rectangle (v2.7.0).
+     * around 90% and then nothing until the overlay went away. It is the identity (v2.15.31:
+     * the cover, the card and the title all progress on the very same p - see
+     * [coverFlightRect], which now uses the clamped p directly). Kept for the older tests.
      */
     fun coverProgress(t: Float): Float = clamp01(t)
 
@@ -1141,7 +1157,10 @@ object WaterFlow {
      * no late snap.
      */
     fun coverFlightRect(miniCover: WfRect, target: WfRect, p: Float): WfRect =
-        lerpRect(miniCover, target, coverProgress(clamp01(p)))
+        // v2.15.31: the same clamped p as the card (foldCardRect) and the flying title
+        // (MorphingMiniRow) - no coverProgress indirection can drift the cover's progress
+        // away from the card's.
+        lerpRect(miniCover, target, clamp01(p))
 
     /**
      * How far (px) the cover's centre at [p] strays from the straight line between the
@@ -1200,19 +1219,74 @@ object WaterFlow {
  * newest measured values, so the move always starts at the card the listener tapped.
  */
 object FlowBounds {
+    /**
+     * v2.15.31: which layout's bar is on screen (written by App.kt from `tablet`).
+     *
+     * The phone bar (72dp tall, 44dp tile) and the tablet now-playing bar (86dp tall, 58dp
+     * cover) used to write the same `miniCard` / `miniCover` fields, so a window that switched
+     * between the two layouts (DeX, a foldable, a resized window) read the other layout's bar
+     * for a frame - and the card / cover flew to a rectangle that was not the bar on screen.
+     * Each layout now keeps its own slot; [miniCard], [miniCover] and [miniText] read and
+     * write the slot of the layout that is currently composed, so neither overwrites the other.
+     */
     @Volatile
-    var miniCard: WfRect? = null
+    var tabletLayout: Boolean = false
 
     @Volatile
-    var miniCover: WfRect? = null
+    private var phoneCard: WfRect? = null
+
+    @Volatile
+    private var phoneCover: WfRect? = null
+
+    @Volatile
+    private var phoneText: WfRect? = null
+
+    @Volatile
+    private var tabletCard: WfRect? = null
+
+    @Volatile
+    private var tabletCover: WfRect? = null
+
+    @Volatile
+    private var tabletText: WfRect? = null
+
+    /** The bar's measured card of the active layout (phone or tablet). */
+    var miniCard: WfRect?
+        get() = if (tabletLayout) tabletCard else phoneCard
+        set(value) {
+            if (tabletLayout) tabletCard = value else phoneCard = value
+        }
+
+    /** The bar's measured cover tile of the active layout. */
+    var miniCover: WfRect?
+        get() = if (tabletLayout) tabletCover else phoneCover
+        set(value) {
+            if (tabletLayout) tabletCover = value else phoneCover = value
+        }
+
+    /**
+     * v2.15.31: the bar's title / artist Column, measured by `onGloballyPositioned`
+     * (`boundsInRoot`) - the exact p = 0 rectangle of the flying title (MorphingMiniRow), the
+     * same resting-dock gate as [miniCard].
+     */
+    var miniText: WfRect?
+        get() = if (tabletLayout) tabletText else phoneText
+        set(value) {
+            if (tabletLayout) tabletText = value else phoneText = value
+        }
 
     /** The home header's mark, the corner the opening's logo settles into. */
     @Volatile
     var headerLogo: WfRect? = null
 
     fun resetForTest() {
-        miniCard = null
-        miniCover = null
+        tabletLayout = false
+        phoneCard = null
+        phoneCover = null
+        phoneText = null
+        tabletCard = null
+        tabletCover = null
+        tabletText = null
         headerLogo = null
     }
 }

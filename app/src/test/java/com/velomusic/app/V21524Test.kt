@@ -48,16 +48,16 @@ class V21524Test {
 
     @Test
     fun versionIs21524() {
-        assertEquals("2.15.30", BuildConfig.VERSION_NAME)
-        assertEquals(85, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.31", BuildConfig.VERSION_NAME)
+        assertEquals(86, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 85"))
-        assertTrue(gradle.contains("versionName = \"2.15.30\""))
+        assertTrue(gradle.contains("versionCode = 86"))
+        assertTrue(gradle.contains("versionName = \"2.15.31\""))
         assertTrue(
-            File(app, "release-notes-2.15.30.md").isFile ||
-                File("release-notes-2.15.30.md").isFile ||
-                File("../release-notes-2.15.30.md").isFile ||
-                File("../../release-notes-2.15.30.md").isFile
+            File(app, "release-notes-2.15.31.md").isFile ||
+                File("release-notes-2.15.31.md").isFile ||
+                File("../release-notes-2.15.31.md").isFile ||
+                File("../../release-notes-2.15.31.md").isFile
         )
     }
 
@@ -113,7 +113,8 @@ class V21524Test {
 
     @Test
     fun theCardIsOpaqueTheWholeMoveWithOnlyTheFirstSliverTransparent() {
-        assertEquals(0.04f, WaterFlow.CARD_HANDOVER_FLOW, 0.001f)
+        // v2.15.31: the hand-over sliver is 0.005 (a single end-frame crossing).
+        assertEquals(0.005f, WaterFlow.CARD_HANDOVER_FLOW, 0.0005f)
         assertEquals(0f, WaterFlow.cardAlpha(0f), 0.001f)
         assertEquals(1f, WaterFlow.cardAlpha(0.04f), 0.001f)
         var t = 0.04f
@@ -334,7 +335,7 @@ class V21524Test {
         // v2.15.23: artist crash (software copy + allowHardware(false)), no violet dot, roll fog.
         val artist = source("ui/ArtistScreen.kt")
         assertTrue(artist.contains("allowHardware = false"))
-        assertTrue(artist.contains("onPicture(art, ArtistSeed.fromDrawable(state.result.drawable))"))
+        assertTrue(artist.contains("ArtistSeed.sampleFromDrawable(state.result.drawable)"))
         assertFalse(artist.contains("0xFF7C3AED"))
         val confetti = source("ui/Confetti.kt")
         assertTrue(confetti.contains("fun FanDaysBar(days: Int, modifier: Modifier = Modifier, accent: Color = Velo.Text)"))
