@@ -2354,16 +2354,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * not on the home for the same artist (v2.0.0).
      */
     fun warmArtistPhotos(names: List<String>) {
-        // The faces found on earlier launches come back before anything is asked (v2.14.9).
-        runCatching { com.velomusic.app.data.ArtistPhotos.attach(context) }
-        val wanted = names.map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinctBy { com.velomusic.app.data.ArtistPhotos.key(it) }
-            .filter { !com.velomusic.app.data.ArtistPhotos.wasAsked(it) }
-            .take(10)
-        if (wanted.isEmpty()) return
         if (photoJob?.isActive == true) return
         photoJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            // The faces found on earlier launches come back before anything is asked
+            // (v2.14.9). v2.15.34: the stored preferences are read on the IO lane - this
+            // used to run on the frame that opened the artist page.
+            runCatching { com.velomusic.app.data.ArtistPhotos.attach(context) }
+            val wanted = names.map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinctBy { com.velomusic.app.data.ArtistPhotos.key(it) }
+                .filter { !com.velomusic.app.data.ArtistPhotos.wasAsked(it) }
+                .take(10)
+            if (wanted.isEmpty()) return@launch
             wanted.forEach { name ->
                 com.velomusic.app.data.ArtistPhotos.markAsked(name)
                 if (com.velomusic.app.data.ArtistPhotos.get(name) != null) return@forEach
@@ -2419,6 +2421,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The artist whose page is being loaded now: a slower answer for an old one is dropped. */
     @Volatile private var artistLoadingKey: String = ""
 
+    /**
+     * v2.15.34: the device's own rows for each artist, as the last background scan found
+     * them. The synchronous seed of a page reads this map instead of walking the whole
+     * library on the caller's (main) thread - the listener: "아티스트도 여전히 느리게 열려".
+     */
+    private val localArtistRows = java.util.concurrent.ConcurrentHashMap<String, List<Track>>()
+
     fun loadArtist(name: String, force: Boolean = false) {
         val key = name.trim()
         if (key.isEmpty()) return
@@ -2444,9 +2453,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // frame instead of waiting ~0.6s on a blank paper for the YouTube Music answer (the
         // listener: "아티스트 페이지를 들어갈때 1초정도 딜레이가 있어").
         val knownFace = com.velomusic.app.data.ArtistPhotos.get(key)
-        val localRows = runCatching {
-            com.velomusic.app.data.ArtistCatalog.fromLibrary(library.state.value, key)
-        }.getOrDefault(emptyList())
+        // v2.15.34: no library scan on the caller's thread. The page opens on the name and
+        // the channel portrait at once; the device's own rows come from the last background
+        // scan for this artist (or arrive a moment later from the job below).
+        val localRows = localArtistRows[key].orEmpty()
         // v2.15.33: ALWAYS a Ready page on the caller's thread - even an artist with nothing
         // known yet opens at 0ms with its name and a small skeleton; the rest fills in behind
         // it ("아티스트 페이지가 느리게 뜨는게 로딩이 다 끝나야 뜨는거같아 그냥 뜨고 뜬 뒤에
@@ -2457,11 +2467,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _artistLoading.value = true
         artistJob = viewModelScope.launch {
           try {
-            // What this device already holds for the artist, first and without a network.
+            // What this device already holds for the artist, first and without a network -
+            // v2.15.34: read on the Default lane, never on the main thread.
             val local = runCatching {
-                com.velomusic.app.data.ArtistCatalog.fromLibrary(library.state.value, key)
+                withContext(Dispatchers.Default) {
+                    com.velomusic.app.data.ArtistCatalog.fromLibrary(library.state.value, key)
+                }
             }.getOrDefault(emptyList())
             if (local.isNotEmpty()) {
+                localArtistRows[key] = local
                 _artist.value = UiState.Ready(
                     ArtistPage(name = key, avatar = knownFace, banner = knownFace, songs = local)
                 )
@@ -2597,7 +2611,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     com.velomusic.app.net.ArtistNames.learn(key, listOf(name))
                 }
             }
-            runCatching { com.velomusic.app.data.ArtistPhotos.attach(context) }
+            runCatching { withContext(Dispatchers.IO) { com.velomusic.app.data.ArtistPhotos.attach(context) } }
             com.velomusic.app.data.ArtistPhotos.put(key, channelHit?.thumbnail)
             avatar = avatar ?: channelHit?.thumbnail
             banner = channelHit?.thumbnail

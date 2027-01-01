@@ -154,20 +154,33 @@ fun ArtistScreen(
     val knownFace = photos[ArtistPhotos.key(artistName)] ?: photos[ArtistPhotos.key(name)]
     val art = page?.banner ?: knownFace ?: page?.avatar
     val following = library.follows(artistName)
-    // One row per song: a catalogue answer can repeat the same recording (a deluxe edition,
-    // two stores), and a LazyColumn with two equal keys closes the app on the next frame.
-    val songs = remember(page) {
-        ArtistCatalog.officialOnly(page?.songs.orEmpty()).distinctBy { it.id }
+    // v2.15.34 ("아티스트도 여전히 느리게 열려"): every list below used to be filtered and
+    // sorted inside the first composition (the whole song list, every playlist's tracks and
+    // the similar-artist matcher), so the slide-in waited on the main thread. They start
+    // empty on the first frame - hero, name, actions are all there - and are derived on
+    // Dispatchers.Default right after. The state is kept across page updates (who the
+    // catalogue answers) so the rows never blink out and back.
+    var songs by remember(name) { mutableStateOf(emptyList<Track>()) }
+    LaunchedEffect(page) {
+        songs = withContext(Dispatchers.Default) {
+            // One row per song: a catalogue answer can repeat the same recording (a deluxe
+            // edition, two stores), and a LazyColumn with two equal keys closes the app on
+            // the next frame.
+            ArtistCatalog.officialOnly(page?.songs.orEmpty()).distinctBy { it.id }
+        }
     }
     val latest = remember(page, songs) {
         page?.latest.orEmpty().takeIf { it.isNotEmpty() }
             ?: ArtistCatalog.latest(songs, 6)
     }
     val popular = remember(songs) { songs.take(5) }
-    val playlistsWith = remember(library.playlists, artistName) {
-        library.playlists.filter { playlist ->
-            playlist.tracks.any { com.velomusic.app.net.ArtistNames.matches(artistName, it.artist) }
-        }.take(8)
+    var playlistsWith by remember(name) { mutableStateOf(emptyList<Playlist>()) }
+    LaunchedEffect(library.playlists, artistName) {
+        playlistsWith = withContext(Dispatchers.Default) {
+            library.playlists.filter { playlist ->
+                playlist.tracks.any { com.velomusic.app.net.ArtistNames.matches(artistName, it.artist) }
+            }.take(8)
+        }
     }
     // The channels this account subscribes to are not "similar artists": they were only
     // there because a watched video's uploader is a channel (v2.9.0).
@@ -177,18 +190,21 @@ fun ArtistScreen(
             .filter { it.isNotBlank() }
             .toSet()
     }
-    val similar = remember(page, library, artistName, subscribed, songs) {
-        ArtistCatalog.similarArtists(
-            artist = artistName,
-            library = library,
-            // v2.15.12: the artist's own songs carry the featured / collaborating names
-            // (`릴타치 & 호치키스` -> 호치키스); the listener's own history is never read.
-            others = songs + page?.videos.orEmpty(),
-            subscribed = subscribed,
-            // YouTube Music's own related artists and Deezer's related list (v2.15.12).
-            related = page?.related.orEmpty(),
-            limit = 8
-        )
+    var similar by remember(name) { mutableStateOf(emptyList<ArtistCatalog.ArtistRef>()) }
+    LaunchedEffect(page, library, artistName, subscribed, songs) {
+        similar = withContext(Dispatchers.Default) {
+            ArtistCatalog.similarArtists(
+                artist = artistName,
+                library = library,
+                // v2.15.12: the artist's own songs carry the featured / collaborating names
+                // (`릴타치 & 호치키스` -> 호치키스); the listener's own history is never read.
+                others = songs + page?.videos.orEmpty(),
+                subscribed = subscribed,
+                // YouTube Music's own related artists and Deezer's related list (v2.15.12).
+                related = page?.related.orEmpty(),
+                limit = 8
+            )
+        }
     }
     val publicWith = publicPlaylists[artistName].orEmpty()
     // The artist's public YouTube Music playlists come first (page.playlists, v2.15.5);

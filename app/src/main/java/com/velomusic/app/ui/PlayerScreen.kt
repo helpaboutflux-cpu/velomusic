@@ -441,7 +441,10 @@ private fun PhoneSheetHost(
             sharedContent = {
                 // Mochy's SheetPillGlass (MorphingCover.kt L1784-1831): the bar's own frosted
                 // glass, stretched over the sheet's growing clip shape.
-                if (alive || animated.value > 0.0001f) {
+                // v2.15.34: ALWAYS composed while a song is on the bar - it IS the folded
+                // bar's background at p = 0 (the old `alive || value > 0` gate left the
+                // resting bar with no glass at all). Its fade is MochySheet.pillGlassAlpha.
+                if (track != null) {
                     MochyPillGlass(progress = animated, pill = pill, screen = screen)
                 }
             },
@@ -632,6 +635,9 @@ private fun MochyPillGlass(
                 val placeable = measurable.measure(Constraints.fixed(w, h))
                 layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(r.left.roundToInt(), 0) }
             }
+            // v2.15.34: the glass eases in on a smoothstep curve (1 through 0.08, 0 by 0.21)
+            // so the mount/unmount hysteresis never pops - and at p = 0 it is a full frost.
+            .graphicsLayer { alpha = MochySheet.pillGlassAlpha(progress.value) }
             .glass(
                 shape = cornerShape,
                 fill = Velo.Glass,

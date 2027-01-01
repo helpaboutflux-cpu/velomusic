@@ -104,6 +104,23 @@ object MochySheet {
     const val SPRING_DAMPING = 0.96f
     const val SPRING_STIFFNESS = 80f
 
+    /**
+     * v2.15.34: how close the spring must come to its target before it may stop.
+     *
+     * Compose's own default for `spring<Float>()` is 0.01f: the close spring used to end at
+     * p ~ 0.01..0.05 (8..40px above the bar on an 800px travel) and the `snapTo(0f)` after it
+     * cut the last stretch away - the listener: "한 95프로 가다가 툭 끊긴다니까". At 0.0005 the
+     * sheet is within 0.4px of the bar when the spring ends, so the final snap is invisible.
+     */
+    const val ARRIVAL_THRESHOLD = 0.0005f
+
+    /**
+     * v2.15.34: the folded pill's frosted glass fade-in window (smoothstep, zero slope at the
+     * bar): 1 through 0.08, easing to 0 by 0.21 where Mochy's mount hysteresis lets it go.
+     */
+    const val PILL_GLASS_FADE_FROM = 0.08f
+    const val PILL_GLASS_FADE_TO = 0.21f
+
     /** `SheetSwipeCommit = 8.dp` - how far past the touch slop a drag must go before the sheet moves (L100). */
     const val SWIPE_COMMIT_DP = 8f
 
@@ -239,6 +256,25 @@ object MochySheet {
     /** The pill's hairline outline alpha: `1f - p / PillEdgeFadeEnd` - BottomSheet.kt L398-400. */
     fun pillEdgeAlpha(p: Float): Float = (1f - clamp01(p) / PILL_EDGE_FADE_END).coerceIn(0f, 1f)
 
+    /**
+     * v2.15.34: the folded bar's frosted glass opacity as the sheet comes home.
+     *
+     * The listener: "접힌 플레이어의 배경 블러와 제목, 아티스트, 재생, 다음 버튼이 나타날때
+     * 페이드를 넣어줘". The glass used to be mounted/unmounted by a hard `if` (at 0.19/0.21) and
+     * was not composed at all at rest, so the bar popped in. Now it is always composed and
+     * this smoothstep curve brings it from 0 (gone by 0.21) to 1 at the bar with zero slope -
+     * a soft fade-in ending in the full frost at p = 0.
+     */
+    fun pillGlassAlpha(p: Float): Float =
+        1f - smoothstep((clamp01(p) - PILL_GLASS_FADE_FROM) / (PILL_GLASS_FADE_TO - PILL_GLASS_FADE_FROM))
+
+    /**
+     * v2.15.34: how much of the sheet's own surface is on screen at [p] - the bar's row
+     * (`collapsedAlpha`), the page (`contentAlpha`) or the opaque album backdrop behind them
+     * (`backdropAlpha`). Never an empty shell: the minimum over the whole move is > 0.99.
+     */
+    fun shellAlpha(p: Float): Float = maxOf(collapsedAlpha(p), contentAlpha(p), backdropAlpha(p))
+
     // ---- the cover that grows and travels (MorphingCover.kt L264-306) -------------------
 
     /** How far the cover has grown at [p]; a late one (boxed styles) keeps its mini size until [LATE_GROW_FROM]. */
@@ -309,9 +345,16 @@ object MochySheet {
         return SPRING_STIFFNESS * pace * pace
     }
 
-    /** Mochy's `PlayerSheetAnimationSpec` at [speed]. */
-    fun <T> springSpec(speed: Float = 1f): androidx.compose.animation.core.SpringSpec<T> =
-        spring(dampingRatio = SPRING_DAMPING, stiffness = springStiffness(speed))
+    /**
+     * Mochy's `PlayerSheetAnimationSpec` at [speed], with an explicit arrival threshold
+     * (v2.15.34: [ARRIVAL_THRESHOLD] - Compose's 0.01f default ended the close early).
+     */
+    fun springSpec(speed: Float = 1f): androidx.compose.animation.core.SpringSpec<Float> =
+        spring(
+            dampingRatio = SPRING_DAMPING,
+            stiffness = springStiffness(speed),
+            visibilityThreshold = ARRIVAL_THRESHOLD
+        )
 
     /**
      * `release()`'s critically damped settle - BottomSheet.kt L952-966: the omega is at least
@@ -426,12 +469,16 @@ private class MochySheetClipShape : Shape {
  *
  * A bottom-aligned box, the height of the screen, translated down by `pillTop * (1 - p)` and
  * clipped to the pill's rectangle lerped to the full screen ([MochySheet.clipLeft] ...
- * [MochySheet.clipHeight]) - one sheet, one clip, one progress. Inside it, in draw order:
+ * [MochySheet.clipHeight]) - one sheet, one clip, one progress. Inside it, in draw order
+ * (v2.15.34 - the bar sits ABOVE the backdrop so it is never buried by the solid album
+ * rectangle between 0.18 and 0.25; Mochy draws its collapsed bar above the sheet too):
  *
- *  1. `collapsedContent` - the real mini bar (its own glass and row), in the pill's rectangle,
- *     alpha [MochySheet.collapsedAlpha] = `(1 - p / 0.3)`;
- *  2. `background` - the sheet's backdrop, zoomed `1.10 - 0.10 * p`;
- *  3. `sharedContent` - the pill glass that stretches with the clip shape (Mochy `SheetPillGlass`);
+ *  1. `sharedContent` - the pill's frosted glass that stretches with the clip shape (Mochy
+ *     `SheetPillGlass`) - the bar's own background at p = 0, faded on [MochySheet.pillGlassAlpha];
+ *  2. `background` - the sheet's backdrop, zoomed `1.10 - 0.10 * p`, alpha [MochySheet.backdropAlpha]
+ *     (0 at the bar, solid from 0.18);
+ *  3. `collapsedContent` - the real mini bar's row (title, artist, play, next), in the pill's
+ *     rectangle, alpha [MochySheet.collapsedAlpha] = `(1 - p / 0.3)`;
  *  4. `content` - the expanded player, alpha [MochySheet.contentAlpha] = `((p - 0.25) / 0.60)`;
  *  5. `overlayContent` - the flying cover and the top scrim, drawn above the page.
  *
@@ -509,7 +556,7 @@ fun MochyBottomSheet(
             scope.launch {
                 progress.animateTo(
                     target,
-                    spring(dampingRatio = 1f, stiffness = omega * omega),
+                    spring(dampingRatio = 1f, stiffness = omega * omega, visibilityThreshold = MochySheet.ARRIVAL_THRESHOLD),
                     initialVelocity = velocityProgress
                 )
             }
@@ -676,8 +723,25 @@ fun MochyBottomSheet(
                     }
                 }
         ) {
-            // 1. The real mini player bar, in the pill's own rectangle: Mochy's
-            //    collapsedContent alpha `(1 - p / 0.3).coerceIn(0f, 1f)`.
+            // 1. Mochy's SheetPillGlass - the folded bar's OWN frosted background at p = 0.
+            //    v2.15.34: drawn first (under everything) and always composed while the bar
+            //    exists; its opacity eases on pillGlassAlpha (smoothstep) instead of a hard mount.
+            Box(Modifier.fillMaxSize()) { sharedContent() }
+            // 2. The sheet's backdrop, zoomed 1.10 -> 1.00 on p (Mochy BottomSheet L666-675).
+            //    alpha 0 at the bar, opaque from 0.18 on (the owner's backdropAlpha gate).
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val s = MochySheet.backdropScale(progress.value)
+                        scaleX = s
+                        scaleY = s
+                    }
+            ) { background() }
+            // 3. The real mini player bar, in the pill's own rectangle, ABOVE the backdrop:
+            //    Mochy's collapsedContent alpha `(1 - p / 0.3).coerceIn(0f, 1f)`. Between
+            //    0.18 and 0.25 the backdrop is already solid while the page is not yet there -
+            //    the fading bar row rides on top of it instead of being buried under it.
             if (pill.width > 0f && pill.height > 0f) {
                 Box(
                     Modifier
@@ -688,19 +752,6 @@ fun MochyBottomSheet(
                     collapsedContent()
                 }
             }
-            // 2. The sheet's backdrop, zoomed 1.10 -> 1.00 on p (Mochy BottomSheet L666-675).
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val s = MochySheet.backdropScale(progress.value)
-                        scaleX = s
-                        scaleY = s
-                    }
-            ) { background() }
-            // 3. Mochy's SheetPillGlass: the bar's frosted glass filling the clip shape while
-            //    the transparent part of the move is still on the pill (mount hysteresis 0.19/0.21).
-            Box(Modifier.fillMaxSize()) { sharedContent() }
             // 4. The expanded player, alpha `((p - 0.25) / 0.60).coerceIn(0f, 1f)`.
             Box(
                 Modifier
