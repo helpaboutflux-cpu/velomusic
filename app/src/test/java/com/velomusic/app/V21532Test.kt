@@ -55,16 +55,16 @@ class V21532Test {
 
     @Test
     fun versionIs21532() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile ||
-                File("../../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile ||
+                File("../../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -267,23 +267,26 @@ class V21532Test {
     @Test
     fun theCardCarriesTheBarKeysRimAndLosesTheWashBeforeLanding() {
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("private fun MorphingBarKeys("))
-        assertTrue(ui.contains("WaterFlow.barKeyRect("))
-        assertTrue(ui.contains("WaterFlow.barKeyAlpha(flow.value)"))
-        assertTrue(ui.contains("WaterFlow.foldCardRect(card, screen, flow.value)"))
-        assertTrue(ui.contains("VeloIcons.Next,"))
-        // The overlay draws the bar-key layer for the phone's sheet.
-        val overlay = ui.substringAfter("fun PlayerOverlay(").substringBefore("private fun PlayerPillTutorial(")
-        assertTrue(overlay.contains("MorphingBarKeys("))
-        assertTrue(overlay.indexOf("MorphingBarKeys(") > overlay.indexOf("PhonePlayer("))
-        assertTrue(overlay.indexOf("MorphingBarKeys(") < overlay.indexOf("FlyingCover("))
-        // The card's hairline rim (the bar's own glass border) near the fold.
-        assertTrue(ui.contains("val darkTheme = Velo.isDark"))
-        assertTrue(ui.contains("val cardRimColor = if (darkTheme) Color.White else Color.Black"))
-        assertTrue(ui.contains("val cardRimAlpha = GlassBarStyle.rimAlpha(darkTheme, GlassBarStyle.BORDER_ALPHA)"))
-        assertTrue(ui.contains("val rimAlpha = cardRimAlpha * WaterFlow.cardAlpha(flow) * rimIn"))
-        assertTrue(ui.contains("val w = GlassBarStyle.BORDER_WIDTH_DP * d"))
-        assertTrue(ui.contains("style = Stroke(width = w)"))
+        // v2.15.33: the copied key layer is retired. The real mini bar IS the sheet's
+        // collapsed content (its keys included, alpha 1 - p/0.3), so at p = 0 the keys are
+        // the bar's own pixels and there is nothing to pop in or fade over.
+        assertFalse(ui.contains("private fun MorphingBarKeys("))
+        assertFalse(ui.contains("WaterFlow.barKeyRect("))
+        assertFalse(ui.contains("WaterFlow.barKeyAlpha(flow.value)"))
+        assertFalse(ui.contains("WaterFlow.foldCardRect(card, screen, flow.value)"))
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("collapsedContent = {"))
+        assertTrue(host.contains("PhoneMiniBar("))
+        val bar = host.substringAfter("private fun PhoneMiniBar(").let { ui.substringAfter("private fun PhoneMiniBar(") }
+        assertTrue(bar.contains("MiniPlayerRow("))
+        assertTrue(bar.contains("onPlayPause = onPlayPause"))
+        // The pill's own glass surface (Mochy SheetPillGlass) - the bar's hairline rim and
+        // frosted blur at its own strength (GlassBarStyle), stretched with the clip shape.
+        assertTrue(ui.contains("private fun MochyPillGlass("))
+        assertTrue(ui.contains("GlassBarStyle.BORDER_ALPHA"))
+        assertTrue(ui.contains("GlassBarStyle.BORDER_WIDTH_DP.dp"))
+        assertTrue(ui.contains("GlassBarStyle.BLUR_RADIUS_DP.dp"))
+        assertTrue(ui.contains("shape = cornerShape"))
 
         // The album wash recedes before the bar is reached: 0 at the bar, 0 through 0.04,
         // nearly gone by 0.05, full from 0.18 on.
@@ -356,19 +359,16 @@ class V21532Test {
         assertTrue("no single frame jumps the dim ($maxFrameStep)", maxFrameStep < 0.32f)
         assertEquals(1f, WaterFlow.topScrimAlpha(WaterFlow.PLAYER_FLOW_EASE.transform(1f)), 0.0001f)
 
-        // The flying cover carries the very same scrim (same stops, same alpha), so the
-        // LANDED hand-over from the flying cover to the page hero happens under an identical
-        // dark top - no pop of the band on a bright cover.
+        // v2.15.33: the scrim lives ONCE - in the sheet's own cover layer above the cover and
+        // the page (PhoneCoverLayer), on the sheet's one progress; the page header carries no
+        // second copy, so nothing doubles in flight and nothing swaps at the landing.
         val ui = source("ui/PlayerScreen.kt")
-        val cover = ui.substringAfter("private fun FlyingCover(").substringBefore("private fun FlyingWords(")
-        assertNotNull(cover)
+        val cover = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
         assertTrue(cover.contains("PlayerFullBleed.TOP_SCRIM_HEIGHT_DP.dp"))
-        assertTrue(cover.contains(".graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }"))
+        assertTrue(cover.contains("WaterFlow.topScrimAlpha(flow.value) * (1f - headerProgress()).coerceIn(0f, 1f)"))
         assertTrue(cover.contains("PlayerFullBleed.topScrimStops()"))
-        // The page's own header scrim stays (under the cover, revealed with the header).
         val header = ui.substringAfter("private fun Player4BHeader(").substringBefore("private fun Player4BTitleRow(")
-        assertTrue(header.contains(".graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }"))
-        assertTrue(header.contains("PlayerFullBleed.topScrimStops()"))
+        assertFalse("no second scrim in the page header", header.contains("topScrimStops()"))
         // The stops themselves are untouched (6-stop eased decay, 156dp).
         assertEquals(0.46f, PlayerFullBleed.TOP_SCRIM_ALPHA, 0.0001f)
         assertEquals(156f, PlayerFullBleed.TOP_SCRIM_HEIGHT_DP, 0.0001f)

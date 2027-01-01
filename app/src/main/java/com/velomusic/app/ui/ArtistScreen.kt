@@ -123,6 +123,9 @@ fun ArtistScreen(
     onSearch: (String) -> Unit = {}
 ) {
     val state by vm.artist.collectAsStateWithLifecycle()
+    // v2.15.33: the page opens at 0ms with whatever is already known; the shelves behind it
+    // fill in asynchronously and only a small skeleton hints at what is on its way.
+    val artistLoading by vm.artistLoading.collectAsStateWithLifecycle()
     val library by vm.library.state.collectAsStateWithLifecycle()
     val player = rememberNowPlaying()
     val photos by vm.artistPhotos.collectAsStateWithLifecycle()
@@ -331,12 +334,16 @@ fun ArtistScreen(
                 }
             }
 
-            when (state) {
-                is UiState.Loading -> item(key = "loading") { LoadingBox() }
-                is UiState.Failed -> item(key = "failed") {
+            // v2.15.33: no full-screen spinner ever holds the page - the name, the known
+            // picture and the device's own songs are already on screen; while the network
+            // shelves are still arriving, only a small skeleton below them hints at it.
+            if (songs.isEmpty() && (artistLoading || state is UiState.Loading)) {
+                item(key = "loading-hint") { ArtistLoadingHint() }
+            }
+            if (state is UiState.Failed && songs.isEmpty()) {
+                item(key = "failed") {
                     ErrorBox("아티스트 정보를 불러오지 못했습니다", onRetry = { vm.loadArtist(name, force = true) })
                 }
-                else -> Unit
             }
 
             // ---- 지금 인기 있는 곡: the chart, the playing row a violet wave ---------------
@@ -803,6 +810,56 @@ private fun artistPaper(): Color = if (Velo.isDark) ArtistPaperDark else ArtistP
  */
 internal fun artistVerified(page: ArtistPage?): Boolean =
     page != null && !page.channelUrl.isNullOrBlank() && page.subscribers > 0
+
+/**
+ * v2.15.33 — the small skeleton the artist page shows BELOW the already-open page while its
+ * network shelves (subscribers, popular songs, albums, related artists) are still arriving.
+ * It never blocks the page: the hero, the name and the device's own rows are drawn at 0ms.
+ */
+@Composable
+private fun ArtistLoadingHint() {
+    val wash = pageInk().copy(alpha = 0.10f)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ScreenPad)
+            .padding(top = 22.dp, bottom = 8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("불러오는 중", style = MaterialTheme.typography.titleSmall, color = pageMuted())
+        }
+        Spacer(Modifier.height(14.dp))
+        // Three quiet skeleton rows: a tile and two short lines, no spinner over the page.
+        repeat(3) { i ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(wash)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(if (i == 1) 0.52f else 0.68f)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(wash)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.34f)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(wash)
+                    )
+                }
+            }
+        }
+    }
+}
 
 /**
  * The quiet line under the artist's name: `구독자 24.5만명 · 앨범 6장 · 노래 42곡`.

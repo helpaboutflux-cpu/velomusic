@@ -4,6 +4,7 @@ import com.velomusic.app.ui.GlassBarStyle
 import com.velomusic.app.ui.MagazineSpec
 import com.velomusic.app.ui.PlayerFullBleed
 import com.velomusic.app.ui.PlayerStyleSpec
+import com.velomusic.app.ui.MochySheet
 import com.velomusic.app.ui.WaterFlow
 import com.velomusic.app.ui.WfRect
 import org.junit.Assert.assertEquals
@@ -46,16 +47,16 @@ class V21528Test {
 
     @Test
     fun versionIs21528() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile ||
-                File("../../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile ||
+                File("../../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -209,13 +210,19 @@ class V21528Test {
         assertEquals(miniText.bottom, at0.bottom, 0.01f)
 
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("WaterFlow.carrierTitleRect("))
-        // v2.15.30: the carrier no longer carries or clears against moving keys - the words
-        // only travel; the controls stay put and fade in place (see V21530Test).
+        // v2.15.33: the carrier cluster is retired - the phone player is ONE Mochy BottomSheet
+        // whose collapsed content is the real mini bar (Mochy alpha 1 - p/0.3), whose page
+        // fades on ((p - 0.25)/0.60) and whose ONE cover moves on Mochy's artRect. The pure
+        // carrier maths stays in WaterFlow for the record (pinned above).
+        assertFalse(ui.contains("WaterFlow.carrierTitleRect("))
         assertFalse(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
-        assertFalse(ui.contains("WaterFlow.carrierTitleClearOfKey(placed"))
-        assertTrue(ui.contains("WaterFlow.carrierAlpha(p, coverFrom, coverTo, fullTitle, gapPx)"))
-        assertTrue(ui.contains("WaterFlow.coverFlightRect(coverFrom, coverTo, f)"))
+        assertFalse(ui.contains("private fun MorphingMiniRow("))
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("fun collapsedAlpha(p: Float): Float = (1f - clamp01(p) / COLLAPSED_FADE_SPAN).coerceIn(0f, 1f)"))
+        assertTrue(sheet.contains("fun contentAlpha(p: Float): Float = ((clamp01(p) - CONTENT_START) / CONTENT_SPAN).coerceIn(0f, 1f)"))
+        val coverLayer = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
+        assertTrue(coverLayer.contains("MochySheet.artRect(miniLocal, target, raw, growLate)"))
+        assertTrue(ui.contains("MochySheet.pageTitleReveal("))
     }
 
     // ---- 2. the page's own title waits for the cover to clear it --------------------------
@@ -276,12 +283,13 @@ class V21528Test {
 
         val ui = source("ui/PlayerScreen.kt")
         val row4B = ui.substringAfter("private fun Player4BTitleRow(").substringBefore("private fun Player4BDrawer(")
-        assertTrue(row4B.contains("WaterFlow.pageTitleReveal(f.value, from, to, r, WaterFlow.TITLE_COVER_GAP_DP * d)"))
+        assertTrue(row4B.contains("MochySheet.pageTitleReveal(f.value, from, to, r, coverGrowLate, WaterFlow.TITLE_COVER_GAP_DP * d)"))
         val classic = ui.substringAfter("private fun ClassicTitleRow(").substringBefore("private fun ClassicLikeButton(")
-        assertTrue(classic.contains("WaterFlow.pageTitleReveal(f.value, from, to, r, WaterFlow.TITLE_COVER_GAP_DP * d)"))
+        assertTrue(classic.contains("MochySheet.pageTitleReveal(f.value, from, to, r, coverGrowLate, WaterFlow.TITLE_COVER_GAP_DP * d)"))
         // The 4B row, classic row and vinyl's row all hand the cover's tile and landing rect in.
-        assertTrue(Regex("coverTo = coverTo\\n").findAll(ui).count() >= 3)
-        assertTrue(ui.contains("coverFrom = coverFrom,\n                coverTo = coverTarget,"))
+        assertTrue(Regex("coverTo = coverTo").findAll(ui).count() >= 3)
+        assertTrue(ui.contains("coverFrom = coverFromLocal,"))
+        assertTrue(Regex("coverFrom = coverFromLocal,").findAll(ui).count() >= 1)
     }
 
     // ---- 3. the wash in flight, not a flat dark box ---------------------------------------
@@ -367,12 +375,16 @@ class V21528Test {
         assertEquals(0.96138f, WaterFlow.PLAYER_FLOW_EASE.transform(0.5f), 0.002f)
 
         val ui = source("ui/PlayerScreen.kt")
-        val overlay = ui.substringAfter("fun PlayerOverlay(").substringBefore("private fun PlayerPillTutorial(")
-        // The closing tween runs to 0 on the close curve: value = 1 - CLOSE_FLOW_EASE(x) = closeProgress.
-        assertTrue(overlay.contains("durationMillis = WaterFlow.playerFlowMs(flowSpeed, animated.value)"))
-        assertTrue(overlay.contains("easing = WaterFlow.CLOSE_FLOW_EASE"))
-        assertTrue(overlay.contains("easing = WaterFlow.PLAYER_FLOW_EASE"))
-        assertTrue(overlay.contains("animated.animateTo(\n                0f,"))
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        // v2.15.33: the move is Mochy's own spring (dampingRatio 0.96, stiffness 80 at 1.00x)
+        // on the sheet's one progress - opening and closing are the same spring, from either
+        // end, with a drag's let-go velocity handed in as initialVelocity.
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("const val SPRING_DAMPING = 0.96f"))
+        assertTrue(sheet.contains("const val SPRING_STIFFNESS = 80f"))
+        assertTrue(host.contains("animated.animateTo(1f, MochySheet.springSpec(flowSpeed), initialVelocity = v)"))
+        assertTrue(host.contains("animated.animateTo(0f, MochySheet.springSpec(flowSpeed), initialVelocity = v)"))
+        assertFalse("the fixed 420ms tween is gone from the player", host.contains("WaterFlow.CLOSE_FLOW_EASE"))
     }
 
     // ---- 5. the top dark band fades in over the cover (no pop at LANDED) -------------------
@@ -391,19 +403,19 @@ class V21528Test {
         assertEquals(1f, WaterFlow.topScrimAlpha(1f), 0.0001f)
 
         val ui = source("ui/PlayerScreen.kt")
-        // The 4B header is back in the phone page layer (PhonePlayer), no longer hoisted
-        // above the flying cover in PlayerOverlay.
-        val overlay = ui.substringAfter("fun PlayerOverlay(").substringBefore("private fun PlayerPillTutorial(")
-        assertFalse("the header is not hoisted above the flying cover", overlay.contains("Player4BHeader("))
         val phone = ui.substringAfter("private fun PhonePlayer(").substringBefore("private fun modeOf(")
         assertTrue("the 4B header is drawn by the page layer", phone.contains("Player4BHeader(\n                flow = flow,"))
-        val pageLayer = overlay.indexOf("PhonePlayer(")
-        val flying = overlay.indexOf("FlyingCover(")
-        assertTrue("the flying cover is drawn after the page layer", flying > pageLayer && pageLayer > 0)
         assertTrue(phone.contains("FullBleedHero("))
-        // The scrim itself is still one layer on topScrimAlpha.
+        // v2.15.33: the scrim lives ONCE - in the sheet's cover layer above the cover and the
+        // page, on the same progress (and * (1 - header) so an opened page takes it away).
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("overlayContent = {"))
+        assertTrue(host.contains("PhoneCoverLayer("))
+        val coverLayer = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
+        assertTrue(coverLayer.contains("WaterFlow.topScrimAlpha(flow.value) * (1f - headerProgress()).coerceIn(0f, 1f)"))
+        assertTrue(coverLayer.contains("PlayerFullBleed.topScrimStops()"))
         val header = ui.substringAfter("private fun Player4BHeader(").substringBefore("private fun Player4BTitleRow(")
-        assertTrue(header.contains(".graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }"))
+        assertFalse("the page header has no second scrim any more", header.contains("topScrimStops()"))
     }
 
     // ---- 6. everything the earlier rounds fixed stays --------------------------------------

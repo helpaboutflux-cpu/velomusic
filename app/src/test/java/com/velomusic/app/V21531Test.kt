@@ -12,6 +12,7 @@ import com.velomusic.app.ui.ArtistSeed
 import com.velomusic.app.ui.ArtistSurfaceCache
 import com.velomusic.app.ui.FlowBounds
 import com.velomusic.app.ui.PlayerFullBleed
+import com.velomusic.app.ui.MochySheet
 import com.velomusic.app.ui.WaterFlow
 import com.velomusic.app.ui.WfRect
 import org.junit.Assert.assertEquals
@@ -65,16 +66,16 @@ class V21531Test {
 
     @Test
     fun versionIs21531() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile ||
-                File("../../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile ||
+                File("../../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -147,12 +148,16 @@ class V21531Test {
         assertEquals(0.94f, WaterFlow.behindScale(1f), 0.0001f)
 
         val ui = source("ui/PlayerScreen.kt")
-        val overlay = ui.substringAfter("fun PlayerOverlay(").substringBefore("private fun PlayerPillTutorial(")
-        assertTrue(overlay.contains("easing = WaterFlow.CLOSE_FLOW_EASE"))
-        assertTrue(overlay.contains("easing = WaterFlow.PLAYER_FLOW_EASE"))
-        assertTrue(overlay.contains("animated.animateTo(\n                0f,"))
-        val comp = source("ui/Components.kt")
-        assertTrue(comp.contains("easing = WaterFlow.CLOSE_FLOW_EASE"))
+        // v2.15.33: the move is Mochy's own spring (0.96, 80) on the sheet's one progress -
+        // opening and closing are the same spring, from either end.
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("const val SPRING_DAMPING = 0.96f"))
+        assertTrue(sheet.contains("const val SPRING_STIFFNESS = 80f"))
+        assertTrue(host.contains("animated.animateTo(1f, MochySheet.springSpec(flowSpeed), initialVelocity = v)"))
+        assertTrue(host.contains("animated.animateTo(0f, MochySheet.springSpec(flowSpeed), initialVelocity = v)"))
+        assertFalse("the player host uses no fixed clock", host.contains("WaterFlow.playerFlowMs("))
+        assertFalse("nor the old close curve", host.contains("WaterFlow.CLOSE_FLOW_EASE"))
     }
 
     // ---- 2. the flying title's p = 0 is the real measured bar text, gated at rest ------
@@ -216,13 +221,16 @@ class V21531Test {
         assertTrue(mini.contains("measured,"))
         assertTrue(mini.contains("val expand = expandProgress?.value ?: 0f"))
 
-        // Source: the flying title reads the measured FlowBounds.miniText first; the layout
-        // estimate WaterFlow.miniTextRect is only the cold-start fallback.
+        // v2.15.33: the flying title (and its measured text rect) is retired with the carrier.
+        // The sheet's collapsed content is the REAL bar row (MiniPlayerRow); the ONE cover
+        // starts on the pill's own tile geometry (12dp inset, 44dp tile) in the sheet box.
         val ui = source("ui/PlayerScreen.kt")
-        val cluster = ui.substringAfter("private fun MorphingMiniRow(").substringBefore("private fun Modifier.morphPlace(")
-        assertTrue(cluster.contains("val miniText = FlowBounds.miniText ?: estimatedMiniText"))
-        assertTrue(cluster.contains("WaterFlow.miniTextRect(card, density)"))
-        assertFalse(cluster.contains("val miniText = remember(card, density) { WaterFlow.miniTextRect(card, density) }"))
+        assertFalse(ui.contains("private fun MorphingMiniRow("))
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("val miniCoverLocal = WfRect.of("))
+        assertTrue(host.contains("pill.left + 12f * d"))
+        assertTrue(host.contains("(pill.height - 44f * d) / 2f"))
+        assertTrue(ui.contains("MiniPlayerRow("))
 
         // p = 0: the travelling title starts on the measured bar text within 1px, for any
         // measured column (the cover is the resting tile at p = 0, the gap is 12dp).
@@ -276,10 +284,17 @@ class V21531Test {
         assertTrue(flight.contains("lerpRect(miniCover, target, clamp01(p))"))
         assertFalse("no separate cover clock in the flight", flight.contains("coverProgress("))
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("val card = WaterFlow.lerpRect(cardFrom, screen, flow)"))
-        assertTrue(ui.contains("WaterFlow.coverFlightRect(miniCover, fullCover, raw)"))
-        assertTrue(ui.contains("val p = flow.value"))
-        assertTrue(ui.contains("WaterFlow.carrierTitleRect(\n                        miniText, fullTitle ?: miniText, cover, gapPx, vertFeatherPx, f"))
+        // v2.15.33: card (clip), cover (artRect) and page alpha all read the ONE progress the
+        // Mochy sheet carries - no carrier, no second clock.
+        assertFalse(ui.contains("WaterFlow.carrierTitleRect("))
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("MochyBottomSheet("))
+        val cover = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
+        assertTrue(cover.contains("val raw = flow.value"))
+        assertTrue(cover.contains("MochySheet.artRect(miniLocal, target, raw, growLate)"))
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("translationY = MochySheet.translationY(now, pillTopPx)"))
+        assertTrue(sheet.contains("clipShape.visibleHeight = MochySheet.clipHeight(now, pill.height, screen.height)"))
     }
 
     @Test

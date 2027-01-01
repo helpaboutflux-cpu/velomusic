@@ -49,16 +49,16 @@ class V21523Test {
 
     @Test
     fun versionIs21523() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile ||
-                File("../../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile ||
+                File("../../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -246,7 +246,7 @@ class V21523Test {
     @Test
     fun thePreviewDrawsTheFogMaskTheVeilAndNeverFlashesAFrameAtTheTopSlot() {
         val ui = source("ui/PlayerScreen.kt")
-        val preview = ui.substringAfter("private fun Player4BLyricPreview(").substringBefore("private fun FlyingCover(")
+        val preview = ui.substringAfter("private fun Player4BLyricPreview(").substringBefore("private fun QualityBadge(")
 
         // The fog: extra room, clipped, drawn offscreen with a vertical DstIn gradient mask.
         assertTrue(preview.contains(".height(LyricRollSpec.WINDOW_DP.dp)"))

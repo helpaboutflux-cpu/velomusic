@@ -47,15 +47,15 @@ class V21521Test {
 
     @Test
     fun versionIs21521() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -64,7 +64,7 @@ class V21521Test {
     @Test
     fun theDrawerPreviewUsesWordSweepWhenTheLineCarriesWordTiming() {
         val ui = source("ui/PlayerScreen.kt")
-        val preview = ui.substringAfter("private fun Player4BLyricPreview(").substringBefore("private fun FlyingCover(")
+        val preview = ui.substringAfter("private fun Player4BLyricPreview(").substringBefore("private fun QualityBadge(")
         // Word-timed lines go to the sweep composable; the line-level bold preview stays as the
         // fallback for line-timed / plain lyrics.
         assertTrue(preview.contains("if (line != null && line.hasWords && DrawerSweep.ranges(line) != null) {"))
@@ -75,7 +75,7 @@ class V21521Test {
         assertFalse(preview.contains("clickable"))
         assertFalse(preview.contains("pointerInput"))
 
-        val word = ui.substringAfter("private fun DrawerWordLine(").substringBefore("private fun FlyingCover(")
+        val word = ui.substringAfter("private fun DrawerWordLine(").substringBefore("private fun QualityBadge(")
         // Two copies of the line: the dim "not sung yet" tone underneath, full ink on top.
         assertTrue(word.contains("color = dim"))
         assertTrue(word.contains("color = ink"))

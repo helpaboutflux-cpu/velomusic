@@ -35,15 +35,15 @@ class V21520Test {
 
     @Test
     fun versionIs21520() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -90,14 +90,17 @@ class V21520Test {
         // Header: white ink over the thin black scrim (legible on a bright cover too).
         val header = ui.substringAfter("private fun Player4BHeader(").substringBefore("private fun Player4BTitleRow(")
         assertTrue(header.contains("val ink = Color.White"))
-        assertTrue(header.contains("PlayerFullBleed.topScrimStops()"))
+        // v2.15.33: the scrim is drawn once, in the sheet's cover layer above the cover.
+        val coverLayer = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
+        assertTrue(coverLayer.contains("PlayerFullBleed.topScrimStops()"))
+        assertFalse(header.contains("PlayerFullBleed.topScrimStops()"))
         assertTrue(header.contains("statusBarsPadding()"))
         // The cover band starts at the very top of the screen with no padding around it.
-        assertTrue(ui.contains("val fullCover = WfRect.of(0f, 0f, widthPx, heroHeightPx)"))
+        assertTrue(ui.contains("val fullHero = WfRect.of(0f, 0f, widthPx, heroHeightPx)"))
         // The flying cover is the same artwork and the same foot fade (v2.15.24: the fade
         // comes on over coverFadeAlpha), so LANDED hands over pixel for pixel.
-        val flying = ui.substringAfter("private fun FlyingCover(").substringBefore("private fun FlyingWords(")
-        assertTrue(flying.contains("ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)"))
+        val flying = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
+        assertTrue(flying.contains("ArtImage(track.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)"))
         assertTrue(flying.contains("FullBleedFade("))
         assertTrue(flying.contains("WaterFlow.coverFadeAlpha(flow.value)"))
     }
@@ -317,7 +320,7 @@ class V21520Test {
         val fallback = drawer.substringAfter("} else {").substringBefore("Spacer(Modifier.height(10.dp))")
         assertTrue(fallback.contains("위로 쓸어올려 가사 · 대기열"))
         // The preview is plain text on the drawer's own gesture: no clickable of its own.
-        val preview = ui.substringAfter("private fun Player4BLyricPreview(").substringBefore("private fun FlyingCover(")
+        val preview = ui.substringAfter("private fun Player4BLyricPreview(").substringBefore("private fun QualityBadge(")
         assertFalse(preview.contains("clickable"))
         assertFalse(preview.contains("pointerInput"))
         // Current line bold at full ink, the next line lighter; the field's own ink.

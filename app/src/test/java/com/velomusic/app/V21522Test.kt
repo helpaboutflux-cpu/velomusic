@@ -32,16 +32,16 @@ class V21522Test {
 
     @Test
     fun versionIs21522() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile ||
-                File("../../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile ||
+                File("../../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -201,7 +201,7 @@ class V21522Test {
     @Test
     fun thePreviewRollsOneFixedWindowInsteadOfCrossFading() {
         val ui = source("ui/PlayerScreen.kt")
-        val preview = ui.substringAfter("private fun Player4BLyricPreview(").substringBefore("private fun FlyingCover(")
+        val preview = ui.substringAfter("private fun Player4BLyricPreview(").substringBefore("private fun QualityBadge(")
         assertTrue(preview.contains("val roll = remember { Animatable(1f) }"))
         assertTrue(preview.contains("roll.animateTo(1f, tween(LyricRollSpec.DURATION_MS, easing = LyricRollSpec.EASING))"))
         assertTrue(preview.contains("val from = settled"))
@@ -308,23 +308,26 @@ class V21522Test {
         assertEquals(0f, WaterFlow.miniTileHandover(1f), 0.001f)
 
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("WaterFlow.cardAlpha(animated.value)"))
-        assertTrue(ui.contains("WaterFlow.glassAlpha(animated.value)"))
-        assertTrue(ui.contains("WaterFlow.backdropAlpha(animated.value)"))
-        assertTrue(ui.contains("WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
-        // v2.15.27: the bar's own row is the morphing mini cluster now (one element, moved to
-        // the page's anchors and faded by 1 - p / 0.5) instead of a copy that vanished at 0.10.
-        assertTrue(ui.contains("val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn"))
-        // v2.15.30: the moving carrier keys were removed - the open page's own transport keys
-        // and the mini bar's own keys stay put and fade in place; the carrier is words only.
-        assertFalse(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
-        assertTrue(ui.contains("private fun MorphingMiniRow("))
-        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
+        // v2.15.33 (Mochy's single BottomSheet): the copied card and its hand-over are gone.
+        // The REAL bar is the sheet's collapsed content (alpha 1 - p/0.3), the page is its
+        // content (alpha (p - 0.25)/0.60), and the pill surface is the bar's own frosted
+        // glass stretched with the clip until the backdrop takes over at 18%.
+        val host0 = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertFalse(host0.contains("WaterFlow.cardAlpha(animated.value)"))
+        assertFalse(host0.contains("WaterFlow.pageLayerAlpha"))
+        assertFalse(ui.contains("private fun MorphingMiniRow("))
+        assertFalse(ui.contains("val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn"))
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("MochyBottomSheet("))
+        assertTrue(host.contains("PhoneMiniBar("))
+        assertTrue(host.contains("MochyPillGlass(progress = animated, pill = pill, screen = screen)"))
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("fun collapsedAlpha(p: Float): Float = (1f - clamp01(p) / COLLAPSED_FADE_SPAN).coerceIn(0f, 1f)"))
+        assertTrue(sheet.contains("fun contentAlpha(p: Float): Float = ((clamp01(p) - CONTENT_START) / CONTENT_SPAN).coerceIn(0f, 1f)"))
+        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else 1f"))
         val appUi = source("ui/App.kt")
-        assertTrue(appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))
-        val comp = source("ui/Components.kt")
-        assertTrue(comp.contains("Box(Modifier.graphicsLayer { alpha = WaterFlow.miniTileHandover(progress) })"))
-        assertTrue(comp.contains("alpha = WaterFlow.barGlassIn(progress)"))
+        assertFalse(appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))
+        assertTrue(appUi.contains("FlowBounds.miniCard = com.velomusic.app.ui.WaterFlow.restingDockRect("))
     }
 
     // ---- 5. the artist page follows the picture ------------------------------------------

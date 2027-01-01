@@ -354,11 +354,16 @@ class V2159Test {
     @Test
     fun theMiniPlayerIsDrawnOnceInsideTheNavigationBarSafeArea() {
         val app = source("ui/App.kt")
-        // One definition and one call site: no second/ghost bar peeks out behind the nav bar.
-        assertEquals(2, Regex("LiveMiniPlayer\\(").findAll(app).count())
+        // v2.15.33 (Mochy's single BottomSheet): the phone's real mini bar is the player
+        // sheet's collapsed content - App.kt keeps only the 64dp measuring slot in the dock,
+        // so no second/ghost bar can peek out behind the nav bar.
         val block = app.substringAfter("if (!tablet && floatingRowNeeded) {").substringBefore("PlayerOverlay(")
         assertTrue(block.contains(".navigationBarsPadding()"))
-        assertTrue(block.contains("LiveMiniPlayer("))
+        assertFalse(block.contains("LiveMiniPlayer("))
+        assertTrue(block.contains("FlowBounds.miniCard = com.velomusic.app.ui.WaterFlow.restingDockRect("))
+        val screen = source("ui/PlayerScreen.kt")
+        assertTrue(screen.contains("private fun PhoneMiniBar("))
+        assertTrue(screen.contains("MiniPlayerRow("))
     }
 
     // ---- 4. search page speed -------------------------------------------------------------
@@ -453,8 +458,8 @@ class V2159Test {
     fun thisBuildIs2159() {
         val text = File("app/build.gradle.kts").takeIf { it.isFile }?.readText()
             ?: File("build.gradle.kts").readText()
-        assertTrue(text.contains("versionCode = 87"))
-        assertTrue(text.contains("versionName = \"2.15.32\""))
+        assertTrue(text.contains("versionCode = 88"))
+        assertTrue(text.contains("versionName = \"2.15.33\""))
         assertTrue(
             File("release-notes-2.15.12.md").isFile ||
                 File("app/release-notes-2.15.12.md").isFile ||

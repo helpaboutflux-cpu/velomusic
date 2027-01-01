@@ -168,6 +168,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -202,6 +209,23 @@ private val Velo: PlayerPalette
  * the "more" pane therefore never shows the home screen through the player while the panes
  * cross-fade.
  */
+/**
+ * v2.15.33 — the player's one BottomSheet host (Mochy-Music `BottomSheet.kt` + `BottomSheetPlayer.kt`).
+ *
+ * The phone draws the player through ONE [MochyBottomSheet] container that is ALWAYS composed
+ * while a song is on the bar:
+ *  - its `collapsedContent` is the real mini player bar ([PhoneMiniBar], Mochy's collapsedContent
+ *    alpha `(1 - p / 0.3).coerceIn(0, 1)`);
+ *  - its `sharedContent` is Mochy's `SheetPillGlass` - the bar's own frosted glass stretched
+ *    over the growing clip shape until the backdrop takes over (0.18..0.21);
+ *  - its `background` is the sheet's blurred album backdrop (`1.10 - 0.10 * p`, solid from 0.18);
+ *  - its `content` is the expanded player (`((p - 0.25) / 0.60).coerceIn(0, 1)`);
+ *  - its `overlayContent` is the ONE flying cover (Mochy's `artRect`) and the 4B top scrim.
+ *
+ * Nothing is copied or cross-faded over the bar any more: at p = 0 the sheet's clip IS the bar's
+ * rectangle, so the last frame of a close and the first frame of an open are the real bar's own
+ * pixels. Tablets keep the dock's now-playing bar and the overlay they had ([LegacyTabletOverlay]).
+ */
 @Composable
 fun PlayerOverlay(
     open: Boolean,
@@ -215,9 +239,8 @@ fun PlayerOverlay(
     /** The one sheet behind the "..." key: everything about this song lives in it. */
     onMoreSheet: (Track) -> Unit = onTrackMore,
     /**
-     * How far the player has been pulled up, shared with the mini player so an upward drag
-     * on the bar grows this screen under the finger instead of firing an open animation
-     * after the finger has left.
+     * How far the player has been pulled up: ONE progress shared by the sheet, the dock, the
+     * app behind it and the bars (Mochy's `BottomSheetState.progress`).
      */
     expand: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null,
     /**
@@ -225,10 +248,677 @@ fun PlayerOverlay(
      * queue key of its own, and a key named 대기열 must land on the queue, not one tap later.
      */
     openAtQueue: Boolean = false,
-    /**
-     * The app's view model, so the player's 아티스트 정보 page can ask for the artist's
-     * whole catalogue instead of showing only this device's rows (v2.1.0).
-     */
+    /** The app's view model, so the player's 아티스트 정보 page can ask for the artist's catalogue. */
+    vm: com.velomusic.app.MainViewModel? = null,
+    /** The collapsed sheet's tap: the app opens the player (the sheet itself is the mini bar). */
+    onOpen: () -> Unit = {}
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tablet = MagazineSpec.isPlayerSplit(maxWidth.value)
+        if (tablet) {
+            LegacyTabletOverlay(
+                open = open,
+                onClose = onClose,
+                onOpenVideo = onOpenVideo,
+                onTrackMore = onTrackMore,
+                onAddToPlaylist = onAddToPlaylist,
+                onDownload = onDownload,
+                onToggleFavorite = onToggleFavorite,
+                onOpenArtist = onOpenArtist,
+                onMoreSheet = onMoreSheet,
+                expand = expand,
+                openAtQueue = openAtQueue,
+                vm = vm
+            )
+        } else {
+            PhoneSheetHost(
+                open = open,
+                onOpen = onOpen,
+                onClose = onClose,
+                onOpenVideo = onOpenVideo,
+                onTrackMore = onTrackMore,
+                onAddToPlaylist = onAddToPlaylist,
+                onDownload = onDownload,
+                onToggleFavorite = onToggleFavorite,
+                onOpenArtist = onOpenArtist,
+                onMoreSheet = onMoreSheet,
+                expand = expand,
+                openAtQueue = openAtQueue,
+                vm = vm,
+                maxWidth = maxWidth,
+                maxHeight = maxHeight
+            )
+        }
+    }
+}
+
+/**
+ * The phone's single-sheet host: Mochy-Music's player BottomSheet with VeloMusic's pages inside.
+ *
+ * Mochy's spring (dampingRatio 0.96, stiffness 80 - `PlayerSheetAnimationSpec`) drives the one
+ * progress on the listener's pace; a drag's release velocity from the sheet is handed to the
+ * spring as its initialVelocity, and the dock / app-behind move on the same number (App.kt).
+ */
+@Composable
+private fun PhoneSheetHost(
+    open: Boolean,
+    onOpen: () -> Unit,
+    onClose: () -> Unit,
+    onOpenVideo: () -> Unit,
+    onTrackMore: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
+    onDownload: (Track) -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onMoreSheet: (Track) -> Unit,
+    expand: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>?,
+    openAtQueue: Boolean,
+    vm: com.velomusic.app.MainViewModel?,
+    maxWidth: Dp,
+    maxHeight: Dp
+) {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val flowSpeed = LocalFlowSpeed.current
+    val animated = expand ?: remember { Animatable(0f) }
+    // The screen stays composed until the sheet has come all the way home.
+    var alive by remember { mutableStateOf(open) }
+    // A drag's let-go speed (progress units per second) handed to the sheet's spring.
+    val releaseVelocity = remember { floatArrayOf(0f) }
+    LaunchedEffect(open, flowSpeed) {
+        val v = releaseVelocity[0].also { releaseVelocity[0] = 0f }
+        if (open) {
+            alive = true
+            animated.animateTo(1f, MochySheet.springSpec(flowSpeed), initialVelocity = v)
+        } else {
+            animated.animateTo(0f, MochySheet.springSpec(flowSpeed), initialVelocity = v)
+            runCatching { animated.snapTo(0f) }
+            alive = false
+        }
+    }
+    // The mini player's own inputs, without the playhead (v2.14.9): the sheet is ALWAYS composed
+    // while a song is on the bar, so the real bar is the sheet's collapsed content.
+    val bar by remember { miniPlayerBars() }.collectAsStateWithLifecycle(
+        initialValue = PlaybackManager.state.value.let { MiniBar(it.current, it.playing, it.durationMs) }
+    )
+    val track = bar.track
+    if (track == null && !alive) return
+
+    var mode by remember { mutableStateOf(PlayerMode.Cover) }
+    // The page that grows out of the cover: 0 is the player, 1 is a page filling the screen.
+    val header = remember { Animatable(0f) }
+    LaunchedEffect(open) {
+        if (open) {
+            mode = if (openAtQueue) PlayerMode.Queue else PlayerMode.Cover
+            header.snapTo(0f)
+        }
+    }
+    BackHandler(enabled = open || alive) {
+        if (mode != PlayerMode.Cover) mode = PlayerMode.Cover else onClose()
+    }
+    val onlyPlayerDark by settings.playerDark.collectAsStateWithLifecycle()
+    val playerStyle by settings.playerStyle.collectAsStateWithLifecycle()
+    val playerOwnsDark = onlyPlayerDark && !Velo.isDark
+    val palette = rememberArtworkPalette(track?.thumbnail)
+    val basePalette = if (playerOwnsDark) PlayerPalette.dark else LocalPlayerPalette.current
+    val fieldPair = rememberPlayerField(palette.seed, basePalette.isDark)
+    val playerPalette = remember(basePalette, fieldPair.first, fieldPair.second) {
+        basePalette.copy(Field = fieldPair.first, FieldSheet = fieldPair.second)
+    }
+    // The audio sheet: 음질, 음량 and the engine switches, opened from the cover's badge.
+    var audioOpen by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val d = density.density
+    val widthPx = with(density) { maxWidth.toPx() }
+    val heightPx = with(density) { maxHeight.toPx() }
+    val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+    val screen = WfRect(0f, 0f, widthPx, heightPx)
+    val pill = FlowBounds.miniCard ?: WaterFlow.fallbackCard(widthPx, heightPx, d, navBottomPx)
+    val scope = rememberCoroutineScope()
+
+    // The cover's resting rectangle for the look (v2.15.22): the 4B hero, the classic square or
+    // the vinyl record's centre label (measured by the record itself).
+    var vinylLabel by remember { mutableStateOf<WfRect?>(null) }
+    val heroHeightPx = PlayerFullBleed.heroHeightDp(heightPx / d, navBottomPx / d) * d
+    val fullHero = WfRect.of(0f, 0f, widthPx, heroHeightPx)
+    val classicCoverPx = MagazineSpec.coverSize(maxWidth.value, maxHeight.value) * d
+    val classicCoverRect = WfRect.of(
+        (widthPx - classicCoverPx) / 2f,
+        statusTopPx + PlayerStyleSpec.CLASSIC_COVER_TOP_DP * d,
+        classicCoverPx,
+        classicCoverPx
+    )
+    val coverTarget = when (playerStyle) {
+        PlayerStyle.Classic -> classicCoverRect
+        PlayerStyle.Vinyl -> vinylLabel ?: WfRect.of(widthPx * 0.39f, heightPx * 0.36f, widthPx * 0.22f, widthPx * 0.22f)
+        else -> fullHero
+    }
+    val restRadiusDp = when (playerStyle) {
+        PlayerStyle.FullBleed -> PlayerFullBleed.HERO_RADIUS_DP
+        PlayerStyle.Classic -> MagazineSpec.COVER_RADIUS_DP
+        PlayerStyle.Vinyl -> (coverTarget.width / d) / 2f
+    }
+    // Mochy's cover growth: only the edge-to-edge look grows on p directly; the boxed looks
+    // (classic square, vinyl label) keep the tile's size and grow late (LateGrowFrom 0.7).
+    val growLate = playerStyle != PlayerStyle.FullBleed
+    // The tile at the pill's own place, in the sheet box's coordinates (box top = pill top at p=0).
+    val miniCoverLocal = WfRect.of(
+        pill.left + 12f * d,
+        (pill.height - 44f * d) / 2f,
+        44f * d,
+        44f * d
+    )
+
+    CompositionLocalProvider(LocalPlayerPalette provides playerPalette) {
+        MochyBottomSheet(
+            progress = animated,
+            pill = pill,
+            screen = screen,
+            speed = flowSpeed,
+            pillCornerDp = 24f,
+            onOpen = onOpen,
+            onClose = onClose,
+            onSkip = { previous -> if (previous) PlaybackManager.previous() else PlaybackManager.next() },
+            onRelease = { wantOpen, velocity ->
+                releaseVelocity[0] = velocity
+                if (wantOpen && !open) {
+                    onOpen()
+                } else if (!wantOpen && open) {
+                    onClose()
+                } else {
+                    scope.launch {
+                        animated.animateTo(
+                            if (wantOpen) 1f else 0f,
+                            MochySheet.springSpec(flowSpeed),
+                            initialVelocity = velocity
+                        )
+                        releaseVelocity[0] = 0f
+                    }
+                }
+            },
+            dragWhenOpen = { false },
+            sharedContent = {
+                // Mochy's SheetPillGlass (MorphingCover.kt L1784-1831): the bar's own frosted
+                // glass, stretched over the sheet's growing clip shape.
+                if (alive || animated.value > 0.0001f) {
+                    MochyPillGlass(progress = animated, pill = pill, screen = screen)
+                }
+            },
+            background = {
+                // Mochy's SheetBackdrop: the opaque player base from 18% of the open on
+                // FastOutSlowIn (MorphingCover.kt L1762-1763), with the blurred album field.
+                if (alive || animated.value > 0.0001f) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = MochySheet.backdropAlpha(animated.value) }
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(if (playerOwnsDark) Color(0xFF0A0A0D) else Velo.Bg)
+                        )
+                        AlbumBackdrop(track, palette, playing = bar.playing)
+                    }
+                }
+            },
+            collapsedContent = {
+                // The REAL mini bar (v2.15.33): its own row at its own place, fading on
+                // Mochy's collapsedContent alpha (1 - p / 0.3) - no copy, no cross-fade.
+                if (track != null) {
+                    PhoneMiniBar(
+                        track = track,
+                        playing = bar.playing,
+                        durationMs = bar.durationMs,
+                        onPlayPause = { PlaybackManager.playPause(context) },
+                        onNext = { PlaybackManager.next() }
+                    )
+                }
+            },
+            content = {
+                if (alive) {
+                    ExpandedPlayerSheetContent(
+                        open = open,
+                        onClose = onClose,
+                        onOpenVideo = onOpenVideo,
+                        onTrackMore = onTrackMore,
+                        onAddToPlaylist = onAddToPlaylist,
+                        onDownload = onDownload,
+                        onToggleFavorite = onToggleFavorite,
+                        onOpenArtist = onOpenArtist,
+                        onMoreSheet = onMoreSheet,
+                        vm = vm,
+                        animated = animated,
+                        header = header,
+                        mode = mode,
+                        onMode = { mode = it },
+                        style = playerStyle,
+                        pillTopPx = pill.top.coerceAtLeast(1f),
+                        pageOrigin = { Offset(0f, MochySheet.translationY(animated.value, pill.top.coerceAtLeast(1f))) },
+                        coverFromLocal = miniCoverLocal,
+                        coverTo = coverTarget,
+                        classicCoverDp = (classicCoverPx / d).dp,
+                        onVinylLabel = { vinylLabel = it },
+                        onOpenAudio = { audioOpen = true }
+                    )
+                }
+            },
+            overlayContent = {
+                if (track != null) {
+                    PhoneCoverLayer(
+                        track = track,
+                        flow = animated,
+                        miniLocal = miniCoverLocal,
+                        target = coverTarget,
+                        growLate = growLate,
+                        restRadiusDp = restRadiusDp,
+                        density = d,
+                        style = playerStyle,
+                        field = Velo.Field,
+                        headerProgress = { header.value },
+                        showTopScrim = playerStyle == PlayerStyle.FullBleed
+                    )
+                }
+            }
+        )
+        if (alive && track != null) {
+            // The tutorial card and the audio sheet sit above the sheet while it is open.
+            Box(Modifier.fillMaxSize()) {
+                if (audioOpen) {
+                    PlayerAudioSheet(onDismiss = { audioOpen = false })
+                }
+                var tour by remember { mutableStateOf(false) }
+                LaunchedEffect(open, alive) {
+                    if (!open) return@LaunchedEffect
+                    if (settings.tutorialSeen) return@LaunchedEffect
+                    delay(1_150)
+                    tour = true
+                    delay(4_400)
+                    tour = false
+                    settings.tutorialSeen = true
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = tour,
+                    enter = fadeIn(tween(320)) + slideInVertically(tween(380, easing = FastOutSlowInEasing)) { it / 3 },
+                    exit = fadeOut(tween(300)) + slideOutVertically(tween(320)) { it / 3 },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 132.dp)
+                        .padding(horizontal = 14.dp)
+                ) {
+                    PlayerPillTutorial(
+                        art = Thumbs.highRes(track?.thumbnail),
+                        onDone = {
+                            tour = false
+                            settings.tutorialSeen = true
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The phone's real mini bar row inside the sheet's collapsed bound (Mochy's collapsedContent). */
+@Composable
+private fun PhoneMiniBar(
+    track: Track,
+    playing: Boolean,
+    durationMs: Long,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit
+) {
+    val barState = PlayerState(current = track, playing = playing, durationMs = durationMs)
+    Box(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)) {
+        MiniPlayerRow(
+            state = barState,
+            track = track,
+            onPlayPause = onPlayPause,
+            onNext = onNext,
+            modifier = Modifier.fillMaxWidth().align(Alignment.CenterStart),
+            // The cover is the sheet's ONE morphing cover (Mochy's MorphingCover): the slot
+            // keeps the row's 44dp geometry without drawing the picture twice.
+            cover = { Spacer(Modifier.size(44.dp)) }
+        )
+    }
+}
+
+/** A rounded rect shape whose corner radius is mutated per frame (Mochy's AnimatedCornerShape). */
+internal class MochyCornerShape : Shape {
+    var radius = 0f
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rounded(
+            RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius, radius))
+        )
+}
+
+/**
+ * Mochy's `SheetPillGlass` (MorphingCover.kt L1784-1831): the bar's own frosted glass laid over
+ * the sheet's clip shape (`sheetShapeLayout`, L1766-1781) - it grows with the sheet and is
+ * unmounted above p = 0.21 (mounted again below 0.19), where the backdrop is already solid.
+ */
+@Composable
+private fun MochyPillGlass(
+    progress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    pill: WfRect,
+    screen: WfRect,
+    pillCornerDp: Float = 24f
+) {
+    val mountedHolder = remember { booleanArrayOf(false) }
+    val mounted by remember {
+        derivedStateOf {
+            val p = progress.value.coerceIn(0f, 1f)
+            MochySheet.pillGlassMounted(p, mountedHolder[0]).also { mountedHolder[0] = it }
+        }
+    }
+    if (!mounted) return
+    val cornerShape = remember { MochyCornerShape() }
+    Box(
+        Modifier
+            .layout { measurable, constraints ->
+                val p = progress.value.coerceIn(0f, 1f)
+                cornerShape.radius = MochySheet.clipCorner(p, pillCornerDp * density)
+                val r = MochySheet.shapeRect(
+                    p,
+                    pill.left,
+                    screen.width - pill.right,
+                    pill.height,
+                    screen.width,
+                    screen.height
+                )
+                val w = (r.right - r.left).roundToInt().coerceAtLeast(1)
+                val h = r.height.roundToInt().coerceAtLeast(1)
+                val placeable = measurable.measure(Constraints.fixed(w, h))
+                layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(r.left.roundToInt(), 0) }
+            }
+            .glass(
+                shape = cornerShape,
+                fill = Velo.Glass,
+                borderAlpha = GlassBarStyle.BORDER_ALPHA,
+                borderWidth = GlassBarStyle.BORDER_WIDTH_DP.dp,
+                blurRadius = GlassBarStyle.BLUR_RADIUS_DP.dp
+            )
+    )
+}
+
+/**
+ * The ONE cover that morphs from the bar's tile to the look's resting rectangle (Mochy
+ * `MorphingCover.artRect`, MorphingCover.kt L264-306) plus the 4B top scrim, drawn in the
+ * sheet's coordinates above the page.
+ */
+@Composable
+private fun PhoneCoverLayer(
+    track: Track,
+    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    miniLocal: WfRect,
+    target: WfRect,
+    growLate: Boolean,
+    restRadiusDp: Float,
+    density: Float,
+    style: PlayerStyle,
+    field: Color,
+    headerProgress: () -> Float,
+    showTopScrim: Boolean
+) {
+    if (target.isEmpty) return
+    val fullW = target.width
+    val fullH = target.height
+    Box(
+        Modifier
+            .size((fullW / density).dp, (fullH / density).dp)
+            .graphicsLayer {
+                val raw = flow.value
+                // The page's own cover takes over exactly at the landing (Mochy's page draws
+                // the same picture there); until then the moving cover is the artwork.
+                alpha = if (raw >= WaterFlow.LANDED) 0f else 1f
+                val rect = MochySheet.artRect(miniLocal, target, raw, growLate)
+                scaleX = (rect.width / fullW).coerceIn(0.001f, 2f)
+                scaleY = (rect.height / fullH).coerceIn(0.001f, 2f)
+                translationX = rect.centerX - fullW / 2f
+                translationY = rect.centerY - fullH / 2f
+            }
+            .drawWithContent {
+                val p = flow.value
+                val rect = MochySheet.artRect(miniLocal, target, p, growLate)
+                val shown = (rect.width / fullW).coerceIn(0.001f, 2f)
+                val radius = (MochySheet.artCornerDp(p, growLate, restRadiusDp) * density) / shown
+                val path = Path().apply {
+                    addRoundRect(
+                        RoundRect(
+                            left = 0f,
+                            top = 0f,
+                            right = size.width,
+                            bottom = size.height,
+                            cornerRadius = CornerRadius(radius, radius)
+                        )
+                    )
+                }
+                clipPath(path) { this@drawWithContent.drawContent() }
+            }
+    ) {
+        if (style == PlayerStyle.FullBleed) {
+            ArtImage(track.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)
+            FullBleedFade(
+                field,
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = WaterFlow.coverFadeAlpha(flow.value) }
+            )
+        } else {
+            ArtImage(track.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 40.dp)
+        }
+    }
+    if (showTopScrim) {
+        // v2.15.33: the 4B top scrim lives ONCE, in the sheet above the cover and the page, on
+        // the sheet's one progress (WaterFlow.topScrimAlpha eases 0.05 -> 0.98) - no second
+        // copy inside the page to double it, no layer swap at the landing.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(PlayerFullBleed.TOP_SCRIM_HEIGHT_DP.dp)
+                .graphicsLayer {
+                    alpha = WaterFlow.topScrimAlpha(flow.value) * (1f - headerProgress()).coerceIn(0f, 1f)
+                }
+                .background(
+                    Brush.verticalGradient(
+                        *PlayerFullBleed.topScrimStops().toTypedArray()
+                    )
+                )
+        )
+    }
+}
+
+/**
+ * The expanded player inside the sheet's content slot (Mochy's `content`, alpha
+ * `((p - 0.25) / 0.60).coerceIn(0, 1)` applied by the sheet itself).
+ *
+ * Only composed while the sheet is alive, so nothing here - the player state, the lyrics
+ * lookup, the display-rate playhead - ticks while the player is collapsed.
+ */
+@Composable
+private fun ExpandedPlayerSheetContent(
+    open: Boolean,
+    onClose: () -> Unit,
+    onOpenVideo: () -> Unit,
+    onTrackMore: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
+    onDownload: (Track) -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onMoreSheet: (Track) -> Unit,
+    vm: com.velomusic.app.MainViewModel?,
+    animated: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    mode: PlayerMode,
+    onMode: (PlayerMode) -> Unit,
+    style: PlayerStyle,
+    pillTopPx: Float,
+    pageOrigin: () -> Offset,
+    coverFromLocal: WfRect,
+    coverTo: WfRect,
+    classicCoverDp: Dp,
+    onVinylLabel: (WfRect) -> Unit,
+    onOpenAudio: () -> Unit
+) {
+    val state by PlaybackManager.state.collectAsStateWithLifecycle()
+    val track = state.current
+    val context = LocalContext.current
+    val library by LibraryStore.get(context).state.collectAsStateWithLifecycle()
+    val lyricsState by LyricsSync.state.collectAsStateWithLifecycle()
+    val lyrics = lyricsState.lyrics.takeIf { lyricsState.trackId == track?.id }
+    val lyricsLoading = lyricsState.loading && lyricsState.trackId == track?.id
+    val playhead = rememberPlayhead(
+        state.playing,
+        track?.id,
+        smooth = mode == PlayerMode.Lyrics || mode == PlayerMode.Cover
+    )
+    val duration = state.durationMs.takeIf { it > 0 } ?: (track?.durationSec ?: 0L) * 1000
+    val userOffset = track?.let { library.lyricOffsets[it.id] ?: 0L } ?: 0L
+    val autoOffset = lyrics?.autoOffsetMs ?: 0L
+    SideEffect { playhead.offsetMs = autoOffset + userOffset }
+    val d = LocalDensity.current.density
+    val scope = rememberCoroutineScope()
+    val flowSpeed = LocalFlowSpeed.current
+    val currentClose by rememberUpdatedState(onClose)
+    val currentSpeed by rememberUpdatedState(flowSpeed)
+    // The cover fold: a downward drag on the cover (4B hero, classic square, vinyl record)
+    // moves the sheet's own progress 1:1 (Mochy's dragHeld: pillTop px = the whole travel)
+    // and lets go on Mochy's rule (closesOnRelease) into the sheet's own spring.
+    val dragModifier = Modifier.pointerInput(pillTopPx) {
+        val slop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val tracker = VelocityTracker()
+            tracker.addPosition(down.uptimeMillis, down.position)
+            val startP = animated.value
+            var dragging = false
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    if (dragging) {
+                        change.consume()
+                        val velocityY = tracker.calculateVelocity().y
+                        val travelled = change.position.y - down.position.y
+                        if (MochySheet.closesOnRelease(velocityY / d, travelled / d)) {
+                            currentClose()
+                        } else {
+                            scope.launch { animated.animateTo(1f, MochySheet.springSpec(currentSpeed)) }
+                        }
+                    }
+                    break
+                }
+                if (change.isConsumed) break
+                val dx = change.position.x - down.position.x
+                val dy = change.position.y - down.position.y
+                tracker.addPosition(change.uptimeMillis, change.position)
+                if (!dragging) {
+                    if (dx * dx + dy * dy > slop * slop) {
+                        if (WaterFlow.isCoverFoldDrag(dx, dy)) {
+                            dragging = true
+                            change.consume()
+                            scope.launch { animated.snapTo(MochySheet.dragProgress(startP, dy, pillTopPx)) }
+                        } else break
+                    }
+                } else {
+                    change.consume()
+                    scope.launch { animated.snapTo(MochySheet.dragProgress(startP, dy, pillTopPx)) }
+                }
+            }
+        }
+    }
+
+    // One layer of its own: a tap on empty space must never fall through to the list underneath.
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {}
+    ) {
+        val phoneView = when (mode) {
+            PlayerMode.Lyrics -> PhoneView.Lyrics
+            PlayerMode.Queue -> PhoneView.Queue
+            PlayerMode.Artist -> PhoneView.Artist
+            PlayerMode.Explore, PlayerMode.Info, PlayerMode.More, PlayerMode.Recommended -> PhoneView.Info
+            else -> PhoneView.Player
+        }
+        val callbacks = remember(track?.id, mode) {
+            PhoneCallbacks(
+                onView = { onMode(it) },
+                onClose = onClose,
+                onToggleFavorite = onToggleFavorite,
+                onOpenArtist = onOpenArtist,
+                onMoreSheet = onMoreSheet,
+                onAddToPlaylist = onAddToPlaylist,
+                onDownload = onDownload,
+                onOpenVideo = onOpenVideo,
+                onChooseSource = { LyricsSync.choose(it) },
+                onChooseAuto = { LyricsSync.chooseAuto() },
+                onTranslateChanged = { },
+                onOffset = { delta ->
+                    track?.let { LibraryStore.get(context).nudgeLyricOffset(it.id, delta) }
+                },
+                onResetOffset = {
+                    track?.let { LibraryStore.get(context).setLyricOffset(it.id, 0L) }
+                },
+                onRetry = { LyricsSync.reload() },
+                onOpenAudio = onOpenAudio,
+                onSeek = { PlaybackManager.seekToPosition(it) },
+                onSeekLine = { start ->
+                    PlaybackManager.seekToLyric(track?.id, (start - autoOffset - userOffset).coerceAtLeast(0))
+                }
+            )
+        }
+        PhonePlayer(
+            view = phoneView,
+            header = header,
+            flow = animated,
+            coverFrom = coverFromLocal,
+            coverTo = coverTo,
+            callbacks = callbacks,
+            vm = vm,
+            state = state,
+            track = track,
+            favorite = track != null && library.isFavorite(track.id),
+            lyrics = lyrics,
+            lyricsLoading = lyricsLoading,
+            sources = lyricsState.trackId?.let { LyricsRepository.sources(it) }.orEmpty(),
+            lockedSource = lyricsState.lockedSource,
+            playhead = playhead,
+            duration = duration,
+            autoOffset = autoOffset,
+            userOffset = userOffset,
+            style = style,
+            dragModifier = dragModifier,
+            classicCoverDp = classicCoverDp,
+            onVinylLabel = onVinylLabel,
+            pageOrigin = pageOrigin,
+            coverGrowLate = style != PlayerStyle.FullBleed
+        )
+    }
+}
+
+/**
+ * Tablets keep the overlay they had: the dock's now-playing bar opens the screen above the
+ * tabs with the old card move (v2.15.24-32); only the phone runs through the Mochy sheet.
+ */
+@Composable
+private fun LegacyTabletOverlay(
+    open: Boolean,
+    onClose: () -> Unit,
+    onOpenVideo: () -> Unit,
+    onTrackMore: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
+    onDownload: (Track) -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onOpenArtist: (String) -> Unit = {},
+    onMoreSheet: (Track) -> Unit = onTrackMore,
+    expand: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null,
+    openAtQueue: Boolean = false,
     vm: com.velomusic.app.MainViewModel? = null
 ) {
     val state by PlaybackManager.state.collectAsStateWithLifecycle()
@@ -238,56 +928,21 @@ fun PlayerOverlay(
     val palette = rememberArtworkPalette(track?.thumbnail)
     val settings = remember { SettingsStore.get(context) }
     val onlyPlayerDark by settings.playerDark.collectAsStateWithLifecycle()
-    // v2.15.22: 풀블리드 (default) · 클래식 · 바이닐 - the look of the phone player's cover.
-    val playerStyle by settings.playerStyle.collectAsStateWithLifecycle()
-    // Light app, dark player: the player's own palette is swapped for this subtree only, so
-    // the home behind it during a collapse drag keeps its light page.
     val playerOwnsDark = onlyPlayerDark && !Velo.isDark
-    // v2.15.20: the 4B field (the colour under the artwork, the fade's target, the bottom
-    // drawer's sheet and the lyrics/queue pages' own background) takes the hue of the playing
-    // cover's dominant colour - a light pastel in light mode, a deep dusk tone in dark mode.
-    // No cover colour yet: 4B's fixed warm alabaster / charcoal fallback.
     val basePalette = if (playerOwnsDark) PlayerPalette.dark else LocalPlayerPalette.current
     val fieldPair = rememberPlayerField(palette.seed, basePalette.isDark)
     val playerPalette = remember(basePalette, fieldPair.first, fieldPair.second) {
         basePalette.copy(Field = fieldPair.first, FieldSheet = fieldPair.second)
     }
-
     val animated = expand ?: remember { Animatable(0f) }
-    // The listener's own pace for the water flow moves (설정 > 애니메이션 속도).
     val flowSpeed = LocalFlowSpeed.current
-    // The screen stays composed until its own spring has landed (opening) or has come all
-    // the way back down (closing). Reading the animation's value in composition to decide
-    // that used to recompose the whole player every frame of the move, which is what made
-    // a slow 0.50x collapse drop frames and occasionally leave half-drawn layers behind.
     var alive by remember { mutableStateOf(open) }
     LaunchedEffect(open, flowSpeed) {
-        // v2.15.24: a crisp 420ms tween on cubic-bezier(0.22, 1, 0.36, 1) instead of the old
-        // low spring with its near-second tail. The card's shape, its corner, the opaque cover
-        // and the dock all run on this one clock; only the stretch still to go is timed, so
-        // an interrupted move finishes in the time it had left.
         if (open) {
             alive = true
-            animated.animateTo(
-                1f,
-                tween(
-                    durationMillis = WaterFlow.playerFlowMs(flowSpeed, 1f - animated.value),
-                    easing = WaterFlow.PLAYER_FLOW_EASE
-                )
-            )
+            animated.animateTo(1f, MochySheet.springSpec(flowSpeed))
         } else {
-            animated.animateTo(
-                0f,
-                tween(
-                    durationMillis = WaterFlow.playerFlowMs(flowSpeed, animated.value),
-                    // v2.15.31: the close runs its own balanced decelerating curve - p = 1 - C(x)
-                    // (WaterFlow.closeProgress) stays physically in motion past 40% of the
-                    // clock instead of dropping into the hand-over fade for the rest of it.
-                    easing = WaterFlow.CLOSE_FLOW_EASE
-                )
-            )
-            // The card is exactly the bar again: a drag or an interrupted close must not
-            // leave the player half-grown over the home with the bar hidden (v2.4.0).
+            animated.animateTo(0f, MochySheet.springSpec(flowSpeed))
             runCatching { animated.snapTo(0f) }
             alive = false
         }
@@ -295,41 +950,19 @@ fun PlayerOverlay(
     if (!alive) return
 
     var mode by remember { mutableStateOf(PlayerMode.Cover) }
-    // The page that grows out of the cover: 0 is the player, 1 is a page filling the screen.
-    // Its clock lives here; the phone's pages animate it (they know when a page is leaving
-    // and must stay composed until the cover has come home).
     val header = remember { Animatable(0f) }
-    // The lyrics pane is the one thing that survives a track change: the listener opened
-    // it to read words, so the next song's words replace them instead of throwing the
-    // player back to the cover. It only resets when the player itself is opened again.
     LaunchedEffect(open) {
         if (open) {
             mode = if (openAtQueue) PlayerMode.Queue else PlayerMode.Cover
-            // A page left open when the player closed is not replayed as a flash on the
-            // next open: the cover starts at home, every time.
             header.snapTo(0f)
         }
     }
-    // Back leaves a sub-pane before it leaves the player: any page returns to the cover,
-    // and only the cover closes the player.
     BackHandler(enabled = open || alive) {
         if (mode != PlayerMode.Cover) mode = PlayerMode.Cover else onClose()
     }
-    var syncOpen by remember(track?.id) { mutableStateOf(false) }
-    // The audio sheet: 음질, 음량 and the engine switches, opened from the cover's badge.
-    var audioOpen by remember { mutableStateOf(false) }
-
-
-    // Everything about the words comes from LyricsSync, which looks them up on every track
-    // change even while this screen is closed. Nothing from the previous song survives: the
-    // state is keyed by the track id.
     val lyricsState by LyricsSync.state.collectAsStateWithLifecycle()
     val lyrics = lyricsState.lyrics.takeIf { lyricsState.trackId == track?.id }
     val lyricsLoading = lyricsState.loading && lyricsState.trackId == track?.id
-
-    // The clock is handed down as an object, not a number: nothing in this page's own
-    // composition reads the position, so a song that is playing no longer recomposes the
-    // cover page at the display's rate (v2.14.5). The panes take it from here.
     val playhead = rememberPlayhead(
         state.playing,
         track?.id,
@@ -338,548 +971,229 @@ fun PlayerOverlay(
     val duration = state.durationMs.takeIf { it > 0 } ?: (track?.durationSec ?: 0L) * 1000
     val userOffset = track?.let { library.lyricOffsets[it.id] ?: 0L } ?: 0L
     val autoOffset = lyrics?.autoOffsetMs ?: 0L
-    // The words are nudged by both offsets; the seek line and the clock are not.
-    androidx.compose.runtime.SideEffect { playhead.offsetMs = autoOffset + userOffset }
+    SideEffect { playhead.offsetMs = autoOffset + userOffset }
+    var audioOpen by remember { mutableStateOf(false) }
 
-    CompositionLocalProvider(
-        LocalPlayerPalette provides playerPalette
-    ) {
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            // The player is a layer of its own: a tap on empty space must never fall
-            // through to the list underneath and start another song.
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {}
-    ) {
-        val tablet = MagazineSpec.isPlayerSplit(maxWidth.value)
-        val density = LocalDensity.current
-        val d = density.density
-        val widthPx = with(density) { maxWidth.toPx() }
-        val heightPx = with(density) { maxHeight.toPx() }
-        val hPx = heightPx
-        val scope = rememberCoroutineScope()
-        // v2.15.29: the cover fold. A downward vertical drag on the cover (4B hero, classic
-        // square, vinyl record) drives the very same expand clock `p` under the finger
-        // (WaterFlow.dragProgress, clamped 0..1) and on release the pure release rule
-        // (WaterFlow.dragReleaseCollapses: past the 0.72 threshold or a downward fling) sends
-        // it into the ordinary close tween / back to 1 - one continuous move, no seam.
-        // Horizontal or upward moves are never consumed (WaterFlow.isCoverFoldDrag).
-        val currentClose by rememberUpdatedState(onClose)
-        val currentSpeed by rememberUpdatedState(flowSpeed)
-        val dragModifier = Modifier.pointerInput(hPx) {
-            val slop = viewConfiguration.touchSlop
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                val tracker = VelocityTracker()
-                tracker.addPosition(down.uptimeMillis, down.position)
-                val startP = animated.value
-                var dragging = false
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) {
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        if (dragging) {
-                            change.consume()
-                            val velocityY = tracker.calculateVelocity().y
-                            if (WaterFlow.dragReleaseCollapses(animated.value, velocityY)) {
-                                currentClose()
-                            } else {
-                                scope.launch {
-                                    animated.animateTo(
-                                        1f,
-                                        tween(
-                                            durationMillis = WaterFlow.playerFlowMs(currentSpeed, 1f - animated.value),
-                                            easing = WaterFlow.PLAYER_FLOW_EASE
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                        break
-                    }
-                    if (change.isConsumed) break
-                    val dx = change.position.x - down.position.x
-                    val dy = change.position.y - down.position.y
-                    tracker.addPosition(change.uptimeMillis, change.position)
-                    if (!dragging) {
-                        if (dx * dx + dy * dy > slop * slop) {
-                            if (WaterFlow.isCoverFoldDrag(dx, dy)) {
-                                dragging = true
-                                change.consume()
-                                val next = WaterFlow.dragProgress(startP, dy, hPx)
-                                scope.launch { animated.snapTo(next) }
-                            } else break
-                        }
-                    } else {
-                        change.consume()
-                        val next = WaterFlow.dragProgress(startP, dy, hPx)
-                        scope.launch { animated.snapTo(next) }
-                    }
-                }
-            }
-        }
-
-        // ---- The water flow card ----------------------------------------------------
-        // The sheet is one card whose rectangle is a lerp between the two real rectangles:
-        // the mini player's bar (measured in root pixels by [MiniPlayer] moments before this
-        // opened) and the whole screen. Its corner radius melts from the bar's 24dp to the
-        // page's square corner, the blurred artwork fills it, and the small cover slides up
-        // into the full player's square while its words hand over. Closing is the same path
-        // backwards, which is why the home shows through as it shrinks.
-        // Every number below that depends on the move is read inside a draw or layout
-        // lambda, never here: the player's own page is a heavy tree and must not be
-        // recomposed sixty times a second while the sheet grows or shrinks.
-        val screen = WfRect(0f, 0f, widthPx, heightPx)
-        val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
-        val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
-        // v2.15.18 (4B): the phone player's cover is a full-bleed hero that starts at the very
-        // top of the screen (behind the status bar) and runs down to 58% of its height. The
-        // same rule lays the page's own hero out (PlayerFullBleed.heroHeightDp), so the flying
-        // cover lands on the exact rectangle the page itself draws.
-        val heroHeightPx = PlayerFullBleed.heroHeightDp(heightPx / d, navBottomPx / d) * d
-        val fullCover = WfRect.of(0f, 0f, widthPx, heroHeightPx)
-        val cardFrom = FlowBounds.miniCard
-            ?: WaterFlow.fallbackCard(widthPx, heightPx, d, navBottomPx)
-        val coverFrom = FlowBounds.miniCover ?: WaterFlow.fallbackCover(cardFrom, d)
-        // v2.15.22: each of the three looks has its own landing rectangle for the flying
-        // cover - the 4B full-bleed hero, the classic square (v2.15.17's geometry: centred,
-        // 36dp under the status bar) or the vinyl record's centre label, measured by the
-        // record itself and handed up through [vinylLabel].
-        val classicCoverPx = MagazineSpec.coverSize(maxWidth.value, maxHeight.value) * d
-        val classicCoverRect = WfRect.of(
-            (widthPx - classicCoverPx) / 2f,
-            statusTopPx + PlayerStyleSpec.CLASSIC_COVER_TOP_DP * d,
-            classicCoverPx,
-            classicCoverPx
-        )
-        var vinylLabel by remember { mutableStateOf<WfRect?>(null) }
-        val coverTarget = when (playerStyle) {
-            PlayerStyle.Classic -> classicCoverRect
-            PlayerStyle.Vinyl -> vinylLabel ?: WfRect.of(
-                widthPx * 0.39f,
-                heightPx * 0.36f,
-                widthPx * 0.22f,
-                widthPx * 0.22f
-            )
-            else -> fullCover
-        }
-
-        // One full-screen layout with a moving window on it.
-        //
-        // The card is a clip, not a box that changes size every frame: the player's own tree
-        // is measured once, at the size it will live at, and each frame costs a rounded path
-        // and a few offsets. A container whose `size` grew would re-measure the whole player
-        // sixty times a second on the way up and down.
-        val darkTheme = Velo.isDark
-        val cardRimColor = if (darkTheme) Color.White else Color.Black
-        val cardRimAlpha = GlassBarStyle.rimAlpha(darkTheme, GlassBarStyle.BORDER_ALPHA)
-        Box(
+    CompositionLocalProvider(LocalPlayerPalette provides playerPalette) {
+        BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .drawWithContent {
-                    val flow = animated.value
-                    val card = WaterFlow.lerpRect(cardFrom, screen, flow)
-                    val radius = WaterFlow.containerRadiusDp(flow) * d
-                    val rounded = Path().apply {
-                        addRoundRect(
-                            RoundRect(
-                                left = card.left,
-                                top = card.top,
-                                right = card.right,
-                                bottom = card.bottom,
-                                cornerRadius = CornerRadius(radius, radius)
-                            )
-                        )
-                    }
-                    clipPath(rounded) { this@drawWithContent.drawContent() }
-                    // v2.15.32: the folding card carries the mini bar's own hairline rim as it
-                    // comes home (the same brush, width and strength the bar's `glass` draws),
-                    // so the last frames before the hand-over are not a rimless box that
-                    // suddenly gains the bar's edge on the swap frame.
-                    val rimIn = 1f - WaterFlow.smoothstep(0f, 0.12f, flow)
-                    if (rimIn > 0.001f) {
-                        val rim = cardRimColor
-                        val rimAlpha = cardRimAlpha * WaterFlow.cardAlpha(flow) * rimIn
-                        val w = GlassBarStyle.BORDER_WIDTH_DP * d
-                        val half = w / 2f
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                listOf(rim.copy(alpha = rimAlpha), rim.copy(alpha = 0.02f * rimIn)),
-                                startY = card.top,
-                                endY = card.bottom
-                            ),
-                            topLeft = Offset(card.left + half, card.top + half),
-                            size = Size(
-                                (card.width - w).coerceAtLeast(0f),
-                                (card.height - w).coerceAtLeast(0f)
-                            ),
-                            cornerRadius = CornerRadius(
-                                (radius - half).coerceAtLeast(0f),
-                                (radius - half).coerceAtLeast(0f)
-                            ),
-                            style = Stroke(width = w)
-                        )
-                    }
-                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
         ) {
-            // The bar's own surface, under the glass: the card comes back down as the
-            // light mini player it started as, not as a grey sheet that turns white on the
-            // last frame (v2.0.2). The colour itself is blended from the player's own base
-            // to the app's surface, so a dark player over a light app dissolves instead of
-            // cutting on the last frames (v2.6.0).
-            val playerBase = if (playerOwnsDark) Color(0xFF0A0A0D) else Velo.Bg
-            // Read here (composition): the theme's surface only changes with the theme, while
-            // the blend factor lives in the draw phase so no frame of the move recomposes.
-            val cardBaseFrom = Velo.Surface
-            // v2.15.24: the card's own surface is opaque for the whole move - its alpha only
-            // crosses 0 -> 1 in the first 0.04 (WaterFlow.cardAlpha), so the home can never
-            // show through the middle of the sheet.
+            val density = LocalDensity.current
+            val d = density.density
+            val widthPx = with(density) { maxWidth.toPx() }
+            val heightPx = with(density) { maxHeight.toPx() }
+            val screen = WfRect(0f, 0f, widthPx, heightPx)
+            val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+            val cardFrom = FlowBounds.miniCard ?: WaterFlow.fallbackCard(widthPx, heightPx, d, navBottomPx)
+            val darkTheme = Velo.isDark
+            val cardRimColor = if (darkTheme) Color.White else Color.Black
+            val cardRimAlpha = GlassBarStyle.rimAlpha(darkTheme, GlassBarStyle.BORDER_ALPHA)
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = WaterFlow.cardAlpha(animated.value) }
-                    .drawBehind {
-                        // Velo.Surface at the bar, the player's own base once it opens.
-                        val mix = WaterFlow.playerSurfaceBlend(animated.value)
-                        drawRect(
-                            Color(
-                                red = cardBaseFrom.red + (playerBase.red - cardBaseFrom.red) * mix,
-                                green = cardBaseFrom.green + (playerBase.green - cardBaseFrom.green) * mix,
-                                blue = cardBaseFrom.blue + (playerBase.blue - cardBaseFrom.blue) * mix,
-                                alpha = cardBaseFrom.alpha + (playerBase.alpha - cardBaseFrom.alpha) * mix
-                            )
-                        )
-                    }
-            )
-
-            // The album itself is the canvas: the cover, enlarged and heavily blurred, fills
-            // the card, and the palette wash on top keeps the words readable. The previous
-            // song's colours are gone the moment the track changes. It is the one fixed
-            // blurred layer (a baked bitmap, no RenderEffect per frame) and it sits over the
-            // opaque base, so its fade-in never exposes anything behind the card.
-            // v2.15.27 (Mochy SheetBackdrop): it breathes - zoomed 1.10 at the bar, settling
-            // to 1.00 as the sheet lands, and solid by 18% of the open on FastOutSlowIn.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = WaterFlow.backdropAlpha(animated.value)
-                        val s = WaterFlow.backdropScale(animated.value)
-                        scaleX = s
-                        scaleY = s
-                    }
-            ) {
-                AlbumBackdrop(track, palette, playing = state.playing)
-            }
-
-            // The frosted glass tint over the blurred field: on from the very first closing
-            // frame to the last (the bar's surface is already this glass).
-            // v2.15.28: its strength follows WaterFlow.flightFrostAlpha - the mini player's own
-            // glass at the bar, a light veil over the blurred album wash during the flight
-            // (the full 0.78/0.88 frost turned the whole flying card into a flat dark box,
-            // f_15.jpg / f_39.jpg), and the page's own field settling over it from 0.55 on.
-            val glassTint = if (playerPalette.isDark) Color(0xFF141418) else Color.White
-            val glassTintAlpha = if (playerPalette.isDark) WaterFlow.GLASS_TINT_DARK else WaterFlow.GLASS_TINT_LIGHT
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = WaterFlow.cardAlpha(animated.value) * WaterFlow.glassAlpha(animated.value)
-                    }
-                    .drawBehind {
-                        drawRect(
-                            glassTint.copy(
-                                alpha = WaterFlow.flightFrostAlpha(animated.value, playerPalette.isDark, glassTintAlpha)
-                            )
-                        )
-                    }
-            )
-
-            // The quad that flies: the cover, from the bar's own tile to the full-bleed hero.
-            // It is drawn ABOVE the page (below, after the page layer) so that the page's own
-            // hero can sit underneath it the whole move and take over at WaterFlow.LANDED.
-            // The bar's own words and keys stay under the page too, but they no longer just
-            // vanish at 0.10: the morphing cluster (v2.15.27) carries them from the bar's
-            // place to the open page's own anchors while they fade, as Mochy's MorphingCover
-            // does.
-            if (!tablet && track != null) {
-                MorphingMiniRow(
-                    state = state,
-                    track = track,
-                    card = cardFrom,
-                    coverFrom = coverFrom,
-                    coverTo = coverTarget,
-                    flow = animated,
-                    density = d,
-                    style = playerStyle,
-                    screen = screen,
-                    header = header
-                )
-            }
-
-            // The player's own page, laid out at the full size and pinned to the screen it
-            // belongs to, so every control lands on its final pixel: the card only reveals
-            // it, growing underneath it, until at rest the two rectangles are the screen.
-            // v2.15.27: the page fades in on Mochy's open-content window (0.25 -> 0.85) and
-            // no longer rises - its content is laid out where it lives, and its own opaque
-            // field waits until the cover is nearly home (WaterFlow.fieldBackdropAlpha), so
-            // the flying card never shows the empty coloured half of f_55.jpg again.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
+                    .drawWithContent {
                         val flow = animated.value
-                        alpha = WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)
+                        val card = WaterFlow.lerpRect(cardFrom, screen, flow)
+                        val radius = WaterFlow.containerRadiusDp(flow) * d
+                        val rounded = Path().apply {
+                            addRoundRect(
+                                RoundRect(
+                                    left = card.left,
+                                    top = card.top,
+                                    right = card.right,
+                                    bottom = card.bottom,
+                                    cornerRadius = CornerRadius(radius, radius)
+                                )
+                            )
+                        }
+                        clipPath(rounded) { this@drawWithContent.drawContent() }
+                        val rimIn = 1f - WaterFlow.smoothstep(0f, 0.12f, flow)
+                        if (rimIn > 0.001f) {
+                            val rim = cardRimColor
+                            val rimAlpha = cardRimAlpha * WaterFlow.cardAlpha(flow) * rimIn
+                            val w = GlassBarStyle.BORDER_WIDTH_DP * d
+                            val half = w / 2f
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    listOf(rim.copy(alpha = rimAlpha), rim.copy(alpha = 0.02f * rimIn)),
+                                    startY = card.top,
+                                    endY = card.bottom
+                                ),
+                                topLeft = Offset(card.left + half, card.top + half),
+                                size = Size(
+                                    (card.width - w).coerceAtLeast(0f),
+                                    (card.height - w).coerceAtLeast(0f)
+                                ),
+                                cornerRadius = CornerRadius(
+                                    (radius - half).coerceAtLeast(0f),
+                                    (radius - half).coerceAtLeast(0f)
+                                ),
+                                style = Stroke(width = w)
+                            )
+                        }
                     }
             ) {
-
-        if (tablet) {
-            when (mode) {
-                PlayerMode.Cover, PlayerMode.Lyrics -> TabletPlayer(
-                    state = state,
-                    track = track,
-                    palette = palette,
-                    favorite = track != null && library.isFavorite(track.id),
-                    lyrics = lyrics,
-                    lyricsLoading = lyricsLoading,
-                    playhead = playhead,
-                    autoOffset = autoOffset,
-                    userOffset = userOffset,
-                    duration = duration,
-                    dragModifier = dragModifier,
-                    onClose = onClose,
-                    onSeek = { PlaybackManager.seekToPosition(it) },
-                    onOpenMore = { track?.let(onMoreSheet) },
-                    onToggleFavorite = onToggleFavorite,
-                    onSeekLine = { start ->
-                        // v2.15.9: the tap carries the song whose words were touched; a tap
-                        // that lands after the track changed is ignored instead of seeking
-                        // the new song (or a loading player) to the old line's time.
-                        PlaybackManager.seekToLyric(track?.id, (start - autoOffset - userOffset).coerceAtLeast(0))
-                    },
-                    onRetry = { LyricsSync.reload() },
-                    onOffset = { delta ->
-                        track?.let { LibraryStore.get(context).nudgeLyricOffset(it.id, delta) }
-                    },
-                    onResetOffset = {
-                        track?.let { LibraryStore.get(context).setLyricOffset(it.id, 0L) }
-                    },
-                    onOpenArtist = onOpenArtist,
-                    onOpenAudio = { audioOpen = true },
-                    mode = mode,
-                    onMode = { mode = it }
-                )
-                PlayerMode.Queue -> QueuePane(
-                    state = state,
-                    track = track,
-                    favorite = track != null && library.isFavorite(track.id),
-                    onToggleFavorite = onToggleFavorite,
-                    onOpenVideo = onOpenVideo,
-                    playhead = playhead,
-                    duration = duration,
-                    onSeek = { PlaybackManager.seekToPosition(it) },
-                    onOpenCover = { mode = PlayerMode.Cover },
-                    onOpenLyrics = { mode = PlayerMode.Lyrics },
-                    onOpenArtist = onOpenArtist,
-                    onTrackMore = onTrackMore
-                )
-                PlayerMode.More -> PlayerMorePane(
-                    state = state,
-                    track = track,
-                    favorite = track != null && library.isFavorite(track.id),
-                    onBack = { mode = PlayerMode.Cover },
-                    onRepeat = { PlaybackManager.cycleRepeat() },
-                    onShuffle = { PlaybackManager.toggleShuffle() },
-                    onRecommendations = { mode = PlayerMode.Recommended },
-                    onQueue = { mode = PlayerMode.Queue },
-                    onTrackMore = { t -> onTrackMore(t) },
-                    onAddToPlaylist = onAddToPlaylist,
-                    onDownload = onDownload,
-                    onVideo = {
-                        val t = track
-                        if (t != null && !t.isLocal && QueuePlan.isPlayable(t)) {
-                            onOpenVideo()
-                            PlaybackManager.setVideoMode(context, true)
+                val playerBase = if (playerOwnsDark) Color(0xFF0A0A0D) else Velo.Bg
+                val cardBaseFrom = Velo.Surface
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = WaterFlow.cardAlpha(animated.value) }
+                        .drawBehind {
+                            val mix = WaterFlow.playerSurfaceBlend(animated.value)
+                            drawRect(
+                                Color(
+                                    red = cardBaseFrom.red + (playerBase.red - cardBaseFrom.red) * mix,
+                                    green = cardBaseFrom.green + (playerBase.green - cardBaseFrom.green) * mix,
+                                    blue = cardBaseFrom.blue + (playerBase.blue - cardBaseFrom.blue) * mix,
+                                    alpha = cardBaseFrom.alpha + (playerBase.alpha - cardBaseFrom.alpha) * mix
+                                )
+                            )
                         }
-                    }
                 )
-                // The tablet keeps its own single pane of song facts; the phone's four
-                // sections are the phone's, and both read the same song.
-                PlayerMode.Explore, PlayerMode.Info, PlayerMode.Artist -> PlayerMorePane(
-                    state = state,
-                    track = track,
-                    favorite = track != null && library.isFavorite(track.id),
-                    onBack = { mode = PlayerMode.Cover },
-                    onRepeat = { PlaybackManager.cycleRepeat() },
-                    onShuffle = { PlaybackManager.toggleShuffle() },
-                    onRecommendations = { mode = PlayerMode.Recommended },
-                    onQueue = { mode = PlayerMode.Queue },
-                    onTrackMore = { t -> onTrackMore(t) },
-                    onAddToPlaylist = onAddToPlaylist,
-                    onDownload = onDownload,
-                    onVideo = {
-                        val t = track
-                        if (t != null && !t.isLocal && QueuePlan.isPlayable(t)) {
-                            onOpenVideo()
-                            PlaybackManager.setVideoMode(context, true)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = WaterFlow.backdropAlpha(animated.value)
+                            val s = WaterFlow.backdropScale(animated.value)
+                            scaleX = s
+                            scaleY = s
                         }
-                    }
-                )
-                PlayerMode.Recommended -> RecommendedPane(
-                    track = track,
-                    onBack = { mode = PlayerMode.More },
-                    onPlay = { list, index ->
-                        PlaybackManager.play(context, list, index, "${track?.title.orEmpty()} 추천", radio = true)
-                        mode = PlayerMode.Cover
-                    }
-                )
-            }
-        } else {
-            // One step apart, in tour order: player, song info, lyrics, queue, artist.
-            // The cover flies into the page's header as a page opens.
-            val phoneView = when (mode) {
-                PlayerMode.Lyrics -> PhoneView.Lyrics
-                PlayerMode.Queue -> PhoneView.Queue
-                PlayerMode.Artist -> PhoneView.Artist
-                PlayerMode.Explore, PlayerMode.Info, PlayerMode.More, PlayerMode.Recommended -> PhoneView.Info
-                else -> PhoneView.Player
-            }
-            val callbacks = remember(track?.id, mode) {
-                PhoneCallbacks(
-                    onView = { mode = it },
-                    onClose = onClose,
-                    onToggleFavorite = onToggleFavorite,
-                    onOpenArtist = onOpenArtist,
-                    onMoreSheet = onMoreSheet,
-                    onAddToPlaylist = onAddToPlaylist,
-                    onDownload = onDownload,
-                    onOpenVideo = onOpenVideo,
-                    onChooseSource = { LyricsSync.choose(it) },
-                    onChooseAuto = { LyricsSync.chooseAuto() },
-                    onTranslateChanged = { },
-                    onOffset = { delta ->
-                        track?.let { LibraryStore.get(context).nudgeLyricOffset(it.id, delta) }
-                    },
-                    onResetOffset = {
-                        track?.let { LibraryStore.get(context).setLyricOffset(it.id, 0L) }
-                    },
-                    onRetry = { LyricsSync.reload() },
-                    onOpenAudio = { audioOpen = true },
-                    onSeek = { PlaybackManager.seekToPosition(it) },
-                    onSeekLine = { start ->
-                        // v2.15.9: gated on the song these words belong to and on the player
-                        // being READY on it; a tap while loading is queued, never a blind seek.
-                        PlaybackManager.seekToLyric(track?.id, (start - autoOffset - userOffset).coerceAtLeast(0))
-                    }
-                )
-            }
-            PhonePlayer(
-                view = phoneView,
-                header = header,
-                flow = animated,
-                coverFrom = coverFrom,
-                coverTo = coverTarget,
-                callbacks = callbacks,
-                vm = vm,
-                state = state,
-                track = track,
-                favorite = track != null && library.isFavorite(track.id),
-                lyrics = lyrics,
-                lyricsLoading = lyricsLoading,
-                sources = lyricsState.trackId?.let { LyricsRepository.sources(it) }.orEmpty(),
-                lockedSource = lyricsState.lockedSource,
-                playhead = playhead,
-                duration = duration,
-                autoOffset = autoOffset,
-                userOffset = userOffset,
-                style = playerStyle,
-                dragModifier = dragModifier,
-                classicCoverDp = (classicCoverPx / d).dp,
-                onVinylLabel = { vinylLabel = it }
-            )
-        }
-            // the player's own page, revealed by the card growing underneath it
-            }
-
-            // v2.15.32: the folded mini bar's own play / next keys ride the card for the whole
-            // move (the bar's exact geometry inside the card's rectangle), cross-fading with
-            // the page's transport keys - no keyless stretch and no keys popping in at the end.
-            if (!tablet && track != null) {
-                MorphingBarKeys(
-                    state = state,
-                    card = cardFrom,
-                    screen = screen,
-                    flow = animated,
-                    density = d,
-                    header = header
-                )
-            }
-
-            // v2.15.18 (4B): the cover flies ABOVE the page, from the bar's own tile to the
-            // full-bleed hero. The page draws its own hero underneath the whole move, and the
-            // flying cover steps aside at WaterFlow.LANDED, where the rectangle and the
-            // artwork are the same picture - so the swap cannot be seen.
-            if (!tablet && track != null) {
-                FlyingCover(
-                    track = track,
-                    flow = animated,
-                    // The bar's thumbnail, at the rectangle it really occupies: the bar
-                    // measures its cover with `onGloballyPositioned` for exactly this hand-
-                    // over (v2.9.1), and since v2.15.25 only while the dock is at rest.
-                    miniCover = coverFrom,
-                    fullCover = coverTarget,
-                    density = d,
-                    field = Velo.Field,
-                    style = playerStyle
-                )
-            }
-
-            // v2.15.29: the 4B header is back in the page layer (PhonePlayer), under the
-            // flying cover, as it was before v2.15.28 - the listener: "열때 로고 애니메이션이
-            // 이상해 이전으로 되돌리고". The soft top scrim curve (topScrimAlpha) stays.
-        }
-
-        if (audioOpen) {
-            PlayerAudioSheet(onDismiss = { audioOpen = false })
-        }
-
-        // The first opening of the player teaches its one gesture: the pill under the keys
-        // slides sideways, and a tap on it goes the same way. It plays once in the app's
-        // life, and the card's own key or its four quiet seconds end it.
-        var tour by remember { mutableStateOf(false) }
-        LaunchedEffect(open, alive) {
-            if (!open) return@LaunchedEffect
-            if (settings.tutorialSeen) return@LaunchedEffect
-            delay(1_150)
-            tour = true
-            delay(4_400)
-            tour = false
-            settings.tutorialSeen = true
-        }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = tour,
-            enter = fadeIn(tween(320)) + slideInVertically(tween(380, easing = FastOutSlowInEasing)) { it / 3 },
-            exit = fadeOut(tween(300)) + slideOutVertically(tween(320)) { it / 3 },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 132.dp)
-                .padding(horizontal = 24.dp)
-        ) {
-            PlayerPillTutorial(
-                art = Thumbs.highRes(track?.thumbnail),
-                onDone = {
-                    tour = false
-                    settings.tutorialSeen = true
+                ) {
+                    AlbumBackdrop(track, palette, playing = state.playing)
                 }
-            )
+                val glassTint = if (playerPalette.isDark) Color(0xFF141418) else Color.White
+                val glassTintAlpha = if (playerPalette.isDark) WaterFlow.GLASS_TINT_DARK else WaterFlow.GLASS_TINT_LIGHT
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = WaterFlow.cardAlpha(animated.value) }
+                        .drawBehind {
+                            drawRect(
+                                glassTint.copy(
+                                    alpha = WaterFlow.flightFrostAlpha(animated.value, playerPalette.isDark, glassTintAlpha)
+                                )
+                            )
+                        }
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val flow = animated.value
+                            alpha = WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)
+                        }
+                ) {
+                    when (mode) {
+                        PlayerMode.Cover, PlayerMode.Lyrics -> TabletPlayer(
+                            state = state,
+                            track = track,
+                            palette = palette,
+                            favorite = track != null && library.isFavorite(track.id),
+                            lyrics = lyrics,
+                            lyricsLoading = lyricsLoading,
+                            playhead = playhead,
+                            autoOffset = autoOffset,
+                            userOffset = userOffset,
+                            duration = duration,
+                            dragModifier = Modifier,
+                            onClose = onClose,
+                            onSeek = { PlaybackManager.seekToPosition(it) },
+                            onOpenMore = { track?.let(onMoreSheet) },
+                            onToggleFavorite = onToggleFavorite,
+                            onSeekLine = { start ->
+                                PlaybackManager.seekToLyric(track?.id, (start - autoOffset - userOffset).coerceAtLeast(0))
+                            },
+                            onRetry = { LyricsSync.reload() },
+                            onOffset = { delta ->
+                                track?.let { LibraryStore.get(context).nudgeLyricOffset(it.id, delta) }
+                            },
+                            onResetOffset = {
+                                track?.let { LibraryStore.get(context).setLyricOffset(it.id, 0L) }
+                            },
+                            onOpenArtist = onOpenArtist,
+                            onOpenAudio = { audioOpen = true },
+                            mode = mode,
+                            onMode = { mode = it }
+                        )
+                        PlayerMode.Queue -> QueuePane(
+                            state = state,
+                            track = track,
+                            favorite = track != null && library.isFavorite(track.id),
+                            onToggleFavorite = onToggleFavorite,
+                            onOpenVideo = onOpenVideo,
+                            playhead = playhead,
+                            duration = duration,
+                            onSeek = { PlaybackManager.seekToPosition(it) },
+                            onOpenCover = { mode = PlayerMode.Cover },
+                            onOpenLyrics = { mode = PlayerMode.Lyrics },
+                            onOpenArtist = onOpenArtist,
+                            onTrackMore = onTrackMore
+                        )
+                        PlayerMode.More -> PlayerMorePane(
+                            state = state,
+                            track = track,
+                            favorite = track != null && library.isFavorite(track.id),
+                            onBack = { mode = PlayerMode.Cover },
+                            onRepeat = { PlaybackManager.cycleRepeat() },
+                            onShuffle = { PlaybackManager.toggleShuffle() },
+                            onRecommendations = { mode = PlayerMode.Recommended },
+                            onQueue = { mode = PlayerMode.Queue },
+                            onTrackMore = { t -> onTrackMore(t) },
+                            onAddToPlaylist = onAddToPlaylist,
+                            onDownload = onDownload,
+                            onVideo = {
+                                val t = track
+                                if (t != null && !t.isLocal && QueuePlan.isPlayable(t)) {
+                                    onOpenVideo()
+                                    PlaybackManager.setVideoMode(context, true)
+                                }
+                            }
+                        )
+                        PlayerMode.Explore, PlayerMode.Info, PlayerMode.Artist -> PlayerMorePane(
+                            state = state,
+                            track = track,
+                            favorite = track != null && library.isFavorite(track.id),
+                            onBack = { mode = PlayerMode.Cover },
+                            onRepeat = { PlaybackManager.cycleRepeat() },
+                            onShuffle = { PlaybackManager.toggleShuffle() },
+                            onRecommendations = { mode = PlayerMode.Recommended },
+                            onQueue = { mode = PlayerMode.Queue },
+                            onTrackMore = { t -> onTrackMore(t) },
+                            onAddToPlaylist = onAddToPlaylist,
+                            onDownload = onDownload,
+                            onVideo = {
+                                val t = track
+                                if (t != null && !t.isLocal && QueuePlan.isPlayable(t)) {
+                                    onOpenVideo()
+                                    PlaybackManager.setVideoMode(context, true)
+                                }
+                            }
+                        )
+                        PlayerMode.Recommended -> RecommendedPane(
+                            track = track,
+                            onBack = { mode = PlayerMode.More },
+                            onPlay = { list, index ->
+                                PlaybackManager.play(context, list, index, "${track?.title.orEmpty()} 추천", radio = true)
+                                mode = PlayerMode.Cover
+                            }
+                        )
+                    }
+                }
+                if (audioOpen) {
+                    PlayerAudioSheet(onDismiss = { audioOpen = false })
+                }
+            }
         }
-    }
     }
 }
+
 
 /**
  * The one-time card that shows the bottom pill's two gestures.
@@ -4023,17 +4337,8 @@ private fun Player4BHeader(
         // capture). It is 156dp tall with the eased multi-stop alpha (topScrimStops) so the
         // dark top melts into the cover with no boundary, and it still fades with the
         // sheet's progress (WaterFlow.topScrimAlpha) on an open or a close.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(PlayerFullBleed.TOP_SCRIM_HEIGHT_DP.dp)
-                .graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }
-                .background(
-                    Brush.verticalGradient(
-                        *PlayerFullBleed.topScrimStops().toTypedArray()
-                    )
-                )
-        )
+        // v2.15.33: the top scrim is drawn ONCE by the sheet above the cover and the page
+        // (PhoneCoverLayer) on the sheet's one progress - not a second copy here.
         Row(
             Modifier
                 .fillMaxWidth()
@@ -4111,12 +4416,13 @@ private fun Player4BTitleRow(
     onOpenArtist: (String) -> Unit,
     flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null,
     coverFrom: WfRect? = null,
-    coverTo: WfRect? = null
+    coverTo: WfRect? = null,
+    coverGrowLate: Boolean = false,
+    pageOrigin: () -> Offset = { Offset.Zero }
 ) {
     val d = LocalDensity.current.density
-    // v2.15.29: the reveal is measured on the title block itself (the same rectangle the
-    // carrier cluster reads as MorphBounds.fullTitle), so the page's title ink and the
-    // carrier's are exact complements of each other at every p.
+    // v2.15.33: the title stays clear of the sheet's ONE cover (Mochy artRect) - measured on
+    // the title block itself, in the sheet box's own coordinates.
     var titleRect by remember { mutableStateOf<WfRect?>(null) }
     Row(
         Modifier
@@ -4127,7 +4433,7 @@ private fun Player4BTitleRow(
                 val to = coverTo
                 val r = titleRect
                 alpha = if (f != null && from != null && to != null && r != null)
-                    WaterFlow.pageTitleReveal(f.value, from, to, r, WaterFlow.TITLE_COVER_GAP_DP * d)
+                    MochySheet.pageTitleReveal(f.value, from, to, r, coverGrowLate, WaterFlow.TITLE_COVER_GAP_DP * d)
                 else 1f
             },
         verticalAlignment = Alignment.CenterVertically
@@ -4135,10 +4441,10 @@ private fun Player4BTitleRow(
         Column(
             Modifier
                 .weight(1f)
-                // v2.15.27: the open page's title block is the flying words' destination.
                 .onGloballyPositioned { c ->
                     val b = c.boundsInRoot()
-                    val rect = WfRect(b.left, b.top, b.right, b.bottom)
+                    val o = pageOrigin()
+                    val rect = WfRect(b.left - o.x, b.top - o.y, b.right - o.x, b.bottom - o.y)
                     titleRect = rect
                     MorphBounds.fullTitle = WfRect(b.left, b.top, b.right, b.bottom)
                 }
@@ -4625,453 +4931,6 @@ private fun DrawerWordLine(
     }
 }
 
-/**
- * The cover, flying from the mini player's own tile up to the 4B full-bleed hero (v2.15.18).
- *
- * It is drawn once at the hero's size and then moved and scaled by a graphics layer that
- * reads the flow clock itself: no frame of an open or a close recomposes this node or lays
- * anything out again, which is what keeps a slow 0.50x drag at sixty frames. The tile's
- * 10dp corner melts into the hero's square edge as it grows; the artwork is laid out at the
- * hero itself (a full-width ContentScale.Crop), so at rest it is the same picture the page
- * draws underneath and the hand-over at WaterFlow.LANDED cannot be seen. From LANDED on the
- * page's own hero is the cover; the flying copy comes back only when the sheet leaves.
- */
-@Composable
-private fun FlyingCover(
-    track: Track?,
-    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
-    miniCover: WfRect,
-    fullCover: WfRect,
-    density: Float,
-    field: Color,
-    /** v2.15.22: the look it lands on decides its resting corner and what it draws. */
-    style: PlayerStyle = PlayerStyle.FullBleed
-) {
-    if (fullCover.isEmpty) return
-    val fullW = fullCover.width
-    val fullH = fullCover.height
-    // At rest: the 4B hero is square, the classic cover keeps its 26dp corners, and the
-    // vinyl cover IS the round centre label of the record (a circle at half its side).
-    val restRadiusDp = when (style) {
-        PlayerStyle.FullBleed -> PlayerFullBleed.HERO_RADIUS_DP
-        PlayerStyle.Classic -> MagazineSpec.COVER_RADIUS_DP
-        PlayerStyle.Vinyl -> (fullW / density) / 2f
-    }
-    Box(
-        Modifier
-            .size((fullW / density).dp, (fullH / density).dp)
-            .graphicsLayer {
-                val raw = flow.value
-                // v2.15.24: one opaque cover for the whole move. It is alpha 1 from the bar to
-                // the hero (only the first 0.04 hands over from the real bar's tile,
-                // WaterFlow.cardAlpha - no cross-fade), and steps aside at LANDED, where the
-                // page's own hero is the very same rectangle and the very same picture.
-                alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)
-                // v2.15.26: one straight diagonal flight for every look. The cover's rect is
-                // the plain lerp from the mini player's own tile (p = 0) to its landing rect
-                // (p = 1) - the 4B hero, the classic square or the vinyl label. The v2.15.25
-                // full-width lock (a banner that went straight down and swept left in the
-                // last 0.15) is gone: the centre now moves along the line between the two
-                // centres at every frame (WaterFlow.coverFlightRect).
-                val rect = WaterFlow.coverFlightRect(miniCover, fullCover, raw)
-                scaleX = (rect.width / fullW).coerceIn(0.001f, 2f)
-                scaleY = (rect.height / fullH).coerceIn(0.001f, 2f)
-                translationX = rect.centerX - fullW / 2f
-                translationY = rect.centerY - fullH / 2f
-            }
-            .drawWithContent {
-                val f = WaterFlow.clamp01(flow.value)
-                // 10dp at the bar's tile, melting to the look's resting corner in step with
-                // the rectangle (5dp at the halfway frame of the full-bleed hero). The layer
-                // scales the box to the frame's rect, so the corner is worked out in the
-                // box's own pixels from that frame's own width.
-                val rect = WaterFlow.coverFlightRect(miniCover, fullCover, f)
-                val shown = (rect.width / fullW).coerceIn(0.001f, 2f)
-                val radius = (WaterFlow.lerp(WaterFlow.COVER_RADIUS_DP, restRadiusDp, f) * density) / shown
-                val path = Path().apply {
-                    addRoundRect(
-                        RoundRect(
-                            left = 0f,
-                            top = 0f,
-                            right = size.width,
-                            bottom = size.height,
-                            cornerRadius = CornerRadius(radius, radius)
-                        )
-                    )
-                }
-                clipPath(path) { this@drawWithContent.drawContent() }
-            }
-    ) {
-        // The same artwork in every look (ContentScale.Crop). The 4B hero also carries its
-        // foot fade: 0 at the bar (the plain thumbnail the bar itself draws) and 1 as it
-        // lands (the hero's own picture, FullBleedArt), so both hand-overs are the same
-        // pixels. The fade is read in its own layer - no frame recomposes it.
-        if (style == PlayerStyle.FullBleed) {
-            ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)
-            FullBleedFade(
-                field,
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = WaterFlow.coverFadeAlpha(flow.value) }
-            )
-            // v2.15.32: the hero's top dim is already on the flying cover, easing in across
-            // the whole move (WaterFlow.topScrimAlpha). Before, the dark band was the page
-            // layer's scrim UNDER this cover: it was hidden while the cover passed, then at
-            // LANDED the cover stepped aside and the full dark band appeared on top of the
-            // hero in one frame (on a bright cover, a hard pop). Now the cover carries the
-            // very same gradient and at the landing frame the page's scrim takes over on the
-            // same pixels - nothing changes on screen.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(PlayerFullBleed.TOP_SCRIM_HEIGHT_DP.dp)
-                    .graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }
-                    .background(
-                        Brush.verticalGradient(
-                            *PlayerFullBleed.topScrimStops().toTypedArray()
-                        )
-                    )
-            )
-        } else {
-            ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 40.dp)
-        }
-    }
-}
-
-/** The bar's words, flying up into the player's own row (gone by halfway open). */
-@Composable
-private fun FlyingWords(
-    track: Track,
-    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
-    miniParts: Map<MorphPart, WfRect>,
-    fullParts: Map<MorphPart, WfRect>,
-    density: Float
-) {
-    val from = miniParts[MorphPart.TEXT] ?: return
-    val to = fullParts[MorphPart.TEXT] ?: return
-    // The words live for the whole move: they hold the page's place while the page fades,
-    // then travel with the card to the bar and hand over to the bar's own row in the last
-    // tenth. No frame is left without a title, and none draws two (v2.5.0).
-    val f = flow.value
-    val travel = WaterFlow.partTravel(f)
-    val textRect = MorphSpec.partRect(MorphPart.TEXT, miniParts, fullParts, travel) ?: return
-    val scale = lerpF(0.58f, 1f, travel)
-    // On the bar the words are the mini player's own: dark ink on the light card. They
-    // take the player's white as the card grows (v2.0.2).
-    val ink = androidx.compose.ui.graphics.lerp(Velo.PlayerInk, Velo.Text, WaterFlow.miniInk(f))
-    Column(
-        Modifier
-            .offset { IntOffset(textRect.left.roundToInt(), textRect.top.roundToInt()) }
-            .width(with(androidx.compose.ui.platform.LocalDensity.current) { textRect.width.toDp() })
-            .graphicsLayer {
-                alpha = WaterFlow.partAlpha(flow.value)
-                transformOrigin = TransformOrigin(0f, 0.5f)
-                scaleX = scale
-                scaleY = scale
-            }
-    ) {
-        Text(
-            track.title,
-            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 25.sp, lineHeight = 30.sp),
-            color = ink,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            // The bar's line is "artist — album"; the page's is the artist alone. The
-            // string is the same on both ends so the hand-over has nothing to swap.
-            listOfNotNull(track.artist.takeIf { it.isNotBlank() }, track.album)
-                .joinToString(" — "),
-            // 19sp before the block's own 0.58 scale at the bar: the line the bar draws is
-            // 11.5sp, so the hand-over at the very end changes size by a hair, not by a
-            // third (v2.5.0).
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp),
-            color = ink.copy(alpha = 0.72f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-/** The three keys, growing from the bar's own into the page's (gone by halfway open). */
-@Composable
-private fun FlyingKeys(
-    playing: Boolean,
-    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
-    miniParts: Map<MorphPart, WfRect>,
-    fullParts: Map<MorphPart, WfRect>,
-    density: Float
-) {
-    val f = flow.value
-    // The keys travel with the words on the same clock and hand over to the bar's own keys
-    // in its last tenth (v2.5.0).
-    val travel = WaterFlow.partTravel(f)
-    // On the bar the keys are the mini player's: dark glyphs, no chip behind them, and no
-    // previous key. The chip and the white ink belong to the flight, so they leave with it
-    // (v2.0.2).
-    val chip = WaterFlow.keyChipAlpha(f)
-    val ink = androidx.compose.ui.graphics.lerp(Velo.PlayerInk, Velo.Text, WaterFlow.miniInk(f))
-    val previousAlpha = WaterFlow.previousKeyAlpha(f)
-    listOf(
-        MorphPart.PREVIOUS to VeloIcons.Previous,
-        MorphPart.PLAY to if (playing) VeloIcons.Pause else VeloIcons.Play,
-        MorphPart.NEXT to VeloIcons.Next
-    ).forEach { (part, icon) ->
-        val rect = MorphSpec.partRect(part, miniParts, fullParts, travel) ?: return@forEach
-        Box(
-            Modifier
-                .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
-                .size(with(androidx.compose.ui.platform.LocalDensity.current) { rect.width.toDp() })
-                .graphicsLayer {
-                    val grow = 1f + (MorphSpec.partGrow(f) - 1f) * travel
-                    alpha = WaterFlow.partAlpha(f) *
-                        if (part == MorphPart.PREVIOUS) previousAlpha else 1f
-                    scaleX = if (part == MorphPart.PLAY) grow else 1f
-                    scaleY = scaleX
-                }
-                .clip(CircleShape)
-                .background(Velo.PlayerControl.copy(alpha = chip)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                icon,
-                null,
-                tint = ink,
-                modifier = Modifier.size(with(androidx.compose.ui.platform.LocalDensity.current) { (rect.width * 0.4f).toDp() })
-            )
-        }
-    }
-}
-
-/**
- * v2.15.27: the mini player's words and keys as ONE morphing cluster (Mochy-Music
- * `MiniSongInfo` + `MiniPlayerButton`, clean-room).
- *
- * v2.15.30: the moving carrier is the WORDS ONLY (title + artist).
- *
- * The listener's report on v2.15.29's close (work/_vid_6350 frames 19..24):
- * "애니메이션에서 일단 컨트롤 버튼은 굳이 움직이지 않아도 돼 애니메이션 닫을때를 한번 봐바
- * 위치가 중구난방이야". The carrier used to carry the play and next keys as well and drag them
- * from the card's foot to the page anchors - during the fold the play/next keys sat at the
- * card's bottom-right corner, far from the page's own keys fading behind them: scattered.
- * Now the keys NEVER travel:
- *
- *  - the open page's own transport keys (PlayerTransport / ClassicTransport) stay exactly
- *    where they are laid out and fade out in place with the page layer (pageLayerAlpha);
- *  - the real mini player's own play / next keys stay exactly where the bar is laid out and
- *    fade in in place with the bar hand-over (1 - cardAlpha) at p < 0.04;
- *  - the two windows do not overlap (0.55..0.90 vs 0..0.04), so no frame draws two sets of
- *    keys at two places.
- *
- * The words stay as the ONE carrier of the title and artist for the whole move, exactly as
- * v2.15.29 built them: at p = 0 they sit on the real bar's text block (miniTextRect); they
- * ride under the wide cover and around its bottom-right corner to sit beside the tile as it
- * becomes the small square (carrierTitleRect - never sharing a pixel with the cover); and
- * their ink is cardAlpha(p) * carrierAlpha(p) - the exact complement of the page's own title
- * reveal - so the title is whole at every p and the final 0.04 hand-over is the same
- * crossfade as the card itself.
- */
-@Composable
-private fun MorphingMiniRow(
-    state: PlayerState,
-    track: Track,
-    card: WfRect,
-    coverFrom: WfRect,
-    coverTo: WfRect,
-    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
-    density: Float,
-    style: PlayerStyle = PlayerStyle.FullBleed,
-    screen: WfRect = card,
-    header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
-) {
-    if (card.isEmpty) return
-    // v2.15.31: the p = 0 rectangle of the travelling title is the bar's OWN measured
-    // title/artist Column (FlowBounds.miniText, written by MiniPlayer's onGloballyPositioned
-    // with the same resting-dock gate as the card and the tile) - the layout estimate
-    // (WaterFlow.miniTextRect) is only the cold-start fallback before the bar ever measured.
-    val estimatedMiniText = remember(card, density) { WaterFlow.miniTextRect(card, density) }
-    val miniText = FlowBounds.miniText ?: estimatedMiniText
-    val gapPx = WaterFlow.TITLE_COVER_GAP_DP * density
-    val vertFeatherPx = WaterFlow.CARRIER_VERT_FEATHER_DP * density
-    val p = flow.value
-    val t = WaterFlow.carrierTravel(p)
-    val fullTitle = MorphBounds.fullTitle
-    val classic = style == PlayerStyle.Classic
-
-    val carrierOwn = if (fullTitle != null) WaterFlow.carrierAlpha(p, coverFrom, coverTo, fullTitle, gapPx) else 1f
-    val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn * (1f - (header?.value ?: 0f)).coerceIn(0f, 1f)
-
-    // Typography: the bar's own styles at p = 0 (titleMedium 14.5sp SemiBold / bodyMedium
-    // 11.5sp), the look's open-page styles at p = 1 (4B / 바이닐 27sp Bold + 15sp artist,
-    // 클래식 25sp Bold + 14sp artist) - lerped on the same travel clock.
-    val barTitle = MaterialTheme.typography.titleMedium
-    val barArtist = MaterialTheme.typography.bodyMedium
-    val titleSize = WaterFlow.lerp(14.5f, if (classic) 25f else PlayerFullBleed.TITLE_SIZE_SP, t)
-    val titleLine = WaterFlow.lerp(21f, if (classic) 31f else PlayerFullBleed.TITLE_LINE_SP, t)
-    val titleSpace = WaterFlow.lerp(-0.1f, if (classic) -0.5f else -0.6f, t)
-    val titleWeight = FontWeight(WaterFlow.lerp(600f, 700f, t).roundToInt())
-    val artistSize = WaterFlow.lerp(11.5f, if (classic) 14f else PlayerFullBleed.ARTIST_SIZE_SP, t)
-    val artistGap = WaterFlow.lerp(0f, if (classic) 3f else PlayerFullBleed.ARTIST_GAP_DP, t)
-    val titleColor = androidx.compose.ui.graphics.lerp(Velo.Text, Velo.PlayerInk, t)
-    val artistName = track.artist.orEmpty()
-    val albumName = track.album.orEmpty()
-    val artistBlank = artistName.isBlank()
-    val artistTargetAlpha = if (classic) {
-        if (artistBlank) 0.56f else 0.78f
-    } else {
-        if (artistBlank) 0.45f else 0.62f
-    }
-    val artistColor = androidx.compose.ui.graphics.lerp(Velo.Muted, Velo.PlayerInk.copy(alpha = artistTargetAlpha), t)
-    val albumSpanColor = artistColor.copy(alpha = artistColor.alpha * (1f - t).coerceIn(0f, 1f))
-    val artistLine = buildAnnotatedString {
-        append(artistName)
-        val rest = if (artistName.isNotBlank()) {
-            if (albumName.isNotBlank()) " — " + albumName else ""
-        } else albumName
-        if (rest.isNotEmpty()) {
-            pushStyle(SpanStyle(color = albumSpanColor))
-            append(rest)
-            pop()
-        }
-    }
-
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = clusterAlpha }) {
-        // The words: the bar's title over "artist — album", moved and grown to the page's
-        // own title block as p runs 0 -> 1, always clear of the cover (carrierTitleRect:
-        // under the wide cover, then around its corner beside the tile - 0px overlap).
-        Box(
-            Modifier
-                .morphPlace {
-                    val f = flow.value
-                    val cover = WaterFlow.coverFlightRect(coverFrom, coverTo, f)
-                    WaterFlow.carrierTitleRect(
-                        miniText, fullTitle ?: miniText, cover, gapPx, vertFeatherPx, f
-                    )
-                },
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-                Text(
-                    track.title,
-                    style = barTitle.copy(
-                        fontSize = titleSize.sp,
-                        lineHeight = titleLine.sp,
-                        letterSpacing = titleSpace.sp,
-                        fontWeight = titleWeight
-                    ),
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(artistGap.dp))
-                Text(
-                    artistLine,
-                    style = barArtist.copy(fontSize = artistSize.sp),
-                    color = artistColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-/**
- * The folded mini bar's own two keys (play/pause and next) drawn on the sheet's card for the
- * whole move (v2.15.32).
- *
- * They are the exact boxes [MiniPlayerRow]'s two IconAction keys occupy, pinned to the card's
- * foot ([WaterFlow.barKeyRect]: 40dp box, play centre 72dp / next centre 32dp from the card's
- * right, 32dp above its bottom - which is the bar's centre line at rest). At p = 0 the card's
- * rectangle is the resting dock, so these land on the real bar's keys to the pixel; the sheet
- * and the bar swap on the same [WaterFlow.barKeyAlpha] / [WaterFlow.miniBarHandover] complement
- * as the card itself. They cross-fade with the page layer's own transport keys (alpha =
- * cardAlpha * (1 - pageLayerAlpha)), so on a close the page's keys leave in place while these
- * are already on the card, and on an open they hand over once the page's keys are whole. No
- * frame of the move is left without keys and none pops in at the end.
- */
-@Composable
-private fun MorphingBarKeys(
-    state: PlayerState,
-    card: WfRect,
-    screen: WfRect,
-    flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
-    density: Float,
-    header: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
-) {
-    val context = LocalContext.current
-    Box(
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer { alpha = WaterFlow.barKeyAlpha(flow.value) * (1f - (header?.value ?: 0f)).coerceIn(0f, 1f) }
-    ) {
-        // Play / pause: the bar's 24dp glyph in its 40dp box, Velo.Text ink.
-        Box(
-            Modifier
-                .morphPlace {
-                    WaterFlow.barKeyRect(
-                        WaterFlow.foldCardRect(card, screen, flow.value),
-                        density,
-                        next = false
-                    )
-                }
-                .clip(CircleShape)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                    PlaybackManager.playPause(context)
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            VeloIconGlyph(
-                if (state.playing) VeloIcons.Pause else VeloIcons.Play,
-                Velo.Text,
-                0,
-                size = 24.dp,
-                contentDescription = if (state.playing) "일시정지" else "재생"
-            )
-        }
-        // Next: the bar's 22dp glyph in its 40dp box.
-        Box(
-            Modifier
-                .morphPlace {
-                    WaterFlow.barKeyRect(
-                        WaterFlow.foldCardRect(card, screen, flow.value),
-                        density,
-                        next = true
-                    )
-                }
-                .clip(CircleShape)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                    PlaybackManager.next()
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            VeloIconGlyph(
-                VeloIcons.Next,
-                Velo.Text,
-                0,
-                size = 22.dp,
-                contentDescription = "다음 곡"
-            )
-        }
-    }
-}
-
-/**
- * Lays its child out at a full-screen box and places it on the rectangle [rect] returns,
- * read in the layout pass - the Compose equivalent of Mochy's `morphLayout`, so the flying
- * words resize and move without recomposing their composable every frame.
- */
-private fun Modifier.morphPlace(rect: () -> WfRect): Modifier = this.layout { measurable, constraints ->
-    val r = rect()
-    val w = r.width.roundToInt().coerceAtLeast(1)
-    val h = r.height.roundToInt().coerceAtLeast(1)
-    val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
-    layout(constraints.maxWidth, constraints.maxHeight) {
-        placeable.place(r.left.roundToInt(), r.top.roundToInt())
-    }
-}
-
 /** The small quality badge the reference prints beside the title ("OPUS", "AAC"). */
 @Composable
 private fun QualityBadge(trackId: String?, onOpenAudio: (() -> Unit)? = null) {
@@ -5164,7 +5023,12 @@ private fun PhonePlayer(
     /** Side of the classic square cover, from the overlay's own geometry. */
     classicCoverDp: Dp = 0.dp,
     /** The vinyl record reports its centre label's rectangle for the flying cover to land on. */
-    onVinylLabel: (WfRect) -> Unit = {}
+    onVinylLabel: (WfRect) -> Unit = {},
+    /** v2.15.33: the sheet box's own translation in root px, so measured page rects map to
+     *  the sheet's coordinates (the page rides the sheet - Mochy's BottomSheet). */
+    pageOrigin: () -> Offset = { Offset.Zero },
+    /** v2.15.33: boxed looks (classic, vinyl) grow their cover late (Mochy LateGrowFrom 0.7). */
+    coverGrowLate: Boolean = false
 ) {
     val density = LocalDensity.current
     val d = density.density
@@ -5317,7 +5181,9 @@ private fun PhonePlayer(
                     onOpenArtist = callbacks.onOpenArtist,
                     flow = flow,
                     coverFrom = coverFrom,
-                    coverTo = coverTo
+                    coverTo = coverTo,
+                    coverGrowLate = coverGrowLate,
+                    pageOrigin = pageOrigin
                 )
             }
         }
@@ -5358,6 +5224,8 @@ private fun PhonePlayer(
                         flow = flow,
                         coverFrom = coverFrom,
                         coverTo = coverTo,
+                        coverGrowLate = coverGrowLate,
+                        pageOrigin = pageOrigin,
                         dragModifier = dragModifier,
                         state = state,
                         track = track,
@@ -5377,6 +5245,8 @@ private fun PhonePlayer(
                         flow = flow,
                         coverFrom = coverFrom,
                         coverTo = coverTo,
+                        coverGrowLate = coverGrowLate,
+                        pageOrigin = pageOrigin,
                         dragModifier = dragModifier,
                         state = state,
                         track = track,
@@ -7156,6 +7026,8 @@ private fun ClassicCoverPage(
     flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     coverFrom: WfRect,
     coverTo: WfRect,
+    coverGrowLate: Boolean = false,
+    pageOrigin: () -> Offset = { Offset.Zero },
     dragModifier: Modifier,
     state: PlayerState,
     track: Track?,
@@ -7204,7 +7076,9 @@ private fun ClassicCoverPage(
             onOpenAudio = onOpenAudio,
             flow = flow,
             coverFrom = coverFrom,
-            coverTo = coverTo
+            coverTo = coverTo,
+            coverGrowLate = coverGrowLate,
+            pageOrigin = pageOrigin
         )
         Spacer(Modifier.weight(1f))
     }
@@ -7226,23 +7100,23 @@ private fun ClassicTitleRow(
     onOpenAudio: () -> Unit,
     flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null,
     coverFrom: WfRect? = null,
-    coverTo: WfRect? = null
+    coverTo: WfRect? = null,
+    coverGrowLate: Boolean = false,
+    pageOrigin: () -> Offset = { Offset.Zero }
 ) {
     val d = LocalDensity.current.density
-    // v2.15.29: measured on the title block itself - the exact complement of the carrier.
+    // v2.15.33: the classic title block stays clear of the sheet's ONE cover.
     var titleRect by remember { mutableStateOf<WfRect?>(null) }
     Row(
         Modifier
             .fillMaxWidth()
-            // v2.15.28: the classic title block stays clear of the flying cover too -
-            // 0 while the cover still crosses it, eased in once it has cleared.
             .graphicsLayer {
                 val f = flow
                 val from = coverFrom
                 val to = coverTo
                 val r = titleRect
                 alpha = if (f != null && from != null && to != null && r != null)
-                    WaterFlow.pageTitleReveal(f.value, from, to, r, WaterFlow.TITLE_COVER_GAP_DP * d)
+                    MochySheet.pageTitleReveal(f.value, from, to, r, coverGrowLate, WaterFlow.TITLE_COVER_GAP_DP * d)
                 else 1f
             },
         verticalAlignment = Alignment.Top
@@ -7250,10 +7124,10 @@ private fun ClassicTitleRow(
         Column(
             Modifier
                 .weight(1f)
-                // v2.15.27: the classic cover's title block is the flying words' destination.
                 .onGloballyPositioned { c ->
                     val b = c.boundsInRoot()
-                    titleRect = WfRect(b.left, b.top, b.right, b.bottom)
+                    val o = pageOrigin()
+                    titleRect = WfRect(b.left - o.x, b.top - o.y, b.right - o.x, b.bottom - o.y)
                     MorphBounds.fullTitle = WfRect(b.left, b.top, b.right, b.bottom)
                 }
         ) {
@@ -7452,6 +7326,8 @@ private fun VinylCoverPage(
     flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     coverFrom: WfRect,
     coverTo: WfRect,
+    coverGrowLate: Boolean = false,
+    pageOrigin: () -> Offset = { Offset.Zero },
     /** v2.15.29: drag the record down to fold the player (the 4B hero and classic square do too). */
     dragModifier: Modifier = Modifier,
     state: PlayerState,
@@ -7544,7 +7420,8 @@ private fun VinylCoverPage(
                 active = active,
                 onLongPress = onLongPress,
                 onLabelRect = onLabelRect,
-                dragModifier = if (active) dragModifier else Modifier
+                dragModifier = if (active) dragModifier else Modifier,
+                pageOrigin = pageOrigin
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -7555,7 +7432,9 @@ private fun VinylCoverPage(
             onOpenArtist = onOpenArtist,
             flow = flow,
             coverFrom = coverFrom,
-            coverTo = coverTo
+            coverTo = coverTo,
+            coverGrowLate = coverGrowLate,
+            pageOrigin = pageOrigin
         )
         Spacer(Modifier.height(8.dp))
     }
@@ -7582,7 +7461,8 @@ private fun VinylRecord(
     active: Boolean,
     onLongPress: () -> Unit,
     onLabelRect: (WfRect) -> Unit,
-    dragModifier: Modifier = Modifier
+    dragModifier: Modifier = Modifier,
+    pageOrigin: () -> Offset = { Offset.Zero }
 ) {
     val ink = Velo.PlayerInk
     val labelSide = side * VinylSpec.LABEL_FRACTION
@@ -7591,12 +7471,15 @@ private fun VinylRecord(
             .size(side)
             .onGloballyPositioned { coords ->
                 val b = coords.boundsInRoot()
+                val o = pageOrigin()
+                val left = b.left - o.x
+                val top = b.top - o.y
                 val s = b.width
                 val labelPx = s * VinylSpec.LABEL_FRACTION
                 onLabelRect(
                     WfRect.of(
-                        b.left + (s - labelPx) / 2f,
-                        b.top + (s - labelPx) / 2f,
+                        left + (s - labelPx) / 2f,
+                        top + (s - labelPx) / 2f,
                         labelPx,
                         labelPx
                     )

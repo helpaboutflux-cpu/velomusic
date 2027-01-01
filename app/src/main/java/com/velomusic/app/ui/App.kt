@@ -1847,27 +1847,24 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                         modifier = Modifier.padding(bottom = if (shellPlayer.present) 9.dp else 0.dp)
                     )
                     if (shellPlayer.present) {
-                        // The bar is always composed while a song is on it, and its presence
-                        // follows the player's own move: at rest it is the bar, and for the
-                        // first 0.04 of the move the overlay card's opaque surface hands
-                        // over from it on the exact complement (v2.15.24).
+                        // v2.15.33 (Mochy's single BottomSheet): the mini bar itself IS the
+                        // player sheet's collapsed content (PlayerOverlay's MochyBottomSheet).
+                        // This slot only keeps the dock's layout and measures the pill's
+                        // resting rectangle - the sheet's clip at p = 0 and the place the
+                        // cover's flight starts from.
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .graphicsLayer {
-                                    alpha = com.velomusic.app.ui.WaterFlow.miniBarHandover(playerExpand.value)
+                                .height(64.dp)
+                                .onGloballyPositioned { coordinates ->
+                                    val bounds = coordinates.boundsInRoot()
+                                    FlowBounds.miniCard = com.velomusic.app.ui.WaterFlow.restingDockRect(
+                                        FlowBounds.miniCard,
+                                        com.velomusic.app.ui.WfRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
+                                        playerExpand.value
+                                    )
                                 }
-                        ) {
-                            LiveMiniPlayer(
-                                onOpen = {
-                                    queueOnOpen = false
-                                    playerOpen = true
-                                },
-                                onPlayPause = { PlaybackManager.playPause(context) },
-                                onNext = { PlaybackManager.next() },
-                                expandProgress = playerExpand
-                            )
-                        }
+                        )
                         Spacer(Modifier.height(9.dp))
                     }
                     // v2.15.22: the full-menu panel unfolds upward from just above the capsule
@@ -1912,9 +1909,14 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             }
         }
 
+        CompositionLocalProvider(LocalHazeState provides hazeState) {
         PlayerOverlay(
             vm = vm,
             open = playerOpen,
+            onOpen = {
+                queueOnOpen = false
+                playerOpen = true
+            },
             onClose = {
                 playerOpen = false
                 queueOnOpen = false
@@ -1952,6 +1954,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             expand = playerExpand,
             openAtQueue = queueOnOpen
         )
+        }
 
         // Loop plays pictures: every row the feed lands on is a video, and the surface is
         // Loop's own. Only a row that arrived without the picture is asked for again; the
@@ -3595,7 +3598,7 @@ private fun rememberShellPlayer(): ShellPlayer {
 }
 
 /** What the mini player bar draws: the song, whether it plays, its length (v2.14.9). */
-private data class MiniBar(val track: Track?, val playing: Boolean, val durationMs: Long)
+internal data class MiniBar(val track: Track?, val playing: Boolean, val durationMs: Long)
 
 /**
  * The mini player's inputs, without the playhead (v2.14.9).
@@ -3605,7 +3608,7 @@ private data class MiniBar(val track: Track?, val playing: Boolean, val duration
  * that rate; the bar never draws the playhead, so only a change of song, of play/pause or of
  * the length is passed through.
  */
-private fun miniPlayerBars(): kotlinx.coroutines.flow.Flow<MiniBar> =
+internal fun miniPlayerBars(): kotlinx.coroutines.flow.Flow<MiniBar> =
     PlaybackManager.state
         .map { MiniBar(it.current, it.playing, it.durationMs) }
         .distinctUntilChanged()

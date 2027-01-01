@@ -3,6 +3,7 @@ package com.velomusic.app
 import com.velomusic.app.ui.MagazineSpec
 import com.velomusic.app.ui.PlayerFullBleed
 import com.velomusic.app.ui.PlayerStyleSpec
+import com.velomusic.app.ui.MochySheet
 import com.velomusic.app.ui.WaterFlow
 import com.velomusic.app.ui.WfRect
 import org.junit.Assert.assertEquals
@@ -39,16 +40,16 @@ class V21526Test {
 
     @Test
     fun versionIs21526() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile ||
-                File("../../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile ||
+                File("../../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -155,28 +156,28 @@ class V21526Test {
     @Test
     fun theFlyingCoverIsOneOpaquePictureOnTheDiagonal() {
         val ui = source("ui/PlayerScreen.kt")
-        val flying = ui.substringAfter("private fun FlyingCover(").substringBefore("private fun FlyingWords(")
-        // One rect on the flight clock, read in the layer and in the draw pass.
-        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, raw)"))
-        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, f)"))
-        // Opaque the whole move (only 0 -> 0.04 hands over from the real bar's tile).
-        assertTrue(flying.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
-        // The corner lerps 10dp -> the look's resting corner on the same p.
-        assertTrue(flying.contains("WaterFlow.lerp(WaterFlow.COVER_RADIUS_DP, restRadiusDp, f)"))
+        val flying = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
+        // v2.15.33: ONE rect on the sheet's own progress - Mochy's artRect - read in the layer
+        // and in the draw pass.
+        assertTrue(flying.contains("MochySheet.artRect(miniLocal, target, raw, growLate)"))
+        assertTrue(flying.contains("MochySheet.artRect(miniLocal, target, p, growLate)"))
+        // Opaque the whole move, steps aside at LANDED.
+        assertTrue(flying.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else 1f"))
+        // The corner follows Mochy's coverGrowth: lerp(10dp, the look's resting corner, grow).
+        assertTrue(flying.contains("MochySheet.artCornerDp(p, growLate, restRadiusDp)"))
         assertEquals(10f, WaterFlow.COVER_RADIUS_DP, 0.001f)
-        assertTrue(flying.contains("PlayerStyle.FullBleed -> PlayerFullBleed.HERO_RADIUS_DP"))
-        assertTrue(flying.contains("PlayerStyle.Classic -> MagazineSpec.COVER_RADIUS_DP"))
-        assertTrue(flying.contains("PlayerStyle.Vinyl -> (fullW / density) / 2f"))
+        assertEquals(10f, MochySheet.THUMBNAIL_CORNER_DP, 0.001f)
+        assertTrue(ui.contains("PlayerStyle.FullBleed -> PlayerFullBleed.HERO_RADIUS_DP"))
+        assertTrue(ui.contains("PlayerStyle.Classic -> MagazineSpec.COVER_RADIUS_DP"))
+        assertTrue(ui.contains("PlayerStyle.Vinyl -> (coverTarget.width / d) / 2f"))
         // No card path handed to the cover any more.
         assertFalse(flying.contains("cardFrom"))
-        assertFalse(flying.contains("fullBleed"))
         // The artwork is the same Crop picture in every look.
-        assertTrue(flying.contains("ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp"))
-        // The call site hands only the tile and the target.
-        val call = ui.substringAfter("FlyingCover(\n                    track = track,").substringBefore("field = Velo.Field,")
-        assertTrue(call.contains("miniCover = coverFrom"))
-        assertTrue(call.contains("fullCover = coverTarget"))
-        assertFalse(call.contains("cardFrom"))
+        assertTrue(flying.contains("ArtImage(track.thumbnail, Modifier.fillMaxSize(), corner = 0.dp"))
+        // The sheet hands the cover its tile (in the sheet box's coords) and its target.
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("miniLocal = miniCoverLocal,"))
+        assertTrue(host.contains("target = coverTarget,"))
     }
 
     // ---- 2. the card and the cover run on one clock ------------------------------------
@@ -279,13 +280,14 @@ class V21526Test {
         }
 
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("alpha = WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
-        assertTrue(ui.contains("private fun MorphingMiniRow("))
-        assertTrue(ui.contains("val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn"))
-        // v2.15.30: moving carrier keys removed - controls stay put and fade in place.
+        // v2.15.33 (Mochy): the real bar is the sheet's collapsed content and the page its
+        // content; the copied cluster is gone.
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertFalse(host.contains("WaterFlow.pageLayerAlpha"))
+        assertFalse(ui.contains("private fun MorphingMiniRow("))
+        assertFalse(ui.contains("val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn"))
         assertFalse(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
-        assertTrue(ui.contains("WaterFlow.carrierTravel(p)"))
-        assertTrue(ui.contains("WaterFlow.carrierTitleRect("))
+        assertFalse(ui.contains("WaterFlow.carrierTitleRect("))
         assertTrue(ui.contains("MorphBounds.fullTitle"))
         assertTrue(ui.contains("MorphBounds.fullPlay"))
         assertTrue(ui.contains("MorphBounds.fullNext"))
@@ -293,6 +295,9 @@ class V21526Test {
         assertFalse("the page no longer rises", ui.contains("WaterFlow.fullLayerRise"))
         // The page's field is its own late layer in all three looks.
         assertTrue(ui.contains("WaterFlow.fieldBackdropAlpha(flow.value)"))
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("alpha = MochySheet.collapsedAlpha(progress.value)"))
+        assertTrue(sheet.contains("alpha = MochySheet.contentAlpha(progress.value)"))
     }
 
     // ---- 5. the resting-dock gate stays (no fall under the navigation bar) --------------
@@ -323,8 +328,9 @@ class V21526Test {
         assertTrue(mini.contains("FlowBounds.miniCard = WaterFlow.restingDockRect("))
         assertTrue(mini.contains("FlowBounds.miniCover = WaterFlow.restingDockRect("))
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("val cardFrom = FlowBounds.miniCard"))
-        assertTrue(ui.contains("val coverFrom = FlowBounds.miniCover ?: WaterFlow.fallbackCover(cardFrom, d)"))
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("val pill = FlowBounds.miniCard ?: WaterFlow.fallbackCard(widthPx, heightPx, d, navBottomPx)"))
+        assertTrue(source("ui/App.kt").contains("FlowBounds.miniCard = com.velomusic.app.ui.WaterFlow.restingDockRect("))
         // The landing rect is always the resting bar above the capsule / navigation bar.
         assertTrue(restCover.bottom < heightPx - navPx)
     }

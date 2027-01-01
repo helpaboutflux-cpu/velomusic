@@ -48,16 +48,16 @@ class V21524Test {
 
     @Test
     fun versionIs21524() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile ||
-                File("../../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile ||
+                File("../../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -97,16 +97,17 @@ class V21524Test {
 
     @Test
     fun theOverlayRunsOnTheTweenAndNoLongerOnTheSpring() {
+        // v2.15.33: the listener sent the app back to Mochy-Music's own code - the player's
+        // move is Mochy's spring again (dampingRatio 0.96, stiffness 80 at 1.00x), on the
+        // sheet's one progress, from either end, with a drag's let-go velocity handed in.
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("durationMillis = WaterFlow.playerFlowMs(flowSpeed, 1f - animated.value)"))
-        assertTrue(ui.contains("durationMillis = WaterFlow.playerFlowMs(flowSpeed, animated.value)"))
-        assertTrue(ui.contains("easing = WaterFlow.PLAYER_FLOW_EASE"))
-        assertFalse("the player's own move no longer runs on the old spring", ui.contains("dampingRatio = WaterFlow.PLAYER_DAMPING"))
-        assertFalse(ui.contains("stiffness = WaterFlow.playerStiffness"))
-        val comp = source("ui/Components.kt")
-        assertFalse("the bar's drag return runs on the tween too", comp.contains("stiffness = WaterFlow.playerStiffness"))
-        val settings = source("ui/SettingsV17.kt")
-        assertTrue(settings.contains("easing = WaterFlow.PLAYER_FLOW_EASE"))
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("const val SPRING_DAMPING = 0.96f"))
+        assertTrue(sheet.contains("const val SPRING_STIFFNESS = 80f"))
+        assertTrue(host.contains("animated.animateTo(1f, MochySheet.springSpec(flowSpeed), initialVelocity = v)"))
+        assertTrue(host.contains("animated.animateTo(0f, MochySheet.springSpec(flowSpeed), initialVelocity = v)"))
+        assertFalse("the fixed 420ms tween is gone from the player host", host.contains("WaterFlow.playerFlowMs("))
     }
 
     // ---- 2. the opaque card + the glass that is there from the first closing frame -----
@@ -142,13 +143,15 @@ class V21524Test {
         assertTrue(WaterFlow.GLASS_TINT_LIGHT in 0.72f..0.88f)
 
         val ui = source("ui/PlayerScreen.kt")
-        // Opaque base, the one blurred field, and the glass tint over it - all read in layers.
-        assertTrue(ui.contains("alpha = WaterFlow.cardAlpha(animated.value)"))
-        assertTrue(ui.contains("alpha = WaterFlow.backdropAlpha(animated.value)"))
-        assertTrue(ui.contains("alpha = WaterFlow.cardAlpha(animated.value) * WaterFlow.glassAlpha(animated.value)"))
-        assertTrue(ui.contains("WaterFlow.GLASS_TINT_DARK"))
-        assertTrue(ui.contains("WaterFlow.GLASS_TINT_LIGHT"))
-        // The old translucent stack is gone.
+        // v2.15.33 (Mochy): the sheet's own backdrop - the opaque player base + the blurred
+        // album field - fades in on FastOutSlowIn(p / 0.18); under it at the bar is the pill's
+        // own frosted glass (Mochy SheetPillGlass), never a translucent copied card.
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("alpha = MochySheet.backdropAlpha(animated.value)"))
+        assertTrue(host.contains("AlbumBackdrop(track, palette, playing = bar.playing)"))
+        assertTrue(host.contains("MochyPillGlass(progress = animated, pill = pill, screen = screen)"))
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("fun backdropAlpha(p: Float): Float = fastOutSlowIn(clamp01(p) / BACKDROP_SOLID_AT)"))
         assertFalse(ui.contains("WaterFlow.miniSurfaceAlpha"))
         assertFalse(ui.contains("WaterFlow.flyingCoverHandover"))
     }
@@ -217,19 +220,18 @@ class V21524Test {
     @Test
     fun theFlyingCoverIsOneOpaquePictureThatNeverCrossFades() {
         val ui = source("ui/PlayerScreen.kt")
-        val flying = ui.substringAfter("private fun FlyingCover(").substringBefore("private fun FlyingWords(")
-        // Opaque from the bar to the hero on the card's own sliver, then steps aside at LANDED.
-        assertTrue(flying.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
-        // One plain continuous lerp of the rectangle - no MorphSpec grow-late curve, no clamp.
-        // v2.15.26: the 4B look flies the same straight diagonal lerp as every other look
-        // (WaterFlow.coverFlightRect(miniCover, fullCover, p)) - the v2.15.25 full-width lock
-        // is gone.
-        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, raw)"))
+        val flying = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
+        // Opaque from the bar to the hero, then steps aside at LANDED (the page's own hero
+        // takes over on the same pixels).
+        assertTrue(flying.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else 1f"))
+        // v2.15.33: ONE cover on Mochy's artRect (MorphingCover.kt L285-306) - edge-to-edge
+        // grows on p directly, boxed looks grow late.
+        assertTrue(flying.contains("MochySheet.artRect(miniLocal, target, raw, growLate)"))
         assertFalse(flying.contains("fullBleedCoverRect"))
         assertFalse(flying.contains("MorphSpec.coverRect("))
         // The artwork is the same Crop picture in every look; the 4B foot fade comes on over
         // coverFadeAlpha so the tile end is the plain thumbnail the bar draws.
-        assertTrue(flying.contains("ArtImage(track?.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)"))
+        assertTrue(flying.contains("ArtImage(track.thumbnail, Modifier.fillMaxSize(), corner = 0.dp, iconSize = 52.dp, lightweight = false)"))
         assertTrue(flying.contains("WaterFlow.coverFadeAlpha(flow.value)"))
         assertEquals(0f, WaterFlow.coverFadeAlpha(0f), 0.001f)
         assertEquals(1f, WaterFlow.coverFadeAlpha(1f), 0.001f)
@@ -237,7 +239,7 @@ class V21524Test {
         // The three looks keep their own resting corner.
         assertTrue(ui.contains("PlayerStyle.FullBleed -> PlayerFullBleed.HERO_RADIUS_DP"))
         assertTrue(ui.contains("PlayerStyle.Classic -> MagazineSpec.COVER_RADIUS_DP"))
-        assertTrue(ui.contains("PlayerStyle.Vinyl -> (fullW / density) / 2f"))
+        assertTrue(ui.contains("PlayerStyle.Vinyl -> (coverTarget.width / d) / 2f"))
         // The page's own hero still takes over at LANDED on the same rectangle.
         assertTrue(ui.contains("WaterFlow.fullCoverAlpha(flow.value)"))
     }
@@ -282,15 +284,21 @@ class V21524Test {
         assertTrue(WaterFlow.miniRowAlpha(0.25f) > 0f && WaterFlow.fullLayerAlpha(0.25f) == 0f)
 
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn"))
-        // v2.15.30: the moving carrier keys are gone; controls stay put and fade in place.
-        assertFalse(ui.contains("WaterFlow.carrierKeyRect(cur, MorphBounds.fullPlay"))
-        assertTrue(ui.contains("WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
+        // v2.15.33 (Mochy): the real bar is the sheet's collapsed content (1 - p/0.3) and
+        // the page the sheet's content ((p - 0.25)/0.60); the copied cluster and the old
+        // pageLayerAlpha cross-fade are gone.
+        assertFalse(ui.contains("private fun MorphingMiniRow("))
+        assertFalse(ui.contains("val clusterAlpha = WaterFlow.cardAlpha(p) * carrierOwn"))
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertFalse(host.contains("WaterFlow.pageLayerAlpha"))
+        assertFalse(host.contains("WaterFlow.cardAlpha"))
         assertTrue(ui.contains("WaterFlow.topScrimAlpha(flow.value)"))
         assertFalse("the bar's old vanishing row is gone", ui.contains("private fun SheetBarRow("))
         assertFalse("the page no longer rises", ui.contains("WaterFlow.fullLayerRise"))
-        // The old overlap (the mini row fading until 0.45 while the page faded out) is gone.
         assertFalse(ui.contains("smoothstep(0.02f, 0.45f"))
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("alpha = MochySheet.collapsedAlpha(progress.value)"))
+        assertTrue(sheet.contains("alpha = MochySheet.contentAlpha(progress.value)"))
     }
 
     // ---- 5. the dock drops out physically, the page behind dims at most 0.25 ------------
@@ -324,8 +332,10 @@ class V21524Test {
         assertTrue(appUi.contains("translationY = (1f - rise) * 22.dp.toPx() + exit * (size.height + 24.dp.toPx())"))
         assertFalse("the dock no longer fades out", appUi.contains("alpha = miniFade"))
         assertFalse(appUi.contains("val miniFade by remember"))
-        // The real mini player still hands over on the card's own complement.
-        assertTrue(appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))
+        // v2.15.33: the dock no longer draws a copied bar - a 64dp slot measures the pill and
+        // the real bar IS the sheet's collapsed content.
+        assertFalse(appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))
+        assertTrue(appUi.contains("FlowBounds.miniCard = com.velomusic.app.ui.WaterFlow.restingDockRect("))
     }
 
     // ---- 6. the earlier fixes stay fixed -----------------------------------------------

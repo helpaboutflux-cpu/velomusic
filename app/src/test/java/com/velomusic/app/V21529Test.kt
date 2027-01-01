@@ -3,6 +3,7 @@ package com.velomusic.app
 import com.velomusic.app.ui.GlassBarStyle
 import com.velomusic.app.ui.PlayerFullBleed
 import com.velomusic.app.ui.PlayerStyleSpec
+import com.velomusic.app.ui.MochySheet
 import com.velomusic.app.ui.WaterFlow
 import com.velomusic.app.ui.WfRect
 import org.junit.Assert.assertEquals
@@ -44,16 +45,16 @@ class V21529Test {
 
     @Test
     fun versionIs21529() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile ||
-                File("../../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile ||
+                File("../../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -147,20 +148,22 @@ class V21529Test {
     @Test
     fun the4BHeaderIsBackUnderTheFlyingCover() {
         val ui = source("ui/PlayerScreen.kt")
-        val overlay = ui.substringAfter("fun PlayerOverlay(").substringBefore("private fun PlayerPillTutorial(")
-        assertFalse("the header is not hoisted above the flying cover", overlay.contains("Player4BHeader("))
-        assertTrue("the overlay still draws the flying cover", overlay.contains("FlyingCover("))
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue("the sheet draws its cover layer above the page", host.contains("overlayContent = {"))
+        assertTrue(host.contains("PhoneCoverLayer("))
         val phone = ui.substringAfter("private fun PhonePlayer(").substringBefore("private fun modeOf(")
         assertTrue("the 4B header is drawn by the page layer", phone.contains("Player4BHeader(\n                flow = flow,"))
         val heroBlock = phone.substringAfter("if (style == PlayerStyle.FullBleed) {").substringBefore("// ---- the pages that grew out of the cover")
         assertTrue("the header sits in the 4B cover layer", heroBlock.contains("Player4BHeader("))
         assertTrue(heroBlock.contains("FullBleedHero("))
-        // Its scrim's soft curve is kept as v2.15.28 set it.
+        // Its scrim's soft curve is kept - now ONE layer in the sheet above the cover and the page.
         assertEquals(0.05f, WaterFlow.TOP_SCRIM_START, 0.0001f)
         assertEquals(0.98f, WaterFlow.TOP_SCRIM_END, 0.0001f)
         assertEquals(0.4759f, WaterFlow.topScrimAlpha(0.50f), 0.003f)
+        val coverLayer = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
+        assertTrue(coverLayer.contains("WaterFlow.topScrimAlpha(flow.value) * (1f - headerProgress()).coerceIn(0f, 1f)"))
         val header = ui.substringAfter("private fun Player4BHeader(").substringBefore("private fun Player4BTitleRow(")
-        assertTrue(header.contains(".graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }"))
+        assertFalse("the page header carries no second scrim any more", header.contains("topScrimStops()"))
     }
 
     // ---- 3. one continuous carrier, no empty frame, no dip, no overlap ----------------------
@@ -355,25 +358,19 @@ class V21529Test {
     @Test
     fun theSourceDrawsOneCarrierAndGatesThePagesOwnKeys() {
         val ui = source("ui/PlayerScreen.kt")
-        val overlay = ui.substringAfter("fun PlayerOverlay(").substringBefore("private fun PlayerPillTutorial(")
-        // The phone page layer's own window, and the carrier gets the look and the screen.
-        assertTrue(overlay.contains("alpha = WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
-        assertTrue(overlay.contains("style = playerStyle,\n                    screen = screen,\n                    header = header"))
-        val cluster = ui.substringAfter("private fun MorphingMiniRow(").substringBefore("private fun Modifier.morphPlace(")
-        assertTrue(cluster.contains("val p = flow.value"))
-        assertTrue(cluster.contains("WaterFlow.carrierTravel(p)"))
-        assertTrue(cluster.contains("WaterFlow.carrierTitleRect("))
-        assertTrue(cluster.contains("WaterFlow.carrierAlpha(p, coverFrom, coverTo, fullTitle, gapPx)"))
-        assertTrue(cluster.contains("WaterFlow.cardAlpha(p) * carrierOwn"))
-        // v2.15.30: the carrier is the WORDS only. The moving keys (carrierKeyRect /
-        // carrierTitleClearOfKey) were removed from the screen: the listener asked for the
-        // controls not to travel at all - they stay put and fade in place.
-        assertFalse(cluster.contains("WaterFlow.carrierKeyRect("))
-        assertFalse(cluster.contains("WaterFlow.carrierKeyTravel(p)"))
-        assertFalse(cluster.contains("MorphingMiniKey("))
-        // No miniInfoAlpha / morphExit kill switch in the cluster any more.
-        assertFalse("the cluster no longer fades out early", cluster.contains("morphExit"))
-        assertFalse(cluster.contains("miniInfoAlpha"))
+        // v2.15.33: the carrier cluster is gone. The phone player is ONE Mochy BottomSheet:
+        // the real mini bar is its collapsed content, the page its content (the sheet applies
+        // Mochy's ((p - 0.25) / 0.60) alpha itself), and the cover is Mochy's artRect.
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("MochyBottomSheet("))
+        assertTrue(host.contains("PhoneMiniBar("))
+        assertTrue(host.contains("PhoneCoverLayer("))
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("alpha = MochySheet.contentAlpha(progress.value)"))
+        assertTrue(sheet.contains("alpha = MochySheet.collapsedAlpha(progress.value)"))
+        assertFalse(ui.contains("private fun MorphingMiniRow("))
+        assertFalse(ui.contains("WaterFlow.carrierTitleRect("))
+        assertFalse(ui.contains("MorphingMiniKey("))
         // v2.15.30: the page's own transport keys are NOT gated early any more - all five
         // keys stay laid out in place and fade with the page layer (pageLayerAlpha).
         val transport = ui.substringAfter("private fun PlayerTransport(").substringBefore("private fun SideTransportKey(")
@@ -387,7 +384,7 @@ class V21529Test {
         // The page title row's reveal is measured on the title block itself (MorphBounds.fullTitle).
         val row4B = ui.substringAfter("private fun Player4BTitleRow(").substringBefore("private fun Player4BDrawer(")
         assertTrue(row4B.contains("titleRect = rect"))
-        assertTrue(row4B.contains("WaterFlow.pageTitleReveal(f.value, from, to, r, WaterFlow.TITLE_COVER_GAP_DP * d)"))
+        assertTrue(row4B.contains("MochySheet.pageTitleReveal(f.value, from, to, r, coverGrowLate, WaterFlow.TITLE_COVER_GAP_DP * d)"))
     }
 
     // ---- 4. dragging the cover down folds the player --------------------------------------
@@ -450,16 +447,17 @@ class V21529Test {
     @Test
     fun theCoverFoldGestureIsWiredOnAllThreeLooks() {
         val ui = source("ui/PlayerScreen.kt")
-        val overlay = ui.substringAfter("fun PlayerOverlay(").substringBefore("private fun PlayerPillTutorial(")
-        // The one drag node: slop -> isCoverFoldDrag -> dragProgress on the same clock; on
-        // release dragReleaseCollapses -> the ordinary close tween (or back to 1).
-        assertTrue(overlay.contains("WaterFlow.isCoverFoldDrag(dx, dy)"))
-        assertTrue(overlay.contains("WaterFlow.dragProgress(startP, dy, hPx)"))
-        assertTrue(overlay.contains("WaterFlow.dragReleaseCollapses(animated.value, velocityY)"))
-        assertTrue(overlay.contains("if (change.isConsumed) break"))
-        assertTrue(overlay.contains("change.consume()"))
-        assertTrue(overlay.contains("velocityY = tracker.calculateVelocity().y"))
-        assertFalse("the old draggable is gone", overlay.contains("Modifier.draggable("))
+        // v2.15.33: the one drag node now moves Mochy's own progress 1:1 (dragHeld:
+        // pillTop px is the whole travel) and lets go on Mochy's rule (closesOnRelease) into
+        // the sheet's spring - the same gesture on all three looks.
+        val content = ui.substringAfter("private fun ExpandedPlayerSheetContent(").substringBefore("private fun LegacyTabletOverlay(")
+        assertTrue(content.contains("WaterFlow.isCoverFoldDrag(dx, dy)"))
+        assertTrue(content.contains("MochySheet.dragProgress(startP, dy, pillTopPx)"))
+        assertTrue(content.contains("MochySheet.closesOnRelease(velocityY / d, travelled / d)"))
+        assertTrue(content.contains("if (change.isConsumed) break"))
+        assertTrue(content.contains("change.consume()"))
+        assertTrue(content.contains("velocityY = tracker.calculateVelocity().y"))
+        assertFalse("the old draggable is gone", ui.contains("Modifier.draggable("))
 
         val phone = ui.substringAfter("private fun PhonePlayer(").substringBefore("private fun modeOf(")
         // 4B: the hero carries a drag node over the artwork, the long press stays on the hero.

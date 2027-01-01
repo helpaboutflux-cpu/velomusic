@@ -2334,6 +2334,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _artist = MutableStateFlow<UiState<ArtistPage?>>(UiState.Idle)
     val artist: StateFlow<UiState<ArtistPage?>> = _artist.asStateFlow()
+    /** v2.15.33: true while the artist page's own shelves are still filling in behind the page. */
+    private val _artistLoading = MutableStateFlow(false)
+    val artistLoading: StateFlow<Boolean> = _artistLoading.asStateFlow()
     private val artistCache = HashMap<String, ArtistPage>()
     private var artistJob: Job? = null
 
@@ -2422,12 +2425,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         artistCache[key]?.let {
             if (!force) {
                 _artist.value = UiState.Ready(it)
+                _artistLoading.value = false
                 return
             }
         }
         // A new artist tapped while another page was still loading owns the page now: the
         // old lookup is cancelled instead of blocking the new one (v2.15.5). Before, a load
         // already in flight made every other artist's request return at once.
+        // v2.15.33: the entry already started this artist's load (openArtist pre-loads before
+        // the route changes); the screen's own effect call must not cancel and restart it.
+        if (!force && artistLoadingKey == key && artistJob?.isActive == true) return
         artistJob?.cancel()
         artistLoadingKey = key
         // v2.15.32: publish the first frame NOW, on the caller's thread, before the network
@@ -2440,14 +2447,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val localRows = runCatching {
             com.velomusic.app.data.ArtistCatalog.fromLibrary(library.state.value, key)
         }.getOrDefault(emptyList())
-        if (localRows.isNotEmpty() || knownFace != null) {
-            _artist.value = UiState.Ready(
-                ArtistPage(name = key, avatar = knownFace, banner = knownFace, songs = localRows)
-            )
-        } else {
-            _artist.value = UiState.Loading
-        }
+        // v2.15.33: ALWAYS a Ready page on the caller's thread - even an artist with nothing
+        // known yet opens at 0ms with its name and a small skeleton; the rest fills in behind
+        // it ("아티스트 페이지가 느리게 뜨는게 로딩이 다 끝나야 뜨는거같아 그냥 뜨고 뜬 뒤에
+        // 로딩이 돼도 괜찮을거같아").
+        _artist.value = UiState.Ready(
+            ArtistPage(name = key, avatar = knownFace, banner = knownFace, songs = localRows)
+        )
+        _artistLoading.value = true
         artistJob = viewModelScope.launch {
+          try {
             // What this device already holds for the artist, first and without a network.
             val local = runCatching {
                 com.velomusic.app.data.ArtistCatalog.fromLibrary(library.state.value, key)
@@ -2601,6 +2610,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (discography.isNotEmpty() || albums.isNotEmpty() || videos.isNotEmpty()) {
                 publish(discography, newest + storeSongs + catalogue)
             }
+          } finally {
+            if (artistLoadingKey == key) _artistLoading.value = false
+          }
         }
     }
 

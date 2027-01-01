@@ -659,6 +659,19 @@ object WaterFlow {
         return lerp(bar, tintAlpha * share, k)
     }
 
+    // ---- RETIRED IN v2.15.33: the carrier / bar-key / card / frost patchwork -----------------
+    //
+    // From v2.15.27 to v2.15.32 the player was patched on top of the mini bar with the functions
+    // below: a copied card, a travelling title carrier, copied bar keys on the card foot, three
+    // different fade windows. The listener sent it back - "도대체 왜 고치지 못하는걸까 MOCHY
+    // MUSIC코드를 그래도 사용해봐" - and v2.15.33 replaced the whole player with Mochy-Music's
+    // ONE BottomSheet (see MochySheet.kt: the single clip, the real bar as collapsedContent,
+    // Mochy's ((p - 0.25) / 0.60), FastOutSlowIn(p / 0.18) backdrop and artRect cover).
+    //
+    // NOTHING below is called by the player any more. The pure functions are kept only because
+    // the earlier version tests (V21524-V21532) still print and pin their numbers as history;
+    // the live player reads MochySheet instead.
+    //
     // ---- v2.15.29: one continuous carrier for the title and the play / next keys --------
     //
     // The listener's f_21 -> f_22 -> f_23 capture of v2.15.28: as the sheet closed, the

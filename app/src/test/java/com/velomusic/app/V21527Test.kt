@@ -3,6 +3,7 @@ package com.velomusic.app
 import androidx.compose.ui.graphics.Color
 import com.velomusic.app.ui.GlassBarStyle
 import com.velomusic.app.ui.PlayerFullBleed
+import com.velomusic.app.ui.MochySheet
 import com.velomusic.app.ui.WaterFlow
 import com.velomusic.app.ui.WfRect
 import org.junit.Assert.assertEquals
@@ -42,16 +43,16 @@ class V21527Test {
 
     @Test
     fun versionIs21527() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile ||
-                File("../../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile ||
+                File("../../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -130,35 +131,29 @@ class V21527Test {
     @Test
     fun theMorphingClusterIsReadFromTheOpenPagesOwnAnchors() {
         val ui = source("ui/PlayerScreen.kt")
-        val cluster = ui.substringAfter("private fun MorphingMiniRow(").substringBefore("private fun Modifier.morphPlace(")
-        assertTrue(cluster.contains("WaterFlow.miniTextRect(card, density)"))
-        // v2.15.29: the cluster is the one continuous carrier - it travels on the same p to
-        // the page's measured title anchor (carrierTitleRect) and its opacity is the exact
-        // complement of the page's own title reveal (carrierAlpha), not a fade out.
-        // v2.15.30: the cluster carries the WORDS only - the play / next keys stay put and
-        // fade in place (pageLayerAlpha / miniBarHandover), so the moving keys and their
-        // geometry are gone from the screen (the pure carrierKeyRect maths stays in WaterFlow).
-        assertTrue(cluster.contains("WaterFlow.carrierTitleRect("))
-        assertFalse(cluster.contains("MorphingMiniKey("))
-        assertFalse(cluster.contains("WaterFlow.carrierKeyRect("))
-        assertTrue(cluster.contains("WaterFlow.carrierAlpha(p, coverFrom, coverTo, fullTitle, gapPx)"))
-        assertTrue(cluster.contains("MorphBounds.fullTitle"))
-        // The open page reports its own anchors (title block, play key, next key).
-        assertTrue(ui.contains("MorphBounds.fullTitle = WfRect(b.left, b.top, b.right, b.bottom)"))
-        assertTrue(ui.contains("MorphBounds.fullPlay = WfRect(b.left, b.top, b.right, b.bottom)"))
-        assertTrue(ui.contains("MorphBounds.fullNext = WfRect(b.left, b.top, b.right, b.bottom)"))
-        // Both a 4B/바이닐 and a 클래식 title block report it.
-        assertEquals(2, Regex("MorphBounds\\.fullTitle = WfRect").findAll(ui).count())
-        // The old copy that vanished at 0.10 is gone; the page no longer rises.
+        // v2.15.33: the moving cluster is retired. The phone player is ONE Mochy BottomSheet:
+        // the real mini bar is its collapsed content (alpha 1 - p/0.3), the page is its
+        // content (alpha (p - 0.25)/0.60 - Mochy's own window, no pageLayerAlpha any more),
+        // and the ONE cover grows on Mochy's artRect. The old moving-row maths stays in
+        // WaterFlow only for the record.
+        assertFalse(ui.contains("private fun MorphingMiniRow("))
+        assertFalse(ui.contains("WaterFlow.carrierTitleRect("))
         assertFalse(ui.contains("private fun SheetBarRow("))
         assertFalse(ui.contains("WaterFlow.miniRowLeave"))
         assertFalse(ui.contains("WaterFlow.fullLayerRise"))
         assertFalse(ui.contains("WaterFlow.FULL_CONTENT_RISE_DP"))
-        // The overlay draws the cluster in place of the old row and the page at its own size.
         val overlay = ui.substringAfter("fun PlayerOverlay(").substringBefore("private fun PlayerPillTutorial(")
-        assertTrue(overlay.contains("MorphingMiniRow(\n                    state = state,"))
-        // v2.15.29: the phone page layer's own window is pageLayerAlpha (0.55 -> 0.90).
-        assertTrue(overlay.contains("alpha = WaterFlow.pageLayerAlpha(flow) * WaterFlow.cardAlpha(flow)"))
+        assertTrue(overlay.contains("MochyBottomSheet("))
+        assertTrue(overlay.contains("PhoneMiniBar("))
+        assertTrue(overlay.contains("PhoneCoverLayer("))
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("fun contentAlpha(p: Float): Float = ((clamp01(p) - CONTENT_START) / CONTENT_SPAN).coerceIn(0f, 1f)"))
+        assertTrue(sheet.contains("fun collapsedAlpha(p: Float): Float = (1f - clamp01(p) / COLLAPSED_FADE_SPAN).coerceIn(0f, 1f)"))
+        // The open page still reports its own anchors (title block, play key, next key).
+        assertTrue(ui.contains("MorphBounds.fullTitle = WfRect(b.left, b.top, b.right, b.bottom)"))
+        assertTrue(ui.contains("MorphBounds.fullPlay = WfRect(b.left, b.top, b.right, b.bottom)"))
+        assertTrue(ui.contains("MorphBounds.fullNext = WfRect(b.left, b.top, b.right, b.bottom)"))
+        assertEquals(2, Regex("MorphBounds\\.fullTitle = WfRect").findAll(ui).count())
     }
 
     // ---- 2. clean windows: Mochy's (p - 0.25) / 0.60 and the late field -----------------
@@ -295,12 +290,14 @@ class V21527Test {
         assertTrue("slow finish", b > 0.9f && b < 0.995f)
 
         val ui = source("ui/PlayerScreen.kt")
+        // v2.15.33: the scrim lives ONCE, in the sheet's cover layer above the cover and the
+        // page, on the same progress - the page header no longer carries a second copy.
+        val cover = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
+        assertTrue(cover.contains("WaterFlow.topScrimAlpha(flow.value) * (1f - headerProgress()).coerceIn(0f, 1f)"))
+        assertTrue(cover.contains("PlayerFullBleed.topScrimStops()"))
         val header = ui.substringAfter("private fun Player4BHeader(").substringBefore("private fun Player4BTitleRow(")
-        assertTrue(header.contains("flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,"))
-        assertTrue(header.contains(".graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }"))
-        assertTrue(header.contains("PlayerFullBleed.topScrimStops()"))
-        // v2.15.29: the 4B header is back in the phone page layer (PhonePlayer), under the
-        // flying cover, as before v2.15.28.
+        assertFalse("the header has no scrim of its own any more", header.contains("topScrimStops()"))
+        // The 4B header is still drawn by the phone page layer (PhonePlayer).
         assertTrue(ui.contains("Player4BHeader(\n                flow = flow,"))
     }
 
@@ -369,15 +366,16 @@ class V21527Test {
         val phone = ui.substringAfter("private fun PhonePlayer(").substringBefore("private fun modeOf(")
         assertEquals(2, Regex("PlayerHintPill\\(").findAll(phone).count())
         assertTrue(phone.contains("} else if (view != PhoneView.Player) {"))
-        // v2.15.26: FlyingCover keeps its single straight diagonal lerp and opaque hand-over.
-        val flying = ui.substringAfter("private fun FlyingCover(").substringBefore("private fun FlyingWords(")
-        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, raw)"))
-        assertTrue(flying.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
+        // v2.15.33: ONE cover on Mochy's artRect, and Mochy's own spring on the one progress.
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("fun artRect(mini: WfRect, full: WfRect, p: Float, growLate: Boolean): WfRect"))
+        assertTrue(ui.contains("MochySheet.artRect(miniLocal, target, raw, growLate)"))
+        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else 1f"))
         assertFalse(ui.contains("fullBleedCoverRect"))
-        // The 420ms clock and the speed-slider coupling stay.
+        assertEquals(0.96f, MochySheet.SPRING_DAMPING, 0.0001f)
+        assertEquals(80f, MochySheet.SPRING_STIFFNESS, 0.0001f)
+        assertTrue(ui.contains("MochySheet.springSpec(flowSpeed)"))
         assertEquals(420, WaterFlow.PLAYER_FLOW_MS)
-        assertTrue(ui.contains("durationMillis = WaterFlow.playerFlowMs(flowSpeed, 1f - animated.value)"))
-        assertTrue(ui.contains("durationMillis = WaterFlow.playerFlowMs(flowSpeed, animated.value)"))
         // v2.15.23 artist crash fix.
         val artist = source("ui/ArtistScreen.kt")
         assertTrue(artist.contains("allowHardware = false"))

@@ -59,16 +59,16 @@ class V21530Test {
 
     @Test
     fun versionIs21530() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile ||
-                File("../../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile ||
+                File("../../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -223,7 +223,11 @@ class V21530Test {
         // resting rect the card lands on (no translationY wrinkle in the closing coordinates).
         assertTrue(appUi.contains("val exit = if (playerOpen) WaterFlow.dockExit(playerExpand.value) else 0f"))
         assertTrue(appUi.contains("translationY = (1f - rise) * 22.dp.toPx() + exit * (size.height + 24.dp.toPx())"))
-        assertTrue(appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))
+        // v2.15.33: the dock no longer draws the bar at all - a 64dp slot measures the pill's
+        // resting rectangle and the real bar is the sheet's collapsed content (Mochy).
+        assertFalse(appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))
+        assertTrue(appUi.contains("FlowBounds.miniCard = com.velomusic.app.ui.WaterFlow.restingDockRect("))
+        assertTrue(appUi.contains(".height(64.dp)"))
 
         val comp = source("ui/Components.kt")
         assertTrue(comp.contains("FlowBounds.miniCard = WaterFlow.restingDockRect("))
@@ -239,12 +243,15 @@ class V21530Test {
         assertTrue(row.contains("VeloIcons.Next"))
 
         val ui = source("ui/PlayerScreen.kt")
-        // The overlay reads the resting measurement and its measured fallback; the card is the
-        // plain lerp towards the screen, the cover the plain lerp towards its landing rect.
-        assertTrue(ui.contains("val cardFrom = FlowBounds.miniCard"))
-        assertTrue(ui.contains("val coverFrom = FlowBounds.miniCover ?: WaterFlow.fallbackCover(cardFrom, d)"))
-        assertTrue(ui.contains("val card = WaterFlow.lerpRect(cardFrom, screen, flow)"))
-        assertTrue(ui.contains("WaterFlow.coverFlightRect(miniCover, fullCover, raw)"))
+        // v2.15.33: the sheet reads the resting pill measurement (its clip at p = 0) with the
+        // measured fallback; the clip is the pill lerped to the screen and the cover is
+        // Mochy's artRect (target = the look's resting rectangle).
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("val pill = FlowBounds.miniCard ?: WaterFlow.fallbackCard(widthPx, heightPx, d, navBottomPx)"))
+        assertTrue(host.contains("MochyBottomSheet("))
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("clipShape.left = MochySheet.clipLeft(now, pill.left)"))
+        assertTrue(ui.contains("MochySheet.artRect(miniLocal, target, raw, growLate)"))
         // The floating dock fade stays as v2.15.27 wrote it.
         assertEquals(1f, WaterFlow.dockAlpha(0f), 0.0001f)
         assertEquals(0f, WaterFlow.dockAlpha(0.6f), 0.0001f)
@@ -255,15 +262,21 @@ class V21530Test {
     @Test
     fun controlsStayPutAndFadeInPlaceWithoutOverlapping() {
         val ui = source("ui/PlayerScreen.kt")
-        // No moving carrier keys anywhere: the carrier is the words only.
+        // v2.15.33: no moving carrier keys anywhere - the moving cluster is retired. The real
+        // mini bar (keys included) is the sheet's collapsed content (alpha 1 - p/0.3) and the
+        // page's own controls fade in with the page on ((p - 0.25) / 0.60).
         assertFalse(ui.contains("private fun MorphingMiniKey("))
         assertFalse(ui.contains("WaterFlow.carrierKeyRect(cur"))
-        val cluster = ui.substringAfter("private fun MorphingMiniRow(").substringBefore("private fun Modifier.morphPlace(")
-        assertFalse(cluster.contains("carrierKeyRect"))
-        assertFalse(cluster.contains("carrierKeyTravel"))
-        assertFalse(cluster.contains("MorphingMiniKey"))
-        assertTrue(cluster.contains("WaterFlow.carrierTitleRect("))
-        assertTrue(cluster.contains("WaterFlow.carrierAlpha(p, coverFrom, coverTo, fullTitle, gapPx)"))
+        assertFalse(ui.contains("private fun MorphingMiniRow("))
+        assertFalse(ui.contains("private fun MorphingBarKeys("))
+        assertFalse(ui.contains("WaterFlow.carrierTitleRect("))
+        val sheet = source("ui/MochySheet.kt")
+        assertTrue(sheet.contains("fun collapsedAlpha(p: Float): Float = (1f - clamp01(p) / COLLAPSED_FADE_SPAN).coerceIn(0f, 1f)"))
+        assertTrue(sheet.contains("fun contentAlpha(p: Float): Float = ((clamp01(p) - CONTENT_START) / CONTENT_SPAN).coerceIn(0f, 1f)"))
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("PhoneMiniBar("))
+        assertTrue(ui.contains("MiniPlayerRow("))
+        assertTrue(host.contains("onPlayPause = { PlaybackManager.playPause(context) }"))
 
         // The open page's own five keys stay laid out in place - no flow gating, no per-key
         // alpha layer, no translation/scale of their own beyond the press spring.
@@ -302,10 +315,14 @@ class V21530Test {
         assertEquals(1f, WaterFlow.miniBarHandover(0f), 0.0001f)
         assertEquals(0f, WaterFlow.miniBarHandover(WaterFlow.CARD_HANDOVER_FLOW), 0.0001f)
 
-        // The mini player's own keys fade with the bar's hand-over (the wrapper in App.kt),
-        // and the bar keeps its own glass (GlassBarStyle untouched).
+        // v2.15.33: the real bar is the sheet's collapsed content (Mochy alpha 1 - p/0.3) and
+        // the page's content fades on Mochy's ((p - 0.25) / 0.60) - the two windows overlap
+        // only 0.25..0.30 while the bar's row already fades out (no copied keys anywhere).
+        val sheet2 = source("ui/MochySheet.kt")
+        assertTrue(sheet2.contains("fun collapsedAlpha(p: Float): Float = (1f - clamp01(p) / COLLAPSED_FADE_SPAN).coerceIn(0f, 1f)"))
+        assertTrue(sheet2.contains("fun contentAlpha(p: Float): Float = ((clamp01(p) - CONTENT_START) / CONTENT_SPAN).coerceIn(0f, 1f)"))
         val appUi = source("ui/App.kt")
-        assertTrue(appUi.contains("alpha = com.velomusic.app.ui.WaterFlow.miniBarHandover(playerExpand.value)"))
+        assertFalse("App.kt no longer cross-fades a copied bar", appUi.contains("WaterFlow.miniBarHandover(playerExpand.value)"))
         assertEquals(36f, GlassBarStyle.BLUR_RADIUS_DP, 0.001f)
         assertEquals(0.92f, GlassBarStyle.LIGHT_TINT_ALPHA, 0.001f)
     }
@@ -357,10 +374,14 @@ class V21530Test {
         assertEquals(0f, colors.last().second.alpha, 0.0001f)
 
         val ui = source("ui/PlayerScreen.kt")
+        // v2.15.33: the scrim is drawn ONCE, by the sheet's cover layer above the cover and the
+        // page (the page header carries no second copy).
+        val coverLayer = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
+        assertTrue(coverLayer.contains(".height(PlayerFullBleed.TOP_SCRIM_HEIGHT_DP.dp)"))
+        assertTrue(coverLayer.contains("PlayerFullBleed.topScrimStops()"))
+        assertTrue(coverLayer.contains("WaterFlow.topScrimAlpha(flow.value) * (1f - headerProgress()).coerceIn(0f, 1f)"))
         val header = ui.substringAfter("private fun Player4BHeader(").substringBefore("private fun Player4BTitleRow(")
-        assertTrue(header.contains(".height(PlayerFullBleed.TOP_SCRIM_HEIGHT_DP.dp)"))
-        assertTrue(header.contains("PlayerFullBleed.topScrimStops()"))
-        assertTrue(header.contains(".graphicsLayer { alpha = WaterFlow.topScrimAlpha(flow.value) }"))
+        assertFalse(header.contains("topScrimStops()"))
         // Open/close fade curve (v2.15.32: smoothstep(0.05, 0.98) over the whole move).
         assertEquals(0.05f, WaterFlow.TOP_SCRIM_START, 0.0001f)
         assertEquals(0.98f, WaterFlow.TOP_SCRIM_END, 0.0001f)

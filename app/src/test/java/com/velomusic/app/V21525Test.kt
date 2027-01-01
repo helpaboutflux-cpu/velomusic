@@ -43,16 +43,16 @@ class V21525Test {
 
     @Test
     fun versionIs21525() {
-        assertEquals("2.15.32", BuildConfig.VERSION_NAME)
-        assertEquals(87, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.33", BuildConfig.VERSION_NAME)
+        assertEquals(88, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 87"))
-        assertTrue(gradle.contains("versionName = \"2.15.32\""))
+        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"2.15.33\""))
         assertTrue(
-            File(app, "release-notes-2.15.32.md").isFile ||
-                File("release-notes-2.15.32.md").isFile ||
-                File("../release-notes-2.15.32.md").isFile ||
-                File("../../release-notes-2.15.32.md").isFile
+            File(app, "release-notes-2.15.33.md").isFile ||
+                File("release-notes-2.15.33.md").isFile ||
+                File("../release-notes-2.15.33.md").isFile ||
+                File("../../release-notes-2.15.33.md").isFile
         )
     }
 
@@ -142,10 +142,12 @@ class V21525Test {
         // v2.15.30: the slide is for the opening only - a close keeps the dock at rest so the
         // card can land right on it.
         assertTrue(appUi.contains("val exit = if (playerOpen) WaterFlow.dockExit(playerExpand.value) else 0f"))
-        // The overlay reads the landing rect from the resting measurement (or the fallback).
+        // v2.15.33: the sheet reads the pill (its clip at p = 0) from the resting measurement
+        // (or the measured fallback) - App.kt's dock slot reports it through the same gate.
         val ui = source("ui/PlayerScreen.kt")
-        assertTrue(ui.contains("val cardFrom = FlowBounds.miniCard"))
-        assertTrue(ui.contains("val coverFrom = FlowBounds.miniCover ?: WaterFlow.fallbackCover(cardFrom, d)"))
+        val host = ui.substringAfter("private fun PhoneSheetHost(").substringBefore("private fun PhoneMiniBar(")
+        assertTrue(host.contains("val pill = FlowBounds.miniCard ?: WaterFlow.fallbackCard(widthPx, heightPx, d, navBottomPx)"))
+        assertTrue(appUi.contains("FlowBounds.miniCard = com.velomusic.app.ui.WaterFlow.restingDockRect("))
     }
 
     // ---- 2. the cover flight: one straight diagonal lerp for every look (v2.15.26) ------
@@ -197,13 +199,14 @@ class V21525Test {
     @Test
     fun theFlyingCoverDrawsOneStraightDiagonalFromTheTile() {
         val ui = source("ui/PlayerScreen.kt")
-        val flying = ui.substringAfter("private fun FlyingCover(").substringBefore("private fun FlyingWords(")
-        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, raw)"))
-        assertTrue(flying.contains("WaterFlow.coverFlightRect(miniCover, fullCover, f)"))
+        val flying = ui.substringAfter("private fun PhoneCoverLayer(").substringBefore("private fun ExpandedPlayerSheetContent(")
+        // v2.15.33: ONE cover on Mochy's artRect - its centre runs the straight diagonal for
+        // the edge-to-edge look (grow = travel = p); boxed looks ease out late.
+        assertTrue(flying.contains("MochySheet.artRect(miniLocal, target, raw, growLate)"))
         assertFalse(flying.contains("fullBleed ="))
         assertFalse(flying.contains("cardFrom"))
-        // Opaque the whole move, steps aside at LANDED (v2.15.24).
-        assertTrue(flying.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else WaterFlow.cardAlpha(raw)"))
+        // Opaque the whole move, steps aside at LANDED.
+        assertTrue(flying.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else 1f"))
     }
 
     // ---- 3. the speed dial keeps its round handle inside the track ---------------------
