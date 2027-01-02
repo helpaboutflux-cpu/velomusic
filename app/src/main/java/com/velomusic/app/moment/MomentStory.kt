@@ -162,7 +162,13 @@ class MomentTimeline(private val chapters: List<MomentChapter> = MomentChapter.e
             glideElapsed += dt
             val f = (glideElapsed / glideLength).coerceAtMost(1f)
             storySeconds = lerpF(glideFrom, glideTo, Curves.inOut.transform(f))
-            if (f >= 1f) glideLength = 0f
+            if (f >= 1f) {
+                glideLength = 0f
+                // v2.15.35: a glide that was asked to run to the very end finishes there,
+                // so the final slide (the outro's big year and "Moment 27은 여기까지") is shown
+                // in full instead of the story stopping at its last beat.
+                if (storySeconds >= totalSeconds - 0.001f) finished = true
+            }
             return
         }
         if (effectivelyPaused || finished) return
@@ -176,6 +182,17 @@ class MomentTimeline(private val chapters: List<MomentChapter> = MomentChapter.e
         val from = if (glideLength > 0f) glideTo else storySeconds
         val next = nextAnchor(from)
         if (next == null) {
+            // v2.15.35 ("마지막 부분이 안나오고 끊겨"): the last tap used to stop the clock
+            // dead at the outro's last beat (1.9s of 6.2s), so the ending of the final slide
+            // was never drawn. Now it glides the outro to its very end and finishes there.
+            if (storySeconds < totalSeconds - 0.001f && glideLength <= 0f) {
+                glide(totalSeconds)
+                return true
+            }
+            if (glideLength > 0f && glideTo < totalSeconds - 0.001f) {
+                glide(totalSeconds)
+                return true
+            }
             finished = true
             return true
         }

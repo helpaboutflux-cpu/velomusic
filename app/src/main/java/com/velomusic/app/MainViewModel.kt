@@ -91,7 +91,7 @@ enum class SearchMode { MUSIC, YOUTUBE, LYRICS, PLAYLISTS }
 sealed interface YearChartState {
     data object Idle : YearChartState
     data class Loading(val year: Int) : YearChartState
-    data class Ready(val year: Int, val tracks: List<Track>) : YearChartState
+    data class Ready(val year: Int, val tracks: List<Track>, val fromDevice: Boolean = false) : YearChartState
     data class Failed(val year: Int, val message: String) : YearChartState
 }
 
@@ -1365,8 +1365,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             prefetchPageJob?.cancel()
             _searchForQuery.value = ""
             _search.value = UiState.Idle
+            if (musicYoutubeQuery != null) resetMusicYoutube()
             return
         }
+        // v2.15.35: the Music 유튜브 chip's rows belong to the query they were fetched for.
+        if (musicYoutubeQuery != null && musicYoutubeQuery != value.trim()) resetMusicYoutube()
         // v2.15.10: the auto-complete lookups of a typing burst are debounced at 120ms;
         // the main search on submit uses 180ms (see submitSearch).
         scheduleSearch(debounceMs = SEARCH_DEBOUNCE_SUGGEST_MS)
@@ -1393,6 +1396,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val _searchSubmitted = MutableStateFlow(false)
     val searchSubmitted: StateFlow<Boolean> = _searchSubmitted.asStateFlow()
+
+    /**
+     * v2.15.35: the Music tab's own 유튜브 chip results. Kept apart from `_search` so the
+     * 전체 music results can never mix a YouTube video row in; fetched only when the chip
+     * is selected (or its search is submitted while selected).
+     */
+    private val _musicYoutube = MutableStateFlow<UiState<com.velomusic.app.data.SearchResults>>(UiState.Idle)
+    val musicYoutube: StateFlow<UiState<com.velomusic.app.data.SearchResults>> = _musicYoutube.asStateFlow()
+    private var musicYoutubeQuery: String? = null
+    private var musicYoutubeJob: Job? = null
+
+    fun resetMusicYoutube() {
+        musicYoutubeJob?.cancel()
+        musicYoutubeQuery = null
+        _musicYoutube.value = UiState.Idle
+    }
+
+    /** Fetches YouTube video results for the Music tab's 유튜브 chip. */
+    fun loadMusicYoutube(query: String, force: Boolean = false) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            _musicYoutube.value = UiState.Idle
+            return
+        }
+        if (!force) {
+            val current = _musicYoutube.value
+            if (musicYoutubeQuery == q && current is UiState.Ready) return
+            if (musicYoutubeQuery == q && musicYoutubeJob?.isActive == true) return
+        }
+        musicYoutubeJob?.cancel()
+        musicYoutubeQuery = q
+        musicYoutubeJob = viewModelScope.launch {
+            _musicYoutube.value = UiState.Loading
+            val result = runCatchingCancellable {
+                withContext(Dispatchers.IO) { youtubeSearch(q, YouTubeSource.Filter.VIDEOS) }
+            }
+            if (q != _query.value.trim() || _mode.value != SearchMode.MUSIC) return@launch
+            _musicYoutube.value = result.fold(
+                onSuccess = { r ->
+                    val videos = r.videos.filter { it.kind != com.velomusic.app.data.TrackKind.SHORT }
+                    if (videos.isEmpty()) UiState.Failed("유튜브 검색 결과가 없습니다")
+                    else UiState.Ready(com.velomusic.app.data.SearchResults(videos = videos))
+                },
+                onFailure = { e ->
+                    e.rethrowIfCancellation()
+                    UiState.Failed(e.message ?: "유튜브 검색에 실패했습니다")
+                }
+            )
+        }
+    }
 
     fun markSearchSubmitted() {
         _searchSubmitted.value = true
@@ -2898,11 +2951,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (yearJob?.isActive == true && !force) return
         yearJob = viewModelScope.launch {
             _yearChart.value = YearChartState.Loading(year)
-            val rows = runCatching { Charts.year(year, limit = 60) }.getOrDefault(emptyList())
-            _yearChart.value = if (rows.isEmpty()) {
-                YearChartState.Failed(year, "${year}년 차트를 불러오지 못했습니다")
-            } else {
-                YearChartState.Ready(year, rows)
+            val public = runCatching { Charts.year(year, limit = 60) }.getOrDefault(emptyList())
+            if (public.isNotEmpty()) {
+                _yearChart.value = YearChartState.Ready(year, public)
+                return@launch
+            }
+            // v2.15.35: the public era archive does not carry the newest finished year yet
+            // (on 2027-01-02 Melon answered 2025 and an empty table for 2026 - the "2026이
+            // 안 불러와진다" report). Fall back to the device's own listens for that year
+            // instead of showing an error.
+            val mine = runCatching {
+                com.velomusic.app.data.TimeMachine.localYearChart(library.state.value.playEvents, year, limit = 60)
+            }.getOrDefault(emptyList())
+            _yearChart.value = when {
+                mine.isNotEmpty() -> YearChartState.Ready(year, mine, fromDevice = true)
+                else -> YearChartState.Failed(year, "${year}년 차트를 불러오지 못했습니다")
             }
         }
     }

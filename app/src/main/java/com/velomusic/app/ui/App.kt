@@ -369,6 +369,10 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     // dragging up on the bar grows the player itself, and a collapse lands back on the bar.
     val playerExpand = remember { androidx.compose.animation.core.Animatable(0f) }
     var videoOpen by remember { mutableStateOf(false) }
+    // v2.15.35: the YouTube video player was collapsed with a downward swipe / close key to
+    // the mini bar. Its queue stays in VIDEO mode (videoMode true) so tapping the mini bar
+    // brings the video player back; only an explicit 오디오로 듣기 turns the picture off.
+    var videoCollapsed by remember { mutableStateOf(false) }
     var actionTrack by remember { mutableStateOf<Track?>(null) }
     // Which page the track sheet opens on: the menu, or the playlist picker behind it.
     var actionPage by remember { mutableStateOf(0) }
@@ -795,12 +799,25 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             videoOpen = false
             return@LaunchedEffect
         }
-        if (shellPlayer.videoMode && !videoOpen) {
-            playerOpen = false
-            videoOpen = true
-        } else if (!shellPlayer.videoMode && videoOpen) {
-            videoOpen = false
+        if (shellPlayer.videoMode) {
+            videoCollapsed = false
+            if (!videoOpen) {
+                playerOpen = false
+                videoOpen = true
+            }
+        } else {
+            videoCollapsed = false
+            if (videoOpen) videoOpen = false
         }
+    }
+
+    // v2.15.35: collapsing the YouTube video player to the mini bar keeps the VIDEO queue
+    // (PlaybackManager.videoMode stays true). The picture is only turned off when the
+    // listener taps 오디오로 듣기 (VideoScreen's onOpenPlayer -> setVideoMode(false)).
+    val collapseVideoToBar: () -> Unit = {
+        videoOpen = false
+        videoCollapsed = true
+        playerOpen = false
     }
 
     // A playlist or an album page goes back into the card it grew out of: the page stays
@@ -856,10 +873,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             // interrupted back (v2.10.0).
             loopOpen -> closeLoop()
             shorts != null -> shorts = null
-            videoOpen -> {
-                PlaybackManager.setVideoMode(context, false)
-                videoOpen = false
-            }
+            videoOpen -> collapseVideoToBar()
             playerOpen -> playerOpen = false
             // A page opened from another page goes back to that page, not to the home: the
             // artist's songs belong to the artist, an album to its artist, the shelf's list
@@ -954,8 +968,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // allowed to start its song on top of this one (v2.10.0).
         val seq = playSeq.incrementAndGet()
         videoOpen = false
+        videoCollapsed = false
         queueOnOpen = false
-        playerOpen = true
+        // v2.15.35: 재생 시 플레이어 자동 열기. On (default) the full player opens as before;
+        // off leaves the song on the mini bar without expanding the sheet.
+        playerOpen = settingsStore.autoOpenPlayer.value
         // A single song tapped in a search or on the home screen starts its own queue: the
         // recommendations for it become what plays next, not the rest of the list it was
         // found in. A playlist keeps its own order.
@@ -1040,6 +1057,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
         // player lookup below never looks like a tap that did nothing.
         val requestId = PlaybackManager.showPending(queue, 0, "YouTube", video = true, source = source)
         playerOpen = false
+        videoCollapsed = false
         videoOpen = true
         scope.launch {
             // v2.15.17 (Y1/Y2): the video chain takes the first picture answer or at most one
@@ -1063,14 +1081,42 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 source = source, requestId = requestId
             )
             if (!hasVideo) {
-                PlaybackManager.setNotice(
-                    if (StreamResolver.coolingDown()) StreamResolver.REFUSED_MESSAGE + " · 잠시 후 다시 시도해 주세요"
-                    else "이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다"
-                )
+                // v2.15.35: the old false 'video is not supported' warning was removed
+                // (playback works in practice). The sound simply plays, and the player
+                // opens only if the listener wants it to.
                 videoOpen = false
-                playerOpen = true
+                playerOpen = settingsStore.autoOpenPlayer.value
             }
         }
+    }
+
+    /**
+     * v2.15.35: a YouTube result picked from the Music tab's own 유튜브 chip.
+     *
+     * The picture never opens: the video's audio stream starts from 0:00 (audioOnly),
+     * and only the player (or the mini bar when 자동 열기 is off) appears. The main YouTube
+     * tab's videos keep opening the video player through [playVideos].
+     */
+    fun playYouTubeAudio(list: List<Track>, index: Int) {
+        if (list.isEmpty()) return
+        val start = index.coerceIn(0, list.size - 1)
+        val track = list[start]
+        playSeq.incrementAndGet()
+        videoOpen = false
+        videoCollapsed = false
+        queueOnOpen = false
+        playerOpen = settingsStore.autoOpenPlayer.value
+        // videoItemIndex = null -> audio item only (no picture); radio = true so the song's
+        // recommendations continue behind it like any other single tap.
+        PlaybackManager.play(
+            context,
+            listOf(track),
+            0,
+            "YouTube 검색",
+            videoItemIndex = null,
+            radio = true,
+            source = ListenSource.Search
+        )
     }
 
     /**
@@ -1358,6 +1404,8 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                                 playTracks(list, index, "검색 결과", single = true, source = ListenSource.Search)
                             },
                             onPlayVideo = { list, index -> playVideos(list, index) },
+                            // v2.15.35: Music tab's 유튜브 chip plays audio-only from 0:00.
+                            onPlayMusicYoutube = { list, index -> playYouTubeAudio(list, index) },
                             onOpenChannel = { channel -> detail = Route.YtChannel(channel.url, channel.name) },
                             onOpenPlaylist = { playlist -> detail = Route.YtPlaylist(playlist.url, playlist.title, playlist.thumbnail) },
                             onTrackMore = { actionTrack = it },
@@ -1738,7 +1786,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
                 LiveTabletNowPlayingBar(
                     onOpen = {
                         queueOnOpen = false
-                        playerOpen = true
+                        if (PlaybackManager.state.value.videoMode) {
+                            videoCollapsed = false
+                            videoOpen = true
+                        } else {
+                            playerOpen = true
+                        }
                     },
                     onPlayPause = { PlaybackManager.playPause(context) },
                     onNext = { PlaybackManager.next() },
@@ -1915,7 +1968,13 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             open = playerOpen,
             onOpen = {
                 queueOnOpen = false
-                playerOpen = true
+                if (PlaybackManager.state.value.videoMode) {
+                    // v2.15.35: the collapsed YouTube video reopens as the video player.
+                    videoCollapsed = false
+                    videoOpen = true
+                } else {
+                    playerOpen = true
+                }
             },
             onClose = {
                 playerOpen = false
@@ -1923,6 +1982,7 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             },
             onOpenVideo = {
                 playerOpen = false
+                videoCollapsed = false
                 videoOpen = true
             },
             onTrackMore = {
@@ -1985,11 +2045,12 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(220, easing = FastOutSlowInEasing)) + fadeOut(tween(180))
         ) {
             VideoScreen(
-                onClose = {
-                    PlaybackManager.setVideoMode(context, false)
-                    videoOpen = false
-                },
+                // v2.15.35: closing (chevron, swipe down on the picture, system back) folds
+                // the picture to the mini bar but stays in VIDEO mode. Only 오디오로 듣기
+                // (onOpenPlayer, after setVideoMode(false) in VideoScreen) turns it off.
+                onClose = collapseVideoToBar,
                 onOpenPlayer = {
+                    videoCollapsed = false
                     videoOpen = false
                     playerOpen = true
                 },

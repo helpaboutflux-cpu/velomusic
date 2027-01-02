@@ -2182,7 +2182,7 @@ object PlaybackManager {
                 return
             }
             if (!StreamResolver.canPlayVideo(cached)) {
-                _state.value = st.copy(notice = "이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다")
+                // v2.15.35: no bogus "video not supported" notice - the audio keeps playing.
                 return
             }
         } else {
@@ -2204,6 +2204,33 @@ object PlaybackManager {
             return
         }
         applyVideoMode(context, track, on, true)
+    }
+
+    /**
+     * v2.15.35: re-resolves the picture that is playing at the quality the listener just
+     * picked in the watch screen (자동 · 1080p · 720p · 480p · 360p).
+     *
+     * The old answer and its urls are dropped first so StreamResolver chooses the new cap;
+     * the item is replaced at the same position and playhead, so the song does not restart.
+     */
+    fun applyVideoQuality(context: Context) {
+        val c = controller ?: return
+        val st = _state.value
+        val track = st.current ?: return
+        if (track.isLocal || !st.videoMode || !QueuePlan.isPlayable(track)) return
+        StreamResolver.forget(track.id)
+        val index = c.currentMediaItemIndex
+        if (index !in 0 until runCatching { c.mediaItemCount }.getOrDefault(0)) return
+        val at = runCatching { c.currentPosition }.getOrDefault(0L)
+        val wasPlaying = runCatching { c.isPlaying }.getOrDefault(true)
+        guarded("화질을 바꾸지 못했습니다") {
+            c.replaceMediaItem(index, buildItem(track, video = true))
+            c.prepare()
+            if (at > 0L) c.seekTo(index, at)
+            if (wasPlaying) c.play() else c.pause()
+        }
+        _state.value = _state.value.copy(buffering = true)
+        PlaybackLog.note("영상", "화질 변경 · ${StreamResolver.VideoQuality.inlineLabel(StreamResolver.VideoQuality.inlineCap)} · ${track.title.take(20)}")
     }
 
     /**
@@ -2245,19 +2272,13 @@ object PlaybackManager {
         // every event: a loop that restarted the song. After one try the item stays sound
         // and the card says why instead.
         if (!videoRebindDone.add(track.id)) {
-            _state.value = _state.value.copy(
-                videoMode = false,
-                notice = "이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다"
-            )
+            _state.value = _state.value.copy(videoMode = false)
             PlaybackLog.note("영상", "재바인딩 1회 제한 · 오디오 유지 · ${track.title.take(20)}")
             return false
         }
         if (!canShowVideo(track)) {
             // The player answer in hand says this upload has no picture at all.
-            _state.value = _state.value.copy(
-                videoMode = false,
-                notice = "이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다"
-            )
+            _state.value = _state.value.copy(videoMode = false)
             return false
         }
         val index = runCatching { p.currentMediaItemIndex }.getOrDefault(-1)
@@ -2286,7 +2307,7 @@ object PlaybackManager {
             return
         }
         if (!supported || !QueuePlan.isPlayable(track)) {
-            _state.value = st.copy(buffering = false, notice = "이 영상은 화면 재생을 지원하지 않아 오디오로 재생합니다")
+            _state.value = st.copy(buffering = false)
             return
         }
         val index = c.currentMediaItemIndex

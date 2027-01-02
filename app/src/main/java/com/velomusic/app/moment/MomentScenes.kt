@@ -231,7 +231,7 @@ fun IntroScene(year: YearMoment, m: Mock, seconds: () -> Float) {
     val coverShape = cachedCornerShape(m.s(20f))
     val d = MomentChapter.INTRO.durationSec
 
-    HeroMark(m, density, seconds, enterAt = 0.1f, leaveAt = 4.95f)
+    HeroMark(m, density, seconds, enterAt = 0.1f, leaveAt = 4.95f, year = year.year)
 
     for (i in rows.indices.reversed()) {
         val row = rows[i]
@@ -274,7 +274,9 @@ fun IntroScene(year: YearMoment, m: Mock, seconds: () -> Float) {
         }
     }
 
-    // The white band rising with "Moment 26" sweeping across it.
+    // The white band rising with "Moment 27" sweeping across it (the year is derived from
+    // the story's own year, never hardcoded - v2.15.35).
+    val tag = momentTag(year.year)
     Box(
         modifier = Modifier
             .placeOrigin()
@@ -288,7 +290,7 @@ fun IntroScene(year: YearMoment, m: Mock, seconds: () -> Float) {
             .height(with(density) { m.y(230f).toDp() })
             .background(Color.White)
     ) {
-        RwText("Moment 26", m.type(150f, density, color = Color(0xFF8C8C8C))) {
+        RwText(tag, m.type(150f, density, color = Color(0xFF8C8C8C))) {
             val s = seconds()
             translationX = m.x(30f - 440f * seg(s, 5.6f, 9.6f))
             translationY = m.y(198f)
@@ -307,7 +309,7 @@ fun IntroScene(year: YearMoment, m: Mock, seconds: () -> Float) {
 }
 
 @Composable
-private fun HeroMark(m: Mock, density: Density, seconds: () -> Float, enterAt: Float, leaveAt: Float) {
+private fun HeroMark(m: Mock, density: Density, seconds: () -> Float, enterAt: Float, leaveAt: Float, year: Int = 0) {
     androidx.compose.foundation.layout.Box(
         Modifier
             .placeOrigin()
@@ -324,7 +326,7 @@ private fun HeroMark(m: Mock, density: Density, seconds: () -> Float, enterAt: F
     ) {
         VeloMark(Modifier.requiredSize(with(density) { m.dp(76f, density) }))
     }
-    RwText("Moment 26", m.type(38f, density, alpha = SoftInk)) {
+    RwText(momentTag(year), m.type(38f, density, alpha = SoftInk)) {
         val s = seconds()
         val e = inAt(s, enterAt + 0.1f)
         val l = outAt(s, leaveAt + 0.1f, 0.8f)
@@ -1102,7 +1104,7 @@ fun OutroScene(year: YearMoment, m: Mock, seconds: () -> Float) {
         translationY = m.y(187f + (1f - e) * 46f)
         blurAlong(0f, (1f - e) * 16f)
     }
-    RwText("Moment 26은 여기까지", m.type(26f, density, alpha = 0.6f, lineHeight = 0.9f)) {
+    RwText(momentTag(year.year) + "은 여기까지", m.type(26f, density, alpha = 0.6f, lineHeight = 0.9f)) {
         val s = seconds()
         val e = inAt(s, 0.65f)
         if (!showing(e)) return@RwText

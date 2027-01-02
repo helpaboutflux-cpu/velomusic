@@ -127,6 +127,58 @@ object TimeMachine {
         val calendar = Calendar.getInstance().apply { timeInMillis = at }
         return "${calendar.get(Calendar.MONTH) + 1}월 ${calendar.get(Calendar.DAY_OF_MONTH)}일"
     }
+
+    /** v2.15.35: how many Time Machine rows stand on the page before 더보기. */
+    const val PREVIEW_COUNT = 5
+
+    /** The rows the Time Machine shows: at most [PREVIEW_COUNT] until 더보기 is pressed. */
+    fun visibleCount(total: Int, expanded: Boolean, limit: Int = PREVIEW_COUNT): Int =
+        if (expanded) total.coerceAtLeast(0) else total.coerceIn(0, limit.coerceAtLeast(0))
+
+    /** Whether the list has more rows than the collapsed page holds. */
+    fun hasMore(total: Int, limit: Int = PREVIEW_COUNT): Boolean = total > limit.coerceAtLeast(0)
+
+    /**
+     * A finished year's chart built from the device's own listens (v2.15.35).
+     *
+     * The public era archive (Melon's 시대별 차트) only carries years it has finished
+     * publishing - on 2027-01-02 it answered up to 2025 and returned an empty table for
+     * 2026, which is the "2026이 안 불러와진다" report. When the public chart has nothing for
+     * a year, the rows come from what the listener actually heard that year instead of an
+     * error: most listened first, one row per track, playable like any chart row.
+     */
+    fun localYearChart(events: List<PlayEvent>, year: Int, limit: Int = 60): List<Track> {
+        if (limit <= 0) return emptyList()
+        val ofYear = ListeningScope.visible(events).filter {
+            it.startedAt > 0L && it.listenedMs > 0L && yearOf(it.startedAt) == year &&
+                it.trackId.length == 11
+        }
+        if (ofYear.isEmpty()) return emptyList()
+        return ofYear
+            .groupBy { it.trackId }
+            .map { (id, rows) ->
+                val first = rows.first()
+                val ms = rows.sumOf { it.listenedMs }
+                Triple(ms, rows.size, Track(
+                    id = id,
+                    title = first.title,
+                    artist = first.artist,
+                    album = first.album,
+                    thumbnail = first.thumbnail,
+                    durationSec = if (first.durationMs > 0L) first.durationMs / 1000L else 0L,
+                    kind = runCatching { TrackKind.valueOf(first.kind) }.getOrDefault(TrackKind.MUSIC)
+                ))
+            }
+            .sortedWith(compareByDescending<Triple<Long, Int, Track>> { it.first }
+                .thenByDescending { it.second }
+                .thenBy { it.third.title })
+            .map { it.third }
+            .take(limit)
+    }
+
+    /** The local calendar year of one timestamp. */
+    private fun yearOf(at: Long): Int =
+        Calendar.getInstance().apply { timeInMillis = at }.get(Calendar.YEAR)
 }
 
 /** The row a listen describes, as it was when it played. */

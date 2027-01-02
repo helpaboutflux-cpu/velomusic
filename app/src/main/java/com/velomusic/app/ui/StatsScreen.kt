@@ -2,12 +2,8 @@ package com.velomusic.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,21 +17,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,7 +48,8 @@ import com.velomusic.app.data.KoreanWeekdays
 import com.velomusic.app.data.Listening
 import com.velomusic.app.data.ListeningStats
 import com.velomusic.app.data.MonthDigest
-import com.velomusic.app.data.Monthly
+import com.velomusic.app.data.StatsPeriod
+import com.velomusic.app.data.StatsScope
 import com.velomusic.app.data.TimeOfDayLabels
 import com.velomusic.app.ui.theme.Velo
 import java.text.SimpleDateFormat
@@ -57,24 +60,35 @@ import java.util.Locale
  * Listening statistics. Every number here is summed from [com.velomusic.app.data.PlayEvent]s
  * that were counted while audio actually played, and from the like and playlist timestamps
  * the library stores; nothing is estimated or generated.
+ *
+ * v2.15.35: four clean period tabs at the top - 전체 · 연도 · 월 · 오늘.
+ *  - 전체: every listen.
+ *  - 연도: one year (a year chip row appears when more than one year has listens).
+ *  - 월: this month's digest, exactly as before. Picking a specific date inside 월 replaces
+ *    the view with ONLY that date's stats (the month card is not shown beside it) and a
+ *    "월 전체로" chip brings the full month back.
+ *  - 오늘: today's stats only.
  */
 @Composable
 fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) {
     val library by vm.library.state.collectAsStateWithLifecycle()
-    // null = every listen; otherwise the start of the chosen day.
-    var dayStart by remember { mutableStateOf<Long?>(null) }
+    val now = remember { System.currentTimeMillis() }
+    var periodName by rememberSaveable { mutableStateOf(StatsPeriod.ALL.name) }
+    val period = StatsPeriod.of(periodName)
+    var year by rememberSaveable { mutableStateOf<Int?>(null) }
+    // The day chosen inside 월: null = the whole month, otherwise the start of that day.
+    var dayStart by rememberSaveable { mutableStateOf<Long?>(null) }
     var calendarOpen by remember { mutableStateOf(false) }
-    // The day's own numbers, and the genres, are summed off the main thread: the whole
-    // history is the shared, already-summed answer, and a single day is filtered first and
-    // summed through the same memo. The composition used to do that summing itself, so the
-    // first opening of this page walked the whole listen history on the frame it was drawn
-    // (v2.14.0 - the page entry the listener felt as a stutter).
-    val scoped = remember(library.playEvents, dayStart) {
-        val start = dayStart
-        if (start == null) library.playEvents
-        else library.playEvents.filter {
-            it.startedAt >= start && it.startedAt < start + 24L * 60 * 60 * 1000
-        }
+
+    val years = remember(library.playEvents, now) { StatsScope.years(library.playEvents, now) }
+    val scoped = remember(library.playEvents, period, year, dayStart, now) {
+        StatsScope.eventsFor(
+            period = period,
+            events = library.playEvents,
+            now = now,
+            year = year ?: StatsScope.yearOf(now),
+            dayStart = if (period == StatsPeriod.MONTH) dayStart else null
+        )
     }
     val stats = rememberStats(scoped)
     val month = rememberMonth(library)
@@ -88,6 +102,7 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
     }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val today = remember(now) { StatsScope.startOfDay(now) }
 
     LazyColumn(
         state = listState,
@@ -117,256 +132,177 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
             }
         }
 
+        // ---- the four period tabs: 전체 · 연도 · 월 · 오늘 --------------------------
         item {
-            DateStrip(
-                selected = dayStart,
-                events = library.playEvents,
-                onSelect = { dayStart = it },
-                onCalendar = { calendarOpen = true }
+            PeriodTabs(
+                selected = period,
+                onSelect = { next ->
+                    periodName = next.name
+                    if (next != StatsPeriod.MONTH) dayStart = null
+                    if (next == StatsPeriod.YEAR) year = year ?: StatsScope.yearOf(now)
+                }
             )
         }
 
-        if (stats.isEmpty) {
-            item {
-                EmptyBox(
-                    VeloIcons.Wave,
-                    if (dayStart == null) "아직 셀 기록이 없어요" else "이 날은 들은 기록이 없습니다",
-                    "다른 날짜를 고르거나 곡을 재생해 보세요."
-                )
-            }
-            // The date strip and the calendar stay reachable while a day is empty.
-            return@LazyColumn
-        }
-
-        item { TotalCard(stats, rollKey = stats) }
-
-        if (genres.isNotEmpty()) {
-            item { SectionHeader("많이 들은 장르") }
-            item {
-                Column(Modifier.padding(horizontal = ScreenPad)) {
-                    val top = genres.first().second.coerceAtLeast(1L)
-                    genres.forEach { (name, ms) ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Velo.Text,
-                                modifier = Modifier.width(96.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Velo.wash(0.08f))
-                            ) {
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth((ms.toFloat() / top).coerceIn(0.04f, 1f))
-                                        .height(8.dp)
-                                        .clip(CircleShape)
-                                        .background(Velo.Accent)
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                Listening.durationLabel(ms),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Velo.Muted2
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item { SectionHeader("${month.label} 이번 달") }
-        item { MonthCard(month) }
-        if (month.topTracks.isNotEmpty()) {
-            items(month.topTracks.withIndex().toList(), key = { "m-" + it.index }) { entry ->
-                TrackStatRow(entry.index + 1, entry.value.name, entry.value.artist, entry.value.thumbnail, "${entry.value.count}회", Listening.durationLabel(entry.value.ms), accent = true)
-            }
-        }
-        if (month.liked.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    "이번 달 좋아요",
-                    subtitle = "${month.liked.size}곡"
-                )
-            }
-            item {
-                Column(Modifier.padding(horizontal = ScreenPad)) {
-                    month.liked.take(6).forEach { track ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ArtImage(track.thumbnail, Modifier.size(42.dp), corner = 10.dp)
-                            Spacer(Modifier.width(11.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(track.title, style = MaterialTheme.typography.titleMedium, color = Velo.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(track.artist, style = MaterialTheme.typography.labelMedium, color = Velo.Muted2, maxLines = 1)
-                            }
-                        }
-                    }
-                    if (month.liked.size > 6) {
-                        Text(
-                            "외 ${month.liked.size - 6}곡",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Velo.Muted2
+        when (period) {
+            StatsPeriod.ALL, StatsPeriod.YEAR, StatsPeriod.TODAY -> {
+                if (period == StatsPeriod.YEAR && years.size > 1) {
+                    item {
+                        YearChipRow(
+                            years = years,
+                            selected = year ?: StatsScope.yearOf(now),
+                            onSelect = { year = it }
                         )
                     }
                 }
+                val emptyTitle = when (period) {
+                    StatsPeriod.TODAY -> "오늘은 들은 기록이 없습니다"
+                    StatsPeriod.YEAR -> "${year ?: StatsScope.yearOf(now)}년에는 들은 기록이 없습니다"
+                    else -> "아직 셀 기록이 없어요"
+                }
+                if (stats.isEmpty) {
+                    item {
+                        EmptyBox(
+                            VeloIcons.Wave,
+                            emptyTitle,
+                            "곡을 재생하면 여기에 이 기간의 기록이 쌓입니다."
+                        )
+                    }
+                } else {
+                    statsSections(stats, genres)
+                    recapEntry(onOpenRecap)
+                }
             }
-        }
-        if (month.newPlaylists.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    "이번 달 새 재생목록",
-                    subtitle = "${month.newPlaylists.size}개"
-                )
-            }
-            item {
-                Column(Modifier.padding(horizontal = ScreenPad)) {
-                    month.newPlaylists.take(5).forEach { playlist ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(VeloIcons.Queue, null, tint = Velo.Muted, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                playlist.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Velo.Text,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                "${playlist.tracks.size}곡 · " + dayLabel(playlist.createdAt),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Velo.Muted2
+
+            StatsPeriod.MONTH -> {
+                val picked = dayStart
+                if (picked == null) {
+                    // ---- the month's own digest, untouched by any day ------------------
+                    item {
+                        MonthDateStrip(
+                            selected = null,
+                            events = library.playEvents,
+                            today = today,
+                            now = now,
+                            onSelect = { dayStart = it },
+                            onCalendar = { calendarOpen = true }
+                        )
+                    }
+                    item { SectionHeader("${month.label} 이번 달") }
+                    item { MonthCard(month) }
+                    if (month.topTracks.isNotEmpty()) {
+                        items(month.topTracks.withIndex().toList(), key = { "m-" + it.index }) { entry ->
+                            TrackStatRow(
+                                entry.index + 1,
+                                entry.value.name,
+                                entry.value.artist,
+                                entry.value.thumbnail,
+                                "${entry.value.count}회",
+                                Listening.durationLabel(entry.value.ms),
+                                accent = true
                             )
                         }
                     }
-                }
-            }
-        }
-
-        if (month.firstEverListen != null) {
-            item { SectionHeader("처음 알게 된 곡") }
-            item {
-                MonthHighlight(
-                    label = "가장 처음 들은 곡",
-                    title = month.firstEverListen.title,
-                    artist = month.firstEverListen.artist,
-                    when_ = fullDate(month.firstEverListen.startedAt),
-                    thumbnail = month.firstEverListen.thumbnail
-                )
-            }
-        }
-
-        item { SectionHeader("최근 30일") }
-        item { DayChart(stats) }
-
-        item { SectionHeader("요일별") }
-        item { WeekdayChart(stats) }
-
-        item { SectionHeader("시간대별") }
-        item { HourChart(stats) }
-        item { TimeOfDayChart(stats) }
-
-        if (stats.sources.isNotEmpty()) {
-            item { SectionHeader("들어온 곳") }
-            item { SourceChart(stats) }
-        }
-
-        if (stats.topArtists.isNotEmpty()) {
-            item {
-                SectionHeader("많이 들은 아티스트")
-            }
-            items(stats.topArtists, key = { "a-" + it.name }) { artist ->
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = ScreenPad, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ArtImage(artist.thumbnail, Modifier.size(44.dp), corner = 22.dp, iconSize = 18.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(artist.name, style = MaterialTheme.typography.titleMedium, color = Velo.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${artist.count}회", style = MaterialTheme.typography.bodyMedium, color = Velo.Muted)
+                    if (month.liked.isNotEmpty()) {
+                        item { SectionHeader("이번 달 좋아요", subtitle = "${month.liked.size}곡") }
+                        item {
+                            Column(Modifier.padding(horizontal = ScreenPad)) {
+                                month.liked.take(6).forEach { track ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        ArtImage(track.thumbnail, Modifier.size(42.dp), corner = 10.dp)
+                                        Spacer(Modifier.width(11.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(track.title, style = MaterialTheme.typography.titleMedium, color = Velo.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(track.artist, style = MaterialTheme.typography.labelMedium, color = Velo.Muted2, maxLines = 1)
+                                        }
+                                    }
+                                }
+                                if (month.liked.size > 6) {
+                                    Text(
+                                        "외 ${month.liked.size - 6}곡",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Velo.Muted2
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Text(Listening.durationLabel(artist.ms), style = MaterialTheme.typography.labelLarge, color = Velo.AccentSoft)
-                }
-            }
-        }
-
-        if (stats.topTracks.isNotEmpty()) {
-            item { SectionHeader("많이 들은 곡") }
-            itemsIndexed(stats.topTracks.toList(), key = { i, _ -> "t-$i" }) { index, track ->
-                TrackStatRow(
-                    index + 1,
-                    track.name,
-                    track.artist,
-                    track.thumbnail,
-                    "${track.count}회",
-                    Listening.durationLabel(track.ms)
-                )
-            }
-        }
-
-        if (stats.topAlbums.isNotEmpty()) {
-            item { SectionHeader("많이 들은 앨범") }
-            item {
-                Column(Modifier.padding(horizontal = ScreenPad)) {
-                    stats.topAlbums.take(5).forEach { album ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ArtImage(album.thumbnail, Modifier.size(42.dp), corner = 10.dp)
-                            Spacer(Modifier.width(11.dp))
-                            Text(
-                                album.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Velo.Text,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                Listening.durationLabel(album.ms),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Velo.Muted2
+                    if (month.newPlaylists.isNotEmpty()) {
+                        item { SectionHeader("이번 달 새 재생목록", subtitle = "${month.newPlaylists.size}개") }
+                        item {
+                            Column(Modifier.padding(horizontal = ScreenPad)) {
+                                month.newPlaylists.take(5).forEach { playlist ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(VeloIcons.Queue, null, tint = Velo.Muted, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            playlist.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Velo.Text,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "${playlist.tracks.size}곡 · " + dayLabel(playlist.createdAt),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Velo.Muted2
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (month.firstEverListen != null) {
+                        item { SectionHeader("처음 알게 된 곡") }
+                        item {
+                            MonthHighlight(
+                                label = "가장 처음 들은 곡",
+                                title = month.firstEverListen.title,
+                                artist = month.firstEverListen.artist,
+                                when_ = fullDate(month.firstEverListen.startedAt),
+                                thumbnail = month.firstEverListen.thumbnail
                             )
                         }
                     }
+                    item {
+                        Text(
+                            "날짜를 고르면 그 날의 통계만 따로 볼 수 있습니다.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Velo.Muted2,
+                            modifier = Modifier.padding(horizontal = ScreenPad, vertical = 14.dp)
+                        )
+                    }
+                    recapEntry(onOpenRecap)
+                } else {
+                    // ---- ONLY the chosen date - never the month's numbers beside it ----
+                    item {
+                        DayPickerBar(
+                            dayStart = picked,
+                            now = now,
+                            onBackToMonth = { dayStart = null },
+                            onCalendar = { calendarOpen = true }
+                        )
+                    }
+                    if (stats.isEmpty) {
+                        item {
+                            EmptyBox(
+                                VeloIcons.Wave,
+                                "이 날은 들은 기록이 없습니다",
+                                "다른 날짜를 고르거나 월 전체로 돌아가 보세요."
+                            )
+                        }
+                    } else {
+                        statsSections(stats, genres)
+                        recapEntry(onOpenRecap)
+                    }
                 }
-            }
-        }
-
-        item { Spacer(Modifier.height(16.dp)) }
-        item {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = ScreenPad)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Velo.wash(0.06f))
-                    .clickable(onClick = onOpenRecap)
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Moment 보기", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
-                }
-                Text("열기", style = MaterialTheme.typography.labelLarge, color = Velo.AccentSoft)
             }
         }
     }
@@ -375,15 +311,266 @@ fun StatsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRecap: () -> Unit) 
         MonthCalendarSheet(
             events = library.playEvents,
             selected = dayStart,
-            onSelect = { dayStart = it },
+            onSelect = { picked ->
+                // A picked date lives inside 월: selecting one from the calendar opens the
+                // 월 tab scoped to that single day.
+                periodName = StatsPeriod.MONTH.name
+                dayStart = picked
+            },
             onDismiss = { calendarOpen = false }
         )
     }
 }
 
+/** The four period tabs at the top of the statistics page: 전체 · 연도 · 월 · 오늘. */
+@Composable
+private fun PeriodTabs(selected: StatsPeriod, onSelect: (StatsPeriod) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ScreenPad, vertical = 10.dp)
+            .clip(CircleShape)
+            .background(Velo.Surface)
+            .border(0.8.dp, Velo.Line, CircleShape)
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        StatsPeriod.entries.forEach { option ->
+            val active = option == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .clip(CircleShape)
+                    .background(if (active) Velo.Text else Color.Transparent)
+                    .clickable { if (!active) onSelect(option) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    option.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (active) Velo.Bg else Velo.Muted,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun YearChipRow(years: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = ScreenPad, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        years.forEach { y ->
+            DayChip("${y}년", selected = y == selected) { onSelect(y) }
+        }
+    }
+}
+
+/** A bar above the single date's stats: back to the month (left) and the month calendar. */
+@Composable
+private fun DayPickerBar(dayStart: Long, now: Long, onBackToMonth: () -> Unit, onCalendar: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ScreenPad, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            Modifier
+                .clip(CircleShape)
+                .background(Velo.Text)
+                .clickable(onClick = onBackToMonth)
+                .padding(start = 8.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(VeloIcons.Back, null, tint = Velo.Bg, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("월 전체로", style = MaterialTheme.typography.labelLarge, color = Velo.Bg, maxLines = 1)
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "${StatsScope.dayChipLabel(dayStart, now)} 통계",
+            style = MaterialTheme.typography.titleMedium,
+            color = Velo.Text,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Velo.Surface)
+                .border(0.8.dp, Velo.Line, CircleShape)
+                .clickable(onClick = onCalendar),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(VeloIcons.Calendar, "다른 날짜 고르기", tint = Velo.Text, modifier = Modifier.size(17.dp))
+        }
+    }
+}
+
+/** Every stats section for one scoped set of listens (all / a year / today / one date). */
+private fun LazyListScope.statsSections(
+    stats: ListeningStats,
+    genres: List<Pair<String, Long>>
+) {
+    item { TotalCard(stats, rollKey = stats) }
+
+    if (genres.isNotEmpty()) {
+        item { SectionHeader("많이 들은 장르") }
+        item {
+            Column(Modifier.padding(horizontal = ScreenPad)) {
+                val top = genres.first().second.coerceAtLeast(1L)
+                genres.forEach { (name, ms) ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Velo.Text,
+                            modifier = Modifier.width(96.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(8.dp)
+                                .clip(CircleShape)
+                                .background(Velo.wash(0.08f))
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth((ms.toFloat() / top).coerceIn(0.04f, 1f))
+                                    .height(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Velo.Accent)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            Listening.durationLabel(ms),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Velo.Muted2
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    item { SectionHeader("최근 30일") }
+    item { DayChart(stats) }
+
+    item { SectionHeader("요일별") }
+    item { WeekdayChart(stats) }
+
+    item { SectionHeader("시간대별") }
+    item { HourChart(stats) }
+    item { TimeOfDayChart(stats) }
+
+    if (stats.sources.isNotEmpty()) {
+        item { SectionHeader("들어온 곳") }
+        item { SourceChart(stats) }
+    }
+
+    if (stats.topArtists.isNotEmpty()) {
+        item { SectionHeader("많이 들은 아티스트") }
+        items(stats.topArtists, key = { "a-" + it.name }) { artist ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = ScreenPad, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArtImage(artist.thumbnail, Modifier.size(44.dp), corner = 22.dp, iconSize = 18.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(artist.name, style = MaterialTheme.typography.titleMedium, color = Velo.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${artist.count}회", style = MaterialTheme.typography.bodyMedium, color = Velo.Muted)
+                }
+                Text(Listening.durationLabel(artist.ms), style = MaterialTheme.typography.labelLarge, color = Velo.AccentSoft)
+            }
+        }
+    }
+
+    if (stats.topTracks.isNotEmpty()) {
+        item { SectionHeader("많이 들은 곡") }
+        itemsIndexed(stats.topTracks.toList(), key = { i, _ -> "t-$i" }) { index, track ->
+            TrackStatRow(
+                index + 1,
+                track.name,
+                track.artist,
+                track.thumbnail,
+                "${track.count}회",
+                Listening.durationLabel(track.ms)
+            )
+        }
+    }
+
+    if (stats.topAlbums.isNotEmpty()) {
+        item { SectionHeader("많이 들은 앨범") }
+        item {
+            Column(Modifier.padding(horizontal = ScreenPad)) {
+                stats.topAlbums.take(5).forEach { album ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ArtImage(album.thumbnail, Modifier.size(42.dp), corner = 10.dp)
+                        Spacer(Modifier.width(11.dp))
+                        Text(
+                            album.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Velo.Text,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            Listening.durationLabel(album.ms),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Velo.Muted2
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.recapEntry(onOpenRecap: () -> Unit) {
+    item { Spacer(Modifier.height(16.dp)) }
+    item {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ScreenPad)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Velo.wash(0.06f))
+                .clickable(onClick = onOpenRecap)
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Moment 보기", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+            }
+            Text("열기", style = MaterialTheme.typography.labelLarge, color = Velo.AccentSoft)
+        }
+    }
+}
+
 @Composable
 private fun TotalCard(stats: ListeningStats, rollKey: Any? = null) {
-    // Every number on the card rolls up from zero, once per day chosen: the play count,
+    // Every number on the card rolls up from zero, once per period chosen: the play count,
     // the minutes, the artist count and the streaks all arrive together (v2.2.0).
     val roll = rememberRollProgress(rollKey)
     val shownMs = CountUp.at(stats.totalMs, roll)
@@ -768,42 +955,26 @@ private fun androidx.compose.material3.Typography.labelSmallest() =
 // Dates
 // ---------------------------------------------------------------------------
 
-/** Start of the day that holds [at], in the device's own timezone. */
-private fun dayStartOf(at: Long): Long {
-    val c = java.util.Calendar.getInstance()
-    c.timeInMillis = at
-    c.set(java.util.Calendar.HOUR_OF_DAY, 0)
-    c.set(java.util.Calendar.MINUTE, 0)
-    c.set(java.util.Calendar.SECOND, 0)
-    c.set(java.util.Calendar.MILLISECOND, 0)
-    return c.timeInMillis
-}
-
-private fun dayLabel(start: Long, today: Long): String {
-    if (start == today) return "오늘"
-    if (start == today - 24L * 60 * 60 * 1000) return "어제"
-    val c = java.util.Calendar.getInstance()
-    c.timeInMillis = start
-    val week = listOf("일", "월", "화", "수", "목", "금", "토")
-    return "${c.get(java.util.Calendar.MONTH) + 1}/${c.get(java.util.Calendar.DAY_OF_MONTH)} " +
-        "(${week[c.get(java.util.Calendar.DAY_OF_WEEK) - 1]})"
-}
-
 /**
- * The listening dashboard's own date row, in the shape of Samsung's Digital Wellbeing: a
- * wide pill per recent day and a key into a month calendar, so a single day or the whole
- * period can be read the same way.
+ * The month tab's date row, in the shape of Samsung's Digital Wellbeing: one pill per
+ * recent day and a key into a month calendar. Only 월 uses it now - the four period tabs
+ * are the page's own top control (v2.15.35).
  */
 @Composable
-private fun DateStrip(
+private fun MonthDateStrip(
     selected: Long?,
     events: List<com.velomusic.app.data.PlayEvent>,
+    today: Long,
+    now: Long,
     onSelect: (Long?) -> Unit,
     onCalendar: () -> Unit
 ) {
-    val today = remember { dayStartOf(System.currentTimeMillis()) }
-    val days = remember(today) { (0..6).map { today - it * 24L * 60 * 60 * 1000L } }
-    val listened = remember(events) { events.mapTo(HashSet()) { dayStartOf(it.startedAt) } }
+    val days = remember(today) {
+        (0..6).map { i ->
+            StatsScope.startOfDay(today - i * 36L * 60 * 60 * 1000L)
+        }
+    }
+    val listened = remember(events) { events.mapTo(HashSet()) { StatsScope.startOfDay(it.startedAt) } }
 
     Row(
         Modifier
@@ -813,10 +984,9 @@ private fun DateStrip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        DayChip("전체", selected == null) { onSelect(null) }
         days.forEach { day ->
             val has = day in listened
-            DayChip(dayLabel(day, today), selected == day, dim = !has) {
+            DayChip(StatsScope.dayChipLabel(day, now), selected == day, dim = !has) {
                 onSelect(if (selected == day) null else day)
             }
         }
@@ -869,7 +1039,7 @@ private fun MonthCalendarSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val today = remember { dayStartOf(System.currentTimeMillis()) }
+    val today = remember { StatsScope.startOfDay(System.currentTimeMillis()) }
     val calendar = remember { java.util.Calendar.getInstance().apply { timeInMillis = today } }
     val month = calendar.get(java.util.Calendar.MONTH)
     val year = calendar.get(java.util.Calendar.YEAR)
@@ -887,7 +1057,7 @@ private fun MonthCalendarSheet(
         java.util.Calendar.getInstance().apply { set(year, month, 1) }
             .getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
     }
-    val listened = remember(events) { events.mapTo(HashSet()) { dayStartOf(it.startedAt) } }
+    val listened = remember(events) { events.mapTo(HashSet()) { StatsScope.startOfDay(it.startedAt) } }
     val monthName = "${year}년 ${month + 1}월"
 
     androidx.compose.material3.ModalBottomSheet(
@@ -920,7 +1090,9 @@ private fun MonthCalendarSheet(
                         val index = r * 7 + c
                         val dayNumber = index - startOffset + 1
                         if (dayNumber in 1..daysInMonth) {
-                            val start = remember(first, dayNumber) { first + (dayNumber - 1) * 24L * 60 * 60 * 1000L }
+                            val start = remember(first, dayNumber) {
+                                StatsScope.startOfDay(first + (dayNumber - 1) * 24L * 60 * 60 * 1000L)
+                            }
                             val isToday = start == today
                             val isSelected = selected == start
                             val has = start in listened
@@ -965,7 +1137,7 @@ private fun MonthCalendarSheet(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            DayChip(if (selected == null) "전체 보기" else "전체 기간으로", selected == null) {
+            DayChip("월 전체 보기", selected == null) {
                 onSelect(null)
                 onDismiss()
             }

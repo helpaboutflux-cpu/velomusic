@@ -407,7 +407,7 @@ fun MomentReceipt(year: YearMoment, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(8.dp))
             Text("VeloMusic", color = androidx.compose.ui.graphics.Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            Text("Moment 26", color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
+            Text(momentTag(year.year), color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
         }
         Spacer(Modifier.height(16.dp))
         Text(
@@ -471,7 +471,7 @@ fun MomentReceipt(year: YearMoment, modifier: Modifier = Modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("VeloMusic", color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.5f), fontSize = 9.sp)
             Spacer(Modifier.weight(1f))
-            Text("26", color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.8f), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+            Text("${year.year % 100}", color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.8f), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
         }
     }
 }
@@ -657,7 +657,7 @@ class MomentFilm(private val year: YearMoment) {
         }
         textPaint.alpha = (smoothstep((t - 1.2f) / 0.9f) * 255).toInt().coerceIn(0, 255)
         textPaint.textSize = 34f
-        canvas.drawText("Moment 26", 60f, FilmHeight - 190f, textPaint)
+        canvas.drawText(momentTag(year.year), 60f, FilmHeight - 190f, textPaint)
         textPaint.alpha = 255
     }
 
@@ -755,7 +755,7 @@ class MomentFilm(private val year: YearMoment) {
         canvas.drawText("또 한 해가 지나갔어요", 60f, 300f, textPaint)
         textPaint.textSize = 34f
         textPaint.alpha = (e * 170).toInt()
-        canvas.drawText("VeloMusic · Moment 26", 60f, 360f, textPaint)
+        canvas.drawText("VeloMusic · " + momentTag(year.year), 60f, 360f, textPaint)
         textPaint.textSize = 300f
         textPaint.alpha = (smoothstep((t - 0.6f) / 1.2f) * 235).toInt()
         canvas.drawText(year.yearLabel, -20f, FilmHeight - 80f, textPaint)
@@ -1213,7 +1213,7 @@ class MomentFilmEncoder(
     private suspend fun saveVideo(file: File): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, "VeloMusic-Moment26-${System.currentTimeMillis()}.mp4")
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "VeloMusic-${momentTag(year.year).replace(" ", "")}-${System.currentTimeMillis()}.mp4")
                 put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/" + ALBUM_DIR)
                 if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.IS_PENDING, 1)

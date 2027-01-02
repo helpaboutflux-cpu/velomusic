@@ -219,36 +219,8 @@ fun MomentHomeScreen(
                 }
             }
 
-            // ---- the shelf's filter, at the top of the page ------------------
-            item {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = ScreenPad, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ShelfFilterPill(
-                        range = range,
-                        sort = sort,
-                        filter = filter,
-                        onOpen = { filterOpen = true },
-                        note = if (diary.isEmpty()) "" else "일기 ${diary.size}개 · ${range.label}",
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    ShelfKey(
-                        VeloIcons.Filter,
-                        "필터",
-                        badge = filter.activeCount,
-                        onClick = { filterOpen = true }
-                    )
-                    ShelfKey(
-                        VeloIcons.More,
-                        "선반 더보기",
-                        onClick = { shelfMenuOpen = true }
-                    )
-                }
-            }
+            // v2.15.35: the filter row and the 더보기 key above the Moment banner are gone -
+            // the page opens straight on the hero, and the shelf keeps its own keys below.
 
             // ---- the hero ---------------------------------------------------
             item {

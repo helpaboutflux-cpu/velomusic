@@ -448,7 +448,7 @@ object StreamResolver {
         val progressive = data.progressive.filter { it.url != null && it.height > 0 }
         if (progressive.isNotEmpty()) {
             val sorted = progressive.sortedBy { it.height }
-            val cap = VideoQuality.capFor(VideoQuality.current, VideoQuality.onWifi)
+            val cap = effectiveCap()
             val within = sorted.filter { cap <= 0 || it.height <= cap }
             return within.lastOrNull() ?: sorted.first()
         }
@@ -461,7 +461,7 @@ object StreamResolver {
     fun chooseVideoOnly(data: PlayerData): Format? {
         val videos = data.video.filter { it.url != null && it.height > 0 }
         if (videos.isEmpty()) return null
-        val cap = VideoQuality.capFor(VideoQuality.current, VideoQuality.onWifi)
+        val cap = effectiveCap()
         val within = videos.filter { cap <= 0 || it.height <= cap }
         val pool = if (within.isNotEmpty()) within else videos
         // v2.15.17: H.264 (avc1, or a plain mp4) first - every phone decodes it in hardware;
@@ -523,7 +523,51 @@ object StreamResolver {
                 Standard -> STANDARD_CAP
                 Saver -> SAVER_CAP
             }
+
+            /**
+             * v2.15.35: the in-player quality pick (자동 · 1080p · 720p · 480p · 360p).
+             * Null follows the 설정 화질 value; a number caps the picture at that height for
+             * the next resolve of the watch screen. The watch screen lays the cap on the
+             * player's own track choice because YouTube direct streams here are
+             * Media3/ExoPlayer (not the WebView IFrame API): the pick re-resolves the
+             * current video at the new cap.
+             */
+            @Volatile
+            var inlineCap: Int? = null
+
+            const val INLINE_AUTO = 0
+
+            fun inlineLabel(height: Int?): String = when (height) {
+                null, INLINE_AUTO -> "자동"
+                else -> "${height}p"
+            }
         }
+    }
+
+    /** The height the next picture resolve may use: the in-player pick, else 설정 화질. */
+    fun effectiveCap(
+        choice: VideoQuality = VideoQuality.current,
+        wifi: Boolean = VideoQuality.onWifi
+    ): Int = VideoQuality.inlineCap ?: VideoQuality.capFor(choice, wifi)
+
+    /** Sets (or clears with null/0) the in-player quality cap. */
+    fun setInlineCap(height: Int?) {
+        VideoQuality.inlineCap = height?.takeIf { it > 0 }
+    }
+
+    /** Drops every cached answer for one video so the next resolve uses the new cap. */
+    fun forget(videoId: String) {
+        cache.remove(videoId)
+        StreamUrlCache.invalidate(videoId)
+    }
+
+    /** The picture heights the last player answer offered for this video, tallest first. */
+    fun availableHeights(videoId: String): List<Int> {
+        val data = cached(videoId) ?: return emptyList()
+        return (data.video.map { it.height } + data.progressive.map { it.height })
+            .filter { it > 0 }
+            .distinct()
+            .sortedDescending()
     }
 
     /** Reads the phone's connection, so the automatic quality is the right one now. */

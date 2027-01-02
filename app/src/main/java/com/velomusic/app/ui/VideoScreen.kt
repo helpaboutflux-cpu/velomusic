@@ -14,6 +14,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +56,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +72,8 @@ import com.velomusic.app.data.WatchMeta
 import com.velomusic.app.net.YouTubeSource
 import com.velomusic.app.net.YouTubeWatch
 import com.velomusic.app.player.PlaybackManager
+import com.velomusic.app.player.StreamResolver
+import com.velomusic.app.player.VideoSheetRule
 import com.velomusic.app.ui.theme.Velo
 import com.velomusic.app.util.ExportCenter
 import com.velomusic.app.util.ExportFormat
@@ -130,6 +136,12 @@ fun VideoScreen(
     var expanded by remember(track?.id) { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
     var reloadKey by remember(track?.id) { mutableStateOf(0) }
+    // v2.15.35: in-player quality pick (자동 · 1080p · 720p · 480p · 360p) and the swipe-down
+    // offset that follows the finger before the picture is released to the mini bar.
+    var qualityOpen by remember { mutableStateOf(false) }
+    var inlineQuality by remember { mutableStateOf(StreamResolver.VideoQuality.inlineCap) }
+    var dragY by remember { mutableStateOf(0f) }
+    val density = LocalDensity.current
 
     LaunchedEffect(track?.id, reloadKey) {
         val t = track ?: return@LaunchedEffect
@@ -196,6 +208,7 @@ fun VideoScreen(
 
     if (fullscreen) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
+            Box(Modifier.fillMaxSize()) {
             VideoStage(
                 exo = exo,
                 playing = state.playing,
@@ -214,17 +227,62 @@ fun VideoScreen(
                     PlaybackManager.setVideoMode(context, false)
                     onOpenPlayer()
                 },
-                onPip = { enterPip(context) }
+                onPip = { enterPip(context) },
+                qualityLabel = StreamResolver.VideoQuality.inlineLabel(inlineQuality),
+                onQuality = { qualityOpen = true }
             )
+            }
+            if (qualityOpen) {
+                QualitySheet(
+                    selected = inlineQuality,
+                    available = runCatching { StreamResolver.availableHeights(track?.id.orEmpty()) }.getOrDefault(emptyList()),
+                    onPick = { cap ->
+                        StreamResolver.setInlineCap(cap)
+                        inlineQuality = StreamResolver.VideoQuality.inlineCap
+                        qualityOpen = false
+                        PlaybackManager.applyVideoQuality(context)
+                    },
+                    onDismiss = { qualityOpen = false }
+                )
+            }
         }
         return
     }
 
-    Box(Modifier.fillMaxSize().blockTaps().background(Velo.Bg)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .blockTaps()
+            .background(Velo.Bg)
+            .graphicsLayer { translationY = dragY }
+    ) {
         Column(Modifier.fillMaxSize()) {
             // The 16:9 picture runs edge to edge at the top, under the status bar like
             // YouTube's own watch screen.
-            Box(Modifier.fillMaxWidth().background(Color.Black)) {
+            // v2.15.35: dragging the picture downward folds the player to the mini bar. The
+            // vertical draggable sits on the picture area only; taps, the seek bar and the
+            // keys inside keep their own horizontal/tap gestures.
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black)
+                    .draggable(
+                        state = rememberDraggableState { dy ->
+                            dragY = (dragY + dy).coerceAtLeast(0f)
+                        },
+                        orientation = Orientation.Vertical,
+                        onDragStopped = { velocity ->
+                            val collapse = VideoSheetRule.collapseOnRelease(
+                                dragPx = dragY,
+                                velocityPxPerSec = velocity,
+                                thresholdPx = VideoSheetRule.thresholdPx(density.density),
+                                minVelocityPxPerSec = VideoSheetRule.minVelocityPx(density.density)
+                            )
+                            dragY = 0f
+                            if (collapse) onClose()
+                        }
+                    )
+            ) {
                 VideoStage(
                     exo = exo,
                     playing = state.playing,
@@ -242,7 +300,9 @@ fun VideoScreen(
                         PlaybackManager.setVideoMode(context, false)
                         onOpenPlayer()
                     },
-                    onPip = { enterPip(context) }
+                    onPip = { enterPip(context) },
+                    qualityLabel = StreamResolver.VideoQuality.inlineLabel(inlineQuality),
+                    onQuality = { qualityOpen = true }
                 )
                 // v2.15.17 (Y3): the error or notice sits on the stage itself, so a video
                 // that does not start says why without scrolling the list below it. It used
@@ -404,7 +464,7 @@ fun VideoScreen(
                             if (track != null) commentsOpen = true
                         }
                         WatchChip(VeloIcons.Share, "공유", false) { shareVideo(context, track) }
-                        WatchChip(VeloIcons.Lyrics, "오디오로 듣기", false) {
+                        WatchChip(VeloIcons.Headphones, "오디오로 듣기", false) {
                             PlaybackManager.setVideoMode(context, false)
                             onOpenPlayer()
                         }
@@ -485,8 +545,99 @@ fun VideoScreen(
         }
     }
 
+    if (qualityOpen) {
+        QualitySheet(
+            selected = inlineQuality,
+            available = runCatching { StreamResolver.availableHeights(track?.id.orEmpty()) }.getOrDefault(emptyList()),
+            onPick = { cap ->
+                StreamResolver.setInlineCap(cap)
+                inlineQuality = StreamResolver.VideoQuality.inlineCap
+                qualityOpen = false
+                PlaybackManager.applyVideoQuality(context)
+            },
+            onDismiss = { qualityOpen = false }
+        )
+    }
+
     if (commentsOpen && track != null) {
         CommentsSheet(track = track, onDismiss = { commentsOpen = false })
+    }
+}
+
+/** v2.15.35: the watch screen's quality panel - an in-tree sheet, no dialog popup. */
+@Composable
+private fun QualitySheet(
+    selected: Int?,
+    available: List<Int>,
+    onPick: (Int?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = listOf<Pair<String, Int?>>(
+        "자동" to null,
+        "1080p" to 1080,
+        "720p" to 720,
+        "480p" to 480,
+        "360p" to 360
+    )
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(onClick = onDismiss)
+        )
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .background(Velo.Surface)
+                .clickable { }
+                .padding(horizontal = 18.dp, vertical = 16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "영상 화질",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Velo.Text,
+                    modifier = Modifier.weight(1f)
+                )
+                if (available.isNotEmpty()) {
+                    Text(
+                        "제공 " + available.joinToString(" · ") { "${it}p" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Velo.Muted2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            options.forEach { (label, cap) ->
+                val active = (cap ?: 0) == (selected ?: 0)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (active) Velo.wash(0.08f) else Color.Transparent)
+                        .clickable { onPick(cap) }
+                        .padding(horizontal = 10.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (active) Velo.Text else Velo.Muted,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (active) {
+                        Icon(VeloIcons.Check, null, tint = Velo.Accent, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
     }
 }
 
@@ -531,7 +682,9 @@ private fun VideoStage(
     onSeek: (Long) -> Unit,
     onToggleFullscreen: () -> Unit,
     onOpenPlayer: () -> Unit,
-    onPip: () -> Unit
+    onPip: () -> Unit,
+    qualityLabel: String = "자동",
+    onQuality: () -> Unit = {}
 ) {
     Box(
         Modifier
@@ -580,7 +733,7 @@ private fun VideoStage(
                     Spacer(Modifier.weight(1f))
                     WatchKey(VeloIcons.Pip, "작은 화면", onPip)
                     if (fullscreen) {
-                        WatchKey(VeloIcons.Lyrics, "오디오로 듣기", onOpenPlayer)
+                        WatchKey(VeloIcons.Headphones, "오디오로 듣기", onOpenPlayer)
                     }
                 }
 
@@ -641,7 +794,24 @@ private fun VideoStage(
                             color = Color.White.copy(alpha = 0.62f)
                         )
                         Spacer(Modifier.weight(1f))
-                        WatchKey(VeloIcons.Lyrics, "오디오로 듣기", onOpenPlayer, size = 34.dp)
+                        // v2.15.35: in-player quality picker (자동 · 1080p · 720p · 480p · 360p)
+                        Box(
+                            Modifier
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .clickable(onClick = onQuality)
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "화질 · $qualityLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                        WatchKey(VeloIcons.Headphones, "오디오로 듣기", onOpenPlayer, size = 34.dp)
                         WatchKey(
                             if (fullscreen) VeloIcons.FullscreenExit else VeloIcons.Fullscreen,
                             if (fullscreen) "전체화면 끄기" else "전체화면",

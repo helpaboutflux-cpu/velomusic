@@ -521,6 +521,16 @@ object VeloIcons {
         )
     }
 
+    /** A clean headphones glyph for "오디오로 듣기" (v2.15.35, replaces the lyrics glyph). */
+    val Headphones by lazy {
+        strokeIcon(
+            "headphones",
+            "M4 14a8 8 0 0 1 16 0v4",
+            "M4 14v3a2 2 0 0 0 2 2h1.5a1 1 0 0 0 1 -1v-4a1 1 0 0 0 -1 -1H4",
+            "M20 14v3a2 2 0 0 1 -2 2h-1.5a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1H20"
+        )
+    }
+
     /** A filled thumb-up, for the watch screen's 좋아요 chip. */
     val ThumbUp by lazy {
         strokeIcon(

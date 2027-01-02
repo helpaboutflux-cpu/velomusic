@@ -71,6 +71,10 @@ fun TimeMachineScreen(
     val decades = remember(years) { TimeMachine.decades(years) }
     var selectedYear by remember { mutableStateOf(years.firstOrNull()) }
     var decade by remember { mutableStateOf(decades.firstOrNull()) }
+    // v2.15.35: Time Machine stands at most five rows tall; 더보기 opens the rest.
+    var showAllMemories by remember { mutableStateOf(false) }
+    val distinctMemories = memories.distinctBy { it.track.id }
+    val shownMemories = distinctMemories.take(TimeMachine.visibleCount(distinctMemories.size, showAllMemories))
 
     LaunchedEffect(Unit) { vm.refreshTimeMachine() }
     LaunchedEffect(library.playEvents) { vm.refreshTimeMachine() }
@@ -166,14 +170,14 @@ fun TimeMachineScreen(
                     )
                 }
             }
-            itemsIndexed(memories.distinctBy { it.track.id }, key = { _, memory -> "tm-" + memory.track.id }) { index, memory ->
+            itemsIndexed(shownMemories, key = { _, memory -> "tm-" + memory.track.id }) { index, memory ->
                 Box(Modifier.padding(horizontal = ScreenPad, vertical = 4.dp)) {
                     CardSongRow(
                         track = memory.track,
                         subtitle = "${memory.plays}회 · 마지막 ${TimeMachine.dateLabel(memory.lastAt)}",
                         current = memory.track.id == currentId,
                         playing = playing,
-                        showDivider = index != memories.lastIndex,
+                        showDivider = index != shownMemories.lastIndex,
                         onClick = {
                             onPlay(memories.map { it.track }, index, "그때 많이 듣던 노래")
                         },
@@ -182,6 +186,40 @@ fun TimeMachineScreen(
                         },
                         onMore = { onTrackMore(memory.track) }
                     )
+                }
+            }
+            if (TimeMachine.hasMore(distinctMemories.size)) {
+                item(key = "tm-more") {
+                    val rest = distinctMemories.size - TimeMachine.PREVIEW_COUNT
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ScreenPad, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Velo.Surface)
+                                .border(0.8.dp, Velo.Line, CircleShape)
+                                .clickable { showAllMemories = !showAllMemories }
+                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (showAllMemories) "접기" else "더보기 · ${rest}곡",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Velo.Text
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                if (showAllMemories) VeloIcons.ChevronUp else VeloIcons.ChevronDown,
+                                null,
+                                tint = Velo.Muted,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -287,7 +325,8 @@ fun TimeMachineScreen(
                         Box(Modifier.padding(horizontal = ScreenPad, vertical = 6.dp)) {
                             TimeMachineHeadCard(
                                 title = TimeMachine.chartName(state.year),
-                                subtitle = "${state.tracks.size}곡 · " +
+                                subtitle = (if (state.fromDevice) "기기에 기록된 ${state.year}년 청취 · " else "") +
+                                    "${state.tracks.size}곡 · " +
                                     formatDuration(state.tracks.sumOf { it.durationSec }),
                                 cover = state.tracks.firstOrNull()?.thumbnail,
                                 coverTrack = state.tracks.firstOrNull(),

@@ -443,6 +443,8 @@ class ProfileStore private constructor(context: Context) {
         }
         runCatching { app.getSharedPreferences(Profiles.blocksPrefsName(target), Context.MODE_PRIVATE).edit().clear().apply() }
         runCatching { SecurePrefs.remove(app, Profiles.sessionPrefKey(target)) }
+        // v2.15.35: the deleted profile's YouTube session goes with it.
+        runCatching { com.velomusic.app.net.YouTubeAuth.forgetProfile(app, target) }
         save()
         true
     }

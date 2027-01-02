@@ -378,6 +378,7 @@ fun MomentScreen(vm: MainViewModel, onBack: () -> Unit) {
         if (shareOpen || sizeOpen) {
             MomentKeepSheet(
                 saving = false,
+                title = momentTag(year.year) + " 남기기",
                 message = message,
                 onClose = {
                     shareOpen = false
@@ -387,19 +388,19 @@ fun MomentScreen(vm: MainViewModel, onBack: () -> Unit) {
                 },
                 onPhoto = {
                     scope.launch {
-                        val ok = saveLayerPng(context, saveLayer, "VeloMusic-Moment26-scene")
+                        val ok = saveLayerPng(context, saveLayer, "VeloMusic-${momentTag(year.year).replace(" ", "")}-scene")
                         message = if (ok) "이 장면을 사진으로 저장했습니다" else "저장하지 못했습니다"
                     }
                 },
                 onPoster = {
                     scope.launch {
-                        val ok = saveLayerPng(context, posterLayer, "VeloMusic-Moment26-poster")
+                        val ok = saveLayerPng(context, posterLayer, "VeloMusic-${momentTag(year.year).replace(" ", "")}-poster")
                         message = if (ok) "포스터를 갤러리에 저장했습니다" else "저장하지 못했습니다"
                     }
                 },
                 onReceipt = {
                     scope.launch {
-                        val ok = saveLayerPng(context, receiptLayer, "VeloMusic-Moment26-receipt")
+                        val ok = saveLayerPng(context, receiptLayer, "VeloMusic-${momentTag(year.year).replace(" ", "")}-receipt")
                         message = if (ok) "감상 영수증을 갤러리에 저장했습니다" else "저장하지 못했습니다"
                     }
                 },
@@ -478,6 +479,7 @@ private fun pageHint(chapter: MomentChapter): String = when (chapter) {
 @Composable
 private fun MomentKeepSheet(
     saving: Boolean,
+    title: String,
     message: String?,
     onClose: () -> Unit,
     onPhoto: () -> Unit,
@@ -512,7 +514,7 @@ private fun MomentKeepSheet(
             )
             Spacer(Modifier.height(16.dp))
             Text(
-                "Moment 26 남기기",
+                title,
                 color = Color.White,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold
@@ -636,7 +638,7 @@ private fun momentShareBody(year: YearMoment): String {
         top?.let { append("\n1위는 ").append(it.title).append(" · ").append(it.artist) }
         year.topArtists.firstOrNull()?.let { append("\n가장 많이 들은 아티스트는 ").append(it.name) }
         if (link != null) append('\n').append(link)
-        append("\n\nVeloMusic Moment 26")
+        append("\n\nVeloMusic ").append(momentTag(year.year))
     }
 }
 
@@ -654,7 +656,7 @@ private suspend fun shareMomentImage(
     val bitmap = layer.toImageBitmap().asAndroidBitmap()
     val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
-        val target = java.io.File(dir, "VeloMusic-Moment26-${System.currentTimeMillis()}.png")
+        val target = java.io.File(dir, "VeloMusic-${momentTag(year.year).replace(" ", "")}-${System.currentTimeMillis()}.png")
         target.outputStream().use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
         target
     }
@@ -662,7 +664,7 @@ private suspend fun shareMomentImage(
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "image/png"
         putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, "VeloMusic Moment 26")
+        putExtra(Intent.EXTRA_SUBJECT, "VeloMusic " + momentTag(year.year))
         putExtra(Intent.EXTRA_TEXT, momentShareBody(year))
         clipData = ClipData.newRawUri("Moment", uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -705,7 +707,7 @@ private object MomentSoundtrack {
         lastTrackId = t.id
         runCatching {
             PlaybackManager.controller()?.volume = 0f
-            PlaybackManager.play(context, listOf(t), 0, "Moment 26", source = com.velomusic.app.data.ListenSource.Moment)
+            PlaybackManager.play(context, listOf(t), 0, "Moment", source = com.velomusic.app.data.ListenSource.Moment)
             // The page's song comes up under the words instead of starting at full voice.
             val steps = 12
             for (i in 1..steps) {

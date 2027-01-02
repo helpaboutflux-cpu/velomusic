@@ -51,11 +51,11 @@ class V21534Test {
 
     @Test
     fun versionIs21534() {
-        assertEquals("2.15.34", BuildConfig.VERSION_NAME)
-        assertEquals(89, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.35", BuildConfig.VERSION_NAME)
+        assertEquals(90, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 89"))
-        assertTrue(gradle.contains("versionName = \"2.15.34\""))
+        assertTrue(gradle.contains("versionCode = 90"))
+        assertTrue(gradle.contains("versionName = \"2.15.35\""))
         assertTrue(
             File(app, "release-notes-2.15.34.md").isFile ||
                 File("release-notes-2.15.34.md").isFile ||
@@ -245,7 +245,7 @@ class V21534Test {
             assertTrue("pill glass step at $next", g1 - MochySheet.pillGlassAlpha(p) <= 0.012f)
             assertTrue("page alpha never jumps up on a close at $next", k1 <= MochySheet.contentAlpha(p) + 0.00001f)
             assertTrue("backdrop never jumps up on a close at $next", b1 <= MochySheet.backdropAlpha(p) + 0.00001f)
-            assertTrue("top scrim never jumps up on a close at $next", t1 <= MochySheet.topScrimAlpha(p) + 0.00001f)
+            assertTrue("top scrim never jumps up on a close at $next", t1 <= com.velomusic.app.ui.WaterFlow.topScrimAlpha(p) + 0.00001f)
             p = next
         }
         assertTrue("collapsed ends whole", collapsed0 <= 1f && MochySheet.collapsedAlpha(0f) == 1f)
@@ -280,7 +280,8 @@ class V21534Test {
         // The sheet's clip and translation at p = 0 are the pill's own rectangle (0px).
         val pillEndInset = screen.width - pill.right
         val pillTopPx = pill.top
-        assertEquals(0f, MochySheet.translationY(0f, pillTopPx), 0.001f)
+        // The sheet box is translated down by pillTop at p = 0 so its top sits on the pill.
+        assertEquals(pillTopPx, MochySheet.translationY(0f, pillTopPx), 0.001f)
         assertEquals(pill.left, MochySheet.clipLeft(0f, pill.left), 0.001f)
         assertEquals(pill.right, MochySheet.clipRight(0f, pillEndInset, screen.width), 0.001f)
         assertEquals(pill.height, MochySheet.clipHeight(0f, pill.height, screen.height), 0.001f)

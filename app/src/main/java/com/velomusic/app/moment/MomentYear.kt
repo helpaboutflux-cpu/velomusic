@@ -254,3 +254,12 @@ object YearMomentBuilder {
     /** "1,234" with the locale's own grouping. */
     fun number(value: Long): String = java.text.NumberFormat.getIntegerInstance(Locale.getDefault()).format(value)
 }
+
+/**
+ * The story's short tag for a year, e.g. "Moment 27" (v2.15.35).
+ *
+ * Every place the story prints its own name (intro band, hero mark, outro, receipt, saved
+ * film) reads this from the year it describes instead of a hardcoded "26", so 2027 opens
+ * as Moment 27 and every later year rolls on its own.
+ */
+fun momentTag(year: Int): String = "Moment ${((year % 100) + 100) % 100}"

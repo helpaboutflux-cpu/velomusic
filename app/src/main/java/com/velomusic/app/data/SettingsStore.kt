@@ -139,6 +139,19 @@ class SettingsStore private constructor(context: Context) {
      */
     val autoPlayTaste: StateFlow<Boolean> = _autoPlayTaste.asStateFlow()
 
+    /**
+     * 재생 시 플레이어 자동 열기 (v2.15.35). On (the default) a tapped song opens the full
+     * player the way it always has. Off, the song starts and only the mini bar appears; the
+     * listener opens the player by tapping the bar.
+     */
+    private val _autoOpenPlayer = MutableStateFlow(prefs.getBoolean("auto_open_player", true))
+    val autoOpenPlayer: StateFlow<Boolean> = _autoOpenPlayer.asStateFlow()
+
+    fun setAutoOpenPlayer(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_open_player", enabled).apply()
+        _autoOpenPlayer.value = enabled
+    }
+
     fun setAutoPlayTaste(enabled: Boolean) {
         prefs.edit().putBoolean("autoplay_taste", enabled).apply()
         _autoPlayTaste.value = enabled
@@ -207,6 +220,8 @@ class SettingsStore private constructor(context: Context) {
         prefs.edit().putString("video_quality", quality.name).apply()
         _videoQuality.value = quality
         com.velomusic.app.player.StreamResolver.VideoQuality.current = quality
+        // v2.15.35: a change in 설정 replaces any in-player pick so the choice takes effect.
+        com.velomusic.app.player.StreamResolver.setInlineCap(null)
     }
 
     init {

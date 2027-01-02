@@ -252,6 +252,10 @@ fun SettingsScreen(
         item {
             Box(Modifier.padding(horizontal = ScreenPad, vertical = 2.dp)) {
                 SettingGroup(title = "다음 곡") {
+                    AutoOpenPlayerSection()
+                    Spacer(Modifier.height(16.dp))
+                    Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))
+                    Spacer(Modifier.height(14.dp))
                     PlaybackGapSection()
                     Spacer(Modifier.height(16.dp))
                     Box(Modifier.fillMaxWidth().height(0.8.dp).background(Velo.Line))

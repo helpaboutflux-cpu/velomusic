@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,8 @@ import com.velomusic.app.data.ChannelCard
 import com.velomusic.app.data.MoodPages
 import com.velomusic.app.data.PlaylistCard
 import com.velomusic.app.data.SearchArrangement
+import com.velomusic.app.data.MusicSearchTab
+import com.velomusic.app.data.MusicSearchTabRule
 import com.velomusic.app.data.SearchResults
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
@@ -103,6 +106,8 @@ fun SearchScreen(
     vm: MainViewModel,
     onPlayMusic: (List<Track>, Int) -> Unit,
     onPlayVideo: (List<Track>, Int) -> Unit,
+    /** v2.15.35: a YouTube row from the Music tab's 유튜브 chip - plays audio-only from 0:00. */
+    onPlayMusicYoutube: (List<Track>, Int) -> Unit = onPlayVideo,
     onOpenChannel: (ChannelCard) -> Unit,
     onOpenPlaylist: (PlaylistCard) -> Unit,
     onTrackMore: (Track) -> Unit,
@@ -120,6 +125,9 @@ fun SearchScreen(
     val searchNotice by vm.searchNotice.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
     val ytFilter by vm.ytFilter.collectAsStateWithLifecycle()
+    val musicYoutube by vm.musicYoutube.collectAsStateWithLifecycle()
+    var musicTabName by rememberSaveable { mutableStateOf(MusicSearchTab.ALL.name) }
+    val musicTab = MusicSearchTab.of(musicTabName)
     val state by vm.search.collectAsStateWithLifecycle()
     val searchFor by vm.searchForQuery.collectAsStateWithLifecycle()
         // v2.15.10: the stale-UI guard - an answer that belongs to an older query is not
@@ -174,6 +182,16 @@ fun SearchScreen(
         filtersOpen = false
         ytLength = 0
         ytSort = 0
+        // v2.15.35: a new query starts on 전체; the Music 유튜브 chip is opt-in.
+        musicTabName = MusicSearchTab.ALL.name
+    }
+    // The Music 유튜브 chip fetches only while it is the chosen chip and the search is in.
+    LaunchedEffect(musicTabName, submitted, query, mode) {
+        if (mode == SearchMode.MUSIC &&
+            MusicSearchTabRule.shouldLoadYoutube(musicTab, submitted, query)
+        ) {
+            vm.loadMusicYoutube(query)
+        }
     }
     // A song tapped in the results is the end of the search. The keyboard goes down with
     // it - the field keeps its words, only the focus and the keys leave - so the player
@@ -190,6 +208,11 @@ fun SearchScreen(
         keyboard?.hide()
         focus.clearFocus()
         onPlayVideo(list, index)
+    }
+    val playMusicYoutube: (List<Track>, Int) -> Unit = { list, index ->
+        keyboard?.hide()
+        focus.clearFocus()
+        onPlayMusicYoutube(list, index)
     }
     // A tab that is kept composed behind another one is not being typed into (v2.14.4).
     // The field used to hold the keys while the search tab sat behind the home: the IME
@@ -455,6 +478,35 @@ fun SearchScreen(
                 }
             }
 
+            // v2.15.35: the Music tab's own search chips - 전체 · 유튜브. YouTube videos never
+            // enter 전체; they appear only while the 유튜브 chip is selected.
+            if (mode == SearchMode.MUSIC && submitted && query.isNotBlank()) {
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = pad.dp, end = pad.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MusicSearchTab.entries.forEach { tab ->
+                            FilterChip(tab.label, musicTab == tab) {
+                                musicTabName = tab.name
+                            }
+                        }
+                        if (musicTab == MusicSearchTab.YOUTUBE) {
+                            Text(
+                                "선택하면 오디오로 바로 재생됩니다",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Velo.Muted2,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
             if (searchNotice != null) {
                 item {
                     Box(Modifier.padding(horizontal = pad.dp, vertical = 4.dp)) {
@@ -575,7 +627,32 @@ fun SearchScreen(
 
                     is UiState.Ready -> {
                         val payload = s.data
-                        if (mode == SearchMode.MUSIC) {
+                        if (mode == SearchMode.MUSIC && musicTab == MusicSearchTab.YOUTUBE) {
+                            // v2.15.35: only the 유튜브 chip shows YouTube video rows, and a
+                            // tap plays the chosen video as audio from 0:00.
+                            when (val ytState = musicYoutube) {
+                                UiState.Idle, UiState.Loading -> item { LoadingBox() }
+                                is UiState.Failed -> item {
+                                    ErrorBox(ytState.message, onRetry = { vm.loadMusicYoutube(query, force = true) })
+                                }
+                                is UiState.Ready -> {
+                                    item { CountLabel("유튜브 영상 ${ytState.data.videos.size}개") }
+                                    youtubeResults(
+                                        results = ytState.data,
+                                        filter = YouTubeSource.Filter.VIDEOS,
+                                        currentId = player.current?.id,
+                                        playing = player.playing,
+                                        onPlayVideo = playMusicYoutube,
+                                        onOpenChannel = onOpenChannel,
+                                        onOpenPlaylist = onOpenPlaylist,
+                                        onTrackMore = onTrackMore,
+                                        selection = selection,
+                                        length = ytLength,
+                                        sort = ytSort
+                                    )
+                                }
+                            }
+                        } else if (mode == SearchMode.MUSIC) {
                             musicResults(
                                 pad = pad,
                                 query = query,

@@ -807,6 +807,52 @@ fun DataSection(modifier: Modifier = Modifier) {
  * favourites list, no "most played", no chart - the answer for someone who kept hearing the
  * same two songs behind every seed.
  */
+/**
+ * 재생 시 플레이어 자동 열기 (v2.15.35).
+ *
+ * On (the default) a tapped song opens the full player at once. Off, the song starts and
+ * only the mini bar appears; tapping the mini bar still expands the player smoothly.
+ */
+@Composable
+fun AutoOpenPlayerSection(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val settings = remember { SettingsStore.get(context) }
+    val autoOpen by settings.autoOpenPlayer.collectAsStateWithLifecycle()
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("재생 시 플레이어 자동 열기", style = MaterialTheme.typography.titleMedium, color = Velo.Text)
+            Text(
+                if (autoOpen) {
+                    "곡을 틀면 전체 플레이어가 바로 열립니다."
+                } else {
+                    "곡을 틀어도 미니 바만 나타납니다. 미니 바를 누르면 플레이어가 열립니다."
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = Velo.Muted2,
+                maxLines = 3
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .width(52.dp)
+                .height(30.dp)
+                .clip(CircleShape)
+                .background(if (autoOpen) Velo.Text else Velo.Surface3)
+                .clickable { settings.setAutoOpenPlayer(!autoOpen) }
+        ) {
+            Box(
+                Modifier
+                    .padding(3.dp)
+                    .offset(x = if (autoOpen) 22.dp else 0.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (autoOpen) Velo.Bg else Velo.Muted2)
+            )
+        }
+    }
+}
+
 @Composable
 fun AutoPlaySection(modifier: Modifier = Modifier) {
     val context = LocalContext.current

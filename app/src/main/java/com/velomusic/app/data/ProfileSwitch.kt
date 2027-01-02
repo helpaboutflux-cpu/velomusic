@@ -62,6 +62,10 @@ object ProfileSwitch {
             runCatching { LyricsSync.clear() }
             SessionStore.forgetCache()
             runCatching { LkAuth.useProfile(target) }
+            // v2.15.35: each profile keeps its own YouTube account (cookie header, name,
+            // avatar, channel). The session in hand is swapped to the new profile's before
+            // anything asks YouTube for recommendations or subscriptions.
+            runCatching { com.velomusic.app.net.YouTubeAuth.useProfile(app, target) }
             runCatching { VeloSync.onProfileSwitched() }
             // This profile opens on its own last song and queue (paused), the way a fresh
             // launch of it would: each profile keeps its own session file (v2.15.1).
