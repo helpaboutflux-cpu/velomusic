@@ -120,6 +120,17 @@ object PageBottomScrim {
         }
     }
 
+    /**
+     * v2.15.36: the tint the dock may show, decided by whether the artist page is the page
+     * on top. The artist screen stays composed through its exit animation (AnimatedContent),
+     * so its SideEffect kept publishing the rosy paper for ~200ms after Home was already
+     * dark underneath - the dock scrim (and the glass bars blurred over it) held the stale
+     * artist colour and then snapped off when the screen was finally disposed. The shell
+     * now asks with its own route: the moment the artist page is no longer the one on top,
+     * the tint is gone in the same frame, and the scrim's colour glides to the canvas.
+     */
+    fun visibleTo(artistOnTop: Boolean): Color? = if (artistOnTop) tint else null
+
     fun resetForTest() {
         owner = null
         tint = null

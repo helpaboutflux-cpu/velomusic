@@ -431,6 +431,28 @@ object VeloIcons {
         )
     }
 
+    /** Three lines and a plus: save the queue into a playlist (v2.15.36). */
+    val PlaylistAdd by lazy {
+        strokeIcon(
+            "playlist_add",
+            "M3.5 6.5h11",
+            "M3.5 12h8",
+            "M3.5 17.5h6",
+            "M17.5 11.5v7",
+            "M14 15h7"
+        )
+    }
+
+    /** A television on its stand: Velo Connect's TV link (v2.15.36). */
+    val Tv by lazy {
+        strokeIcon(
+            "tv",
+            "M4 4.5h16a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2H4a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2z",
+            "M8 21h8",
+            "M12 17.5v3.5"
+        )
+    }
+
     /** A framed picture, for Moment's "이미지로 저장". */
     val Image by lazy {
         strokeIcon(

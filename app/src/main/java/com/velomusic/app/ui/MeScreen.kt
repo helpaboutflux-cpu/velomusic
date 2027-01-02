@@ -351,7 +351,14 @@ fun VeloConnectSheet(
         contentColor = Velo.Text,
         dragHandle = { SheetHandle() }
     ) {
-        Column(
+        // v2.15.36: the sheet has two pages - Velo Connect itself, and TV와 연결 (the TV's
+        // realtime remote). The TV page replaces the content in the same sheet instead of
+        // opening another sheet on top, so back returns to Velo Connect in one tap.
+        var showTv by remember { mutableStateOf(false) }
+        val tvLink by com.velomusic.app.data.TvConnect.state.collectAsStateWithLifecycle()
+        if (showTv) {
+            TvConnectPanel(onBack = { showTv = false })
+        } else Column(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
@@ -369,6 +376,9 @@ fun VeloConnectSheet(
                 style = MaterialTheme.typography.labelMedium,
                 color = Velo.Muted2
             )
+            Spacer(Modifier.height(12.dp))
+            // v2.15.36: VeloMusic TV (velomusic-tv.pages.dev) as a realtime remote.
+            TvConnectEntry(link = tvLink, onOpen = { showTv = true })
             Spacer(Modifier.height(14.dp))
             if (remote.peer?.hasTrack == true) {
                 VeloConnectCard(remote = remote, withLabel = false)

@@ -1864,6 +1864,11 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             // through (it has no pointer input of its own).
             BottomNavScrim(
                 rise = WaterFlow.homeProgress(intro.value),
+                // v2.15.36: the artist page's paper tints the dock only while that page is
+                // the page on top. detail is cleared in the same frame as the back press, so
+                // the rosy scrim no longer lingers over the dark home while the exiting
+                // artist screen is still composed for its 200ms fade.
+                tint = PageBottomScrim.visibleTo(detail is Route.Artist),
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
             Column(
@@ -2287,11 +2292,18 @@ private fun Modifier.navGlass(shape: androidx.compose.ui.graphics.Shape): Modifi
  * It is a plain drawing box - no pointer input - so touches pass straight through.
  */
 @Composable
-private fun BottomNavScrim(rise: Float, modifier: Modifier = Modifier) {
+private fun BottomNavScrim(rise: Float, tint: Color?, modifier: Modifier = Modifier) {
     // v2.15.32: a page with its own paper (the artist page's picture-edge surface) hands
     // that colour here, so the bottom scrim melts into the page instead of cutting to the
     // app's light canvas (the dark artist page's white band under the mini bar).
-    val bg = PageBottomScrim.tint ?: Velo.Bg
+    // v2.15.36: the colour glides (200ms - the exit's own fade) between that paper and the
+    // canvas, so leaving the artist page fades the dock's tint out with the page instead of
+    // freezing it and snapping it away.
+    val bg by androidx.compose.animation.animateColorAsState(
+        targetValue = tint ?: Velo.Bg,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "navScrimTint"
+    )
     Box(
         modifier
             .fillMaxWidth()
@@ -3213,7 +3225,7 @@ private fun SheetAction(icon: ImageVector, label: String, tint: Color, onClick: 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreatePlaylistSheet(onCreate: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun CreatePlaylistSheet(onCreate: (String) -> Unit, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
     ModalBottomSheet(
         onDismissRequest = onDismiss,

@@ -209,6 +209,9 @@ object ITunes {
             if (title.isEmpty()) continue
             val trackId = o.optLong("trackId").takeIf { it > 0 }
                 ?: (title + artist).hashCode().toLong().let { if (it < 0) -it else it }
+            // v2.15.36: remember which artist the row belongs to, so a US-store answer can be
+            // asked for the Korean spelling of that same artist (see koreanArtistLookup).
+            rememberArtistId(o.optLong("trackId"), o.optLong("artistId"))
             val album = o.optString("collectionName").takeIf { it.isNotBlank() }
             // The same recording is listed on the single and the album; one row is enough.
             val key = (title + "|" + artist).lowercase()
@@ -459,6 +462,7 @@ object ITunes {
                             val id = o.optLong("trackId").toString()
                             if (id !in chunk) continue
                             if (!o.optString("country").equals("KOR", true)) continue
+                            rememberArtistId(o.optLong("trackId"), o.optLong("artistId"))
                             val title = o.optString("trackName").trim()
                             val artist = o.optString("artistName").trim()
                             if (title.isEmpty() || artist.isEmpty()) continue
@@ -483,7 +487,7 @@ object ITunes {
             // not freeze a song in its English spelling for the rest of the session.
             answered.forEach { if (!koreanMeta.containsKey(it)) koreanMeta[it] = MISSING }
         }
-        list.map { track ->
+        val mapped = list.map { track ->
             val hit = numericId(track)?.let { koreanMeta[it] }
             if (hit != null && hit !== MISSING) {
                 if (hit.artist.isNotBlank() && !hit.artist.equals(track.artist, true)) {
@@ -511,6 +515,159 @@ object ITunes {
                 track
             }
         }
+        // v2.15.36: a row whose artist is still in English (a US-store answer, or a Korean
+        // lookup that named this one song in English) is asked about by its artistId, which
+        // the Korean storefront answers with the Hangul name for every song of the artist.
+        localizeArtists(mapped)
+    }
+
+    // ------------------------------------------------------------------
+    // v2.15.36: Korean artist names by artistId (US answer -> KR lookup)
+    // ------------------------------------------------------------------
+
+    /**
+     * Why by artist and not by track: `search?term=이세계아이돌&country=KR` answers 0 rows (the
+     * KR storefront has no searchable music catalogue), `country=US&lang=ko_kr` answers the
+     * same artist as `ISEGYE IDOL` (artistId 1599900374), and a KR `lookup` by that artist id
+     * with `entity=song` answers its songs named `이세계아이돌`. Looking a track up by its
+     * trackId gets the Korean name for most rows but not all ("Another World" stays
+     * `ISEGYE IDOL`), which left one artist as two entries in a list. The artist lookup names
+     * every song of the artist at once.
+     *
+     * Answers are cached by artistId - a hit for [ARTIST_NAME_TTL_MS], a miss (the storefront
+     * has no Hangul name for this artist) for [ARTIST_NAME_MISS_TTL_MS] - so a repeated search
+     * costs no request. The lookup is bounded by [ARTIST_LOOKUP_TIMEOUT_MS]: a slow store
+     * leaves the row in English this time instead of holding the search.
+     */
+    private data class KoreanArtist(val korean: String?, val at: Long)
+
+    private const val ARTIST_NAME_TTL_MS = 6L * 60 * 60 * 1000
+    private const val ARTIST_NAME_MISS_TTL_MS = 15L * 60 * 1000
+    private const val ARTIST_LOOKUP_TIMEOUT_MS = 1_500L
+
+    /** trackId (digits) -> the artistId the store's own row paired it with. Bounded. */
+    private val artistIdByTrack = ConcurrentHashMap<String, Long>()
+
+    /** artistId -> the Korean artistName (null = asked and there is no Hangul name). */
+    private val koreanArtistBy = ConcurrentHashMap<Long, KoreanArtist>()
+
+    private fun rememberArtistId(trackId: Long, artistId: Long) {
+        if (trackId <= 0L || artistId <= 0L) return
+        if (artistIdByTrack.size > 4000) artistIdByTrack.clear()
+        artistIdByTrack[trackId.toString()] = artistId
+    }
+
+    /** The Apple artistId a parsed iTunes row carried; 0 when the row did not say. */
+    fun artistIdOf(track: Track): Long = numericId(track)?.let { artistIdByTrack[it] } ?: 0L
+
+    /** The artistIds of [rows] whose artist is not Hangul yet. */
+    private fun pendingArtistIds(rows: List<Track>): List<Long> = rows
+        .filter { it.artist.isNotBlank() && !hangul.containsMatchIn(it.artist) }
+        .map { artistIdOf(it) }
+        .filter { it > 0L }
+        .distinct()
+
+    /**
+     * Rewrites the English artist of [rows] to the Korean name of the same artistId, keeping
+     * the row's own id and title: `ISEGYE IDOL` -> `이세계아이돌`.
+     *
+     * The pair is also taught to [learnArtistPair] and [ArtistNames.learn], so every later
+     * comparison in the app (library grouping, official-audio gate, artist page) treats the
+     * two spellings as one artist instead of splitting them. Pure apart from those tables,
+     * so it is unit tested directly.
+     */
+    fun applyKoreanArtistNames(rows: List<Track>, names: Map<Long, String>): List<Track> = rows.map { row ->
+        if (row.artist.isBlank() || hangul.containsMatchIn(row.artist)) return@map row
+        val korean = names[artistIdOf(row)] ?: return@map row
+        if (korean == row.artist || korean.isBlank()) return@map row
+        learnArtistPair(row.artist, korean)
+        ArtistNames.learn(row.artist, listOf(korean))
+        row.copy(artist = korean)
+    }
+
+    /**
+     * The `artistId -> Korean artistName` pairs read from a KR lookup answer.
+     *
+     * `lookup?id=<artistIds>&country=KR&lang=ko_kr&entity=song&limit=1` answers an `artist` row
+     * (often still the US spelling: `ISEGYE IDOL`) and one `track` row per artist whose
+     * `artistName` is the Hangul spelling (`이세계아이돌`). Only Hangul names count, and a song
+     * row wins over the bare artist row. Pure, so a real answer can be a test fixture.
+     */
+    fun koreanArtistNames(json: String): Map<Long, String> {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyMap()
+        val arr = root.optJSONArray("results") ?: return emptyMap()
+        val songs = LinkedHashMap<Long, String>()
+        val artists = LinkedHashMap<Long, String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optLong("artistId")
+            if (id <= 0L) continue
+            val name = o.optString("artistName").trim()
+            if (name.isEmpty() || !hangul.containsMatchIn(name)) continue
+            if (o.optString("wrapperType") == "artist") artists.putIfAbsent(id, name)
+            else songs.putIfAbsent(id, name)
+        }
+        return artists + songs
+    }
+
+    /** The one lookup URL the cached artist localization asks; pure for the tests. */
+    fun koreanArtistLookupUrl(ids: List<Long>): String =
+        "https://itunes.apple.com/lookup?id=${ids.joinToString(",")}&country=KR&lang=ko_kr&entity=song&limit=1"
+
+    /** Whether an artist-name answer of [ageMs] is still fresh: hits last longer than misses. */
+    fun artistNameFresh(korean: String?, ageMs: Long): Boolean =
+        ageMs in 0..(if (korean != null) ARTIST_NAME_TTL_MS else ARTIST_NAME_MISS_TTL_MS)
+
+    /**
+     * Korean artist names for [ids]: the cache first, then one KR lookup for the rest. A
+     * lookup that did not answer is not cached (a bad network must not freeze an artist in
+     * English), and a miss is cached for the short TTL so a name-less artist is asked once.
+     */
+    private suspend fun koreanArtistLookup(ids: Collection<Long>): Map<Long, String> {
+        val now = System.currentTimeMillis()
+        val out = LinkedHashMap<Long, String>()
+        val wanted = ArrayList<Long>()
+        for (id in ids) {
+            if (id <= 0L || id in wanted) continue
+            val hit = koreanArtistBy[id]
+            if (hit != null && artistNameFresh(hit.korean, now - hit.at)) {
+                hit.korean?.let { out[id] = it }
+            } else {
+                wanted.add(id)
+            }
+        }
+        if (wanted.isEmpty()) return out
+        val ask = wanted.take(40)
+        val answers = runCatching {
+            // Cancellable so the 1.5s budget really ends the HTTP call on the socket: a
+            // blocking execute() would keep waiting for the store's full timeout.
+            withTimeoutOrNull(ARTIST_LOOKUP_TIMEOUT_MS) {
+                Http.getCancellable(koreanArtistLookupUrl(ask)).use { resp ->
+                    if (!resp.isSuccessful) null else koreanArtistNames(resp.body?.string().orEmpty())
+                }
+            }
+        }.getOrNull() ?: return out
+        val at = System.currentTimeMillis()
+        for (id in ask) {
+            val name = answers[id]
+            koreanArtistBy[id] = KoreanArtist(name, at)
+            name?.let { out[id] = it }
+        }
+        return out
+    }
+
+    /** Applies the cached Korean artist names to [rows] that still carry an English artist. */
+    private suspend fun localizeArtists(rows: List<Track>): List<Track> {
+        val pending = pendingArtistIds(rows)
+        if (pending.isEmpty()) return rows
+        val names = runCatching { koreanArtistLookup(pending) }.getOrDefault(emptyMap())
+        return if (names.isEmpty()) rows else applyKoreanArtistNames(rows, names)
+    }
+
+    /** Forgets the cached artist answers (a test resets the session's tables). */
+    fun forgetKoreanArtistsForTest() {
+        artistIdByTrack.clear()
+        koreanArtistBy.clear()
     }
 
     /** The Korean spelling of one saved row, or null when it is already Korean / unknown. */
@@ -720,7 +877,7 @@ object ITunes {
         // v2.15.12: the same query in the other script (시스템 서울 → system seoul) is asked
         // in parallel, so an artist chip shows up for the Korean spelling too.
         val aliases = com.velomusic.app.data.ArtistAliases.dictionaryTerms(q)
-        val songs = coroutineScope {
+        var songs = coroutineScope {
             val primary = async {
                 runCatching {
                     Http.get(artistSearchUrl(q)).use { resp ->
@@ -739,6 +896,21 @@ object ITunes {
             }
             primary.await() + others.awaitAll().flatten()
         }
+        // v2.15.36: the KR storefront answers 0 rows for a Korean artist name (no searchable
+        // music catalogue there), while the US storefront answers the same act as
+        // `ISEGYE IDOL`. Asked second so nothing is added to the fast path, then the artistId
+        // lookup renames the rows to the Korean spelling (이세계아이돌) - one chip that matches
+        // the Korean query, not an English and a Korean entry for one artist.
+        if (songs.isEmpty()) {
+            songs = (listOf(q) + aliases).distinct().flatMap { term ->
+                runCatching {
+                    Http.get(artistSearchUrl(term, limit = 40, country = "US")).use { resp ->
+                        if (!resp.isSuccessful) emptyList() else parse(resp.body?.string().orEmpty())
+                    }
+                }.getOrDefault(emptyList())
+            }
+        }
+        songs = runCatching { localizeArtists(songs) }.getOrDefault(songs)
         hits(q, songs, limit, aliases)
     }
 

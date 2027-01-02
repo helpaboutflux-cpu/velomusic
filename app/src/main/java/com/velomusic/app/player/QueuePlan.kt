@@ -106,6 +106,21 @@ object QueuePlan {
     }
 
     /**
+     * The queue as one playlist (v2.15.36): the song playing now, then every upcoming row
+     * the queue screen shows, each song once (by track id). The `대기열을 재생목록에 추가` key
+     * hands this list to the playlist picker; pure, so the selection is unit tested.
+     */
+    fun tracksForPlaylist(current: Track?, queue: List<Track>, index: Int, count: Int = 200): List<Track> {
+        val out = LinkedHashMap<String, Track>()
+        fun add(t: Track?) {
+            if (t != null && t.id.isNotBlank()) out.putIfAbsent(t.id, t)
+        }
+        add(current ?: queue.getOrNull(index))
+        for ((_, row) in visibleUpcoming(queue, index, count)) add(row)
+        return out.values.toList()
+    }
+
+    /**
      * Where a newly resolved row belongs in the player timeline: the number of playable
      * rows above it. Rows that are resolved one after another land in list order, so this
      * is exact as long as earlier rows were resolved first.

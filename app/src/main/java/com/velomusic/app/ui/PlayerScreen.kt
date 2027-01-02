@@ -6260,6 +6260,23 @@ private fun QueueView(
     onTrackMore: (Track) -> Unit
 ) {
     val context = LocalContext.current
+    val store = remember { LibraryStore.get(context) }
+    val library by store.state.collectAsStateWithLifecycle()
+    // v2.15.36: the queue header's third key used to be 무한재생, which only said what is
+    // always true (the endless refill is on for good). It now saves the queue to a playlist:
+    // the song playing now and every upcoming row, each song once.
+    var pickerOpen by remember { mutableStateOf(false) }
+    var createOpen by remember { mutableStateOf(false) }
+    var savedNotice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(savedNotice) {
+        if (savedNotice != null) {
+            delay(3_200)
+            savedNotice = null
+        }
+    }
+    val queueTracks = remember(state.queue, state.index, state.current?.id) {
+        com.velomusic.app.player.QueuePlan.tracksForPlaylist(state.current, state.queue, state.index)
+    }
     Column(Modifier.fillMaxSize()) {
         Text(
             "현재 재생 중",
@@ -6333,11 +6350,23 @@ private fun QueueView(
                 state.repeatMode != Player.REPEAT_MODE_OFF
             ) { PlaybackManager.cycleRepeat() }
             Spacer(Modifier.width(6.dp))
-            // The queue refills itself when it runs out (see the player's own endless
-            // refill), so this key is on, and pressing it says what that means.
-            QueueTool(VeloIcons.Wave, "무한재생", true) {
-                PlaybackManager.setNotice("대기열이 끝나면 추천 곡으로 계속 이어집니다")
-            }
+            // v2.15.36: the endless refill is always on and has no switch; this key saves
+            // the queue into a playlist instead.
+            QueueTool(VeloIcons.PlaylistAdd, "대기열을 재생목록에 추가", false) { pickerOpen = true }
+        }
+
+        savedNotice?.let { message ->
+            Spacer(Modifier.height(8.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                color = Velo.PlayerInk,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Velo.PlayerInk.copy(alpha = 0.10f))
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            )
         }
 
         // The same song listed twice is one row: a pending catalogue row whose song is
@@ -6368,7 +6397,39 @@ private fun QueueView(
         // words are their own page. A lyric line printed under the list (the old foot card)
         // is gone in v2.0.0 - it read as part of the queue, and its tap seeked the song from
         // a place that was meant for scrolling.
+
+    if (pickerOpen) {
+        PlaylistPickerSheet(
+            playlists = library.playlists.filter {
+                it.id != com.velomusic.app.data.DailyMix.playlistId(com.velomusic.app.data.DailyMix.key())
+            },
+            onPick = { playlist ->
+                store.addTracksToPlaylist(playlist.id, queueTracks)
+                savedNotice = "${playlist.name}에 ${queueTracks.size}곡을 추가했어요"
+                pickerOpen = false
+            },
+            onCreate = {
+                pickerOpen = false
+                createOpen = true
+            },
+            onDismiss = { pickerOpen = false }
+        )
     }
+    if (createOpen) {
+        CreatePlaylistSheet(
+            onCreate = { name ->
+                val tracks = queueTracks
+                if (tracks.isNotEmpty()) {
+                    val created = store.createPlaylist(name, tracks.first())
+                    if (tracks.size > 1) store.addTracksToPlaylist(created.id, tracks.drop(1))
+                    savedNotice = "${created.name}에 ${tracks.size}곡을 추가했어요"
+                }
+                createOpen = false
+            },
+            onDismiss = { createOpen = false }
+        )
+    }
+}
 
 /**
  * The song's own page: what it is, who made it, what comes after it and where else it lives.
