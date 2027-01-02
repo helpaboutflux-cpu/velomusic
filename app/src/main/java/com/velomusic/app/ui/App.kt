@@ -382,6 +382,17 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
     var reportTrack by remember { mutableStateOf<Pair<Track, String>?>(null) }
     // The speakers sheet, from a song's menu or the Connect sheet (v2.7.0).
     var castOpen by remember { mutableStateOf(false) }
+    // v2.15.37: the TV control sheet (shared by the player header, the TV mini bar and
+    // `더보기 → 다른 기기로 전송`).
+    val tvSheetOpen by TvSheet.open.collectAsStateWithLifecycle()
+    val tvLink by com.velomusic.app.data.TvConnect.state.collectAsStateWithLifecycle()
+    // Spotify Connect: the moment the TV link is up with TV output, whatever the phone was
+    // playing pauses - one song, one speaker.
+    androidx.compose.runtime.LaunchedEffect(tvLink.connected, tvLink.output) {
+        if (com.velomusic.app.data.TvRoute.pausePhoneOnConnect(tvLink, PlaybackManager.state.value.playing)) {
+            PlaybackManager.pauseForTv()
+        }
+    }
     var actionContext by remember { mutableStateOf<SheetContext>(SheetContext.Shelf) }
     // Shorts open as their own full-screen pager, outside the detail stack.
     var shorts by remember { mutableStateOf<Pair<List<Track>, Int>?>(null) }
@@ -2132,6 +2143,15 @@ fun VeloRoot(vm: MainViewModel = viewModel()) {
             CastSheet(onDismiss = { castOpen = false })
         }
 
+        // v2.15.37: the TV control sheet (a ModalBottomSheet window, so it always sits above
+        // the player's Mochy sheet), its small toast, and the Spotify Connect pause: the
+        // moment a TV link comes up with TV output, whatever the phone itself was playing is
+        // paused so the two devices never play at the same time.
+        if (tvSheetOpen) {
+            TvControlSheet(onDismiss = { TvSheet.hide() })
+        }
+        TvToastHost()
+
         reportTrack?.let { (track, kind) ->
             IssueReportSheet(
                 track = track,
@@ -2844,20 +2864,15 @@ private fun TrackActionsSheet(
                     PlaybackManager.playNext(track)
                     onDismiss()
                 }
-                // Sending the song to the account's other device (v2.7.0). The key says
-                // which device it went to, because "전송했습니다" alone leaves the listener
-                // wondering where it went.
+                // Sending the song to the TV (v2.15.37): this used to read the account's
+                // remote-play peer and only raise a notice, so the key looked dead. It now
+                // opens the TV control sheet over the player - the live remote when a TV is
+                // connected (`현재 곡 TV로 보내기` / `대기열에 추가`), or TV와 연결 with QR
+                // 스캔 and the 8-character code field when it is not.
                 if (!track.isLocal) {
-                    SheetAction(VeloIcons.Wave, "다른 기기로 전송", Velo.Text) {
-                        val peer = com.velomusic.app.data.RemoteControl.peerName()
-                        if (peer == null) {
-                            PlaybackManager.setNotice("다른 기기에서 재생 중인 곡이 없습니다")
-                        } else if (com.velomusic.app.data.RemoteControl.transfer(track)) {
-                            PlaybackManager.setNotice("$peer(으)로 전송했습니다")
-                        } else {
-                            PlaybackManager.setNotice("다른 기기에 보내지 못했습니다")
-                        }
+                    SheetAction(VeloIcons.Tv, "다른 기기로 전송", Velo.Text) {
                         onDismiss()
+                        TvSheet.show()
                     }
                 }
                 SheetAction(VeloIcons.Volume, "오디오 기기 · 블루투스", Velo.Text) {

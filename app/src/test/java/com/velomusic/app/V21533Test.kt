@@ -40,11 +40,11 @@ class V21533Test {
 
     @Test
     fun versionIs21533() {
-        assertEquals("2.15.36", BuildConfig.VERSION_NAME)
-        assertEquals(91, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.37", BuildConfig.VERSION_NAME)
+        assertEquals(92, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 91"))
-        assertTrue(gradle.contains("versionName = \"2.15.36\""))
+        assertTrue(gradle.contains("versionCode = 92"))
+        assertTrue(gradle.contains("versionName = \"2.15.37\""))
         assertTrue(
             File(app, "release-notes-2.15.33.md").isFile ||
                 File("release-notes-2.15.33.md").isFile ||
@@ -357,7 +357,10 @@ class V21533Test {
         assertTrue(screen.contains("MochySheet.springSpec(flowSpeed)"))
         assertTrue(screen.contains("initialVelocity = v"))
         assertTrue(screen.contains("onRelease = { wantOpen, velocity ->"))
-        assertTrue(screen.contains("onSkip = { previous -> if (previous) PlaybackManager.previous() else PlaybackManager.next() }"))
+        // v2.15.37: a sideways skip on the bar goes to the TV while the TV is the output, and
+        // to the phone's own player otherwise (the local path is unchanged).
+        assertTrue(screen.contains("if (previous) TvConnect.prev() else TvConnect.next()"))
+        assertTrue(screen.contains("} else if (previous) PlaybackManager.previous() else PlaybackManager.next()"))
 
         // The pill glass wears the one glass recipe (GlassBarStyle): the bar's own blur strength.
         val glass = screen.substringAfter("private fun MochyPillGlass(").substringBefore("private fun PhoneCoverLayer(")

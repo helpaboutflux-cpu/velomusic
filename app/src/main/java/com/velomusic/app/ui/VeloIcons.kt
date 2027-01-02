@@ -443,6 +443,21 @@ object VeloIcons {
         )
     }
 
+    /** QR 코드 스캔 (v2.15.37): four corners and a finder square in the middle. */
+    val QrScan by lazy {
+        strokeIcon(
+            "qr_scan",
+            "M4 8.5V6a2 2 0 0 1 2 -2h2.5",
+            "M15.5 4H18a2 2 0 0 1 2 2v2.5",
+            "M20 15.5V18a2 2 0 0 1 -2 2h-2.5",
+            "M8.5 20H6a2 2 0 0 1 -2 -2v-2.5",
+            "M8.5 8.5h3v3h-3z",
+            "M13.5 8.5h2v2h-2z",
+            "M8.5 13.5h2v2h-2z",
+            "M13.5 13.5h2v2h-2z"
+        )
+    }
+
     /** A television on its stand: Velo Connect's TV link (v2.15.36). */
     val Tv by lazy {
         strokeIcon(

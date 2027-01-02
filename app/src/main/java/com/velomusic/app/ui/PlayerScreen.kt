@@ -29,6 +29,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.runtime.mutableFloatStateOf
@@ -137,6 +138,10 @@ import com.velomusic.app.data.PlayerStyle
 import com.velomusic.app.data.PlaylistBuilder
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.Track
+import com.velomusic.app.data.TvConnect
+import com.velomusic.app.data.TvLinkState
+import com.velomusic.app.data.TvNowBar
+import com.velomusic.app.data.TvRoute
 import com.velomusic.app.net.Lrc
 import com.velomusic.app.net.LyricLine
 import com.velomusic.app.net.LyricWord
@@ -341,8 +346,13 @@ private fun PhoneSheetHost(
     val bar by remember { miniPlayerBars() }.collectAsStateWithLifecycle(
         initialValue = PlaybackManager.state.value.let { MiniBar(it.current, it.playing, it.durationMs) }
     )
+    // v2.15.37 Spotify Connect: while the TV is the one output the collapsed bar IS the TV's
+    // live state (device -> TvMiniPlayerBar), not the phone's own song. Null while local.
+    val tvLink by TvConnect.state.collectAsStateWithLifecycle()
+    val tvBar = TvNowBar.resolve(tvLink, System.currentTimeMillis())
     val track = bar.track
-    if (track == null && !alive) return
+    val showBar = track != null || tvBar != null
+    if (!showBar && !alive) return
 
     var mode by remember { mutableStateOf(PlayerMode.Cover) }
     // The page that grows out of the cover: 0 is the player, 1 is a page filling the screen.
@@ -417,9 +427,17 @@ private fun PhoneSheetHost(
             screen = screen,
             speed = flowSpeed,
             pillCornerDp = 24f,
-            onOpen = onOpen,
+            onOpen = {
+                // v2.15.37: with no phone song or nothing loaded on the TV, a tap on the bar
+                // opens the TV controls sheet instead of a player with no track.
+                if (track == null || tvBar?.idle == true) TvSheet.show() else onOpen()
+            },
             onClose = onClose,
-            onSkip = { previous -> if (previous) PlaybackManager.previous() else PlaybackManager.next() },
+            onSkip = { previous ->
+                if (tvBar != null) {
+                    if (previous) TvConnect.prev() else TvConnect.next()
+                } else if (previous) PlaybackManager.previous() else PlaybackManager.next()
+            },
             onRelease = { wantOpen, velocity ->
                 releaseVelocity[0] = velocity
                 if (wantOpen && !open) {
@@ -444,7 +462,7 @@ private fun PhoneSheetHost(
                 // v2.15.34: ALWAYS composed while a song is on the bar - it IS the folded
                 // bar's background at p = 0 (the old `alive || value > 0` gate left the
                 // resting bar with no glass at all). Its fade is MochySheet.pillGlassAlpha.
-                if (track != null) {
+                if (showBar) {
                     MochyPillGlass(progress = animated, pill = pill, screen = screen)
                 }
             },
@@ -469,7 +487,17 @@ private fun PhoneSheetHost(
             collapsedContent = {
                 // The REAL mini bar (v2.15.33): its own row at its own place, fading on
                 // Mochy's collapsedContent alpha (1 - p / 0.3) - no copy, no cross-fade.
-                if (track != null) {
+                // v2.15.37: while the TV is the output the same slot draws the TV's live state.
+                if (tvBar != null) {
+                    TvMiniPlayerBar(
+                        link = tvLink,
+                        model = tvBar,
+                        onPlayPause = { TvConnect.toggle() },
+                        onPrevious = { TvConnect.prev() },
+                        onNext = { TvConnect.next() },
+                        onOpenControls = { TvSheet.show() }
+                    )
+                } else if (track != null) {
                     PhoneMiniBar(
                         track = track,
                         playing = bar.playing,
@@ -520,7 +548,11 @@ private fun PhoneSheetHost(
                         style = playerStyle,
                         field = Velo.Field,
                         headerProgress = { header.value },
-                        showTopScrim = playerStyle == PlayerStyle.FullBleed
+                        showTopScrim = playerStyle == PlayerStyle.FullBleed,
+                        // v2.15.37: the resting bar shows the TV's cover in TV mode, so the
+                        // flying phone cover must not paint over it at p = 0 (it takes over from
+                        // the first frame of an open and hands back at the end of a close).
+                        restHidden = tvBar != null
                     )
                 }
             }
@@ -665,7 +697,8 @@ private fun PhoneCoverLayer(
     style: PlayerStyle,
     field: Color,
     headerProgress: () -> Float,
-    showTopScrim: Boolean
+    showTopScrim: Boolean,
+    restHidden: Boolean = false
 ) {
     if (target.isEmpty) return
     val fullW = target.width
@@ -677,7 +710,7 @@ private fun PhoneCoverLayer(
                 val raw = flow.value
                 // The page's own cover takes over exactly at the landing (Mochy's page draws
                 // the same picture there); until then the moving cover is the artwork.
-                alpha = if (raw >= WaterFlow.LANDED) 0f else 1f
+                alpha = if (raw >= WaterFlow.LANDED || (restHidden && raw <= 0.0001f)) 0f else 1f
                 val rect = MochySheet.artRect(miniLocal, target, raw, growLate)
                 scaleX = (rect.width / fullW).coerceIn(0.001f, 2f)
                 scaleY = (rect.height / fullH).coerceIn(0.001f, 2f)
@@ -767,18 +800,27 @@ private fun ExpandedPlayerSheetContent(
     onVinylLabel: (WfRect) -> Unit,
     onOpenAudio: () -> Unit
 ) {
-    val state by PlaybackManager.state.collectAsStateWithLifecycle()
+    // v2.15.37 Spotify Connect: while the TV is the one output the expanded player mirrors
+    // the TV's live state (song, cover, play/pause, playhead, shuffle, repeat). Its keys call
+    // PlaybackManager as always - which forwards to the TV while connected - and the playhead
+    // below follows the TV's state instead of the phone's own player.
+    val localState by PlaybackManager.state.collectAsStateWithLifecycle()
+    val tvLink by TvConnect.state.collectAsStateWithLifecycle()
+    val mirrored = TvNowBar.mirrorPlayerState(localState, tvLink, System.currentTimeMillis())
+    val state = mirrored ?: localState
+    val tvMode = mirrored != null
     val track = state.current
     val context = LocalContext.current
     val library by LibraryStore.get(context).state.collectAsStateWithLifecycle()
     val lyricsState by LyricsSync.state.collectAsStateWithLifecycle()
     val lyrics = lyricsState.lyrics.takeIf { lyricsState.trackId == track?.id }
     val lyricsLoading = lyricsState.loading && lyricsState.trackId == track?.id
-    val playhead = rememberPlayhead(
-        state.playing,
-        track?.id,
-        smooth = mode == PlayerMode.Lyrics || mode == PlayerMode.Cover
-    )
+    val smoothPlayhead = mode == PlayerMode.Lyrics || mode == PlayerMode.Cover
+    val playhead = if (tvMode) {
+        rememberTvPlayhead(tvLink, state.playing, track?.id, smooth = smoothPlayhead)
+    } else {
+        rememberPlayhead(state.playing, track?.id, smooth = smoothPlayhead)
+    }
     val duration = state.durationMs.takeIf { it > 0 } ?: (track?.durationSec ?: 0L) * 1000
     val userOffset = track?.let { library.lyricOffsets[it.id] ?: 0L } ?: 0L
     val autoOffset = lyrics?.autoOffsetMs ?: 0L
@@ -873,6 +915,7 @@ private fun ExpandedPlayerSheetContent(
                 },
                 onRetry = { LyricsSync.reload() },
                 onOpenAudio = onOpenAudio,
+                onOpenTv = { TvSheet.show() },
                 onSeek = { PlaybackManager.seekToPosition(it) },
                 onSeekLine = { start ->
                     PlaybackManager.seekToLyric(track?.id, (start - autoOffset - userOffset).coerceAtLeast(0))
@@ -903,7 +946,8 @@ private fun ExpandedPlayerSheetContent(
             classicCoverDp = classicCoverDp,
             onVinylLabel = onVinylLabel,
             pageOrigin = pageOrigin,
-            coverGrowLate = style != PlayerStyle.FullBleed
+            coverGrowLate = style != PlayerStyle.FullBleed,
+            tvConnected = tvLink.connected
         )
     }
 }
@@ -4204,7 +4248,9 @@ private class PhoneCallbacks(
     val onRetry: () -> Unit,
     val onSeek: (Long) -> Unit,
     val onSeekLine: (Long) -> Unit,
-    val onOpenAudio: () -> Unit
+    val onOpenAudio: () -> Unit,
+    /** v2.15.37: the `TV와 연결됨` header's tap opens the TV control sheet. */
+    val onOpenTv: () -> Unit
 )
 
 /**
@@ -4324,7 +4370,9 @@ private fun Player4BHeader(
     flow: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     onClose: () -> Unit,
     onMore: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tvConnected: Boolean = false,
+    onOpenTv: () -> Unit = {}
 ) {
     // v2.15.20: the artwork now runs from the very top of the screen, so the header sits on
     // the raw cover, whatever its brightness. White ink over a thin black gradient scrim keeps
@@ -4371,16 +4419,11 @@ private fun Player4BHeader(
                     contentDescription = "닫기"
                 )
             }
-            Text(
-                "VeloMusic",
-                Modifier.weight(1f),
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = PlayerFullBleed.HEADER_TITLE_SP.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = ink,
-                maxLines = 1
+            PlayerHeaderTitle(
+                ink = ink,
+                tvConnected = tvConnected,
+                fontSize = PlayerFullBleed.HEADER_TITLE_SP.sp,
+                onOpenTv = onOpenTv
             )
             Box(
                 Modifier
@@ -4398,6 +4441,58 @@ private fun Player4BHeader(
                     trigger = taps[1].count,
                     modifier = Modifier.size(PlayerFullBleed.HEADER_ICON_DP.dp),
                     contentDescription = "더보기"
+                )
+            }
+        }
+    }
+}
+
+/**
+ * v2.15.37: the expanded player's top label. `VeloMusic` as always while the TV is not
+ * connected; `TV와 연결됨` on a crisp pill (tiny TV vector, no emoji) once it is - and that
+ * pill is the door to the TV control sheet (device, room code, volume, transport, output
+ * switch, disconnect).
+ */
+@Composable
+private fun RowScope.PlayerHeaderTitle(
+    ink: Color,
+    tvConnected: Boolean,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    onOpenTv: () -> Unit
+) {
+    if (!tvConnected) {
+        Text(
+            TvRoute.headerLabel(false),
+            Modifier.weight(1f),
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = fontSize,
+                fontWeight = FontWeight.Bold
+            ),
+            color = ink,
+            maxLines = 1
+        )
+    } else {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(ink.copy(alpha = 0.16f))
+                    .border(0.8.dp, ink.copy(alpha = 0.26f), CircleShape)
+                    .clickable(onClick = onOpenTv)
+                    .padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(VeloIcons.Tv, null, tint = ink, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    TvRoute.headerLabel(true),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = fontSize,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = ink,
+                    maxLines = 1
                 )
             }
         }
@@ -5034,7 +5129,9 @@ private fun PhonePlayer(
      *  the sheet's coordinates (the page rides the sheet - Mochy's BottomSheet). */
     pageOrigin: () -> Offset = { Offset.Zero },
     /** v2.15.33: boxed looks (classic, vinyl) grow their cover late (Mochy LateGrowFrom 0.7). */
-    coverGrowLate: Boolean = false
+    coverGrowLate: Boolean = false,
+    /** v2.15.37: the TV link is connected - the top header reads `TV와 연결됨` and is tappable. */
+    tvConnected: Boolean = false
 ) {
     val density = LocalDensity.current
     val d = density.density
@@ -5168,7 +5265,9 @@ private fun PhonePlayer(
                 flow = flow,
                 onClose = callbacks.onClose,
                 onMore = { track?.let(callbacks.onMoreSheet) },
-                modifier = Modifier.align(Alignment.TopCenter)
+                modifier = Modifier.align(Alignment.TopCenter),
+                tvConnected = tvConnected,
+                onOpenTv = callbacks.onOpenTv
             )
             Column(
                 Modifier
@@ -5264,7 +5363,9 @@ private fun PhonePlayer(
                         onToggleFavorite = callbacks.onToggleFavorite,
                         onOpenArtist = callbacks.onOpenArtist,
                         onLabelRect = onVinylLabel,
-                        onLongPress = openStyleSheet
+                        onLongPress = openStyleSheet,
+                        tvConnected = tvConnected,
+                        onOpenTv = callbacks.onOpenTv
                     )
                 }
                 if (pagesAlive) {
@@ -7407,7 +7508,9 @@ private fun VinylCoverPage(
     onToggleFavorite: (Track) -> Unit,
     onOpenArtist: (String) -> Unit,
     onLabelRect: (WfRect) -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    tvConnected: Boolean = false,
+    onOpenTv: () -> Unit = {}
 ) {
     val ink = Velo.PlayerInk
     Column(
@@ -7441,16 +7544,11 @@ private fun VinylCoverPage(
                     contentDescription = "닫기"
                 )
             }
-            Text(
-                "VeloMusic",
-                Modifier.weight(1f),
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = PlayerFullBleed.HEADER_TITLE_SP.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = ink,
-                maxLines = 1
+            PlayerHeaderTitle(
+                ink = ink,
+                tvConnected = tvConnected,
+                fontSize = PlayerFullBleed.HEADER_TITLE_SP.sp,
+                onOpenTv = onOpenTv
             )
             Box(
                 Modifier

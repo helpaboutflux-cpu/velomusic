@@ -24,6 +24,8 @@ import com.velomusic.app.data.ListenSource
 import com.velomusic.app.data.SettingsStore
 import com.velomusic.app.data.Track
 import com.velomusic.app.data.TrackKind
+import com.velomusic.app.data.TvConnect
+import com.velomusic.app.data.TvRoute
 import com.velomusic.app.util.PowerPolicy
 import com.velomusic.app.net.ITunes
 import com.velomusic.app.net.InnerTube
@@ -926,6 +928,26 @@ object PlaybackManager {
         }
     }
 
+    /**
+     * v2.15.37 Spotify Connect: true while the TV link is connected with TV output. Every key
+     * and every tapped song then goes to the TV instead of the phone's own player.
+     */
+    private fun tvOutputActive(): Boolean = TvRoute.routesToTv(TvConnect.state.value)
+
+    /**
+     * v2.15.37: stops the phone's own audio without sending anything to the TV - called when a
+     * TV link comes up (so both devices never play at once), when the listener switches back
+     * to `TV로 다시 출력` and when a tapped song leaves for the TV.
+     */
+    fun pauseForTv() {
+        fadeJob?.cancel()
+        runCatching { controller?.pause() }
+        runCatching { exo?.pause() }
+        if (_state.value.playing) {
+            _state.value = _state.value.copy(playing = false, buffering = false)
+        }
+    }
+
     fun play(
         context: Context,
         list: List<Track>,
@@ -962,6 +984,16 @@ object PlaybackManager {
     ) {
         if (requestId != null && !isCurrentPlayRequest(requestId)) {
             PlaybackLog.note("건너뜀", "이전 탭의 재생 요청 도착 · 무시")
+            return
+        }
+        // v2.15.37 Spotify Connect: while the TV is the one output, any song tapped in the
+        // app plays on the TV (`play_track`) - the phone never starts its own audio.
+        val tvPick = list.getOrNull(startIndex)
+        if (tvPick != null && tvOutputActive()) {
+            val sent = TvConnect.playTrack(tvPick)
+            pauseForTv()
+            PlaybackLog.note("TV", "TV에서 재생 · ${tvPick.title.take(24)}")
+            TvConnect.toast(if (sent) TvRoute.TOAST_TV_PLAY else "TV로 보내지 못했습니다. 연결을 확인해 주세요")
             return
         }
         // This play is the newest request: every older pending lookup is stale now.
@@ -1534,6 +1566,10 @@ object PlaybackManager {
     }
 
     fun toggle() {
+        if (tvOutputActive()) {
+            TvConnect.toggle()
+            return
+        }
         pressCount++
         pendingAutoPlay = false
         cancelGap()
@@ -1671,6 +1707,10 @@ object PlaybackManager {
     }
 
     fun playPause(context: Context) {
+        if (tvOutputActive()) {
+            TvConnect.toggle()
+            return
+        }
         // A cold process has no queue at all: the session on disk is read back first, so the
         // mini player's key resumes the song where it was left instead of doing nothing.
         restoreSession(context)
@@ -1734,6 +1774,10 @@ object PlaybackManager {
     }
 
     fun next() {
+        if (tvOutputActive()) {
+            TvConnect.next()
+            return
+        }
         pressCount++
         cancelGap()
         withController { c ->
@@ -1745,6 +1789,10 @@ object PlaybackManager {
     }
 
     fun previous() {
+        if (tvOutputActive()) {
+            TvConnect.prev()
+            return
+        }
         pressCount++
         cancelGap()
         withController { c ->
@@ -1996,13 +2044,23 @@ object PlaybackManager {
      * line tapped while loading could land past the stream's end and make the player report
      * the end of the song, which advanced to the next one.
      */
-    fun seekToPosition(ms: Long) = requestSeek(ms, expectTrackId = null)
+    fun seekToPosition(ms: Long) {
+        if (tvOutputActive()) {
+            TvConnect.seek(ms)
+            return
+        }
+        requestSeek(ms, expectTrackId = null)
+    }
 
     /**
      * A lyric line tapped on the lyrics of [trackId]: ignored when that is no longer the
      * song on screen (the words the finger touched belonged to the previous song).
      */
     fun seekToLyric(trackId: String?, ms: Long) {
+        if (tvOutputActive()) {
+            TvConnect.seek(ms)
+            return
+        }
         val current = _state.value.current?.id
         if (!trackId.isNullOrBlank() && current != null && trackId != current) {
             PlaybackLog.note("건너뜀", "이전 곡 가사 탭 무시")
@@ -2042,6 +2100,10 @@ object PlaybackManager {
     }
 
     fun cycleRepeat() {
+        if (tvOutputActive()) {
+            TvConnect.cycleRepeat()
+            return
+        }
         withController { c ->
             guarded("반복 모드를 바꾸지 못했습니다") {
                 val next = when (c.repeatMode) {
@@ -2055,6 +2117,10 @@ object PlaybackManager {
     }
 
     fun toggleShuffle() {
+        if (tvOutputActive()) {
+            TvConnect.shuffle()
+            return
+        }
         withController { c -> guarded("셔플을 바꾸지 못했습니다") { c.shuffleModeEnabled = !c.shuffleModeEnabled } }
     }
 

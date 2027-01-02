@@ -43,11 +43,11 @@ class V21527Test {
 
     @Test
     fun versionIs21527() {
-        assertEquals("2.15.36", BuildConfig.VERSION_NAME)
-        assertEquals(91, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.37", BuildConfig.VERSION_NAME)
+        assertEquals(92, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 91"))
-        assertTrue(gradle.contains("versionName = \"2.15.36\""))
+        assertTrue(gradle.contains("versionCode = 92"))
+        assertTrue(gradle.contains("versionName = \"2.15.37\""))
         assertTrue(
             File(app, "release-notes-2.15.33.md").isFile ||
                 File("release-notes-2.15.33.md").isFile ||
@@ -370,7 +370,9 @@ class V21527Test {
         val sheet = source("ui/MochySheet.kt")
         assertTrue(sheet.contains("fun artRect(mini: WfRect, full: WfRect, p: Float, growLate: Boolean): WfRect"))
         assertTrue(ui.contains("MochySheet.artRect(miniLocal, target, raw, growLate)"))
-        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else 1f"))
+        // v2.15.37: the landing rule is intact; the resting flying cover also hides at p = 0
+        // when the TV mini bar (with its own cover) is the bar on screen.
+        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED || (restHidden && raw <= 0.0001f)) 0f else 1f"))
         assertFalse(ui.contains("fullBleedCoverRect"))
         assertEquals(0.96f, MochySheet.SPRING_DAMPING, 0.0001f)
         assertEquals(80f, MochySheet.SPRING_STIFFNESS, 0.0001f)

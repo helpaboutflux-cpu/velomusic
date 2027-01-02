@@ -26,8 +26,8 @@ android {
         applicationId = "com.velomusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 91
-        versionName = "2.15.36"
+        versionCode = 92
+        versionName = "2.15.37"
     }
 
     signingConfigs {
@@ -169,6 +169,15 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+
+    // Velo Connect TV QR pairing (v2.15.37): CameraX preview + ZXing core's QR reader on the
+    // camera's Y plane. ZXing core only (no Play Services ML Kit barcode model) keeps the
+    // APK lean; the scanner screen opens the camera only while it is shown.
+    implementation("androidx.camera:camera-core:1.3.4")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
+    implementation("com.google.zxing:core:3.5.3")
 
     // A pure Java port of the LAME MP3 encoder, used only when a song or a video is
     // saved into Download/VeloMusic as a real .mp3 (no native binary, no extra download).

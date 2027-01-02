@@ -10,6 +10,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import com.velomusic.app.data.TvLinkState
+import com.velomusic.app.data.TvNowBar
 import com.velomusic.app.player.PlaybackManager
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -212,3 +214,47 @@ fun rememberPlayhead(playing: Boolean, key: Any?, smooth: Boolean = true): Playh
 
 private const val SAMPLE_MS = 240L
 private const val DRIFT_MS = 450L
+
+/**
+ * v2.15.37 Spotify Connect: the playhead of the TV's live state while the expanded player
+ * mirrors the TV's song.
+ *
+ * The TV broadcasts its `state` every few seconds; between broadcasts the position is carried
+ * on from the last reported anchor ([TvNowBar.positionMs]) at the display's pace, exactly like
+ * the phone's own [rememberPlayhead] does from the local player. A new broadcast (a new
+ * [TvLinkState.lastStateAt]) restarts the loop from the new anchor.
+ */
+@Composable
+fun rememberTvPlayhead(link: TvLinkState, playing: Boolean, key: Any?, smooth: Boolean = true): Playhead {
+    val playhead = remember(key) { Playhead() }
+    val screenActive = rememberScreenActive()
+    val playingNow = rememberUpdatedState(playing)
+    val state = link.state
+    val anchorPos = state?.positionMs ?: 0L
+    val anchorAt = link.lastStateAt
+    LaunchedEffect(key, playing, anchorPos, anchorAt, smooth, screenActive) {
+        if (!screenActive) return@LaunchedEffect
+        fun publish(pos: Long) {
+            playhead.rawState.longValue = pos
+            val second = secondStep(pos)
+            if (playhead.secondState.longValue != second) playhead.secondState.longValue = second
+            val sweep = sweepStep(pos + playhead.offsetMs)
+            if (playhead.sweepState.longValue != sweep) playhead.sweepState.longValue = sweep
+        }
+        val current = link.state
+        val at = link.lastStateAt
+        if (!playing || !smooth) {
+            while (true) {
+                val now = SystemClock.elapsedRealtime()
+                publish(TvNowBar.positionMs(current, at, System.currentTimeMillis()))
+                delay(if (playingNow.value) 100 else 500)
+            }
+        }
+        while (true) {
+            withFrameNanos { _ ->
+                publish(TvNowBar.positionMs(current, at, System.currentTimeMillis()))
+            }
+        }
+    }
+    return playhead
+}

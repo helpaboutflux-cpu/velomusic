@@ -51,11 +51,11 @@ class V21534Test {
 
     @Test
     fun versionIs21534() {
-        assertEquals("2.15.36", BuildConfig.VERSION_NAME)
-        assertEquals(91, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.37", BuildConfig.VERSION_NAME)
+        assertEquals(92, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 91"))
-        assertTrue(gradle.contains("versionName = \"2.15.36\""))
+        assertTrue(gradle.contains("versionCode = 92"))
+        assertTrue(gradle.contains("versionName = \"2.15.37\""))
         assertTrue(
             File(app, "release-notes-2.15.34.md").isFile ||
                 File("release-notes-2.15.34.md").isFile ||
@@ -140,7 +140,8 @@ class V21534Test {
         // v2.15.34: the glass is ALWAYS composed while a song is on the bar - at p = 0 it is
         // the bar's background (the old `alive || value > 0` gate left the resting bar naked).
         assertFalse("no alive/p>0 gate around the pill glass", shared.contains("alive || animated.value > 0.0001f"))
-        assertTrue("the glass is composed whenever there is a track", shared.contains("if (track != null) {"))
+        // v2.15.37: the same glass now covers the TV mini bar too (`showBar` = phone track or TV).
+        assertTrue("the glass is composed whenever there is a bar", shared.contains("if (showBar) {"))
         assertTrue(shared.contains("MochyPillGlass(progress = animated, pill = pill, screen = screen)"))
 
         // The glass itself fades on the smoothstep curve (a graphicsLayer alpha on the glass
@@ -267,7 +268,9 @@ class V21534Test {
         assertTrue(host.indexOf("snapTo(0f)") < host.indexOf("alive = false"))
         // The page's own cover only takes over at the landing; the flying cover stays until
         // then - the two rectangles are identical at p = 1.
-        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED) 0f else 1f"))
+        // v2.15.37: the resting flying cover also hides at p = 0 when the TV bar (its own
+        // cover) is the one shown; from the first frame of an open it stays until the landing.
+        assertTrue(ui.contains("alpha = if (raw >= WaterFlow.LANDED || (restHidden && raw <= 0.0001f)) 0f else 1f"))
         val mini = WfRect.of(pill.left + 12f * d, (pill.height - 44f * d) / 2f, 44f * d, 44f * d)
         val full = WfRect.of(0f, 0f, widthPx, heightPx * 0.58f)
         assertEquals("the flying cover lands on the page cover at p = 1", 0f, edgeDiff(MochySheet.artRect(mini, full, 1f, false), full), 0.001f)

@@ -55,11 +55,11 @@ class V21532Test {
 
     @Test
     fun versionIs21532() {
-        assertEquals("2.15.36", BuildConfig.VERSION_NAME)
-        assertEquals(91, BuildConfig.VERSION_CODE)
+        assertEquals("2.15.37", BuildConfig.VERSION_NAME)
+        assertEquals(92, BuildConfig.VERSION_CODE)
         val gradle = File(app, "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 91"))
-        assertTrue(gradle.contains("versionName = \"2.15.36\""))
+        assertTrue(gradle.contains("versionCode = 92"))
+        assertTrue(gradle.contains("versionName = \"2.15.37\""))
         assertTrue(
             File(app, "release-notes-2.15.33.md").isFile ||
                 File("release-notes-2.15.33.md").isFile ||
@@ -184,7 +184,7 @@ class V21532Test {
 
         val appUi = source("ui/App.kt")
         val scrim = appUi.substringAfter("private fun BottomNavScrim(").substringBefore("private fun FloatingNavBar(")
-        // v2.15.36: the dock reads the artist paper through the shell's route (visibleTo),
+        // v2.15.37: the dock reads the artist paper through the shell's route (visibleTo),
         // not straight from the screen that is still composed through its exit, and the
         // colour glides to the canvas over the exit's own 200ms instead of snapping.
         assertTrue(scrim.contains("animateColorAsState("))

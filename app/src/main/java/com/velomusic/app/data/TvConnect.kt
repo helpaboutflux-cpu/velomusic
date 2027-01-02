@@ -59,6 +59,18 @@ object TvConnect {
     private val _state = MutableStateFlow(TvLinkState())
     val state: StateFlow<TvLinkState> = _state.asStateFlow()
 
+    /** v2.15.37: a small line the app shows for a moment (e.g. `TV에서 재생합니다`). */
+    private val _toast = MutableStateFlow<String?>(null)
+    val toast: StateFlow<String?> = _toast.asStateFlow()
+
+    fun toast(message: String) {
+        _toast.value = message
+        scope.launch {
+            delay(2_400)
+            if (_toast.value == message) _toast.value = null
+        }
+    }
+
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val nextRef = AtomicLong(0)
@@ -124,6 +136,37 @@ object TvConnect {
     }
 
     // ---- keys ------------------------------------------------------------------------
+
+    /** v2.15.37: the collapsed bar's and the player's transport keys while the TV is the output. */
+    fun toggle(): Boolean = send(TvCommands.toggle())
+    fun next(): Boolean = send(TvCommands.next())
+    fun prev(): Boolean = send(TvCommands.prev())
+    fun shuffle(): Boolean = send(TvCommands.shuffle())
+    fun seek(positionMs: Long): Boolean = send(TvCommands.seek(positionMs))
+
+    /** `repeat` names the mode; the TV only moves when it is told off / all / one. */
+    fun cycleRepeat(): Boolean {
+        val current = _state.value.state?.repeat ?: TvProtocol.REPEAT_OFF
+        return send(TvCommands.repeat(TvProtocol.nextRepeat(current)))
+    }
+
+    /** Spotify Connect: a song tapped on the phone while the TV is the output. */
+    fun playTrack(track: Track, durationMs: Long = 0L): Boolean =
+        send(TvCommands.playTrack(TvTrack.fromTrack(track, durationMs)))
+
+    fun enqueueTrack(track: Track, durationMs: Long = 0L): Boolean =
+        send(TvCommands.enqueue(TvTrack.fromTrack(track, durationMs)))
+
+    /** v2.15.37: `이 폰에서 듣기` - the link stays up, the phone becomes the output. */
+    fun useLocalOutput() {
+        synchronized(lock) { _state.value = TvLinkMachine.outputLocal(_state.value) }
+    }
+
+    /** v2.15.37: `TV로 다시 출력` - Spotify Connect TV output again, with a fresh state. */
+    fun useTvOutput() {
+        synchronized(lock) { _state.value = TvLinkMachine.outputTv(_state.value) }
+        sendNow(TvCommands.ping(System.currentTimeMillis()))
+    }
 
     /** Sends one command; a key that changes a local control is reflected before the TV's reply. */
     fun send(command: TvCommand): Boolean {

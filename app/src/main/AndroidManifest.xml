@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Velo Connect TV pairing (v2.15.37): the in-app QR scanner reads the TV's pairing QR.
+         The camera is only opened on the QR scan screen and nothing is recorded or saved. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Chromecast (v2.15.4): the Cast SDK's MediaRouter discovers receivers over Wi-Fi

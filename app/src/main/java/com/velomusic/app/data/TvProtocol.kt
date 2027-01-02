@@ -422,6 +422,16 @@ sealed class TvInbound {
     }
 }
 
+/**
+ * v2.15.37 Spotify Connect: while the TV link is alive the listener picks one output -
+ * the TV (`TV`, the default the moment the link comes up) or this phone (`LOCAL`).
+ *
+ * Switching to `LOCAL` keeps the Realtime socket open, so the TV can still be controlled
+ * from the sheet and `TV로 다시 출력` comes back without pairing again. Only
+ * `연결 끊기` closes the link.
+ */
+enum class TvOutputMode { TV, LOCAL }
+
 /** Where the TV link stands, for the badge and the panel. */
 enum class TvStatus(val label: String, val badge: String) {
     DISCONNECTED("연결 안 됨", "연결 안 됨"),
@@ -440,10 +450,18 @@ data class TvLinkState(
     val lastStateAt: Long = 0L,
     val connectedAt: Long = 0L,
     val retrying: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    /** v2.15.37: TV output (Spotify Connect default) or this phone while the link stays alive. */
+    val output: TvOutputMode = TvOutputMode.TV
 ) {
     val connected: Boolean get() = status == TvStatus.CONNECTED
     val displayRoom: String get() = TvRoomCode.format(room)
+
+    /** Connected with the TV as the one output: taps play on the TV and the bars mirror it. */
+    val tvOutput: Boolean get() = connected && output == TvOutputMode.TV
+
+    /** Connected while this phone is the output: the link stays up so the TV is still remote. */
+    val phoneOutput: Boolean get() = connected && output == TvOutputMode.LOCAL
 
     /** `연결됨 · VeloMusic TV (LG webOS)` / `연결 중...` / `연결 안 됨`. */
     val badge: String
@@ -469,12 +487,22 @@ object TvLinkMachine {
     fun connect(current: TvLinkState, room: String, now: Long = 0L): TvLinkState {
         val code = TvRoomCode.normalize(room) ?: room
         if (current.status == TvStatus.CONNECTED && current.room == code) return current
-        return TvLinkState(status = TvStatus.CONNECTING, room = code)
+        return TvLinkState(status = TvStatus.CONNECTING, room = code, output = TvOutputMode.TV)
     }
 
     fun joined(current: TvLinkState, now: Long = 0L): TvLinkState =
         if (current.status != TvStatus.CONNECTING) current
         else current.copy(status = TvStatus.CONNECTED, connectedAt = now, retrying = false, error = null)
+
+    /** v2.15.37: `이 폰에서 듣기` - the link stays connected, the phone becomes the output. */
+    fun outputLocal(current: TvLinkState): TvLinkState =
+        if (current.status != TvStatus.CONNECTED) current
+        else current.copy(output = TvOutputMode.LOCAL)
+
+    /** v2.15.37: `TV로 다시 출력` - Spotify Connect TV output again on the same link. */
+    fun outputTv(current: TvLinkState): TvLinkState =
+        if (current.status != TvStatus.CONNECTED) current
+        else current.copy(output = TvOutputMode.TV)
 
     fun stateArrived(current: TvLinkState, state: TvState, now: Long = 0L): TvLinkState =
         if (current.status != TvStatus.CONNECTED) current
@@ -491,6 +519,42 @@ object TvLinkMachine {
         if (current.status == TvStatus.DISCONNECTED) current
         else TvLinkState(status = TvStatus.DISCONNECTED, room = current.room, error = message)
 
+    /** `연결 끊기`: the socket closes and the output choice goes back to the standalone phone. */
     fun disconnect(current: TvLinkState): TvLinkState =
-        TvLinkState(status = TvStatus.DISCONNECTED, room = current.room)
+        TvLinkState(status = TvStatus.DISCONNECTED, room = current.room, output = TvOutputMode.TV)
+}
+
+/**
+ * v2.15.37 Spotify Connect: the one rule that decides where a tap plays.
+ *
+ *  - connected + TV output  -> a tapped song goes to the TV (`play_track`), the phone's own
+ *    audio is paused, and the mini bar and the expanded player mirror the TV's live state;
+ *  - connected + phone output -> the phone plays locally while the link stays up, so the TV
+ *    can still be controlled from the sheet;
+ *  - disconnected -> the ordinary local player, exactly as before.
+ */
+object TvRoute {
+    const val HEADER_TV = "TV와 연결됨"
+    const val HEADER_LOCAL = "VeloMusic"
+    const val TOAST_TV_PLAY = "TV에서 재생합니다"
+    const val TAG_PHONE_PLAYING = "이 폰 재생 중"
+
+    /** Connected at all (either output): the header says `TV와 연결됨`. */
+    fun headerLabel(link: TvLinkState): String = headerLabel(link.connected)
+
+    fun headerLabel(connected: Boolean): String = if (connected) HEADER_TV else HEADER_LOCAL
+
+    /** True while a song tap must be routed to the TV instead of the local player. */
+    fun routesToTv(link: TvLinkState): Boolean = link.connected && link.output == TvOutputMode.TV
+
+    /** True while a song tap plays on this phone (standalone, or `이 폰에서 듣기`). */
+    fun playsLocally(link: TvLinkState): Boolean = !routesToTv(link)
+
+    /** On connect (TV output) the phone's own audio must stop so both never play at once. */
+    fun pausePhoneOnConnect(link: TvLinkState, phonePlaying: Boolean): Boolean =
+        routesToTv(link) && phonePlaying
+
+    /** The sheet's own tag: what the phone is doing right now. */
+    fun outputTag(link: TvLinkState): String =
+        if (link.phoneOutput) TAG_PHONE_PLAYING else "TV에서 재생 중"
 }
